@@ -38,6 +38,34 @@ int fx_z63_desq_fit_height(uint16_t *y0, uint16_t *y1, uint32_t ratio) {
     return 1;
 }
 
+int fx_z63_desq_fit_open_rows(uint32_t ratio, uint16_t *y0, uint16_t *y1) {
+    if (!y0 || !y1 || ratio == FX_Z63_DESQ_OFF || ratio >= FX_Z63_DESQ_COUNT)
+        return 0;
+    uint16_t open_y0 = 0u;
+    uint16_t open_y1 = FX_Z63_DESQ_OPEN_Y1;
+    if (!fx_z63_desq_fit_height(&open_y0, &open_y1, ratio)) return 0;
+    *y0 = open_y0;
+    *y1 = open_y1;
+    return 1;
+}
+
+int fx_z63_desq_pack_selection(uint16_t normal_y0, uint16_t normal_y1,
+                               uint16_t open_y0, uint16_t open_y1,
+                               uint32_t *value) {
+    if (!value || (normal_y0 & 1u) || (normal_y1 & 1u) ||
+        (open_y0 & 1u) || (open_y1 & 1u) ||
+        normal_y0 < FX_Z63_DESQ_MOVIE_Y0 || normal_y1 > FX_Z63_DESQ_MOVIE_Y1 ||
+        normal_y1 <= normal_y0 || open_y1 <= open_y0 ||
+        open_y1 > FX_Z63_DESQ_OPEN_Y1 || (normal_y0 >> 1) > 0x7fu ||
+        (open_y0 >> 1) > 0x7fu)
+        return 0;
+    *value = (uint32_t)(normal_y0 >> 1) |
+             ((uint32_t)(normal_y1 >> 1) << 7) |
+             ((uint32_t)(open_y0 >> 1) << 16) |
+             ((uint32_t)(open_y1 >> 1) << 23);
+    return 1;
+}
+
 uint16_t fx_z63_desq_map_y(uint16_t y, uint16_t shown_y0, uint16_t shown_y1,
                            uint16_t native_y0, uint16_t native_y1) {
     int32_t hs = (int32_t)shown_y1 - (int32_t)shown_y0;

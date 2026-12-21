@@ -34,6 +34,11 @@ int main(void)
         {112u, 572u}, {120u, 564u}, {124u, 558u}, {150u, 534u},
         {162u, 522u}, {182u, 502u}, {198u, 486u},
     };
+    static const uint16_t open_fitted[7][2] = {
+        {68u, 614u}, {78u, 602u}, {84u, 596u}, {114u, 568u},
+        {128u, 554u}, {152u, 530u}, {170u, 510u},
+    };
+    uint32_t packed = 0u;
     uint16_t y0;
     uint16_t y1;
     uint16_t ny0;
@@ -96,7 +101,37 @@ int main(void)
                    fx_z63_desq_fit_height(&y0, &y1, ratio) == 1 &&
                    y0 == fitted[ratio - 1u][0] &&
                    y1 == fitted[ratio - 1u][1]);
+        snprintf(name, sizeof(name), "fit_open_rows ratio %u",
+                 (unsigned int)ratio);
+        check_true(name,
+                   fx_z63_desq_fit_open_rows(ratio, &y0, &y1) == 1 &&
+                   y0 == open_fitted[ratio - 1u][0] &&
+                   y1 == open_fitted[ratio - 1u][1]);
     }
+    check_true("fit_open_rows: off/count/null rejected",
+               fx_z63_desq_fit_open_rows(FX_Z63_DESQ_OFF, &y0, &y1) == 0 &&
+               fx_z63_desq_fit_open_rows(FX_Z63_DESQ_COUNT, &y0, &y1) == 0 &&
+               fx_z63_desq_fit_open_rows(FX_Z63_DESQ_200, NULL, &y1) == 0 &&
+               fx_z63_desq_fit_open_rows(FX_Z63_DESQ_200, &y0, NULL) == 0);
+    check_true("pack_selection: packs normal and open rows",
+               fx_z63_desq_pack_selection(198u, 486u, 170u, 510u, &packed) == 1 &&
+               packed == UINT32_C(0x7fd579e3) &&
+               fx_z63_desq_pack_selection(150u, 534u, 114u, 568u, &packed) == 1 &&
+               packed == UINT32_C(0x8e3985cb) &&
+               fx_z63_desq_pack_selection(112u, 572u, 68u, 614u, &packed) == 1 &&
+               packed == UINT32_C(0x99a28f38) &&
+               fx_z63_desq_pack_selection(54u, 630u, 0u, 682u, &packed) == 1 &&
+               packed == UINT32_C(0xaa809d9b));
+    check_true("pack_selection: rejects malformed rows and null output",
+               fx_z63_desq_pack_selection(198u, 486u, 170u, 510u, NULL) == 0 &&
+               fx_z63_desq_pack_selection(197u, 486u, 170u, 510u, &packed) == 0 &&
+               fx_z63_desq_pack_selection(198u, 487u, 170u, 510u, &packed) == 0 &&
+               fx_z63_desq_pack_selection(198u, 486u, 169u, 510u, &packed) == 0 &&
+               fx_z63_desq_pack_selection(198u, 486u, 170u, 511u, &packed) == 0 &&
+               fx_z63_desq_pack_selection(52u, 630u, 0u, 682u, &packed) == 0 &&
+               fx_z63_desq_pack_selection(54u, 632u, 0u, 682u, &packed) == 0 &&
+               fx_z63_desq_pack_selection(54u, 630u, 0u, 684u, &packed) == 0 &&
+               fx_z63_desq_pack_selection(486u, 198u, 0u, 682u, &packed) == 0);
 
     y0 = 54u;
     y1 = 630u;

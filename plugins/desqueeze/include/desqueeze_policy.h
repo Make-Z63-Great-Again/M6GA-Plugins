@@ -19,6 +19,7 @@ extern "C" {
 #define FX_Z63_DESQ_MOVIE_WIDTH 1024u
 #define FX_Z63_DESQ_MOVIE_Y0 54u
 #define FX_Z63_DESQ_MOVIE_Y1 630u
+#define FX_Z63_DESQ_OPEN_Y1 682u
 #define FX_Z63_DESQ_BASE_HEIGHT (FX_Z63_DESQ_MOVIE_WIDTH * 9u / 16u)
 #define FX_Z63_DESQ_LIT_MAX_POINTS 0x12bu
 #define FX_Z63_DESQ_MASK_CHANGE_BITS 5u
@@ -53,6 +54,15 @@ typedef enum {
 uint32_t fx_z63_desq_ratio_numerator(uint32_t ratio);
 
 int fx_z63_desq_fit_height(uint16_t *y0, uint16_t *y1, uint32_t ratio);
+/* Open-gate (0..682) rows fitted for a ratio; OFF is rejected so the Port
+ * keeps the native open rows for pass-through. */
+int fx_z63_desq_fit_open_rows(uint32_t ratio, uint16_t *y0, uint16_t *y1);
+/* Publish both shown-row pairs in one 32-bit z63.menu value. All rows are
+ * even, so X/2 fits: normal_y0 7 bits, normal_y1 9 bits, open_y0 7 bits,
+ * open_y1 9 bits. */
+int fx_z63_desq_pack_selection(uint16_t normal_y0, uint16_t normal_y1,
+                               uint16_t open_y0, uint16_t open_y1,
+                               uint32_t *value);
 uint16_t fx_z63_desq_map_y(uint16_t y, uint16_t shown_y0, uint16_t shown_y1,
                            uint16_t native_y0, uint16_t native_y1);
 uint16_t fx_z63_desq_scale_height(uint16_t height, uint16_t shown_height,
