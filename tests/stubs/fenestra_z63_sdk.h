@@ -1,0 +1,53 @@
+#ifndef FENESTRA_Z63_SDK_H
+#define FENESTRA_Z63_SDK_H
+
+#include <stdint.h>
+
+/* Test-only mirror of the menu v2 wire structs in Fenestra 06f05aa. */
+#define FX_Z63_MENU2_VERSION 2u
+#define FX_Z63_MENU2_TEXT_UTF16 24u
+#define FX_Z63_MENU2_HELP_UTF16 48u
+#define FX_Z63_MENU2_OPTION_UTF16 16u
+#define FX_Z63_MENU2_OPTIONS 4u
+#define FX_Z63_MENU2_ID_BYTES 32u
+
+enum {
+    FX_Z63_MENU_PLACE_CAT_PHOTO = 1u,
+    FX_Z63_MENU_PLACE_CAT_VIDEO,
+    FX_Z63_MENU_PLACE_CAT_FOCUS,
+    FX_Z63_MENU_PLACE_CAT_SYSTEM,
+    FX_Z63_MENU_PLACE_OWN_PAGE,
+    FX_Z63_MENU_PLACE_NATIVE_SETUP,
+    FX_Z63_MENU_PLACE_COUNT
+};
+
+enum {
+    FX_Z63_MENU2_CONTROL_TOGGLE = 1u,
+    FX_Z63_MENU2_CONTROL_CHOICE,
+    FX_Z63_MENU2_CONTROL_ACTION,
+    FX_Z63_MENU2_CONTROL_STATUS,
+    FX_Z63_MENU2_CONTROL_SUBPAGE
+};
+
+typedef struct {
+    uint32_t size, version;
+    char id[FX_Z63_MENU2_ID_BYTES];
+    uint32_t place, control;
+    int32_t order;
+    uint16_t title_zh[FX_Z63_MENU2_TEXT_UTF16];
+    uint16_t title_en[FX_Z63_MENU2_TEXT_UTF16];
+    uint16_t help_zh[FX_Z63_MENU2_HELP_UTF16];
+    uint16_t help_en[FX_Z63_MENU2_HELP_UTF16];
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
+    uint32_t option_count, value, visible, enabled, reserved;
+} FxZ63Menu2Row;
+
+typedef struct {
+    uint32_t handle, value, visible, enabled, reserved;
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
+} FxZ63Menu2Update;
+
+_Static_assert(sizeof(FxZ63Menu2Row) == 488u, "menu v2 row ABI");
+_Static_assert(sizeof(FxZ63Menu2Update) == 148u, "menu v2 update ABI");
+
+#endif
