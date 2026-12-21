@@ -12,6 +12,18 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "nraw_tier",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.nraw.tier",
+        "camera.video.codec_nraw",
+        "camera.sensor.window",
+        "card.files"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/nraw_tier"
     }
   ]
 }
