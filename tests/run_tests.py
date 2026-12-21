@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,11 +124,42 @@ def test_public_export_gate() -> None:
           (result.stdout + result.stderr).strip().splitlines()[-1]
           if (result.stdout + result.stderr).strip() else "")
 
+def test_wav_shutter_policy() -> None:
+    compiler = shutil.which("clang") or shutil.which("gcc")
+    check("wav_shutter: host C compiler available", compiler is not None)
+    if not compiler:
+        return
+    plugin = ROOT / "plugins" / "wav_shutter"
+    sources = [
+        plugin / "src" / "wav_shutter_core.c",
+        plugin / "src" / "wav_shutter_policy.c",
+        plugin / "src" / "sound_layout.c",
+        plugin / "src" / "wav_text.c",
+        ROOT / "tests" / "wav_shutter_policy_test.c",
+    ]
+    with tempfile.TemporaryDirectory(prefix="m6ga-wav-") as temporary:
+        binary = Path(temporary) / ("wav_test.exe" if sys.platform == "win32" else "wav_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow", "-I", str(plugin / "include"),
+            *map(str, sources), "-o", str(binary),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True)
+        check("wav_shutter: policy tests build", built.returncode == 0,
+              (built.stdout + built.stderr).strip()[:400])
+        if built.returncode != 0:
+            return
+        ran = subprocess.run([str(binary)], capture_output=True, text=True)
+        check("wav_shutter: policy tests pass", ran.returncode == 0,
+              (ran.stdout + ran.stderr).strip().splitlines()[-1]
+              if (ran.stdout + ran.stderr).strip() else "")
+
 
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_wav_shutter_policy()
     test_public_export_gate()
     print()
     if failures:

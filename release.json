@@ -3,15 +3,15 @@
   "generated_by": "M6GA-Plugins scaffold",
   "plugins": [
     {
-      "id": "video_color_lut",
+      "id": "wav_shutter",
       "version": "0.1.0",
       "required_sdk_services": [
-        "z63.log_curve",
-        "z63.view_assist",
-        "z63.tone"
+        "z63.menu",
+        "z63.file",
+        "camera.photo.wav_shutter"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/video_color_lut"
+      "source_dir": "plugins/wav_shutter"
     }
   ]
 }

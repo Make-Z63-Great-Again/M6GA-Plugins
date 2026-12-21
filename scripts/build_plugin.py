@@ -88,8 +88,10 @@ def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
         "--portable",
         "--required", manifest["required"],
         "--optional", manifest.get("optional", "0x0"),
+        "--optimize", "2",
         "--emit-manifest",
         "--output-dir", str(ROOT / "build" / manifest["id"]),
+        "--overwrite",
     ]
     for inc in manifest.get("includes", []):
         cmd += ["--include-dir", str(plugin_dir / inc)]
