@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Host-side checks for the M6GA-Plugins scaffold.
+"""Host-side checks for the M6GA-Plugins tree.
 
 Validates release.json against plugins/*/plugin.json, scans plugin sources
-for bare firmware addresses, and runs the public-export gate. Pure stdlib,
-no third-party deps.
+for bare firmware addresses and route assembly, compiles/runs the pure C
+desqueeze policy tests, and runs the public-export gate. Pure stdlib, no
+third-party deps.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,13 +35,18 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
 
 failures: list[str] = []
+passed_checks = 0
+desqueeze_policy_cases = 0
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
+    global passed_checks
     status = "PASS" if ok else "FAIL"
     print(f"[{status}] {name}" + (f" - {detail}" if detail else ""))
     if not ok:
         failures.append(name)
+    else:
+        passed_checks += 1
 
 
 def load_json(path: Path) -> dict | None:
@@ -114,6 +123,86 @@ def test_no_bare_addresses() -> None:
           "; ".join(offenders[:5]))
 
 
+def test_no_route_assembly() -> None:
+    offenders = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted(ROOT.glob("plugins/**/*_routes.S"))
+    ]
+    check("no *_routes.S in plugin tree", not offenders,
+          "; ".join(offenders[:5]))
+
+
+def find_c_compiler() -> str | None:
+    names = [os.environ.get("CC", "").strip(), "gcc", "clang", "cc"]
+    for name in names:
+        if name:
+            found = shutil.which(name)
+            if found:
+                return found
+    if os.name == "nt":
+        drive = Path(os.environ.get("SystemDrive", "C:") + os.sep)
+        program_files = Path(os.environ.get(
+            "ProgramFiles", str(drive / "Program Files")))
+        roots = (
+            drive / "msys64" / "mingw64" / "bin",
+            drive / "msys64" / "ucrt64" / "bin",
+            program_files / "LLVM" / "bin",
+        )
+        for root in roots:
+            for exe in ("gcc.exe", "clang.exe"):
+                candidate = root / exe
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
+def test_desqueeze_policy_host() -> None:
+    global desqueeze_policy_cases
+    compiler = find_c_compiler()
+    check("desqueeze: host C compiler available", compiler is not None,
+          "" if compiler else "set CC or install gcc/clang")
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    plugin_dir = ROOT / "plugins" / "desqueeze"
+    with tempfile.TemporaryDirectory(prefix="m6ga-desqueeze-") as temporary:
+        exe = Path(temporary) / (
+            "desqueeze_policy_test.exe" if os.name == "nt"
+            else "desqueeze_policy_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "desqueeze_policy.c"),
+            str(ROOT / "tests" / "desqueeze_policy_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               env=env, timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("desqueeze: policy host tests compile", built.returncode == 0,
+              detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                env=env, timeout=30)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed_lines = [line for line in lines if line.startswith("FAIL ")]
+        desqueeze_policy_cases = passed
+        ok = result.returncode == 0 and passed > 0 and not failed_lines
+        summary = f"{passed}/{passed + len(failed_lines)} cases"
+        if not ok:
+            first = (
+                failed_lines[0] if failed_lines
+                else (result.stderr.strip() or f"exit {result.returncode}")
+            )
+            summary += f"; {first}"
+        check("desqueeze: policy host tests", ok, summary)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -127,12 +216,17 @@ def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_no_route_assembly()
+    test_desqueeze_policy_host()
     test_public_export_gate()
     print()
     if failures:
         print(f"{len(failures)} check(s) failed: {failures}")
         return 1
-    print("all scaffold checks passed")
+    print(
+        f"all host checks passed ({passed_checks} checks, "
+        f"{desqueeze_policy_cases} desqueeze host cases)"
+    )
     return 0
 
 
