@@ -2,19 +2,7 @@
 
 #include <stddef.h>
 
-#define LUT_READ_BUF 8192u
-
-typedef struct {
-    vcl_lut3d_read_fn read;
-    void *ctx;
-    uint8_t buf[LUT_READ_BUF];
-    uint32_t pos;
-    uint32_t len;
-    uint32_t total;
-    int eof;
-    int failed;
-    int limited;
-} LutStream;
+#define LUT_READ_BUF 1024u
 
 static size_t text_len(const char *s)
 {
@@ -32,62 +20,11 @@ static int text_starts(const char *s, const char *prefix, size_t n)
     return 1;
 }
 
-static int stream_byte(LutStream *s)
-{
-    if (s->pos >= s->len) {
-        if (s->eof || s->failed)
-            return -1;
-        int got = s->read(s->ctx, s->buf, (uint32_t)sizeof(s->buf));
-        if (got < 0 || (uint32_t)got > (uint32_t)sizeof(s->buf)) {
-            s->failed = 1;
-            return -1;
-        }
-        if (got == 0) {
-            s->eof = 1;
-            return -1;
-        }
-        if ((uint64_t)s->total + (uint32_t)got > VCL_LUT3D_FILE_MAX) {
-            s->failed = 1;
-            s->limited = 1;
-            return -1;
-        }
-        s->total += (uint32_t)got;
-        s->pos = 0u;
-        s->len = (uint32_t)got;
-    }
-    return (int)s->buf[s->pos++];
-}
-
 static void clear_bytes(void *dst, size_t bytes)
 {
     uint8_t *out = dst;
     for (size_t i = 0u; i < bytes; i++)
         out[i] = 0u;
-}
-
-/* Returns 1 for a line (LF/CRLF/CR, possibly empty), 0 at EOF, -1 on error. */
-static int next_line(LutStream *s, char *line, uint32_t cap)
-{
-    uint32_t n = 0u;
-    int ch = -1;
-    while ((ch = stream_byte(s)) >= 0) {
-        if (ch == '\r' || ch == '\n')
-            break;
-        if (n + 1u >= cap)
-            return -1;
-        line[n++] = (char)ch;
-    }
-    if (s->failed)
-        return -1;
-    line[n] = '\0';
-    if (n == 0u && ch < 0)
-        return 0;
-    if (n >= 3u && (uint8_t)line[0] == 0xefu && (uint8_t)line[1] == 0xbbu &&
-        (uint8_t)line[2] == 0xbfu) {
-        for (uint32_t i = 3u; i <= n; i++)
-            line[i - 3u] = line[i];
-    }
-    return 1;
 }
 
 static int ascii_ieq(const char *a, const char *b)
@@ -265,138 +202,228 @@ uint64_t vcl_lut3d_generation(const vcl_lut3d_state *st)
     return st ? st->generation : 0u;
 }
 
+static int parse_line(vcl_lut3d_parser *parser)
+{
+    char *line = parser->line;
+    uint32_t n = parser->line_len;
+    line[n] = '\0';
+    if (n >= 3u && (uint8_t)line[0] == 0xefu && (uint8_t)line[1] == 0xbbu &&
+        (uint8_t)line[2] == 0xbfu) {
+        for (uint32_t i = 3u; i <= n; i++)
+            line[i - 3u] = line[i];
+    }
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p == '\0' || *p == '#')
+        return 0;
+    if (word_is(p, "TITLE")) {
+        if (parser->started || parser->seen_title || p[5] == '\0' ||
+            (p[5] != ' ' && p[5] != '\t'))
+            goto bad;
+        parser->seen_title = 1;
+        return 0;
+    }
+    char *tok[5] = {0};
+    uint32_t nt = 0u;
+    while (*p && nt < 5u) {
+        tok[nt++] = p;
+        while (*p && *p != ' ' && *p != '\t')
+            p++;
+        if (*p)
+            *p++ = '\0';
+        while (*p == ' ' || *p == '\t')
+            p++;
+    }
+    if (*p != '\0')
+        goto bad;
+    if (ascii_ieq(tok[0], "LUT_3D_SIZE")) {
+        if (parser->started || parser->seen_size || nt != 2u ||
+            parse_small_int(tok[1], &parser->size) != 0)
+            goto bad;
+        if (parser->size != 17u && parser->size != 33u &&
+            parser->size != 65u) {
+            parser->error = VCL_LUT3D_ERR_RANGE;
+            goto bad;
+        }
+        parser->total = parser->size * parser->size * parser->size;
+        parser->target_grid = parser->size == 17u ? 17u : 33u;
+        parser->seen_size = 1;
+        return 0;
+    }
+    if (ascii_ieq(tok[0], "DOMAIN_MIN") || ascii_ieq(tok[0], "DOMAIN_MAX")) {
+        int is_max = ascii_ieq(tok[0], "DOMAIN_MAX");
+        int *seen = is_max ? &parser->seen_dmax : &parser->seen_dmin;
+        if (parser->started || *seen || nt != 4u)
+            goto bad;
+        for (uint32_t i = 1u; i < 4u; i++) {
+            uint64_t num, den;
+            if (parse_decimal(tok[i], &num, &den) != 0 ||
+                num != (is_max ? den : 0u)) {
+                parser->error = VCL_LUT3D_ERR_RANGE;
+                goto bad;
+            }
+        }
+        *seen = 1;
+        return 0;
+    }
+    if (ascii_ieq(tok[0], "LUT_3D_INPUT_RANGE")) {
+        uint64_t lo_n, lo_d, hi_n, hi_d;
+        if (parser->started || parser->seen_range ||
+            parser->seen_dmin || parser->seen_dmax || nt != 3u ||
+            parse_decimal(tok[1], &lo_n, &lo_d) != 0 ||
+            parse_decimal(tok[2], &hi_n, &hi_d) != 0 ||
+            lo_n != 0u || hi_n != hi_d) {
+            parser->error = VCL_LUT3D_ERR_RANGE;
+            goto bad;
+        }
+        parser->seen_range = 1;
+        return 0;
+    }
+    if (!parser->seen_size || nt != 3u)
+        goto bad;
+    parser->started = 1;
+    if (parser->entries >= parser->total)
+        goto bad;
+    uint16_t rgb[3];
+    for (uint32_t ch = 0u; ch < 3u; ch++) {
+        uint64_t num, den;
+        if (parse_decimal(tok[ch], &num, &den) != 0) {
+            parser->error = VCL_LUT3D_ERR_RANGE;
+            goto bad;
+        }
+        to_q16(num, den, &rgb[ch]);
+    }
+    uint32_t entry = parser->entries;
+    uint32_t red = entry % parser->size;
+    uint32_t green = (entry / parser->size) % parser->size;
+    uint32_t blue = entry / (parser->size * parser->size);
+    if (parser->size != 65u || ((red | green | blue) & 1u) == 0u) {
+        uint32_t index = parser->size == 65u
+            ? (((blue >> 1) * 33u + (green >> 1)) * 33u + (red >> 1))
+            : entry;
+        parser->table[index * 3u + 0u] = rgb[0];
+        parser->table[index * 3u + 1u] = rgb[1];
+        parser->table[index * 3u + 2u] = rgb[2];
+    }
+    parser->entries++;
+    return 0;
+bad:
+    if (!parser->error)
+        parser->error = VCL_LUT3D_ERR_FORMAT;
+    parser->failed = 1;
+    vcl_lut3d_clear(parser->state);
+    return parser->error;
+}
+
+void vcl_lut3d_parse_begin(vcl_lut3d_parser *parser, vcl_lut3d_state *st)
+{
+    if (!parser)
+        return;
+    clear_bytes(parser, sizeof(*parser));
+    parser->state = st;
+    if (!st) {
+        parser->failed = 1;
+        parser->error = VCL_LUT3D_ERR_FORMAT;
+        return;
+    }
+    parser->target = st->active == 0u ? 1u : 0u;
+    parser->table = st->table[parser->target];
+    clear_bytes(parser->table, sizeof(st->table[0]));
+}
+
+int vcl_lut3d_parse_feed(vcl_lut3d_parser *parser, const uint8_t *data,
+                         uint32_t bytes)
+{
+    if (!parser || !parser->state || !parser->table || parser->finished ||
+        (bytes && !data)) {
+        if (parser) {
+            parser->failed = 1;
+            parser->error = VCL_LUT3D_ERR_FORMAT;
+        }
+        return VCL_LUT3D_ERR_FORMAT;
+    }
+    if (parser->failed)
+        return parser->error ? parser->error : VCL_LUT3D_ERR_IO;
+    if (bytes > VCL_LUT3D_FILE_MAX - parser->bytes) {
+        parser->limited = 1;
+        parser->failed = 1;
+        parser->error = VCL_LUT3D_ERR_LIMIT;
+        vcl_lut3d_clear(parser->state);
+        return VCL_LUT3D_ERR_LIMIT;
+    }
+    parser->bytes += bytes;
+    for (uint32_t i = 0u; i < bytes; ++i) {
+        uint8_t ch = data[i];
+        if (ch == '\r' || ch == '\n') {
+            parser->line[parser->line_len] = '\0';
+            int rc = parse_line(parser);
+            parser->line_len = 0u;
+            if (rc != 0)
+                return rc;
+        } else {
+            if (parser->line_len + 1u >= sizeof(parser->line)) {
+                parser->failed = 1;
+                parser->error = VCL_LUT3D_ERR_IO;
+                vcl_lut3d_clear(parser->state);
+                return VCL_LUT3D_ERR_IO;
+            }
+            parser->line[parser->line_len++] = (char)ch;
+        }
+    }
+    return 0;
+}
+
+int vcl_lut3d_parse_finish(vcl_lut3d_parser *parser, uint32_t *out_size)
+{
+    if (!parser || !parser->state)
+        return VCL_LUT3D_ERR_FORMAT;
+    if (parser->finished)
+        return parser->error;
+    parser->finished = 1;
+    if (parser->failed)
+        return parser->error ? parser->error : VCL_LUT3D_ERR_IO;
+    if (parser->line_len) {
+        int rc = parse_line(parser);
+        parser->line_len = 0u;
+        if (rc != 0)
+            return rc;
+    }
+    if (!parser->seen_size || parser->entries != parser->total) {
+        parser->failed = 1;
+        parser->error = VCL_LUT3D_ERR_FORMAT;
+        vcl_lut3d_clear(parser->state);
+        return VCL_LUT3D_ERR_FORMAT;
+    }
+    parser->state->size = parser->target_grid;
+    parser->state->active = parser->target;
+    parser->state->generation++;
+    if (out_size)
+        *out_size = parser->target_grid;
+    return 0;
+}
+
 int vcl_lut3d_parse_stream(vcl_lut3d_state *st, vcl_lut3d_read_fn read,
                            void *ctx, uint32_t *out_size)
 {
     if (!st || !read)
         return VCL_LUT3D_ERR_FORMAT;
-    LutStream s;
-    clear_bytes(&s, sizeof(s));
-    s.read = read;
-    s.ctx = ctx;
-    uint32_t cur = st->active;
-    uint32_t target = cur == 0u ? 1u : 0u;
-    uint16_t *table = st->table[target];
-    clear_bytes(table, sizeof(st->table[0]));
-    char line[256];
-    uint32_t size = 0u;
-    uint32_t target_grid = 0u;
-    uint32_t total = 0u;
-    uint32_t entries = 0u;
-    int seen_size = 0, seen_dmin = 0, seen_dmax = 0, seen_range = 0, seen_title = 0;
-    int started = 0;
-    int err = VCL_LUT3D_ERR_FORMAT;
-    int rc;
-    while ((rc = next_line(&s, line, (uint32_t)sizeof(line))) > 0) {
-        char *p = line;
-        while (*p == ' ' || *p == '\t')
-            p++;
-        if (*p == '\0' || *p == '#')
-            continue;
-        if (word_is(p, "TITLE")) {
-            if (started || seen_title || p[5] == '\0' ||
-                (p[5] != ' ' && p[5] != '\t'))
-                goto bad;
-            seen_title = 1;
-            continue;
+    vcl_lut3d_parser parser;
+    vcl_lut3d_parse_begin(&parser, st);
+    uint8_t buf[LUT_READ_BUF];
+    for (;;) {
+        int got = read(ctx, buf, (uint32_t)sizeof(buf));
+        if (got < 0 || (uint32_t)got > (uint32_t)sizeof(buf)) {
+            vcl_lut3d_clear(st);
+            return VCL_LUT3D_ERR_IO;
         }
-        char *tok[5] = {0};
-        uint32_t nt = 0u;
-        while (*p && nt < 5u) {
-            tok[nt++] = p;
-            while (*p && *p != ' ' && *p != '\t')
-                p++;
-            if (*p)
-                *p++ = '\0';
-            while (*p == ' ' || *p == '\t')
-                p++;
-        }
-        if (*p != '\0')
-            goto bad;
-        if (ascii_ieq(tok[0], "LUT_3D_SIZE")) {
-            if (started || seen_size || nt != 2u ||
-                parse_small_int(tok[1], &size) != 0)
-                goto bad;
-            if (size != 17u && size != 33u && size != 65u) {
-                err = VCL_LUT3D_ERR_RANGE;
-                goto bad;
-            }
-            total = size * size * size;
-            target_grid = size == 17u ? 17u : 33u;
-            seen_size = 1;
-            continue;
-        }
-        if (ascii_ieq(tok[0], "DOMAIN_MIN") || ascii_ieq(tok[0], "DOMAIN_MAX")) {
-            int is_max = ascii_ieq(tok[0], "DOMAIN_MAX");
-            int *seen = is_max ? &seen_dmax : &seen_dmin;
-            if (started || *seen || nt != 4u)
-                goto bad;
-            for (uint32_t i = 1u; i < 4u; i++) {
-                uint64_t num, den;
-                if (parse_decimal(tok[i], &num, &den) != 0 ||
-                    num != (is_max ? den : 0u)) {
-                    err = VCL_LUT3D_ERR_RANGE;
-                    goto bad;
-                }
-            }
-            *seen = 1;
-            continue;
-        }
-        if (ascii_ieq(tok[0], "LUT_3D_INPUT_RANGE")) {
-            uint64_t lo_n, lo_d, hi_n, hi_d;
-            if (started || seen_range || seen_dmin || seen_dmax || nt != 3u ||
-                parse_decimal(tok[1], &lo_n, &lo_d) != 0 ||
-                parse_decimal(tok[2], &hi_n, &hi_d) != 0 ||
-                lo_n != 0u || hi_n != hi_d) {
-                err = VCL_LUT3D_ERR_RANGE;
-                goto bad;
-            }
-            seen_range = 1;
-            continue;
-        }
-        if (!seen_size || nt != 3u)
-            goto bad;
-        started = 1;
-        if (entries >= total)
-            goto bad;
-        uint16_t rgb[3];
-        for (uint32_t ch = 0u; ch < 3u; ch++) {
-            uint64_t num, den;
-            if (parse_decimal(tok[ch], &num, &den) != 0) {
-                err = VCL_LUT3D_ERR_RANGE;
-                goto bad;
-            }
-            to_q16(num, den, &rgb[ch]);
-        }
-        /* For 65^3 cubes keep every even sample to downsample to 33^3 in place. */
-        uint32_t red = entries % size;
-        uint32_t green = (entries / size) % size;
-        uint32_t blue = entries / (size * size);
-        if (size != 65u || ((red | green | blue) & 1u) == 0u) {
-            uint32_t index = size == 65u
-                ? (((blue >> 1) * 33u + (green >> 1)) * 33u + (red >> 1))
-                : entries;
-            table[index * 3u + 0u] = rgb[0];
-            table[index * 3u + 1u] = rgb[1];
-            table[index * 3u + 2u] = rgb[2];
-        }
-        entries++;
+        if (got == 0)
+            break;
+        int rc = vcl_lut3d_parse_feed(&parser, buf, (uint32_t)got);
+        if (rc != 0)
+            return rc;
     }
-    if (rc < 0 || s.failed) {
-        vcl_lut3d_clear(st);
-        return s.limited ? VCL_LUT3D_ERR_LIMIT : VCL_LUT3D_ERR_IO;
-    }
-    if (!seen_size || entries != total)
-        goto bad;
-    st->size = target_grid;
-    st->active = target;
-    st->generation++;
-    if (out_size)
-        *out_size = target_grid;
-    return 0;
-bad:
-    vcl_lut3d_clear(st);
-    return err;
+    return vcl_lut3d_parse_finish(&parser, out_size);
 }
 
 const char *vcl_lut3d_log_prefix(uint32_t log_type)

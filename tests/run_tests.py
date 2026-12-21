@@ -301,6 +301,55 @@ def test_video_color_lut_curve_formulas() -> None:
                   [code10(x) for x in (0.0, 0.18, 0.90)] == expected_codes)
 
 
+def test_video_color_lut_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_compiler()
+    check("video_color_lut: module contract compiler available",
+          compiler is not None and (include / "fenestra_sdk.h").is_file())
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    plugin = ROOT / "plugins" / "video_color_lut"
+    sources = [
+        ROOT / "tests" / "video_color_lut_module_contract_test.c",
+        plugin / "src" / "module.c",
+        plugin / "src" / "lut3d.c",
+        plugin / "src" / "log_curves.c",
+        plugin / "src" / "log_interlock.c",
+        plugin / "src" / "view_assist_policy.c",
+    ]
+    with tempfile.TemporaryDirectory(
+            prefix="video-color-lut-module-") as temporary:
+        exe = Path(temporary) / (
+            "video_color_lut_module_contract_test.exe"
+            if os.name == "nt" else "video_color_lut_module_contract_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            *[str(path) for path in sources], "-o", str(exe),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("video_color_lut: module contract test builds",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                timeout=30)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed_lines = [line for line in lines if line.startswith("FAIL ")]
+        summary = f"{passed}/{passed + len(failed_lines)} cases"
+        check("video_color_lut: module contract tests pass",
+              result.returncode == 0 and passed > 0 and not failed_lines,
+              summary)
+
+
 def test_h265_quality_policy() -> None:
     compiler = find_c_compiler()
     check("h265_quality: C compiler available", compiler is not None)
@@ -540,6 +589,7 @@ def main() -> int:
     test_video_color_lut_contract()
     test_video_color_lut_host()
     test_video_color_lut_curve_formulas()
+    test_video_color_lut_module_contract()
     test_h265_quality_policy()
     test_prores_policy_host()
     test_r3d_ne_policy_host()

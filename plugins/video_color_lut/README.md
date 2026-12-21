@@ -51,3 +51,18 @@
 已通过 host 侧 C 单元测试（`.cube` 解析/采样/229 点重采样、曲线选择、
 tone×file 互锁、View Assist 选择策略）与 schema / 脱敏校验；未针对 SDK 编译、
 未跑 QEMU、未上真机。
+
+## Runtime wiring
+
+- `module.c` opens `z63.log_curve`, `z63.view_assist`, `z63.tone`, then
+  `z63.file` through `FxModuleServices`. The file binding is last, and
+  `LUT.CFG`/`.cube` reads happen only after its APP_READY-gated attach succeeds.
+- The module is dormant by default. `FX_EVENT_ACTION` value `0` restores stock
+  N-Log, `1` selects S-Log3, `2` selects Log3G10, and other values restore
+  stock. Custom Logs always use the tone 2 N-Log carrier; tone 3 is never sent.
+- `LUT.CFG` is read through relative `z63.file` names, selects the current
+  Log's validated `.cube`, and falls back to the built-in 229-point curve when
+  no LUT is present. Disable and `FX_EVENT_STOP` close open files and restore
+  the stock curve, View Assist state/cache, and tone 2.
+- The `.wlm` retains the LUT, curve, interlock, and View Assist policy code.
+  Gamut multiplication matrices remain out of scope.

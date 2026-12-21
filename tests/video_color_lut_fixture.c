@@ -132,6 +132,59 @@ static int parse_cube_file(uint32_t size, int mode, uint32_t *out_size)
     return rc;
 }
 
+static void test_cube_incremental(void)
+{
+    size_t len = 0u;
+    char *cube = build_cube(17u, CUBE_SWAP_RB, &len);
+    CHECK(cube != NULL);
+    if (!cube)
+        return;
+    while (len > 0u && (cube[len - 1u] == '\n' || cube[len - 1u] == '\r'))
+        len--;
+
+    vcl_lut3d_state st;
+    vcl_lut3d_parser parser;
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    size_t pos = 0u;
+    uint32_t chunk = 1u;
+    int rc = 0;
+    while (pos < len && rc == 0) {
+        size_t left = len - pos;
+        size_t take = left < (size_t)chunk ? left : (size_t)chunk;
+        rc = vcl_lut3d_parse_feed(&parser,
+                                  (const uint8_t *)cube + pos,
+                                  (uint32_t)take);
+        pos += take;
+        chunk = chunk % 23u + 1u;
+    }
+    uint32_t size = 0u;
+    CHECK(rc == 0);
+    CHECK(vcl_lut3d_parse_finish(&parser, &size) == 0);
+    CHECK(size == 17u && vcl_lut3d_size(&st) == 17u);
+    uint16_t rgb[3] = {0u, 0u, 0u};
+    CHECK(vcl_lut3d_sample_q16(&st, 65535u, 0u, 0u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
+    free(cube);
+
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    const char partial[] = "LUT_3D_SIZE 17\n";
+    CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)partial,
+                               (uint32_t)(sizeof(partial) - 1u)) == 0);
+    CHECK(vcl_lut3d_parse_finish(&parser, &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(!vcl_lut3d_active(&st));
+
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    const char bad[] = "LUT_3D_SIZE 9\n";
+    CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)bad,
+                               (uint32_t)(sizeof(bad) - 1u)) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(!vcl_lut3d_active(&st));
+}
+
 static int near_u16(uint16_t got, uint32_t want, int tol)
 {
     int diff = (int)got - (int)want;
@@ -794,6 +847,7 @@ static void test_va_policy(void)
 int main(void)
 {
     test_cube_parse_and_sample();
+    test_cube_incremental();
     test_cube_resample();
     test_cube_strict_errors();
     test_lut_paths();
