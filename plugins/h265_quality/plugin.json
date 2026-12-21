@@ -1,0 +1,29 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "h265_quality",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [
+    "src/h265_quality_policy.c"
+  ],
+  "includes": [
+    "include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.h265_quality",
+  "requires": [
+    "z63.h265.quality"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "h265_quality",
+    "name_zh": "H.265 画质",
+    "description": "H.265 五档目标码率策略（默认关闭）",
+    "default": false,
+    "group": "video"
+  }
+}

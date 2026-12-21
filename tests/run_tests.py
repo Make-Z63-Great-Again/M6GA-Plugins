@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Host-side checks for the M6GA-Plugins scaffold.
+"""Host-side checks for the M6GA-Plugins tree.
 
 Validates release.json against plugins/*/plugin.json, scans plugin sources
-for bare firmware addresses, and runs the public-export gate. Pure stdlib,
-no third-party deps.
+for bare firmware addresses, compiles the H.265 policy unit test, and runs
+the public-export gate. Pure stdlib, no third-party deps.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +117,68 @@ def test_no_bare_addresses() -> None:
           "; ".join(offenders[:5]))
 
 
+def test_no_route_assembler() -> None:
+    routes = sorted(ROOT.glob("plugins/**/*_routes.S"))
+    check("no *_routes.S in plugins", not routes,
+          "; ".join(str(p.relative_to(ROOT)) for p in routes))
+
+
+def find_c_compiler() -> str | None:
+    names = [os.environ.get("CC", ""), "clang", "gcc", "cc"]
+    for name in names:
+        if name:
+            found = shutil.which(name)
+            if found:
+                return found
+    if os.name == "nt":
+        drive = Path(os.environ.get("SystemDrive", "C:") + os.sep)
+        program_files = Path(os.environ.get("ProgramFiles",
+                                            drive / "Program Files"))
+        roots = (
+            drive / "msys64" / "mingw64" / "bin",
+            drive / "msys64" / "ucrt64" / "bin",
+            program_files / "LLVM" / "bin",
+        )
+        for root in roots:
+            for exe in ("clang.exe", "gcc.exe"):
+                candidate = root / exe
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
+def test_h265_quality_policy() -> None:
+    compiler = find_c_compiler()
+    check("h265_quality: C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "h265_quality"
+    with tempfile.TemporaryDirectory(prefix="m6ga-h265-") as temporary:
+        binary = Path(temporary) / (
+            "h265_quality_policy_test.exe" if os.name == "nt"
+            else "h265_quality_policy_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "h265_quality_policy.c"),
+            str(ROOT / "tests" / "h265_quality_policy_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120)
+        check("h265_quality: policy test builds", built.returncode == 0,
+              (built.stdout + built.stderr).strip())
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=30)
+        output = (result.stdout + result.stderr).strip()
+        summary = output.splitlines()[-1] if output else ""
+        check("h265_quality: policy unit test", result.returncode == 0, summary)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -127,12 +192,14 @@ def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_no_route_assembler()
+    test_h265_quality_policy()
     test_public_export_gate()
     print()
     if failures:
         print(f"{len(failures)} check(s) failed: {failures}")
         return 1
-    print("all scaffold checks passed")
+    print("all host checks passed")
     return 0
 
 
