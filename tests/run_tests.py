@@ -37,7 +37,7 @@ BARE_ADDR_RE = re.compile(
     r"\b0x[aA][0-9a-fA-F]{8,}\b"
 )
 EXPECTED_SERVICES = {
-    "photo_tools": {"z63.photo.tools", "z63.menu", "z63.gate"},
+    "photo_tools": {"camera.photo.tools", "z63.menu", "z63.gate"},
     "cfgmenu": {"z63.gate", "z63.menu"},
     "dehaze": {"z63.dehaze", "z63.gate", "z63.menu"},
     "nlog_nr": {

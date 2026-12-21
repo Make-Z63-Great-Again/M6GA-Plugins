@@ -2,7 +2,10 @@
 #include "fenestra_z63_sdk.h"
 #include "photo_tools_policy.h"
 #include "photo_tools_protocol.h"
+#include "xmp_meta_core.h"
 
+#include <stddef.h>
+#include <string.h>
 #include <stdint.h>
 
 #define PT_RETRY_MS 250u
@@ -11,11 +14,17 @@
 #define PT_BUSY_RETRY_MS 100u
 #define PT_APPLY_RETRIES 3u
 #define PT_STOP_ATTEMPTS 4u
+/* Upper bound of the Port-side XMP bridge; a larger packet is refused by
+ * XMP_CHUNK, so it is never generated. */
+#define PT_XMP_PACKET_MAX 4096u
 
-_Static_assert(FX_Z63_PHOTO_TOOLS_VERSION == 1u, "photo tools ABI");
+_Static_assert(FX_Z63_PHOTO_TOOLS_VERSION == 2u, "photo tools ABI");
 _Static_assert(FX_Z63_MENU_VERSION == 1u, "photo tools menu ABI");
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "photo tools gate ABI");
-_Static_assert(sizeof(FxZ63PhotoToolsStatus) == 32u, "photo tools status ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsStatus) == 24u, "photo tools status ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsReport) == 24u, "photo tools report ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsRouteB) == 44u, "photo tools routeb ABI");
+_Static_assert(sizeof(FxZ63PhotoToolsXmpChunk) == 532u, "photo tools xmp ABI");
 
 enum {
     PT_PH_ACTIVE = 0,
@@ -27,9 +36,21 @@ enum {
     PT_PH_REGISTER_REPLY,
     PT_PH_SHOW_REPLY,
     PT_PH_APPLY_REPLY,
+    PT_PH_ROUTEB_REPLY,
+    PT_PH_REPORT_REPLY,
+    PT_PH_XMP_CHUNK_REPLY,
+    PT_PH_XMP_COMMIT_REPLY,
     PT_PH_RESTORE_REPLY,
     PT_PH_DISPATCH_REPLY,
     PT_PH_GATE_OFF_REPLY,
+};
+
+/* What the plugin is waiting for in PT_PH_APPLY_REPLY. */
+enum {
+    PT_APPLY_NONE = 0,
+    PT_APPLY_WRITE_TONE,
+    PT_APPLY_WRITE_AREA,
+    PT_APPLY_WIDE_SELECT,
 };
 
 enum {
@@ -45,13 +66,11 @@ enum {
 };
 
 typedef struct {
-    uint32_t menu_allowed;
-    uint32_t sdr_heif;
-    uint32_t raw_uncropped;
-    uint32_t image_area;
-    uint32_t ordinary_mode;
-    uint32_t routeb_active;
-    uint32_t sdr_route_ready;
+    uint32_t flags;
+    uint32_t stock_area;
+    uint32_t tone_mode;
+    uint32_t release_mode;
+    uint32_t stock_sdr_heif;
     uint32_t reserved;
 } PhotoStatus;
 
@@ -75,15 +94,27 @@ typedef struct {
     uint32_t seen_menu_value;
     uint32_t pending_action;
     uint32_t apply_attempts;
+    uint32_t apply_kind;
+    uint32_t apply_value;
     uint32_t restore_attempts;
     uint32_t disable_attempts;
     uint32_t status_valid;
+    /* Plugin-owned selection state, published to the Port through REPORT. */
+    uint32_t sdr_heif;
+    uint32_t raw_uncropped;
+    uint32_t selected_custom;
+    uint32_t report_dirty;
+    uint32_t report_published;
     uint64_t tools_binding;
     uint64_t menu_binding;
     uint64_t gate_binding;
     uint64_t retry_at;
     uint64_t next_gate_at;
     uint64_t next_status_at;
+    /* XMP packet upload in progress (offset into photo.xmp). */
+    uint32_t xmp_active;
+    uint32_t xmp_offset;
+    uint32_t xmp_total;
     uint32_t dispatch_value;
     uint32_t stop_op;
     uint32_t stop_inflight;
@@ -117,63 +148,49 @@ static int waitable_result(FxResult result)
 static void decode_status(const FxServiceReply *reply, PhotoStatus *out)
 {
     const uint8_t *p = reply->data;
-    out->menu_allowed = read_u32(p + 0u);
-    out->sdr_heif = read_u32(p + 4u);
-    out->raw_uncropped = read_u32(p + 8u);
-    out->image_area = read_u32(p + 12u);
-    out->ordinary_mode = read_u32(p + 16u);
-    out->routeb_active = read_u32(p + 20u);
-    out->sdr_route_ready = read_u32(p + 24u);
-    out->reserved = read_u32(p + 28u);
+    out->flags = read_u32(p + 0u);
+    out->stock_area = read_u32(p + 4u);
+    out->tone_mode = read_u32(p + 8u);
+    out->release_mode = read_u32(p + 12u);
+    out->stock_sdr_heif = read_u32(p + 16u);
+    out->reserved = read_u32(p + 20u);
 }
 
 static pt_state policy_state(const PhotoStatus *status)
 {
     pt_state state = {0};
-    state.feature_allowed = status->menu_allowed ? 1 : 0;
-    state.sdr_wired = status->menu_allowed ? 1 : 0;
-    state.preimage_ok = status->menu_allowed ? 1 : 0;
-    state.routeb_preimage_ok = status->routeb_active ? 1 : 0;
-    state.ordinary_release = status->ordinary_mode ? 1 : 0;
-    state.tone_mode = status->sdr_route_ready ? PT_TONE_MODE_SDR
-                                              : PT_TONE_MODE_HLG;
-    state.current_stock_area = status->image_area;
-    state.stored_stock_area = status->image_area;
-    state.active_stock_area = status->image_area;
-    state.sdr_heif = status->sdr_heif;
-    state.raw_uncropped = status->raw_uncropped;
-    state.selected_custom = status->routeb_active
-                                ? (uint32_t)PT_IMAGE_AREA_239
-                                : (uint32_t)PT_IMAGE_AREA_FX;
+    state.feature_allowed = (status->flags & FX_Z63_PT_F_ADMITTED) ? 1 : 0;
+    state.sdr_wired = (status->flags & FX_Z63_PT_F_SDR_WIRED) ? 1 : 0;
+    state.preimage_ok = (status->flags & FX_Z63_PT_F_PREIMAGE) ? 1 : 0;
+    state.routeb_preimage_ok =
+        (status->flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ? 1 : 0;
+    state.ordinary_release = (status->flags & FX_Z63_PT_F_ORDINARY) ? 1 : 0;
+    state.record_busy = (status->flags & FX_Z63_PT_F_RECORD_BUSY) ? 1 : 0;
+    state.routeb_buffer_busy =
+        (status->flags & FX_Z63_PT_F_ROUTEB_BUFFER_BUSY) ? 1 : 0;
+    state.tone_mode = status->tone_mode > PT_TONE_MODE_HLG
+                          ? PT_TONE_MODE_HLG
+                          : status->tone_mode;
+    state.current_stock_area = status->stock_area;
+    state.stored_stock_area = status->stock_area;
+    state.active_stock_area = status->stock_area;
+    state.sdr_heif = photo.sdr_heif;
+    state.raw_uncropped = photo.raw_uncropped;
+    state.selected_custom = photo.selected_custom;
     return state;
 }
 
 static int status_policy_ok(const PhotoStatus *status)
 {
-    uint32_t normalized = 0u;
-    pt_state state = {0};
-    if (status->menu_allowed > 1u || status->sdr_heif > 1u ||
-        status->raw_uncropped > 1u || status->ordinary_mode > 1u ||
-        status->routeb_active > 1u || status->sdr_route_ready > 1u ||
-        status->reserved != 0u)
-        return 0;
-    if (!pt_stock_area_valid(status->image_area))
-        return 0;
-    if (status->sdr_route_ready &&
-        (!status->menu_allowed || !status->sdr_heif ||
-         !status->ordinary_mode || status->raw_uncropped))
-        return 0;
-    state = policy_state(status);
-    if (!pt_sync_image_area(&state, status->image_area, &normalized) ||
-        normalized != status->image_area)
-        return 0;
-    return pt_effective_image_area(&state) == status->image_area;
+    /* The Port normalises a retired stock value before reporting, so a
+     * non-stock identity here means the reply is not a v2 STATUS. */
+    return status->reserved == 0u && pt_stock_area_valid(status->stock_area);
 }
 
 static uint32_t photo_menu_value(const PhotoStatus *status)
 {
     pt_state state = policy_state(status);
-    return pt_protocol_menu_value(pt_effective_image_area(&state),
+    return pt_protocol_menu_value(pt_display_area(&state),
                                   pt_sdr_heif_selected(&state),
                                   pt_raw_uncropped_active(&state),
                                   pt_routeb_active(&state));
@@ -345,7 +362,28 @@ static void drop_pending(const FxServiceModule *api)
     (void)api;
     photo.pending_action = 0u;
     photo.apply_attempts = 0u;
+    photo.apply_kind = PT_APPLY_NONE;
     photo.status_valid = 0u;
+}
+
+/* Publish the plugin-owned selection to the Port hooks and menu projection. */
+static FxResult submit_report(const FxServiceModule *api)
+{
+    FxZ63PhotoToolsReport report;
+    pt_state state = policy_state(&photo.status);
+    uint32_t flags = 0u;
+    if (pt_report_flags(&state, &flags) != PT_OK)
+        return stage_wait(api, FX_ARGUMENT, PT_PH_ACTIVE);
+    report.flags = flags;
+    report.image_area = pt_effective_image_area(&state);
+    report.selected_custom = photo.selected_custom;
+    report.wide_stage = 0u;
+    report.wide_failed_stage = 0u;
+    report.reserved = 0u;
+    return stage_wait(api,
+        fx_sdk_z63_photo_tools_report(&photo.client, api,
+                                      photo.tools_binding, &report),
+        PT_PH_REPORT_REPLY);
 }
 
 static int submit_pending_action(const FxServiceModule *api)
@@ -353,6 +391,7 @@ static int submit_pending_action(const FxServiceModule *api)
     pt_state state = policy_state(&photo.status);
     pt_result policy_result;
     uint32_t action = photo.pending_action;
+    uint32_t area;
     FxResult result;
 
     if (action == PT_ACTION_SDR_JPEG || action == PT_ACTION_SDR_HEIF) {
@@ -362,30 +401,35 @@ static int submit_pending_action(const FxServiceModule *api)
             drop_pending(api);
             return 0;
         }
+        /* SDR HEIF needs tone mode SDR; JPEG restores HLG. The Port writes
+         * the stock tone key with read-back; the selection itself is ours. */
+        photo.apply_kind = PT_APPLY_WRITE_TONE;
+        photo.apply_value = heif ? 1u : 0u;
         photo.apply_attempts++;
-        result = fx_sdk_z63_photo_tools_select_sdr(
+        result = fx_sdk_z63_photo_tools_write_tone(
             &photo.client, api, photo.tools_binding,
-            heif ? FX_Z63_PHOTO_TOOLS_SDR_HEIF
-                 : FX_Z63_PHOTO_TOOLS_SDR_JPEG);
+            heif ? PT_TONE_MODE_SDR : PT_TONE_MODE_HLG);
         return stage_wait(api, result, PT_PH_APPLY_REPLY);
     }
 
     if (action == PT_ACTION_AREA_FX || action == PT_ACTION_AREA_DX ||
         action == PT_ACTION_AREA_16_9 || action == PT_ACTION_AREA_1_1) {
-        uint32_t area = action == PT_ACTION_AREA_FX
-                            ? FX_Z63_PHOTO_TOOLS_AREA_FX
-                        : action == PT_ACTION_AREA_DX
-                            ? FX_Z63_PHOTO_TOOLS_AREA_DX
-                        : action == PT_ACTION_AREA_16_9
-                            ? FX_Z63_PHOTO_TOOLS_AREA_16_9
-                            : FX_Z63_PHOTO_TOOLS_AREA_1_1;
+        area = action == PT_ACTION_AREA_FX
+                   ? FX_Z63_PHOTO_TOOLS_AREA_FX
+               : action == PT_ACTION_AREA_DX
+                   ? FX_Z63_PHOTO_TOOLS_AREA_DX
+               : action == PT_ACTION_AREA_16_9
+                   ? FX_Z63_PHOTO_TOOLS_AREA_16_9
+                   : FX_Z63_PHOTO_TOOLS_AREA_1_1;
         policy_result = pt_select_area_result(&state, area);
         if (policy_result != PT_OK) {
             drop_pending(api);
             return 0;
         }
+        photo.apply_kind = PT_APPLY_WRITE_AREA;
+        photo.apply_value = area;
         photo.apply_attempts++;
-        result = fx_sdk_z63_photo_tools_select_area(
+        result = fx_sdk_z63_photo_tools_write_area(
             &photo.client, api, photo.tools_binding, area);
         return stage_wait(api, result, PT_PH_APPLY_REPLY);
     }
@@ -396,10 +440,13 @@ static int submit_pending_action(const FxServiceModule *api)
             drop_pending(api);
             return 0;
         }
-        photo.apply_attempts++;
-        result = fx_sdk_z63_photo_tools_toggle_raw(
-            &photo.client, api, photo.tools_binding);
-        return stage_wait(api, result, PT_PH_APPLY_REPLY);
+        /* RAW uncropped is a plugin decision with no stock write: the Port
+         * NEF hooks only read the published REPORT. */
+        photo.raw_uncropped = photo.raw_uncropped ? 0u : 1u;
+        photo.pending_action = 0u;
+        photo.apply_attempts = 0u;
+        photo.dirty = 1u;
+        return submit_report(api);
     }
 
     if (action == PT_ACTION_RESTORE) {
@@ -408,13 +455,50 @@ static int submit_pending_action(const FxServiceModule *api)
     }
 
     if (action == PT_ACTION_WIDE_239 || action == PT_ACTION_WIDE_6524) {
-        uint32_t area = action == PT_ACTION_WIDE_239
-                            ? (uint32_t)PT_IMAGE_AREA_239
-                            : (uint32_t)PT_IMAGE_AREA_6524;
-        /* z63.photo.tools v1 has no Route B selection operation. Evaluate the
-         * policy and stay stock rather than writing a retired stock value. */
-        (void)pt_routeb_select_result(&state, area);
-        drop_pending(api);
+        pt_routeb_config config;
+        FxZ63PhotoToolsRouteB published;
+        area = action == PT_ACTION_WIDE_239
+                   ? (uint32_t)PT_IMAGE_AREA_239
+               : (uint32_t)PT_IMAGE_AREA_6524;
+        policy_result = pt_routeb_select_result(&state, area);
+        /* A private selector only exists on the stock FX frame. */
+        if (policy_result != PT_OK ||
+            state.active_stock_area != FX_Z63_PHOTO_TOOLS_AREA_FX) {
+            drop_pending(api);
+            return 0;
+        }
+        state.selected_custom = area;
+        if (pt_routeb_config_build(&state, &config) != PT_OK ||
+            config.selector == 0u) {
+            drop_pending(api);
+            return 0;
+        }
+        photo.apply_kind = PT_APPLY_WIDE_SELECT;
+        photo.apply_value = area;
+        photo.apply_attempts++;
+        published.selector = config.selector;
+        published.roi_x = config.roi.x;
+        published.roi_y = config.roi.y;
+        published.roi_w = config.roi.w;
+        published.roi_h = config.roi.h;
+        published.lv_num = config.lv_num;
+        published.lv_den = config.lv_den;
+        published.af_x = config.roi.x;
+        published.af_y = config.roi.y;
+        published.af_w = config.roi.w;
+        published.af_h = config.roi.h;
+        return stage_wait(api,
+            fx_sdk_z63_photo_tools_routeb_config(
+                &photo.client, api, photo.tools_binding, &published),
+            PT_PH_ROUTEB_REPLY);
+    }
+
+    if (action == PT_ACTION_AREA_ENTER) {
+        /* The menu page opened: re-read the stock key before anything else. */
+        photo.pending_action = 0u;
+        photo.apply_attempts = 0u;
+        photo.status_valid = 0u;
+        photo.next_status_at = api->time_ms;
         return 0;
     }
 
@@ -448,6 +532,7 @@ static int finish_gate_get(const FxServiceModule *api,
             photo.gate_on = 0u;
             photo.pending_action = 0u;
             photo.status_valid = 0u;
+            photo.report_published = 0u;
             photo.next_status_at = later(api, PT_POLL_MS);
             if (photo.dirty)
                 photo.need_restore = 1u;
@@ -488,6 +573,13 @@ static int finish_status(const FxServiceModule *api,
         }
         photo.status = decoded;
         photo.status_valid = 1u;
+        /* The Port drops its published REPORT when the gate arms; publish
+         * our (possibly all-stock) selection once per enabled session so its
+         * menu projection reflects the real stock key instead of assuming FX. */
+        if (photo.gate_on && !photo.report_published) {
+            photo.report_published = 1u;
+            photo.report_dirty = 1u;
+        }
         photo.next_gate_at = later(api, PT_POLL_MS);
         photo.next_status_at = later(api, PT_STATUS_MS);
         return 0;
@@ -578,30 +670,181 @@ static int finish_show(const FxServiceModule *api,
     return 0;
 }
 
-static int finish_apply(const FxServiceModule *api,
-                        const FxServiceReply *reply)
+static void apply_settled(const FxServiceModule *api, uint32_t report_dirty)
 {
-    FxResult result = (FxResult)reply->result;
-    if (result == FX_OK) {
-        photo.pending_action = 0u;
-        photo.apply_attempts = 0u;
-        photo.dirty = 1u;
-        photo.status_valid = 0u;
-        photo.next_gate_at = later(api, PT_POLL_MS);
-        photo.next_status_at = api->time_ms;
-        return 0;
-    }
-    if (result == FX_BUSY &&
-        photo.apply_attempts < PT_APPLY_RETRIES) {
+    photo.pending_action = 0u;
+    photo.apply_attempts = 0u;
+    photo.dirty = 1u;
+    photo.report_dirty = report_dirty;
+    photo.status_valid = 0u;
+    photo.next_gate_at = later(api, PT_POLL_MS);
+    photo.next_status_at = api->time_ms;
+}
+
+static int apply_failed(const FxServiceModule *api, FxResult result)
+{
+    if (result == FX_BUSY && photo.apply_attempts < PT_APPLY_RETRIES) {
         schedule_retry(api, PT_BUSY_RETRY_MS);
         return 0;
     }
     photo.pending_action = 0u;
     photo.apply_attempts = 0u;
+    photo.apply_kind = PT_APPLY_NONE;
     photo.status_valid = 0u;
     photo.next_status_at = api->time_ms;
     schedule_retry(api, waitable_result(result) ? PT_RETRY_MS
                                                 : PT_BUSY_RETRY_MS);
+    return 0;
+}
+
+static int finish_apply(const FxServiceModule *api,
+                        const FxServiceReply *reply)
+{
+    FxResult result = (FxResult)reply->result;
+    if (result != FX_OK)
+        return apply_failed(api, result);
+    /* The stock write succeeded. Adopt the plugin-side mirror of the choice
+     * and republish the REPORT so the Port hooks see the new selection. The
+     * stock key itself was already written with read-back by the Port. */
+    if (photo.apply_kind == PT_APPLY_WRITE_TONE)
+        photo.sdr_heif = photo.apply_value;
+    else if (photo.apply_kind == PT_APPLY_WRITE_AREA)
+        photo.selected_custom = 0u;
+    photo.apply_kind = PT_APPLY_NONE;
+    apply_settled(api, 1u);
+    return 0;
+}
+
+static int finish_routeb(const FxServiceModule *api,
+                         const FxServiceReply *reply)
+{
+    FxResult result = (FxResult)reply->result;
+    if (result != FX_OK)
+        return apply_failed(api, result);
+    /* The Port accepted and published the geometry; the selector is ours. */
+    photo.selected_custom = photo.apply_value;
+    photo.apply_kind = PT_APPLY_NONE;
+    apply_settled(api, 1u);
+    return 0;
+}
+
+/* Upload the XMP packet for the published wide crop in 512-byte chunks.
+  * The Port refuses a non-contiguous upload and a COMMIT that is not
+  * byte-exact, so an incomplete packet can never reach the NEF hook. */
+static int submit_xmp_step(const FxServiceModule *api)
+{
+    FxZ63PhotoToolsXmpChunk chunk;
+    uint32_t bytes;
+    size_t required = 0u;
+    xmp_meta_crop_request request;
+    /* One packet at a time: the whole packet is kept here and sent in
+     * FX_Z63_PHOTO_TOOLS_XMP_CHUNK slices. */
+    static char packet[PT_XMP_PACKET_MAX];
+    static const char packet_begin[] =
+        "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>";
+    static const char packet_end[] = "<?xpacket end=\"w\"?>";
+    if (!photo.xmp_active)
+        return 0;
+    if (photo.xmp_total == 0u) {
+        static char meta[PT_XMP_PACKET_MAX];
+        size_t meta_bytes;
+        size_t begin_bytes = sizeof(packet_begin) - 1u;
+        size_t end_bytes = sizeof(packet_end) - 1u;
+        request.width = PT_FX_WIDTH;
+        request.height = PT_FX_HEIGHT;
+        request.aspect = photo.selected_custom == (uint32_t)PT_IMAGE_AREA_239
+            ? XMP_META_ASPECT_239_100 : XMP_META_ASPECT_65_24;
+        request.desqueeze_milli = 0u;
+        if (xmp_meta_measure(&request, NULL, 0u, &required) != XMP_META_OK ||
+            required == 0u || required > sizeof(meta) ||
+            required + begin_bytes + end_bytes + 1u > sizeof(packet) ||
+            xmp_meta_write(&request, NULL, 0u, meta, sizeof(meta)) !=
+                XMP_META_OK) {
+            photo.xmp_active = 0u;
+            return 0;
+        }
+        /* The Port only accepts a real XMP packet: xpacket wrappers around
+         * the x:xmpmeta core, NUL-terminated, like the stock record. */
+        meta_bytes = required;
+        memcpy(packet, packet_begin, begin_bytes);
+        memcpy(packet + begin_bytes, meta, meta_bytes);
+        memcpy(packet + begin_bytes + meta_bytes, packet_end, end_bytes);
+        packet[begin_bytes + meta_bytes + end_bytes] = '\0';
+        photo.xmp_total = (uint32_t)(begin_bytes + meta_bytes + end_bytes + 1u);
+        photo.xmp_offset = 0u;
+    }
+    if (photo.xmp_offset >= photo.xmp_total) {
+        return stage_wait(api,
+            fx_sdk_z63_photo_tools_xmp_commit(
+                &photo.client, api, photo.tools_binding,
+                photo.selected_custom == (uint32_t)PT_IMAGE_AREA_239
+                    ? XMP_META_ASPECT_239_100 : XMP_META_ASPECT_65_24,
+                PT_FX_WIDTH, PT_FX_HEIGHT),
+            PT_PH_XMP_COMMIT_REPLY);
+    }
+    memset(&chunk, 0, sizeof(chunk));
+    chunk.total = photo.xmp_total;
+    chunk.offset = photo.xmp_offset;
+    chunk.width = PT_FX_WIDTH;
+    chunk.height = PT_FX_HEIGHT;
+    bytes = photo.xmp_total - photo.xmp_offset;
+    if (bytes > FX_Z63_PHOTO_TOOLS_XMP_CHUNK)
+        bytes = FX_Z63_PHOTO_TOOLS_XMP_CHUNK;
+    memcpy(chunk.data, packet + photo.xmp_offset, bytes);
+    return stage_wait(api,
+        fx_sdk_z63_photo_tools_xmp_chunk(&photo.client, api,
+                                         photo.tools_binding, &chunk),
+        PT_PH_XMP_CHUNK_REPLY);
+}
+
+static int finish_xmp(const FxServiceModule *api, uint32_t phase,
+                      FxResult result)
+{
+    if (result != FX_OK) {
+        /* Never leave a half packet behind: the Port only exposes a packet
+         * after a byte-exact COMMIT, so dropping the upload is enough. */
+        photo.xmp_active = 0u;
+        photo.xmp_total = 0u;
+        photo.phase = PT_PH_ACTIVE;
+        schedule_retry(api, PT_RETRY_MS);
+        return 0;
+    }
+    if (phase == PT_PH_XMP_CHUNK_REPLY) {
+        photo.xmp_offset += FX_Z63_PHOTO_TOOLS_XMP_CHUNK;
+        if (photo.xmp_offset > photo.xmp_total)
+            photo.xmp_offset = photo.xmp_total;
+    } else {
+        photo.xmp_active = 0u;
+    }
+    photo.phase = PT_PH_ACTIVE;
+    photo.retry_at = 0u;
+    return 0;
+}
+
+static int finish_report(const FxServiceModule *api,
+                         const FxServiceReply *reply)
+{
+    FxResult result = (FxResult)reply->result;
+    if (result == FX_OK) {
+        photo.report_dirty = 0u;
+        photo.status_valid = 0u;
+        photo.next_status_at = api->time_ms;
+        /* A wide crop changes the composed image, so publish the matching
+         * Camera Raw centre crop as XMP for the NEF hook. Anything else
+         * leaves no packet: the stock XMP record is kept untouched. */
+        photo.xmp_active = pt_wide_area(photo.selected_custom) ? 1u : 0u;
+        photo.xmp_offset = 0u;
+        photo.xmp_total = 0u;
+        return 0;
+    }
+    /* A refused REPORT means the Port disagrees with our selection; withdraw
+     * the private selector so the menu falls back to stock. */
+    photo.report_dirty = 0u;
+    photo.selected_custom = 0u;
+    photo.sdr_heif = 0u;
+    photo.raw_uncropped = 0u;
+    photo.status_valid = 0u;
+    schedule_retry(api, PT_RETRY_MS);
     return 0;
 }
 
@@ -610,10 +853,18 @@ static int finish_restore(const FxServiceModule *api,
 {
     FxResult result = (FxResult)reply->result;
     if (result == FX_OK) {
+        /* The Port dropped its mirrors; drop ours too so a later REPORT
+         * never republishes a withdrawn selection. */
+        photo.sdr_heif = 0u;
+        photo.raw_uncropped = 0u;
+        photo.selected_custom = 0u;
+        photo.report_dirty = 0u;
         photo.dirty = 0u;
         photo.need_restore = 0u;
         photo.restore_attempts = 0u;
         photo.pending_action = 0u;
+        photo.apply_attempts = 0u;
+        photo.apply_kind = PT_APPLY_NONE;
         photo.status_valid = 0u;
         if (!photo.gate_on)
             photo.stock_menu_pending = 1u;
@@ -670,6 +921,7 @@ static int finish_gate_off(const FxServiceModule *api,
         photo.disable_attempts = 0u;
         photo.pending_action = 0u;
         photo.status_valid = 0u;
+        photo.report_published = 0u;
         if (photo.dirty)
             photo.need_restore = 1u;
         photo.stock_menu_pending = 1u;
@@ -715,6 +967,13 @@ static int finish_normal_reply(const FxServiceModule *api,
         return finish_show(api, reply);
     case PT_PH_APPLY_REPLY:
         return finish_apply(api, reply);
+    case PT_PH_ROUTEB_REPLY:
+        return finish_routeb(api, reply);
+    case PT_PH_REPORT_REPLY:
+        return finish_report(api, reply);
+    case PT_PH_XMP_CHUNK_REPLY:
+    case PT_PH_XMP_COMMIT_REPLY:
+        return finish_xmp(api, phase, (FxResult)reply->result);
     case PT_PH_RESTORE_REPLY:
         return finish_restore(api, reply);
     case PT_PH_DISPATCH_REPLY:
@@ -797,6 +1056,13 @@ static int active_step(const FxServiceModule *api)
             return submit_gate_get(api);
         return submit_status(api);
     }
+
+    /* Publish a changed selection only from a fresh STATUS, so the Port
+     * menu projection never combines our selector with a stale stock area. */
+    if (photo.report_dirty)
+        return submit_report(api);
+    if (photo.xmp_active && photo.gate_on)
+        return submit_xmp_step(api);
 
     if (photo.menu_handle) {
         uint32_t value = photo_menu_value(&photo.status);
@@ -1102,6 +1368,14 @@ static void absorb_pending_on_stop(const FxServiceReply *reply)
         photo.pending_action = 0u;
         photo.dirty = 1u;
         break;
+    case PT_PH_ROUTEB_REPLY:
+        photo.selected_custom = photo.apply_value;
+        photo.pending_action = 0u;
+        photo.dirty = 1u;
+        break;
+    case PT_PH_REPORT_REPLY:
+        photo.report_dirty = 0u;
+        break;
     case PT_PH_RESTORE_REPLY:
         photo.dirty = 0u;
         photo.need_restore = 0u;
@@ -1146,7 +1420,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         start_stop();
     else if (api->event == FX_EVENT_ACTION &&
              api->event_value >= PT_ACTION_SDR_JPEG &&
-             api->event_value <= PT_ACTION_WIDE_6524 &&
+             api->event_value <= PT_ACTION_AREA_ENTER &&
              !photo.stopping) {
         photo.pending_action = api->event_value;
         photo.apply_attempts = 0u;

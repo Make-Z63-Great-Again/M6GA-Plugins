@@ -310,6 +310,206 @@ uint32_t pt_display_area(const pt_state *state)
     return pt_effective_image_area(state);
 }
 
+/* Stock C2.01 FX active frame; every crop is centred and rounded to an
+ * 8-pixel boundary like the stock size table the Port used to consult. */
+static uint32_t round8(uint64_t numerator, uint64_t denominator)
+{
+    uint64_t value;
+    if (denominator == 0u) return 0u;
+    value = (numerator + denominator / 2u) / denominator;
+    value = (value + 4u) / 8u * 8u;
+    return value > PT_FX_WIDTH * 2u ? 0u : (uint32_t)value;
+}
+
+int pt_crop_dims(uint32_t area, uint32_t base_width, uint32_t base_height,
+                 pt_crop_rect *out)
+{
+    uint32_t width;
+    uint32_t height;
+    if (!out || base_width == 0u || base_height == 0u ||
+        base_width > UINT16_MAX || base_height > UINT16_MAX)
+        return 0;
+    width = base_width;
+    height = base_height;
+    switch (area) {
+    case (uint32_t)PT_IMAGE_AREA_FX:
+        break;
+    case (uint32_t)PT_IMAGE_AREA_DX:
+        width = round8((uint64_t)base_width * 2u, 3u);
+        height = round8((uint64_t)base_height * 2u, 3u);
+        break;
+    case (uint32_t)PT_IMAGE_AREA_43:
+        width = round8((uint64_t)base_height * 4u, 3u);
+        if (width > base_width) width = base_width;
+        break;
+    case (uint32_t)PT_IMAGE_AREA_239:
+        height = round8((uint64_t)base_width * PT_RATIO_239_DEN,
+                        PT_RATIO_239_NUM);
+        if (height > base_height) height = base_height;
+        break;
+    case (uint32_t)PT_IMAGE_AREA_6524:
+        height = round8((uint64_t)base_width * PT_RATIO_6524_DEN,
+                        PT_RATIO_6524_NUM);
+        if (height > base_height) height = base_height;
+        break;
+    case (uint32_t)PT_IMAGE_AREA_169:
+        height = round8((uint64_t)base_width * 9u, 16u);
+        if (height > base_height) height = base_height;
+        break;
+    case (uint32_t)PT_IMAGE_AREA_11:
+        width = base_width < base_height ? round8(base_width, 1u)
+                                         : round8(base_height, 1u);
+        height = width;
+        break;
+    default:
+        return 0;
+    }
+    if (width == 0u || height == 0u) return 0;
+    out->x0 = 0u;
+    out->y0 = 0u;
+    out->width = width;
+    out->height = height;
+    return 1;
+}
+
+int pt_crop_rect_area(uint32_t area, pt_crop_rect *out)
+{
+    pt_crop_rect dims;
+    if (!out) return 0;
+    if (!pt_crop_dims(area, PT_FX_WIDTH, PT_FX_HEIGHT, &dims)) return 0;
+    out->x0 = (PT_FX_WIDTH - dims.width) / 2u;
+    out->y0 = (PT_FX_HEIGHT - dims.height) / 2u;
+    out->width = dims.width;
+    out->height = dims.height;
+    return 1;
+}
+
+/* RAW uncropped: the NEF keeps the full FX frame while the compressed image,
+ * preview, live view and AF follow the selected crop. Any other state keeps
+ * NEF and compressed frames identical. */
+int pt_raw_frames(const pt_state *state, pt_crop_rect *nef,
+                  pt_crop_rect *compressed)
+{
+    pt_crop_rect crop;
+    if (!state || !nef || !compressed) return 0;
+    if (!pt_crop_rect_area(state->active_stock_area, &crop)) return 0;
+    *compressed = crop;
+    if (pt_raw_uncropped_active(state) && pt_ordinary_photo_mode(state) &&
+        !state->record_busy &&
+        state->active_stock_area != (uint32_t)PT_IMAGE_AREA_FX) {
+        if (!pt_crop_rect_area((uint32_t)PT_IMAGE_AREA_FX, nef)) return 0;
+    } else {
+        *nef = crop;
+    }
+    return 1;
+}
+
+/* The plugin decides what the Port hooks and menu projection may assume. */
+pt_result pt_report_flags(const pt_state *state, uint32_t *out_flags)
+{
+    uint32_t flags = 0u;
+    if (!state || !out_flags) return PT_ERR_ARGUMENT;
+    if (!pt_menu_allowed(state)) return PT_ERR_CAPABILITY;
+    if (pt_sdr_heif_selected(state)) flags |= PT_REPORT_F_SDR_HEIF;
+    if (pt_raw_uncropped_active(state)) flags |= PT_REPORT_F_RAW_UNCROPPED;
+    if (pt_routeb_active(state)) flags |= PT_REPORT_F_ROUTEB_ACTIVE;
+    /* The stock ImageFrame key is forced to FX while a private wide selector
+     * is published, so the menu must say the stock frame is dirty. */
+    if (pt_routeb_active(state)) flags |= PT_REPORT_F_WIDE_DIRTY;
+    if (pt_sdr_route_ready(state)) flags |= PT_REPORT_F_SDR_READY;
+    *out_flags = flags;
+    return PT_OK;
+}
+
+/* Route B geometry the Port hooks consume: the full-frame crop, the live-view
+ * ratio and the AF window (same rectangle as the ROI, in sensor pixels). */
+pt_result pt_routeb_config_build(const pt_state *state, pt_routeb_config *out)
+{
+    pt_rect roi;
+    if (!state || !out) return PT_ERR_ARGUMENT;
+    if (!pt_routeb_active(state)) {
+        out->selector = 0u;
+        out->lv_num = 0u;
+        out->lv_den = 0u;
+        out->roi.x = 0u;
+        out->roi.y = 0u;
+        out->roi.w = 0u;
+        out->roi.h = 0u;
+        return PT_OK;
+    }
+    if (!pt_roi_area(state->selected_custom == (uint32_t)PT_IMAGE_AREA_239
+                         ? (uint32_t)PT_ROI_AREA_239
+                         : (uint32_t)PT_ROI_AREA_6524,
+                     PT_FX_WIDTH, PT_FX_HEIGHT, &roi) ||
+        (state->selected_custom != (uint32_t)PT_IMAGE_AREA_239 &&
+         state->selected_custom != (uint32_t)PT_IMAGE_AREA_6524))
+        return PT_ERR_INTEGRITY;
+    out->selector = state->selected_custom;
+    out->roi = roi;
+    out->lv_num = state->selected_custom == (uint32_t)PT_IMAGE_AREA_239
+        ? PT_RATIO_239_NUM : PT_RATIO_6524_NUM;
+    out->lv_den = state->selected_custom == (uint32_t)PT_IMAGE_AREA_239
+        ? PT_RATIO_239_DEN : PT_RATIO_6524_DEN;
+    return PT_OK;
+}
+
+/* CRC-16/CCITT-FALSE (poly 0x1021, seed 0xffff), the stock NEFInfo 0x000B
+ * integrity value. */
+uint16_t pt_nef_crc16(const uint8_t *bytes, size_t length)
+{
+    uint16_t crc = UINT16_C(0xffff);
+    size_t i;
+    if (!bytes && length) return 0u;
+    for (i = 0u; i < length; ++i) {
+        unsigned bit;
+        crc ^= (uint16_t)((uint16_t)bytes[i] << 8);
+        for (bit = 0u; bit < 8u; ++bit)
+            crc = (uint16_t)((crc & UINT16_C(0x8000))
+                                 ? (uint16_t)((crc << 1) ^ UINT16_C(0x1021))
+                                 : (uint16_t)(crc << 1));
+    }
+    return crc;
+}
+
+static void pt_put16(uint8_t *out, uint16_t value)
+{
+    out[0] = (uint8_t)(value & UINT16_C(0xff));
+    out[1] = (uint8_t)(value >> 8);
+}
+
+pt_result pt_nef_write_crop45(uint8_t record[PT_NEF_CROP45_BYTES],
+                              const pt_crop_rect *rect)
+{
+    if (!record || !rect) return PT_ERR_ARGUMENT;
+    if (rect->width == 0u || rect->height == 0u ||
+        rect->width > UINT16_MAX || rect->height > UINT16_MAX ||
+        rect->x0 > UINT16_MAX || rect->y0 > UINT16_MAX)
+        return PT_ERR_INTEGRITY;
+    pt_put16(record + 0u, (uint16_t)rect->x0);
+    pt_put16(record + 2u, (uint16_t)rect->y0);
+    pt_put16(record + 4u, (uint16_t)rect->width);
+    pt_put16(record + 6u, (uint16_t)rect->height);
+    return PT_OK;
+}
+
+pt_result pt_nef_write_info0b(uint8_t record[PT_NEF_INFO0B_BYTES],
+                              const pt_crop_rect *rect)
+{
+    uint16_t crc;
+    if (!record || !rect) return PT_ERR_ARGUMENT;
+    if (rect->width == 0u || rect->height == 0u ||
+        rect->width > UINT16_MAX || rect->height > UINT16_MAX ||
+        rect->x0 > UINT16_MAX || rect->y0 > UINT16_MAX)
+        return PT_ERR_INTEGRITY;
+    pt_put16(record + 4u, (uint16_t)rect->x0);
+    pt_put16(record + 6u, (uint16_t)rect->y0);
+    pt_put16(record + 8u, (uint16_t)rect->width);
+    pt_put16(record + 10u, (uint16_t)rect->height);
+    crc = pt_nef_crc16(record, PT_NEF_INFO0B_CRC_SPAN);
+    pt_put16(record + PT_NEF_INFO0B_CRC_AT, crc);
+    return PT_OK;
+}
+
 int pt_rect_in_bounds(uint32_t full_w, uint32_t full_h,
                       const pt_rect *rect)
 {

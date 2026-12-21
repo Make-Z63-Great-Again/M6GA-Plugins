@@ -2,6 +2,8 @@
 #include "fenestra_z63_sdk.h"
 #include "photo_tools_policy.h"
 #include "photo_tools_protocol.h"
+#include "xmp_meta_core.h"
+#include <stddef.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +18,14 @@ extern int fenestra_module_entry(const FxModuleServices *);
 static FxServiceModule api;
 static FxServiceExchange exchange;
 static FxZ63PhotoToolsStatus status_now;
+
+/* The plugin REPORT flag values must match the SDK contract. */
+_Static_assert(FX_Z63_PT_R_SDR_HEIF == PT_REPORT_F_SDR_HEIF &&
+               FX_Z63_PT_R_RAW_UNCROPPED == PT_REPORT_F_RAW_UNCROPPED &&
+               FX_Z63_PT_R_ROUTEB_ACTIVE == PT_REPORT_F_ROUTEB_ACTIVE &&
+               FX_Z63_PT_R_WIDE_DIRTY == PT_REPORT_F_WIDE_DIRTY &&
+               FX_Z63_PT_R_SDR_READY == PT_REPORT_F_SDR_READY,
+               "plugin REPORT flag values match the SDK");
 static uint32_t generation = 1u;
 static uint32_t gate_state;
 static uint32_t current_time = 1000u;
@@ -27,12 +37,23 @@ static uint32_t menu_open_calls;
 static uint32_t gate_open_calls;
 static uint32_t bad_open_version;
 static uint32_t status_calls;
-static uint32_t sdr_calls;
+static uint32_t tone_calls;
 static uint32_t area_calls;
-static uint32_t raw_calls;
 static uint32_t restore_calls;
-static uint32_t last_sdr_mode;
+static uint32_t report_calls;
+static uint32_t routeb_calls;
+static uint32_t xmp_chunk_calls;
+static uint32_t xmp_commit_calls;
+static uint32_t last_tone_mode;
 static uint32_t last_area;
+static uint32_t last_report_flags;
+static uint32_t last_report_area;
+static uint32_t last_report_custom;
+static FxZ63PhotoToolsRouteB last_routeb;
+static uint32_t xmp_received;
+static uint32_t xmp_committed_aspect;
+static uint32_t xmp_bad;
+static char xmp_first[17];
 static uint32_t gate_get_calls;
 static uint32_t gate_set_calls;
 static uint32_t last_gate_get_id;
@@ -55,9 +76,12 @@ static uint32_t close_menu_calls;
 static uint32_t close_gate_calls;
 
 static FxResult tools_status_result;
-static FxResult sdr_result;
+static FxResult tone_result;
 static FxResult area_result;
-static FxResult raw_result;
+static FxResult restore_result;
+static FxResult report_result;
+static FxResult routeb_result;
+static FxResult xmp_result;
 static FxResult restore_result;
 static FxResult gate_get_result;
 static FxResult gate_set_result;
@@ -100,20 +124,35 @@ static void reset_module(void)
     api.capabilities = FX_SDK_CAPS;
     api.exchange = &exchange;
     api.time_ms = current_time;
-    status_now.menu_allowed = 1u;
-    status_now.ordinary_mode = 1u;
+    status_now.flags = FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
+                      FX_Z63_PT_F_ORDINARY | FX_Z63_PT_F_SDR_WIRED |
+                      FX_Z63_PT_F_ROUTEB_PREIMAGE;
+    status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
+    status_now.tone_mode = PT_TONE_MODE_HLG;
+    status_now.release_mode = 1u;
     gate_state = 0u;
     tools_open_calls = 0u;
     menu_open_calls = 0u;
     gate_open_calls = 0u;
     bad_open_version = 0u;
     status_calls = 0u;
-    sdr_calls = 0u;
+    tone_calls = 0u;
     area_calls = 0u;
-    raw_calls = 0u;
     restore_calls = 0u;
-    last_sdr_mode = UINT32_MAX;
+    report_calls = 0u;
+    routeb_calls = 0u;
+    xmp_chunk_calls = 0u;
+    xmp_commit_calls = 0u;
+    last_tone_mode = UINT32_MAX;
     last_area = UINT32_MAX;
+    last_report_flags = 0u;
+    last_report_area = UINT32_MAX;
+    last_report_custom = UINT32_MAX;
+    memset(&last_routeb, 0, sizeof(last_routeb));
+    xmp_received = 0u;
+    xmp_committed_aspect = 0u;
+    xmp_bad = 0u;
+    memset(xmp_first, 0, sizeof(xmp_first));
     gate_get_calls = 0u;
     gate_set_calls = 0u;
     last_gate_get_id = 0u;
@@ -135,9 +174,11 @@ static void reset_module(void)
     close_menu_calls = 0u;
     close_gate_calls = 0u;
     tools_status_result = FX_OK;
-    sdr_result = FX_OK;
+    tone_result = FX_OK;
     area_result = FX_OK;
-    raw_result = FX_OK;
+    report_result = FX_OK;
+    routeb_result = FX_OK;
+    xmp_result = FX_OK;
     restore_result = FX_OK;
     gate_get_result = FX_OK;
     gate_set_result = FX_OK;
@@ -147,19 +188,12 @@ static void reset_module(void)
     dispatch_result = FX_OK;
 }
 
-static void refresh_route_ready(void)
+static FxResult open_reply(const char *name, uint32_t version)
 {
-    status_now.sdr_route_ready =
-        status_now.menu_allowed && status_now.sdr_heif &&
-                status_now.ordinary_mode && !status_now.raw_uncropped &&
-                pt_stock_area_valid(status_now.image_area) &&
-                !status_now.routeb_active
-            ? 1u
-            : 0u;
-}
-
-static FxResult open_reply(const char *name)
-{
+    uint32_t expected = text_eq(name, FX_Z63_PHOTO_TOOLS_BINDING)
+        ? FX_Z63_PHOTO_TOOLS_VERSION : 1u;
+    if (version != expected)
+        return FX_CAPABILITY;
     if (text_eq(name, FX_Z63_PHOTO_TOOLS_BINDING)) {
         ++tools_open_calls;
         return FX_OK;
@@ -180,6 +214,7 @@ static void respond_tools(const FxServiceRequest *request,
 {
     uint32_t op = (uint32_t)request->arg[2];
     FxZ63PhotoToolsRequest item;
+    reply->result = FX_ARGUMENT;
     if (op == FX_Z63_PHOTO_TOOLS_STATUS) {
         ++status_calls;
         reply->result = tools_status_result;
@@ -189,51 +224,130 @@ static void respond_tools(const FxServiceRequest *request,
         }
         return;
     }
-    if (op == FX_Z63_PHOTO_TOOLS_SELECT_SDR) {
-        memcpy(&item, request->data, sizeof(item));
-        ++sdr_calls;
-        last_sdr_mode = item.value;
-        reply->result = sdr_result;
-        if (reply->result == FX_OK) {
-            status_now.sdr_heif = item.value;
-            refresh_route_ready();
-        }
-        return;
-    }
-    if (op == FX_Z63_PHOTO_TOOLS_SELECT_AREA) {
+    if (op == FX_Z63_PHOTO_TOOLS_WRITE_AREA) {
+        if (request->bytes != sizeof(item))
+            return;
         memcpy(&item, request->data, sizeof(item));
         ++area_calls;
         last_area = item.value;
         reply->result = area_result;
-        if (reply->result == FX_OK) {
-            status_now.image_area = item.value;
-            status_now.routeb_active = 0u;
-            refresh_route_ready();
-        }
+        if (reply->result == FX_OK)
+            status_now.stock_area = item.value;
         return;
     }
-    if (op == FX_Z63_PHOTO_TOOLS_TOGGLE_RAW) {
-        ++raw_calls;
-        reply->result = raw_result;
-        if (reply->result == FX_OK) {
-            status_now.raw_uncropped ^= 1u;
-            refresh_route_ready();
+    if (op == FX_Z63_PHOTO_TOOLS_WRITE_TONE) {
+        if (request->bytes != sizeof(item))
+            return;
+        memcpy(&item, request->data, sizeof(item));
+        ++tone_calls;
+        last_tone_mode = item.value;
+        reply->result = tone_result;
+        if (reply->result == FX_OK)
+            status_now.tone_mode = item.value;
+        return;
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_REPORT) {
+        FxZ63PhotoToolsReport report;
+        if (request->bytes != sizeof(report))
+            return;
+        memcpy(&report, request->data, sizeof(report));
+        ++report_calls;
+        /* Same trust boundary as the Port service. */
+        if (report.reserved ||
+            (report.flags & ~(FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_RAW_UNCROPPED |
+                              FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY |
+                              FX_Z63_PT_R_SDR_READY)) ||
+            (report.selected_custom != 0u &&
+             report.selected_custom != FX_Z63_PHOTO_TOOLS_AREA_239 &&
+             report.selected_custom != FX_Z63_PHOTO_TOOLS_AREA_6524))
+            return;
+        last_report_flags = report.flags;
+        last_report_area = report.image_area;
+        last_report_custom = report.selected_custom;
+        reply->result = report_result;
+        return;
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG) {
+        FxZ63PhotoToolsRouteB config;
+        uint64_t lhs, rhs, tol;
+        if (request->bytes != sizeof(config))
+            return;
+        memcpy(&config, request->data, sizeof(config));
+        ++routeb_calls;
+        if (config.selector == 0u) {
+            last_routeb = config;
+            reply->result = FX_OK;
+            return;
         }
+        /* Port geometry checks: FX-width crop, even y, 8-aligned height,
+         * ratio consistent with the ROI, AF window == ROI. */
+        lhs = (uint64_t)config.roi_w * config.lv_den;
+        rhs = (uint64_t)config.roi_h * config.lv_num;
+        tol = (uint64_t)8u * (lhs >= rhs ? config.lv_num : config.lv_den);
+        if (config.lv_num == 0u || config.lv_den == 0u ||
+            (lhs >= rhs ? lhs - rhs : rhs - lhs) >= tol ||
+            config.roi_x != 0u || config.roi_w != 6048u ||
+            config.roi_h == 0u || config.roi_y > 4032u ||
+            config.roi_h > 4032u - config.roi_y ||
+            (config.roi_y & 1u) != 0u || (config.roi_h % 8u) != 0u ||
+            config.af_x != config.roi_x || config.af_y != config.roi_y ||
+            config.af_w != config.roi_w || config.af_h != config.roi_h)
+            return;
+        last_routeb = config;
+        reply->result = routeb_result;
         return;
     }
     if (op == FX_Z63_PHOTO_TOOLS_RESTORE) {
         ++restore_calls;
         reply->result = restore_result;
         if (reply->result == FX_OK) {
-            status_now.sdr_heif = 0u;
-            status_now.raw_uncropped = 0u;
-            status_now.image_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
-            status_now.routeb_active = 0u;
-            refresh_route_ready();
+            /* Same exit path as the Port: the stock key is restored and the
+             * published selection is dropped. */
+            status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
+            last_report_flags = 0u;
+            last_report_custom = 0u;
+            memset(&last_routeb, 0, sizeof(last_routeb));
         }
         return;
     }
-    reply->result = FX_ARGUMENT;
+    if (op == FX_Z63_PHOTO_TOOLS_XMP_CHUNK_OP) {
+        FxZ63PhotoToolsXmpChunk chunk;
+        uint32_t bytes;
+        if (request->bytes <= (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data))
+            return;
+        memcpy(&chunk, request->data,
+               (size_t)offsetof(FxZ63PhotoToolsXmpChunk, data));
+        bytes = request->bytes -
+                (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data);
+        ++xmp_chunk_calls;
+        /* Port bridge: contiguous, byte-exact, bounded by 4096. */
+        if (chunk.total == 0u || chunk.total > 4096u ||
+            chunk.offset != xmp_received || bytes > chunk.total - xmp_received)
+            ++xmp_bad;
+        else {
+            if (xmp_received == 0u) {
+                memcpy(xmp_first, request->data +
+                       (size_t)offsetof(FxZ63PhotoToolsXmpChunk, data), 16u);
+                xmp_first[16] = 0;
+            }
+            xmp_received += bytes;
+        }
+        reply->result = xmp_result;
+        return;
+    }
+    if (op == FX_Z63_PHOTO_TOOLS_XMP_COMMIT) {
+        FxZ63PhotoToolsXmpChunk commit;
+        memcpy(&commit, request->data,
+               (size_t)offsetof(FxZ63PhotoToolsXmpChunk, data));
+        ++xmp_commit_calls;
+        if (xmp_received == 0u || xmp_bad ||
+            strcmp(xmp_first, "<?xpacket begin=") != 0)
+            return;
+        xmp_committed_aspect = commit.aspect;
+        xmp_received = 0u;
+        reply->result = xmp_result;
+        return;
+    }
 }
 
 static void respond_gate(const FxServiceRequest *request,
@@ -323,10 +437,11 @@ static void respond(const FxServiceRequest *request)
     reply.sequence = request->sequence;
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_OPEN) {
-        if (request->arg[1] != 1u || request->arg[2] != 0u ||
+        uint32_t open_version = (uint32_t)request->arg[1];
+        if (open_version == 0u || request->arg[2] != 0u ||
             request->arg[3] != 0u || request->bytes != 64u)
             ++bad_open_version;
-        reply.result = open_reply((const char *)request->data);
+        reply.result = open_reply((const char *)request->data, open_version);
         if (reply.result == FX_OK) {
             if (text_eq((const char *)request->data,
                         FX_Z63_PHOTO_TOOLS_BINDING))
@@ -398,11 +513,12 @@ static FxServiceRequest next_request(void)
     return next_request_ex(FX_EVENT_TICK, 0u);
 }
 
-static int is_open(const FxServiceRequest *request, const char *name)
+static int is_open(const FxServiceRequest *request, const char *name,
+                   uint32_t version)
 {
     return request->operation == FX_S_PLATFORM &&
            request->arg[0] == FX_BIND_OPEN &&
-           request->arg[1] == 1u && request->bytes == 64u &&
+           request->arg[1] == version && request->bytes == 64u &&
            text_eq((const char *)request->data, name);
 }
 
@@ -435,13 +551,13 @@ static void bring_to_ready(uint32_t gate_on)
     FxServiceRequest request;
     gate_state = gate_on;
     request = next_request();
-    check(is_open(&request, FX_Z63_PHOTO_TOOLS_BINDING),
-          "startup opens z63.photo.tools v1 first");
+    check(is_open(&request, FX_Z63_PHOTO_TOOLS_BINDING, 2u),
+          "startup opens camera.photo.tools v2 first");
     request = next_request();
-    check(is_open(&request, FX_Z63_MENU_BINDING),
+    check(is_open(&request, FX_Z63_MENU_BINDING, 1u),
           "startup opens z63.menu v1");
     request = next_request();
-    check(is_open(&request, FX_Z63_GATE_BINDING),
+    check(is_open(&request, FX_Z63_GATE_BINDING, 1u),
           "startup opens z63.gate v1");
     request = next_request();
     check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_GET) &&
@@ -455,6 +571,13 @@ static void bring_to_ready(uint32_t gate_on)
     check(is_call(&request, MENU_TOKEN, FX_Z63_MENU_SHOW) &&
               last_menu_visible == 1u,
           "shows registered photo tools row");
+}
+
+/* Drive the plugin until it publishes its REPORT and then re-reads STATUS. */
+static FxServiceRequest drive_to_report(void)
+{
+    FxServiceRequest request = next_request();
+    return advance_until(request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_REPORT);
 }
 
 static void test_capability_and_default_off(void)
@@ -474,9 +597,10 @@ static void test_capability_and_default_off(void)
         check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_GET),
               "default off polls only the gate");
     }
-    check(bad_open_version == 0u, "all opens use copied v1 names");
-    check(status_calls == 0u && sdr_calls == 0u && area_calls == 0u &&
-              raw_calls == 0u && restore_calls == 0u &&
+    check(bad_open_version == 0u, "all opens use copied versioned names");
+    check(status_calls == 0u && tone_calls == 0u && area_calls == 0u &&
+              restore_calls == 0u && report_calls == 0u &&
+              routeb_calls == 0u && xmp_chunk_calls == 0u &&
               gate_set_calls == 0u && persist_calls == 0u &&
               card_io_calls == 0u && dispatch_calls == 0u,
           "default off performs no policy or card write");
@@ -489,91 +613,168 @@ static void test_enabled_sdr_area_and_menu(void)
     bring_to_ready(1u);
     request = next_request();
     check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_STATUS),
-          "enabled session reads policy status after menu setup");
+          "enabled session reads Port observations after menu setup");
+    request = next_request();
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_REPORT) &&
+              last_report_flags == 0u && last_report_custom == 0u,
+          "plugin publishes an all-stock REPORT before touching anything");
+
+    /* HEIF: the plugin writes the stock tone key to SDR through the Port,
+     * then owns the HEIF selection itself and republishes. */
     request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
-    check(is_call(&request, TOOLS_TOKEN,
-                  FX_Z63_PHOTO_TOOLS_SELECT_SDR) &&
-              last_sdr_mode == FX_Z63_PHOTO_TOOLS_SDR_HEIF,
-          "HEIF action reaches z63.photo.tools SELECT_SDR");
+    request = advance_until(request, TOOLS_TOKEN,
+                            FX_Z63_PHOTO_TOOLS_WRITE_TONE);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_WRITE_TONE) &&
+              last_tone_mode == PT_TONE_MODE_SDR,
+          "HEIF action reaches camera.photo.tools WRITE_TONE with SDR");
     request = next_request();
     check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_STATUS),
-          "successful selection refreshes status");
+          "successful tone write refreshes status before publishing");
+    request = drive_to_report();
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_REPORT) &&
+              last_report_flags == (PT_REPORT_F_SDR_HEIF |
+                                    PT_REPORT_F_SDR_READY),
+          "HEIF selection is published as plugin REPORT flags");
     request = next_request();
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_STATUS),
+          "plugin re-reads status after publishing");
+    request = advance_until(request, MENU_TOKEN, FX_Z63_MENU_DISPATCH);
     check(is_call(&request, MENU_TOKEN, FX_Z63_MENU_DISPATCH) &&
               last_dispatch_event == FX_INPUT_CHANGE &&
               last_dispatch_value ==
                   pt_protocol_menu_value(FX_Z63_PHOTO_TOOLS_AREA_FX, 1, 0, 0),
-          "policy status is projected through z63.menu DISPATCH");
+          "policy state is projected through z63.menu DISPATCH");
 
+    /* DX: a stock identity, written by the Port with read-back. */
     request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_AREA_DX);
     request = advance_until(request, TOOLS_TOKEN,
-                            FX_Z63_PHOTO_TOOLS_SELECT_AREA);
-    check(is_call(&request, TOOLS_TOKEN,
-                  FX_Z63_PHOTO_TOOLS_SELECT_AREA) &&
+                            FX_Z63_PHOTO_TOOLS_WRITE_AREA);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_WRITE_AREA) &&
               last_area == FX_Z63_PHOTO_TOOLS_AREA_DX,
-          "DX action reaches SELECT_AREA");
-    request = next_request();
-    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_STATUS),
-          "area selection refreshes status");
+          "DX action reaches camera.photo.tools WRITE_AREA");
+    request = drive_to_report();
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_REPORT) &&
+              last_report_area == FX_Z63_PHOTO_TOOLS_AREA_DX,
+          "area write is republished with the new stock area");
+    request = advance_until(request, MENU_TOKEN, FX_Z63_MENU_DISPATCH);
+    check(is_call(&request, MENU_TOKEN, FX_Z63_MENU_DISPATCH) &&
+              last_dispatch_value ==
+                  pt_protocol_menu_value(FX_Z63_PHOTO_TOOLS_AREA_DX, 1, 0, 0),
+          "menu summary follows the stock area change");
 
+    /* RAW uncropped is a pure plugin decision: no stock write, only REPORT. */
     request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_RAW_TOGGLE);
-    request = advance_until(request, TOOLS_TOKEN,
-                            FX_Z63_PHOTO_TOOLS_TOGGLE_RAW);
-    check(is_call(&request, TOOLS_TOKEN,
-                  FX_Z63_PHOTO_TOOLS_TOGGLE_RAW),
-          "ordinary photo RAW action reaches TOGGLE_RAW");
-    request = next_request();
-    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_STATUS),
-          "RAW toggle refreshes status");
-    request = next_request();
+    request = advance_until(request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_REPORT);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_REPORT) &&
+              last_report_flags == (PT_REPORT_F_RAW_UNCROPPED |
+                                    PT_REPORT_F_SDR_HEIF),
+          "RAW toggle publishes REPORT with RAW_UNCROPPED and no stock write");
+    check(area_calls == 1u && tone_calls == 1u,
+          "RAW toggle performed no additional stock write");
+    request = advance_until(request, MENU_TOKEN, FX_Z63_MENU_DISPATCH);
     check(is_call(&request, MENU_TOKEN, FX_Z63_MENU_DISPATCH) &&
               last_dispatch_value ==
                   pt_protocol_menu_value(FX_Z63_PHOTO_TOOLS_AREA_DX, 1, 1, 0),
-          "menu summary follows area, SDR and RAW policy changes");
+          "menu summary follows RAW policy change");
+
+    /* Wide crop: published Route B geometry only; the stock key stays FX. */
+    request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_AREA_FX);
+    request = advance_until(request, TOOLS_TOKEN,
+                            FX_Z63_PHOTO_TOOLS_WRITE_AREA);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_WRITE_AREA),
+          "wide selection needs the stock FX frame first");
+    (void)drive_to_report();
+    request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_WIDE_239);
+    request = advance_until(request, TOOLS_TOKEN,
+                            FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG) &&
+              last_routeb.selector == FX_Z63_PHOTO_TOOLS_AREA_239 &&
+              last_routeb.roi_y == 752u && last_routeb.roi_h == 2528u &&
+              last_routeb.lv_num == 239u && last_routeb.lv_den == 100u &&
+              last_routeb.af_y == 752u && last_routeb.af_h == 2528u,
+          "wide 2.39 action publishes Route B geometry with AF == ROI");
+    request = drive_to_report();
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_REPORT) &&
+              last_report_flags == (PT_REPORT_F_ROUTEB_ACTIVE |
+                                    PT_REPORT_F_WIDE_DIRTY |
+                                    PT_REPORT_F_RAW_UNCROPPED |
+                                    PT_REPORT_F_SDR_HEIF),
+          "wide selection is published as ROUTEB_ACTIVE");
+    check(last_report_area == FX_Z63_PHOTO_TOOLS_AREA_FX &&
+              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239,
+          "stock ImageFrame stays FX while the private selector is 2.39");
+    request = advance_until(request, MENU_TOKEN, FX_Z63_MENU_DISPATCH);
+    check(is_call(&request, MENU_TOKEN, FX_Z63_MENU_DISPATCH) &&
+              last_dispatch_value ==
+                  pt_protocol_menu_value((uint32_t)PT_IMAGE_AREA_239, 1, 1, 1),
+          "menu summary shows the private 2.39 selector");
+    check(area_calls == 2u && tone_calls == 1u,
+          "wide selection never writes a retired stock value");
+    /* The published wide crop is followed by its Camera Raw centre crop as
+     * XMP: contiguous 512-byte chunks, then one byte-exact COMMIT. */
+    for (uint32_t i = 0u; i < 12u && xmp_commit_calls == 0u; ++i)
+        (void)next_request();
+    check(xmp_chunk_calls >= 1u && xmp_commit_calls == 1u && xmp_bad == 0u,
+          "wide selection uploads its XMP packet then commits once");
+    check(xmp_committed_aspect == XMP_META_ASPECT_239_100,
+          "XMP COMMIT carries the 2.39:1 aspect of the private selector");
 }
 
 static void test_policy_and_service_fail_closed(void)
 {
     FxServiceRequest request;
     reset_module();
-    status_now.ordinary_mode = 0u;
+    status_now.flags &= ~FX_Z63_PT_F_ORDINARY;
     bring_to_ready(1u);
-    request = next_request();
-    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_STATUS),
-          "non-ordinary status is readable");
-    request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
-    check(sdr_calls == 0u &&
-              !is_call(&request, TOOLS_TOKEN,
-                       FX_Z63_PHOTO_TOOLS_SELECT_SDR),
+    (void)drive_to_report();
+    check(last_report_flags == 0u,
+          "non-ordinary session publishes an all-stock REPORT");
+    (void)next_request_ex(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
+    for (uint32_t i = 0u; i < 3u; ++i)
+        (void)next_request();
+    check(tone_calls == 0u && report_calls == 1u && last_report_flags == 0u,
           "policy refuses HEIF outside ordinary photo mode");
 
     reset_module();
-    status_now.routeb_active = 1u;
     bring_to_ready(1u);
-    (void)next_request();
-    (void)next_request_ex(FX_EVENT_ACTION, PT_ACTION_RAW_TOGGLE);
-    check(raw_calls == 0u,
+    (void)drive_to_report();
+    (void)next_request_ex(FX_EVENT_ACTION, PT_ACTION_WIDE_239);
+    request = advance_until(next_request(), TOOLS_TOKEN,
+                            FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_ROUTEB_CONFIG),
+          "wide fixture selects 2.39 before the RAW attempt");
+    (void)drive_to_report();
+    request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_RAW_TOGGLE);
+    for (uint32_t i = 0u; i < 3u; ++i)
+        request = next_request();
+    check(report_calls == 2u && !is_call(&request, TOOLS_TOKEN,
+                                          FX_Z63_PHOTO_TOOLS_REPORT),
           "policy refuses RAW uncropped while Route B is active");
+    check(last_report_flags == (PT_REPORT_F_ROUTEB_ACTIVE |
+                                PT_REPORT_F_WIDE_DIRTY),
+          "refused RAW action leaves the published state unchanged");
 
     reset_module();
+    status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_DX;
     bring_to_ready(1u);
     (void)next_request();
-    (void)next_request_ex(FX_EVENT_ACTION, PT_ACTION_WIDE_239);
-    check(area_calls == 0u && last_area == UINT32_MAX,
-          "wide crop action never writes a retired stock area");
+    (void)next_request_ex(FX_EVENT_ACTION, PT_ACTION_WIDE_6524);
+    check(routeb_calls == 0u,
+          "wide crop action is refused off the stock FX frame");
 
     reset_module();
     area_result = FX_CAPABILITY;
     bring_to_ready(1u);
     (void)next_request();
     request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_AREA_16_9);
-    check(is_call(&request, TOOLS_TOKEN,
-                  FX_Z63_PHOTO_TOOLS_SELECT_AREA) &&
+    request = advance_until(request, TOOLS_TOKEN,
+                            FX_Z63_PHOTO_TOOLS_WRITE_AREA);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_WRITE_AREA) &&
               last_area == FX_Z63_PHOTO_TOOLS_AREA_16_9,
           "supported area action is attempted even when service refuses");
     for (uint32_t i = 0u; i < 4u; ++i)
         (void)next_request();
-    check(restore_calls == 0u,
+    check(restore_calls == 0u && report_calls == 1u,
           "service refusal keeps stock without an unsolicited restore");
 
     reset_module();
@@ -595,11 +796,10 @@ static void test_gate_disable_restores_stock(void)
     (void)next_request();
     request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_AREA_DX);
     request = advance_until(request, TOOLS_TOKEN,
-                            FX_Z63_PHOTO_TOOLS_SELECT_AREA);
-    check(is_call(&request, TOOLS_TOKEN,
-                  FX_Z63_PHOTO_TOOLS_SELECT_AREA),
+                            FX_Z63_PHOTO_TOOLS_WRITE_AREA);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_WRITE_AREA),
           "selection applied before gate disable");
-    (void)next_request();
+    (void)drive_to_report();
     gate_state = 0u;
     request = next_request();
     for (uint32_t i = 0u; i < 8u &&
@@ -630,7 +830,7 @@ static void test_menu_and_status_fail_closed(void)
     check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_SET) &&
               last_gate_set_value == 0u,
           "duplicate menu registration fails closed by clearing gate");
-    check(sdr_calls == 0u && area_calls == 0u && raw_calls == 0u &&
+    check(tone_calls == 0u && area_calls == 0u && report_calls == 0u &&
               status_calls == 0u,
           "menu refusal performs no policy call");
 
@@ -642,6 +842,8 @@ static void test_menu_and_status_fail_closed(void)
     check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_SET) &&
               last_gate_set_value == 0u,
           "malformed status fails closed by clearing gate");
+    check(report_calls == 0u,
+          "no REPORT is published from a malformed status");
 }
 
 static void test_stop_before_ready_and_full_unload(void)
@@ -673,11 +875,10 @@ static void test_stop_before_ready_and_full_unload(void)
     (void)next_request();
     request = next_request_ex(FX_EVENT_ACTION, PT_ACTION_AREA_DX);
     request = advance_until(request, TOOLS_TOKEN,
-                            FX_Z63_PHOTO_TOOLS_SELECT_AREA);
-    check(is_call(&request, TOOLS_TOKEN,
-                  FX_Z63_PHOTO_TOOLS_SELECT_AREA),
+                            FX_Z63_PHOTO_TOOLS_WRITE_AREA);
+    check(is_call(&request, TOOLS_TOKEN, FX_Z63_PHOTO_TOOLS_WRITE_AREA),
           "unload fixture applies an area before stop");
-    (void)next_request();
+    (void)drive_to_report();
     request = next_request_ex(FX_EVENT_STOP, 0u);
     check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_SET) &&
               last_gate_set_id == PT_CATALOG_FEATURE_ID &&
@@ -724,6 +925,7 @@ static void test_stop_before_ready_and_full_unload(void)
               close_gate_calls == 1u,
           "unload closes each binding lease once");
 }
+
 
 int main(void)
 {

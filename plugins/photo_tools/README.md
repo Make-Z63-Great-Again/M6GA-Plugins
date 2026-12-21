@@ -1,27 +1,30 @@
 # photo_tools
 
 Z6III C2.01 照片工具的 portable WLM：四项原厂画幅选择、SDR JPEG/HEIF 偏好、
-RAW 不裁切切换，以及从旧版提取的 Route B 纯几何/裁剪/LiveView/AF 策略。
-插件默认关闭（`switch.default=false`），关闭时只轮询 gate，不调用任何
-`z63.photo.tools` 写入操作。
+RAW 不裁切切换、Route B 2.39:1 / 65:24 私有宽幅，以及从 Port 搬来的
+裁剪几何、RAW 帧决策、NEF 裁剪记录与 XMP 元数据核心。插件默认关闭
+（`switch.default=false`），关闭时只轮询 gate，不调用任何 `camera.photo.tools`
+写入操作。
 
 ## 运行时接线
 
-- `src/module.c` 通过 `FxModuleServices` 依次打开 `z63.photo.tools`、
-  `z63.menu`、`z63.gate` v1。所有请求异步提交，一次只保留一个在途请求。
+- `src/module.c` 通过 `FxModuleServices` 依次打开 `camera.photo.tools` v2、
+  `z63.menu` v1、`z63.gate` v1。所有请求异步提交，一次只保留一个在途请求。
 - 只有 `z63.gate GET(21)` 成功才记录 APP_READY；绑定失败、能力门控、
   `FX_INTERRUPTED` 或 `FX_BUSY` 时保持停用并限频重试，不进行策略写入或卡持久化。
 - APP_READY 后注册并显示 catalog feature 21，再在 gate 开启时读取
-  `z63.photo.tools STATUS`。状态字段先由 `photo_tools_policy.c` 做范围、
-  一致性、普通照片模式、RAW 与 Route B 冲突检查；不合法的状态会清除功能
-  gate 并 fail-closed。
-- 用户动作通过 `FX_EVENT_ACTION` 的固定命令进入插件（见
-  `include/photo_tools_protocol.h`）。动作生效前会重新确认 gate 和 STATUS，
-  再由策略函数决定是否提交 `SELECT_SDR`、`SELECT_AREA`、`TOGGLE_RAW`
-  或 `RESTORE`。
+  `camera.photo.tools STATUS`。v2 的 STATUS 只报告 Port 观察（准入、前像、
+  普通照片模式、录制忙、stock 画幅键与 Tone 键）；菜单、SDR 与 Route B 的
+  就绪判断全部由 `photo_tools_policy.c` 从这些位推导。
+- 用户在 Port 原厂菜单页上的选择由 Port 以 `FX_EVENT_ACTION` 回传（见
+  `include/photo_tools_protocol.h`，动作 1..11）。动作生效前会重新确认 gate 和
+  STATUS，再由策略函数决定走哪条 v2 操作。
+- 插件自己的选择（SDR HEIF、RAW 不裁切、Route B 私有选区）不写任何原厂键，
+  只通过 `REPORT` 发布；Port 的固件 hook 与菜单投影只读这份 REPORT。
+  gate 首次开启时先发一次全 stock 的 REPORT，避免 Port 在未发布时把画幅当成 FX。
 - 每次状态变化都用 `z63.menu DISPATCH(FX_INPUT_CHANGE)` 投影一个 32 位摘要：
-  低 8 位为策略归一化后的画幅，bit8 为 SDR HEIF，bit9 为 RAW 不裁切，
-  bit10 为 Route B 活动。
+  低 8 位为显示画幅（Route B 选中时为私有选区 3 / 6），bit8 为 SDR HEIF，
+  bit9 为 RAW 不裁切，bit10 为 Route B 活动。
 - gate 被外部关闭时，若插件做过修改则调用 `RESTORE` 回到原厂，不写 gate
   或卡。收到 `FX_EVENT_STOP` 时按“清 gate → 已确认 ready 后 PERSIST →
   RESTORE → 隐藏菜单 → 注销菜单 → 关闭三个绑定”的顺序收尾；未到
@@ -31,40 +34,37 @@ RAW 不裁切切换，以及从旧版提取的 Route B 纯几何/裁剪/LiveView
 
 ## 动作命令
 
-| `FX_EVENT_ACTION` 值 | 含义 | Port 操作 |
+| `FX_EVENT_ACTION` 值 | 含义 | v2 操作 |
 | ---: | --- | --- |
-| 1 / 2 | SDR JPEG / SDR HEIF | `SELECT_SDR(0/1)` |
-| 3 / 4 / 5 / 6 | FX / DX / 16:9 / 1:1 | `SELECT_AREA(0/1/4/8)` |
-| 7 | 切换 RAW 不裁切 | `TOGGLE_RAW` |
+| 1 / 2 | SDR JPEG / SDR HEIF | `WRITE_TONE(HLG/SDR)` 写原厂 Tone 键；HEIF 偏好本身只经 `REPORT(SDR_HEIF)` 发布 |
+| 3 / 4 / 5 / 6 | FX / DX / 16:9 / 1:1 | `WRITE_AREA(0/1/4/8)` 写原厂画幅键（Port 写 + 回读 + 失败恢复），再 `REPORT` |
+| 7 | 切换 RAW 不裁切 | 纯插件决定：只 `REPORT(RAW_UNCROPPED)`，不写原厂键 |
 | 8 | 恢复原厂状态 | `RESTORE` |
-| 9 / 10 | Route B 2.39:1 / 65:24 | v1 无接口，策略校验后保持 fail-closed |
+| 9 / 10 | Route B 2.39:1 / 65:24 | 只在 stock 画幅为 FX 时：`ROUTEB_CONFIG`（ROI、LiveView 比例、AF 框），再 `REPORT(ROUTEB_ACTIVE|WIDE_DIRTY)` |
+| 11 | 菜单页打开 | 清状态缓存，重新读取 STATUS 与 stock 画幅键 |
 
-## 与 Fenestra 9085628 旧版逐项对照
+## 与 Port 的职责划分
 
-| 旧版能力 | 新插件处理 |
+| 能力 | 归属 |
 | --- | --- |
-| FX/DX/16:9/1:1 原厂画幅写入、读回失败回滚 | 策略函数 `pt_select_area_result` 校验，调用 `z63.photo.tools SELECT_AREA`；实际设置读写、前像校验、锁、录制忙与回滚仍由 Port 原语完成。 |
-| 退役 4:3、旧 2.39:1、旧 65:24 永不写原厂 ImageFrame | 已保留在 `pt_retired_area` / `pt_select_area_result`；动作 9/10 不写退役值，策略校验后 fail-closed。 |
-| SDR JPEG/HEIF 偏好、普通照片/录制忙/RAW 互斥与失败保持原厂 | `pt_select_sdr_result`、`pt_sdr_route_ready`、`pt_sdr_effective_mode`、`pt_sdr_chain_mode` 已验证并链接；调用 `SELECT_SDR`。编码链、DCF/容器与 Tone 读写仍由 Port 原语实现。 |
-| RAW 不裁切开关及 Route B 冲突 | `pt_toggle_raw_result` 校验普通照片模式与宽幅冲突，调用 `TOGGLE_RAW`；NEF 帧/元数据桥仍由 Port 持有。 |
-| 居中 ROI 与 8 像素对齐 | `pt_rect_fit`、`pt_roi_area`、`pt_rect_valid` 保留并用于自检，保持 6048×4032 基线、2.39:1 `y=752/h=2528`、65:24 `y=900/h=2232`。 |
-| Route B JPEG/HEIF ROI 复制、描述符校验/重打包、重叠保护 | 纯策略 `pt_plane_span`、`pt_plane_copy`、`pt_routeb_desc_parse`、`pt_routeb_prepare_plan`、`pt_routeb_copy_crop`、`pt_routeb_repack_descriptor` 保留在策略库；当前 `z63.photo.tools` v1 没有选择 Route B 或提交裁剪规划的操作，因此插件不自行做卡/帧 I/O，Route B 数据面未从 Port 搬走。 |
-| LiveView 比例适配、AF 8.8 坐标映射与 ROI 内 AF 框 | `pt_routeb_liveview`、`pt_routeb_af_map`、`pt_routeb_af` 保留并在初始化自检执行；v1 未暴露 Route B 选择、显示窗口或 AF 坐标服务，不能安全接线，仍留 Port。 |
-| 三项菜单页（Image area / Area / Tone）与 SDR 子页动态行 | 插件只通过 `z63.menu` 注册 feature 21、显示/隐藏、注销并派发状态摘要；Port v1 没有“菜单事件回传插件”的操作，当前也不能为 stock 页面动态加行。 |
-| feature gate、回滚、持久化 | 通过 `z63.gate GET/SET/PERSIST` 完成；默认关闭，只在 ready 后按顺序持久化，模块自身不碰卡、Flash、NOR、NAND、NVM。 |
-| 固件前像、路由汇编、状态槽与卡接口 | 不搬入 `.wlm`；`module.c` 不含裸地址、原子/volatile 状态槽、路由汇编或卡读写。 |
+| 画幅键 / Tone 键写入、读回、失败恢复 | Port 写原语（只有 Port 能写 stock 键）；是否允许由插件 `pt_select_area_result` / `pt_select_sdr_result` 决定 |
+| 退役 4:3、旧 2.39:1、旧 65:24 永不写原厂 ImageFrame | `pt_retired_area` 拒绝；宽幅只走私有 selector + `ROUTEB_CONFIG`，stock 键保持 FX |
+| SDR HEIF 就绪、编码链模式 | `pt_sdr_route_ready`、`pt_sdr_effective_mode`、`pt_sdr_chain_mode`；插件把结论发布为 `REPORT(SDR_READY)`，Port hook 只做投影 |
+| RAW 不裁切时 NEF / 压缩帧决策 | `pt_raw_frames`：NEF 保留全 FX 帧，压缩图走裁剪；经 `REPORT(RAW_UNCROPPED)` 交给 Port 的 NEF hook |
+| NEF MakerNote 0x0045 / NEFInfo 0x000B 裁剪记录与 CRC-16 | `pt_nef_write_crop45`、`pt_nef_write_info0b`、`pt_nef_crc16`；Port 在 stock 写入后从暂存副本提交，出错保留原片 |
+| 居中 ROI 与 8 像素对齐、各画幅裁剪尺寸 | `pt_crop_dims`、`pt_crop_rect_area`、`pt_rect_fit`、`pt_roi_area`；保持 6048×4032 基线、2.39:1 `y=752/h=2528`、65:24 `y=900/h=2232` |
+| Route B JPEG/HEIF ROI 复制、描述符校验/重打包 | 纯策略 `pt_plane_span`、`pt_plane_copy`、`pt_routeb_desc_parse`、`pt_routeb_prepare_plan`、`pt_routeb_copy_crop`、`pt_routeb_repack_descriptor`；数据面拷贝仍在 Port hook 内，只消费插件发布的 ROI |
+| LiveView 比例、AF 8.8 坐标 | `pt_routeb_liveview`、`pt_routeb_af_map`、`pt_routeb_af`；几何经 `ROUTEB_CONFIG(lv_num/lv_den, af_*)` 发布，Port 的 LiveView/AF hook 只做平移与夹取 |
+| XMP 裁剪元数据 | `xmp_meta_core.c` 生成 packet，经 `XMP_CHUNK` 分块 + `XMP_COMMIT` 提交；Port 只在完整提交且不超 stock 记录长度时写入 |
+| 菜单页布局、菜单回调、固件 hook 入口 | Port 保留：回调只转发动作码，不保留策略 |
+| 固件前像、路由汇编、状态槽与卡接口 | 不搬入 `.wlm`；`module.c` 不含裸地址、原子/volatile 状态槽、路由汇编或卡读写 |
 
-## 未闭合的 Port v1 接口
+## 验证边界
 
-1. `z63.photo.tools` v1 没有 Route B 私有选区操作（2.39:1 / 65:24）、ROI/描述符
-   复制计划操作、LiveView 窗口操作或 AF 坐标操作。插件已链接并校验对应策略，
-   但无法在不绕过 Port 的前提下启用 Route B 数据面。
-2. `STATUS` 只有 `routeb_active` 布尔值，不能区分当前私有选区是 2.39:1 还是
-   65:24，也没有 `record_busy`、具体前像/锁状态；插件只能采用保守预检，最终
-   以 Port 服务拒绝为准。
-3. `z63.menu` v1 提供注册/显示/注销/派发，没有把用户菜单选择回传给插件的读取
-   或回调操作；宿主契约用 `FX_EVENT_ACTION` 驱动动作。若目标 worker 不投递
-   该事件，还需要 Port 增加事件投递或菜单回传接口。
+- 宿主策略与契约测试覆盖状态机、策略拒绝、服务错误、gate 关闭恢复、unload
+  顺序与 card I/O 边界；不等于真机验收。
+- Route B 在真机上的运行期失败由 Port 撤回已发布的 selector（`DIAG.TXT` 的
+  `wide_failed_stage` / `wide_rollback`），插件下一次 STATUS 会读到 stock 画幅回落。
 
 ## 构建与验证
 
