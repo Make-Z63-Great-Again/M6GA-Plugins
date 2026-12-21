@@ -401,6 +401,50 @@ def test_h265_quality_policy() -> None:
         check("h265_quality: policy unit test", result.returncode == 0, summary)
 
 
+def test_h265_quality_module() -> None:
+    compiler = find_c_compiler()
+    sdk_dir = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk_dir:
+        print("[SKIP] h265_quality: module host test "
+              "(set FENESTRA_SDK_DIR to an exported SDK)")
+        return
+    check("h265_quality: C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "h265_quality"
+    sdk_include = Path(sdk_dir) / "include"
+    check("h265_quality: SDK include available",
+          (sdk_include / "fenestra_sdk.h").is_file())
+    if not (sdk_include / "fenestra_sdk.h").is_file():
+        return
+    with tempfile.TemporaryDirectory(prefix="m6ga-h265-module-") as temporary:
+        binary = Path(temporary) / (
+            "h265_quality_module_test.exe" if os.name == "nt"
+            else "h265_quality_module_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(sdk_include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "h265_quality_policy.c"),
+            str(ROOT / "tests" / "h265_quality_module_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120)
+        check("h265_quality: module host test builds", built.returncode == 0,
+              (built.stdout + built.stderr).strip()[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=30)
+        output = (result.stdout + result.stderr).strip()
+        summary = output.splitlines()[-1] if output else ""
+        check("h265_quality: module runtime wiring", result.returncode == 0,
+              summary)
+
+
 def test_prores_policy_host() -> None:
     compiler = find_c_compiler()
     check("prores_ctrl: host C compiler available", compiler is not None)
@@ -733,6 +777,7 @@ def main() -> int:
     test_video_color_lut_contract()
     test_video_color_lut_host()
     test_h265_quality_policy()
+    test_h265_quality_module()
     test_prores_policy_host()
     test_r3d_ne_policy_host()
     test_nraw_tier_policy_host()

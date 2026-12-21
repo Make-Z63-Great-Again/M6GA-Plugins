@@ -27,6 +27,16 @@ uint32_t fx_z63_h265_menu_index(uint32_t type, uint32_t size, uint32_t rate);
 int fx_z63_h265_rate_rule(uint32_t rate, uint32_t selector_key, uint32_t active);
 int fx_z63_h265_label(uint32_t tier, char *out, uint32_t capacity);
 
+/* Convert the plugin policy into the bounded v2 Port hook contract. */
+typedef struct {
+    uint32_t tier;
+    uint32_t scale_numerator, scale_denominator;
+    uint32_t rate_min_inclusive, rate_max_exclusive, selector_key_expected;
+    uint64_t eligible_rows;
+} FxZ63H265PolicyConfig;
+
+int fx_z63_h265_policy_config(uint32_t tier, FxZ63H265PolicyConfig *out);
+
 static inline uint32_t fx_z63_h265_state_pack(uint32_t tier, uint32_t active) {
     return (active ? Z63_H265_ACTIVE_BIT : 0u) | (tier & 7u);
 }

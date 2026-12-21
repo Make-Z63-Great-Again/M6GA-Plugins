@@ -46,3 +46,22 @@ int fx_z63_h265_label(uint32_t tier, char *out, uint32_t capacity) {
     out[n] = 0;
     return 1;
 }
+
+int fx_z63_h265_policy_config(uint32_t tier, FxZ63H265PolicyConfig *out) {
+    if (!out || tier >= Z63_H265_TIER_COUNT) return 0;
+    uint64_t eligible = 0u;
+    for (uint32_t index = Z63_H265_FIRST_ROW; index <= Z63_H265_LAST_ROW; ++index) {
+        uint32_t local = (index - Z63_H265_FIRST_ROW) % 24u;
+        if (local >= 5u && local <= 7u) continue;
+        eligible |= UINT64_C(1) << index;
+    }
+    out->tier = tier;
+    out->scale_numerator = shares[tier];
+    out->scale_denominator = 100u;
+    /* ((rate >> 6) > 0xc34) && ((rate >> 7) <= 0x752) */
+    out->rate_min_inclusive = 200000u;
+    out->rate_max_exclusive = 240000u;
+    out->selector_key_expected = 1u;
+    out->eligible_rows = eligible;
+    return 1;
+}
