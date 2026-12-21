@@ -478,6 +478,35 @@ def test_desqueeze_policy_host() -> None:
         check("desqueeze: policy host tests", ok, summary)
 
 
+def test_fn3_policy_host() -> None:
+    compiler = find_c_compiler()
+    check("fn3: host C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "fn3"
+    with tempfile.TemporaryDirectory(prefix="m6ga-fn3-") as temporary:
+        exe = Path(temporary) / ("fn3_policy_test.exe" if os.name == "nt"
+                                 else "fn3_policy_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "fn3_policy.c"),
+            str(ROOT / "tests" / "fn3_policy_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120)
+        check("fn3: policy test builds", built.returncode == 0,
+              (built.stdout + built.stderr).strip()[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=30)
+        check("fn3: policy test", result.returncode == 0 and "PASS " in result.stdout,
+              (result.stdout + result.stderr).strip())
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -500,6 +529,7 @@ def main() -> int:
     test_nraw_tier_policy_host()
     test_opengate_policy()
     test_desqueeze_policy_host()
+    test_fn3_policy_host()
     test_public_export_gate()
     print()
     if failures:
