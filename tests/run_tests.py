@@ -9,9 +9,12 @@ no third-party deps.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +32,18 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 # Bare firmware addresses: 8-hex-digit constants like 0x00C12345 in plugin
 # C sources. Plugins must go through SDK service handles, never raw addresses.
 BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
+EXPECTED_VCL_SERVICES = {
+    "z63.log_curve", "z63.view_assist", "z63.tone", "z63.file",
+}
+FORBIDDEN_VCL_TOKENS = (
+    ("route_asm", re.compile(r"_routes\.S\b")),
+    ("cave_write_primitive", re.compile(
+        r"\b(?:patch32|patch_block|a64_emit|a64_buf_mov64|z63_fw_addrs|Z63_VA_)\b")),
+    ("direct_mmio", re.compile(
+        r"\b(?:MMIO|NOR_WRITE)\b|volatile\s+uint(?:8|16|32)_t\s*\*")),
+    ("direct_card_io", re.compile(
+        r"\bfx_card_boot_(?:open|read_native)\b")),
+)
 
 failures: list[str] = []
 
@@ -114,6 +129,98 @@ def test_no_bare_addresses() -> None:
           "; ".join(offenders[:5]))
 
 
+def test_video_color_lut_contract() -> None:
+    plugin_dir = ROOT / "plugins" / "video_color_lut"
+    manifest = load_json(plugin_dir / "plugin.json")
+    if manifest is None:
+        return
+    check("video_color_lut: requires four SDK services",
+          set(manifest.get("requires", [])) == EXPECTED_VCL_SERVICES,
+          f"requires={manifest.get('requires')}")
+    module = plugin_dir / "src" / "module.c"
+    module_text = module.read_text(encoding="utf-8") if module.is_file() else ""
+    missing = sorted(s for s in EXPECTED_VCL_SERVICES if s not in module_text)
+    check("video_color_lut: module references all service names",
+          not missing, f"missing={missing}")
+    for rel in manifest.get("sources", []):
+        check(f"video_color_lut: source exists {rel}",
+              (plugin_dir / rel).is_file())
+    for rel in manifest.get("includes", []):
+        check(f"video_color_lut: include dir exists {rel}",
+              (plugin_dir / rel).is_dir())
+    asm_files = [p.relative_to(ROOT).as_posix() for p in plugin_dir.rglob("*.S")]
+    check("video_color_lut: no route assembly in plugin", not asm_files,
+          "; ".join(asm_files[:5]))
+    offenders = []
+    for c_file in sorted(plugin_dir.glob("src/*.c")) + sorted(
+            plugin_dir.glob("include/*.h")):
+        for number, line in enumerate(
+                c_file.read_text(encoding="utf-8").splitlines(), 1):
+            for name, pattern in FORBIDDEN_VCL_TOKENS:
+                if pattern.search(line):
+                    offenders.append(
+                        f"{c_file.relative_to(ROOT)}:{number}:{name}")
+    check("video_color_lut: no cave/MMU/NOR/card-I/O writes", not offenders,
+          "; ".join(offenders[:5]))
+
+
+def find_compiler() -> str | None:
+    for name in (os.environ.get("CC"), "clang", "gcc", "cc"):
+        if not name:
+            continue
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def test_video_color_lut_host() -> None:
+    compiler = find_compiler()
+    check("host C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "video_color_lut"
+    sources = [
+        ROOT / "tests" / "video_color_lut_fixture.c",
+        plugin / "src" / "lut3d.c",
+        plugin / "src" / "log_curves.c",
+        plugin / "src" / "log_interlock.c",
+        plugin / "src" / "view_assist_policy.c",
+    ]
+    build = ROOT / "build" / "host-tests"
+    build.mkdir(parents=True, exist_ok=True)
+    exe_name = "video_color_lut_tests.exe" if sys.platform == "win32" else "video_color_lut_tests"
+    with tempfile.TemporaryDirectory(prefix="vcl-", dir=build) as tmp:
+        exe = Path(tmp) / exe_name
+        cmd = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin / "include"),
+            *[str(s) for s in sources],
+            "-o", str(exe),
+        ]
+        env = os.environ.copy()
+        env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+        built = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        detail = (built.stdout + built.stderr).strip().splitlines()
+        check("video_color_lut host fixture compiles", built.returncode == 0,
+              detail[-1] if detail else "")
+        if built.returncode != 0:
+            return
+        run = subprocess.run([str(exe)], capture_output=True, text=True,
+                             timeout=120, env=env)
+        out = (run.stdout + run.stderr).strip()
+        match = re.search(
+            r"video_color_lut host tests: (\d+)/(\d+) passed", out)
+        check("video_color_lut host tests pass",
+              run.returncode == 0 and match is not None
+              and match.group(1) == match.group(2),
+              out.splitlines()[-1] if out else "")
+        if match:
+            check("video_color_lut host check count", int(match.group(2)) >= 500,
+                  f"{match.group(2)} checks")
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -127,6 +234,8 @@ def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_video_color_lut_contract()
+    test_video_color_lut_host()
     test_public_export_gate()
     print()
     if failures:

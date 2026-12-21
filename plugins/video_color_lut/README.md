@@ -1,6 +1,7 @@
 # video_color_lut
 
-视频色彩 / LUT 插件骨架（阶段 1，无业务逻辑）。
+视频色彩 / LUT 插件的纯业务模块（阶段 3：从 M6GA-Fenestra 迁出决策逻辑，
+不碰固件地址、cave、MMU、NOR 与卡 I/O）。
 
 - 插件 ID：`video_color_lut`，对应统一构建产物 `video_color_lut.wlm` 与
   `video_color_lut.manifest.json`。
@@ -13,13 +14,25 @@
 - `z63.log_curve`：Log 曲线写入与恢复（DETECT / APPLY / RESTORE）。
 - `z63.view_assist`：监看矩阵与曲线表查询 / 设置。
 - `z63.tone`：白名单 DSID 键的读写。
+- `z63.file`：`A:\FENESTRA\LUTS\{NLOG,SLOG3,LOG3G10}` 目录与 `.cube` 流式读取。
 
-## 迁移来源（阶段 3 计划）
+## 模块划分
 
-来自 M6GA-Fenestra `src/platform/z63_c201/` 的纯业务部分：
-`lut3d.c`、`assets/log_preload.c`（曲线数据）、`view_assist_runtime.c`、
-`log_display.c`、`photo_log.c`。Port 侧只保留 `*_routes.S` 与 cave 写入原语，
-见拆分设计文档 §1.2。
+- `src/lut3d.c` / `include/vcl_lut3d.h`：`.cube` 流式解析（17/33/65 点，65 点
+  原地降采样到 33 点）、tetrahedral 采样、强度混合、229 点中性轴重采样、
+  LUTS 目录常量与路径校验。
+- `src/log_curves.c` / `include/vcl_log_curves.h`：Log3G10 / S-Log3 229 点 Q15
+  曲线数据、曲线选择与 16 字节名称块、33 点 View Assist 显示曲线推导。
+- `src/log_interlock.c` / `include/vcl_log_interlock.h`：tone×file 互锁矩阵、
+  期望 tone、选中 Log 类型与图标/标签选择。
+- `src/view_assist_policy.c` / `include/vcl_view_assist.h`：View Assist 激活条件、
+  自定义 LUT 是否允许、强度/类型默认值、矩阵/curveA/curveB 表选择、cache
+  失效字节策略。
+
+迁移来源：M6GA-Fenestra `src/platform/z63_c201/` 的 `lut3d.c`、
+`assets/log_preload.c`（仅曲线数据与查表）、`view_assist_runtime.c`（仅选择
+策略）、`log_interlock.h` / `log_display.c`（仅 tone×file 互锁）。Port 侧继续
+保留 `*_routes.S` 与 cave 写入原语，见拆分设计文档 §1.2。
 
 ## 接口契约
 
@@ -27,8 +40,14 @@
 - 构建：`scripts/build_plugin.py video_color_lut --compile`，需要
   `FENESTRA_SDK_DIR` 指向 M6GA-Fenestra 导出的 SDK 头目录（含
   `fenestra_sdk.h` 与 `fenestra.py`）。
-- 无 FENESTRA_SDK_DIR 时仅做 manifest / 文件存在性校验，不产生二进制。
+- 无 `FENESTRA_SDK_DIR` 时仅做 schema / 文件存在性校验，不产生二进制。
+- 仍需 `export_sdk` 产出的符号：`FxModuleServices` / `FxServiceModule` 绑定、
+  `fx_sdk_open` 与请求派发（`z63.log_curve`、`z63.view_assist`、`z63.tone`、
+  `z63.file` 四个 binding）、`FX_SDK_QUERY | FX_SDK_BINDING | FX_SDK_FILES`
+  能力位；不需要任何裸地址或内存映射能力。
 
 ## 验收边界
 
-本骨架只通过 host 侧 schema / 脱敏校验；未编译、未跑 QEMU、未上真机。
+已通过 host 侧 C 单元测试（`.cube` 解析/采样/229 点重采样、曲线选择、
+tone×file 互锁、View Assist 选择策略）与 schema / 脱敏校验；未针对 SDK 编译、
+未跑 QEMU、未上真机。
