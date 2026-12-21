@@ -150,6 +150,13 @@ HOST_TESTS = {
         "minimum": 250,
     },
 }
+MENU_V2_TESTS = {
+    "cfgmenu": {
+        "source": "src/menu.c",
+        "harness": "cfgmenu_menu_v2_test.c",
+        "prefix": "PASS cfgmenu menu v2: ",
+    },
+}
 
 failures: list[str] = []
 passed_checks = 0
@@ -853,6 +860,118 @@ def test_raw_precapture_module_contract() -> None:
               summary)
 
 
+def test_menu_v2_contracts() -> None:
+    compiler = find_c_compiler()
+    check("menu v2 host C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    for plugin, spec in MENU_V2_TESTS.items():
+        plugin_dir = ROOT / "plugins" / plugin
+        module = plugin_dir / "src" / "module.c"
+        module_text = module.read_text(encoding="utf-8")
+        check(f"{plugin}: module registers self-declared menu rows",
+              "fx_sdk_z63_menu2_register" in module_text and
+              "fx_sdk_z63_menu2_event" in module_text)
+        include_name = "cfgmenu_menu.h" if plugin == "cfgmenu" else "vcl_menu.h"
+        check(f"{plugin}: module uses its menu descriptor",
+              include_name in module_text)
+        with tempfile.TemporaryDirectory(
+                prefix=f"m6ga-{plugin.replace('_', '-')}-menu2-") as tmp:
+            exe = Path(tmp) / (
+                spec["harness"].removesuffix(".c") +
+                (".exe" if os.name == "nt" else ""))
+            command = [
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-I", str(ROOT / "tests" / "stubs"),
+                "-I", str(plugin_dir / "include"),
+                str(plugin_dir / spec["source"]),
+                str(ROOT / "tests" / "stubs" / "menu2_registry.c"),
+                str(ROOT / "tests" / spec["harness"]),
+                "-o", str(exe),
+            ]
+            built = subprocess.run(
+                command, cwd=ROOT, capture_output=True, text=True,
+                timeout=120, env=env)
+            detail = (built.stdout + built.stderr).strip()
+            detail = detail.splitlines()[-1] if detail else ""
+            check(f"{plugin}: menu v2 contract test compiles",
+                  built.returncode == 0, detail[:400])
+            if built.returncode != 0:
+                continue
+            result = subprocess.run(
+                [str(exe)], cwd=ROOT, capture_output=True, text=True,
+                timeout=60, env=env)
+            lines = (result.stdout + result.stderr).splitlines()
+            passed = sum(1 for line in lines if line.startswith("PASS "))
+            failed = [line for line in lines if line.startswith("FAIL ")]
+            summary = next((line for line in lines
+                            if line.startswith(spec["prefix"])), "")
+            check(f"{plugin}: menu v2 declaration + unload contract",
+                  result.returncode == 0 and passed > 0 and not failed,
+                  summary or (failed[0] if failed else
+                              f"exit {result.returncode}"))
+
+
+def test_menu_module_contracts() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    sdk_root = Path(sdk)
+    include = sdk_root / "include"
+    if not (include / "fenestra_sdk.h").is_file():
+        include = sdk_root
+    if not (include / "fenestra_sdk.h").is_file():
+        check("menu module contract SDK headers", False, str(include))
+        return
+    compiler = find_c_compiler()
+    check("menu module contract compiler available", compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    plugin = ROOT / "plugins" / "cfgmenu"
+    with tempfile.TemporaryDirectory(prefix="m6ga-cfgmenu-contract-") as tmp:
+        exe = Path(tmp) / (
+            "cfgmenu_module_contract_test.exe"
+            if os.name == "nt" else "cfgmenu_module_contract_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "menu.c"),
+            str(plugin / "src" / "switch_policy.c"),
+            str(plugin / "src" / "fxmc_config.c"),
+            str(ROOT / "tests" / "cfgmenu_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(
+            command, cwd=ROOT, capture_output=True, text=True,
+            timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        detail = detail.splitlines()[-1] if detail else ""
+        check("cfgmenu: module contract test compiles",
+              built.returncode == 0, detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run(
+            [str(exe)], cwd=ROOT, capture_output=True, text=True,
+            timeout=60, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        summary = next((line for line in lines
+                        if line.startswith("PASS cfgmenu module contract: ")),
+                       "")
+        check("cfgmenu: module menu v2 runtime contract",
+              result.returncode == 0 and passed > 0 and not failed,
+              summary or (failed[0] if failed else
+                          f"exit {result.returncode}"))
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -880,6 +999,8 @@ def main() -> int:
     test_service_contracts()
     test_policy_hosts()
     test_raw_precapture_module_contract()
+    test_menu_v2_contracts()
+    test_menu_module_contracts()
     test_public_export_gate()
     print()
     if failures:

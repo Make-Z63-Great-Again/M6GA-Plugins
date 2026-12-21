@@ -7,7 +7,8 @@
   "entry": "src/module.c",
   "sources": [
     "src/switch_policy.c",
-    "src/fxmc_config.c"
+    "src/fxmc_config.c",
+    "src/menu.c"
   ],
   "includes": [
     "include"
