@@ -69,6 +69,12 @@ static int binding_call_is(uint32_t command) {
            exchange.request.arg[2] == command;
 }
 
+static int menu_call_is(uint32_t command) {
+    return request_is(FX_S_PLATFORM, FX_BIND_CALL) &&
+           exchange.request.arg[1] == UINT64_C(0x5678) &&
+           exchange.request.arg[2] == command;
+}
+
 static void take_control(FxUiControl *control) {
     memcpy(control, exchange.request.data, sizeof(*control));
 }
@@ -100,12 +106,12 @@ int main(void) {
     api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(request_is(FX_S_PLATFORM, FX_BIND_OPEN));
-    CHECK(exchange.request.arg[1] == FX_H265_QUALITY_VERSION);
+    CHECK(exchange.request.arg[1] == FX_Z63_MENU_VERSION);
     CHECK(exchange.request.bytes == 64u);
     CHECK(strcmp((const char *)exchange.request.data,
-                 FX_H265_QUALITY_BINDING) == 0);
+                 FX_Z63_MENU_BINDING) == 0);
 
-    /* Before APP_READY: no fault and no card I/O; retry is throttled. */
+    /* z63.menu is ready-independent; capability refusal is a throttled wait. */
     uint32_t sequence = exchange.request.sequence;
     set_reply(FX_INTERRUPTED, 0u, NULL, 0u);
     CHECK(fenestra_module_entry(&api.base) == 0);
@@ -114,7 +120,6 @@ int main(void) {
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(exchange.request.sequence == sequence);
 
-    /* Default-off gate: OPEN capability is a wait state, not an error. */
     api.time_ms = 250u;
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(request_is(FX_S_PLATFORM, FX_BIND_OPEN));
@@ -123,10 +128,48 @@ int main(void) {
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(exchange.request.sequence == sequence);
 
-    /* Enabled and admitted. */
     api.time_ms = 500u;
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(request_is(FX_S_PLATFORM, FX_BIND_OPEN));
+    CHECK(strcmp((const char *)exchange.request.data, FX_Z63_MENU_BINDING) == 0);
+    set_reply(FX_OK, UINT64_C(0x5678), NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(menu_call_is(FX_Z63_MENU_REGISTER));
+    CHECK(exchange.request.bytes == sizeof(FxZ63MenuRegister));
+    FxZ63MenuRegister menu_register;
+    memcpy(&menu_register, exchange.request.data, sizeof(menu_register));
+    CHECK(menu_register.id_code == 6u && !menu_register.reserved);
+    set_reply(FX_OK, UINT64_C(0x33), NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(menu_call_is(FX_Z63_MENU_SHOW));
+    FxZ63MenuShow menu_show;
+    memcpy(&menu_show, exchange.request.data, sizeof(menu_show));
+    CHECK(menu_show.handle == 0x33u && menu_show.visible == 1u);
+    set_reply(FX_OK, 0u, NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(request_is(FX_S_PLATFORM, FX_BIND_OPEN));
+    CHECK(exchange.request.arg[1] == FX_H265_QUALITY_VERSION);
+    CHECK(strcmp((const char *)exchange.request.data,
+                 FX_H265_QUALITY_BINDING) == 0);
+
+    /* Before APP_READY / default-off gate: wait states, never a fault. */
+    sequence = exchange.request.sequence;
+    set_reply(FX_INTERRUPTED, 0u, NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(exchange.request.sequence == sequence);
+    api.time_ms = 520u;
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(request_is(FX_S_PLATFORM, FX_BIND_OPEN));
+    CHECK(strcmp((const char *)exchange.request.data,
+                 FX_H265_QUALITY_BINDING) == 0);
+    sequence = exchange.request.sequence;
+    set_reply(FX_CAPABILITY, 0u, NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(exchange.request.sequence == sequence);
+    api.time_ms = 800u;
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(strcmp((const char *)exchange.request.data,
+                 FX_H265_QUALITY_BINDING) == 0);
     set_reply(FX_OK, UINT64_C(0x1234), NULL, 0u);
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(binding_call_is(FX_H265_QUALITY_STATUS));
@@ -215,6 +258,11 @@ int main(void) {
     CHECK(set.expected_revision == 11u);
     CHECK(set.tier == Z63_H265_TIER_60);
     CHECK(set.reserved == 0u);
+    CHECK(set.scale_numerator == 60u && set.scale_denominator == 100u);
+    CHECK(set.rate_min_inclusive == 200000u && set.rate_max_exclusive == 240000u);
+    CHECK(set.selector_key_expected == 1u);
+    CHECK((set.eligible_rows & (UINT64_C(1) << Z63_H265_FIRST_ROW)) != 0u);
+    CHECK((set.eligible_rows & (UINT64_C(1) << (Z63_H265_FIRST_ROW + 5u))) == 0u);
     set_reply(FX_OK, 0u, NULL, 0u);
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(binding_call_is(FX_H265_QUALITY_STATUS));
@@ -274,6 +322,18 @@ int main(void) {
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(binding_call_is(FX_H265_QUALITY_CLEAR));
     CHECK(exchange.request.bytes == 0u);
+    set_reply(FX_OK, 0u, NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(menu_call_is(FX_Z63_MENU_SHOW));
+    memcpy(&menu_show, exchange.request.data, sizeof(menu_show));
+    CHECK(menu_show.handle == 0x33u && menu_show.visible == 0u);
+    set_reply(FX_OK, 0u, NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(menu_call_is(FX_Z63_MENU_UNREGISTER));
+    set_reply(FX_OK, 0u, NULL, 0u);
+    CHECK(fenestra_module_entry(&api.base) == 0);
+    CHECK(request_is(FX_S_PLATFORM, FX_BIND_CLOSE));
+    CHECK(exchange.request.arg[1] == UINT64_C(0x5678));
     set_reply(FX_OK, 0u, NULL, 0u);
     CHECK(fenestra_module_entry(&api.base) == 0);
     CHECK(request_is(FX_S_PLATFORM, FX_BIND_CLOSE));

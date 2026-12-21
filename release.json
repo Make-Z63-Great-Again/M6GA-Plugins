@@ -18,7 +18,8 @@
       "id": "h265_quality",
       "version": "0.1.0",
       "required_sdk_services": [
-        "z63.h265.quality"
+        "z63.h265.quality",
+        "z63.menu"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/h265_quality"

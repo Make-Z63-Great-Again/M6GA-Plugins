@@ -4,6 +4,7 @@
 
 #define H265_PAGE_ID 1u
 #define H265_CHOICE_ID 2u
+#define H265_FEATURE_ID 6u
 #define H265_RETRY_MS 250u
 #define H265_STATUS_MS 1000u
 #define H265_BUSY_RETRY_MS 250u
@@ -12,6 +13,9 @@
 
 enum h265_phase {
     H265_PH_IDLE = 0,
+    H265_PH_MENU_OPEN_REPLY,
+    H265_PH_MENU_REGISTER_REPLY,
+    H265_PH_MENU_SHOW_REPLY,
     H265_PH_OPEN_REPLY,
     H265_PH_STATUS_REPLY,
     H265_PH_APPLY_REPLY,
@@ -19,12 +23,18 @@ enum h265_phase {
     H265_PH_CHOICE_REPLY,
     H265_PH_POLL_REPLY,
     H265_PH_STOP_CLEAR_REPLY,
+    H265_PH_STOP_HIDE_REPLY,
+    H265_PH_STOP_UNREGISTER_REPLY,
+    H265_PH_STOP_MENU_CLOSE_REPLY,
     H265_PH_STOP_CLOSE_REPLY,
     H265_PH_STOPPED,
 };
 
 static FxSdkClient client;
 static uint64_t binding;
+static uint64_t menu_binding;
+static uint32_t menu_handle;
+static uint32_t menu_visible;
 static uint64_t retry_at;
 static uint64_t next_status_at;
 static uint32_t phase;
@@ -47,6 +57,7 @@ static uint32_t apply_pending;
 static uint32_t apply_attempts;
 static uint32_t stop_clear_attempts;
 static uint32_t stop_close_attempts;
+static uint32_t stop_cleared;
 
 static uint32_t read_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -133,6 +144,14 @@ static int policy_self_check(void) {
         return 0;
     if (fx_z63_h265_menu_index(2u, 7u, 4u) != Z63_H265_FIRST_ROW) return 0;
     if (!fx_z63_h265_rate_rule(0x3a900u, 1u, 1u)) return 0;
+    FxZ63H265PolicyConfig config;
+    if (!fx_z63_h265_policy_config(Z63_H265_TIER_60, &config) ||
+        config.scale_numerator != 60u || config.scale_denominator != 100u ||
+        config.rate_min_inclusive != 200000u || config.rate_max_exclusive != 240000u ||
+        config.selector_key_expected != 1u ||
+        (config.eligible_rows & (UINT64_C(1) << Z63_H265_FIRST_ROW)) == 0u ||
+        (config.eligible_rows & (UINT64_C(1) << (Z63_H265_FIRST_ROW + 5u))) != 0u)
+        return 0;
     return 1;
 }
 
@@ -167,6 +186,30 @@ static int status_policy_ok(const FxH265QualityStatus *status) {
     return row[7] == status->last_target_bps;
 }
 
+static int queue_menu_open(const FxServiceModule *api) {
+    FxResult result = fx_sdk_open(&client, api, FX_Z63_MENU_BINDING,
+                                  FX_Z63_MENU_VERSION);
+    if (result != FX_OK) return (int)result;
+    phase = H265_PH_MENU_OPEN_REPLY;
+    return 0;
+}
+
+static int queue_menu_register(const FxServiceModule *api) {
+    FxResult result = fx_sdk_z63_menu_register(
+        &client, api, menu_binding, H265_FEATURE_ID);
+    if (result != FX_OK) return (int)result;
+    phase = H265_PH_MENU_REGISTER_REPLY;
+    return 0;
+}
+
+static int queue_menu_show(const FxServiceModule *api) {
+    FxResult result = fx_sdk_z63_menu_show(
+        &client, api, menu_binding, menu_handle, 1u);
+    if (result != FX_OK) return (int)result;
+    phase = H265_PH_MENU_SHOW_REPLY;
+    return 0;
+}
+
 static int queue_open(const FxServiceModule *api) {
     FxResult result = fx_sdk_open(&client, api, FX_H265_QUALITY_BINDING,
                                   FX_H265_QUALITY_VERSION);
@@ -195,7 +238,20 @@ static int submit_apply(const FxServiceModule *api, uint32_t tier) {
     if (tier == Z63_H265_TIER_100)
         return queue_binding(api, FX_H265_QUALITY_CLEAR, 0, 0u,
                              H265_PH_APPLY_REPLY);
-    FxH265QualitySet set = {revision, tier, 0u};
+    FxZ63H265PolicyConfig policy;
+    if (!fx_z63_h265_policy_config(tier, &policy))
+        return (int)FX_INTEGRITY;
+    FxH265QualitySet set = {
+        .expected_revision = revision,
+        .tier = policy.tier,
+        .reserved = 0u,
+        .scale_numerator = policy.scale_numerator,
+        .scale_denominator = policy.scale_denominator,
+        .rate_min_inclusive = policy.rate_min_inclusive,
+        .rate_max_exclusive = policy.rate_max_exclusive,
+        .selector_key_expected = policy.selector_key_expected,
+        .eligible_rows = policy.eligible_rows,
+    };
     return queue_binding(api, FX_H265_QUALITY_SET, &set,
                          (uint32_t)sizeof(set), H265_PH_APPLY_REPLY);
 }
@@ -255,6 +311,44 @@ static int queue_poll(const FxServiceModule *api) {
     if (result != FX_OK) return (int)result;
     phase = H265_PH_POLL_REPLY;
     return 0;
+}
+
+static int handle_menu_open(const FxServiceModule *api,
+                            const FxServiceReply *reply) {
+    if (reply->result == FX_CAPABILITY || reply->result == FX_INTERRUPTED ||
+        reply->result == FX_BUSY) {
+        schedule(api, reply->result == FX_BUSY ? 50u : H265_RETRY_MS);
+        return 0;
+    }
+    if (reply->result != FX_OK || !reply->value[0])
+        return reply->result != FX_OK ? (int)reply->result : (int)FX_INTEGRITY;
+    menu_binding = reply->value[0];
+    return queue_menu_register(api);
+}
+
+static int handle_menu_register(const FxServiceModule *api,
+                                const FxServiceReply *reply) {
+    if (reply->result != FX_OK || !reply->value[0]) {
+        if (reply->result == FX_STATE)
+            schedule(api, H265_RETRY_MS);
+        else
+            return reply->result != FX_OK ? (int)reply->result : (int)FX_INTEGRITY;
+        return 0;
+    }
+    if (reply->value[0] > UINT32_MAX) return (int)FX_INTEGRITY;
+    menu_handle = (uint32_t)reply->value[0];
+    menu_visible = 0u;
+    return queue_menu_show(api);
+}
+
+static int handle_menu_show(const FxServiceModule *api,
+                            const FxServiceReply *reply) {
+    if (reply->result != FX_OK) {
+        schedule(api, reply->result == FX_BUSY ? 50u : H265_RETRY_MS);
+        return 0;
+    }
+    menu_visible = 1u;
+    return queue_open(api);
 }
 
 static int handle_open(const FxServiceModule *api,
@@ -465,28 +559,75 @@ static int handle_poll(const FxServiceModule *api,
     return queue_poll(api);
 }
 
-static int submit_stop_clear(const FxServiceModule *api) {
-    FxResult result = fx_sdk_platform(&client, api, FX_BIND_CALL, binding,
-                                      FX_H265_QUALITY_CLEAR, 0u, 0, 0u);
-    if (result != FX_OK) {
-        binding = 0u;
+static int stop_next(const FxServiceModule *api) {
+    for (;;) {
+        if (!stop_cleared && binding) {
+            if (++stop_clear_attempts > H265_STOP_ATTEMPTS) {
+                binding = 0u;
+                stop_cleared = 1u;
+                continue;
+            }
+            FxResult result = fx_sdk_platform(&client, api, FX_BIND_CALL, binding,
+                                              FX_H265_QUALITY_CLEAR, 0u, 0, 0u);
+            if (result == FX_OK) {
+                phase = H265_PH_STOP_CLEAR_REPLY;
+                return 0;
+            }
+            binding = 0u;
+            stop_cleared = 1u;
+            continue;
+        }
+        if (menu_binding && menu_handle && menu_visible) {
+            const FxZ63MenuShow request = {menu_handle, 0u};
+            FxResult result = fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                              FX_Z63_MENU_SHOW, 0u, &request,
+                                              (uint32_t)sizeof(request));
+            if (result == FX_OK) {
+                phase = H265_PH_STOP_HIDE_REPLY;
+                return 0;
+            }
+            menu_visible = 0u;
+            continue;
+        }
+        if (menu_binding && menu_handle) {
+            const FxZ63MenuHandle request = {menu_handle, 0u};
+            FxResult result = fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                              FX_Z63_MENU_UNREGISTER, 0u, &request,
+                                              (uint32_t)sizeof(request));
+            if (result == FX_OK) {
+                phase = H265_PH_STOP_UNREGISTER_REPLY;
+                return 0;
+            }
+            menu_handle = 0u;
+            continue;
+        }
+        if (menu_binding) {
+            FxResult result = fx_sdk_platform(&client, api, FX_BIND_CLOSE, menu_binding,
+                                              0u, 0u, 0, 0u);
+            if (result == FX_OK) {
+                phase = H265_PH_STOP_MENU_CLOSE_REPLY;
+                return 0;
+            }
+            menu_binding = 0u;
+            continue;
+        }
+        if (binding) {
+            if (++stop_close_attempts > H265_STOP_ATTEMPTS) {
+                binding = 0u;
+                continue;
+            }
+            FxResult result = fx_sdk_platform(&client, api, FX_BIND_CLOSE, binding,
+                                              0u, 0u, 0, 0u);
+            if (result == FX_OK) {
+                phase = H265_PH_STOP_CLOSE_REPLY;
+                return 0;
+            }
+            binding = 0u;
+            continue;
+        }
         phase = H265_PH_STOPPED;
         return 0;
     }
-    phase = H265_PH_STOP_CLEAR_REPLY;
-    return 0;
-}
-
-static int submit_stop_close(const FxServiceModule *api) {
-    FxResult result = fx_sdk_platform(&client, api, FX_BIND_CLOSE, binding,
-                                      0u, 0u, 0, 0u);
-    if (result != FX_OK) {
-        binding = 0u;
-        phase = H265_PH_STOPPED;
-        return 0;
-    }
-    phase = H265_PH_STOP_CLOSE_REPLY;
-    return 0;
 }
 
 static int stop_step(const FxServiceModule *api) {
@@ -497,40 +638,38 @@ static int stop_step(const FxServiceModule *api) {
         if (taken == FX_BUSY) return 0;
         if (taken != FX_OK) {
             binding = 0u;
+            menu_binding = 0u;
             phase = H265_PH_STOPPED;
             return 0;
         }
         if (phase == H265_PH_STOP_CLEAR_REPLY) {
-            if (reply.result == FX_BUSY &&
-                stop_clear_attempts < H265_STOP_ATTEMPTS) {
-                ++stop_clear_attempts;
-                return submit_stop_clear(api);
+            if (reply.result != FX_BUSY || stop_clear_attempts >= H265_STOP_ATTEMPTS) {
+                plugin_owned = 0u;
+                stop_cleared = 1u;
             }
-            plugin_owned = 0u;
-            return submit_stop_close(api);
+        } else if (phase == H265_PH_STOP_HIDE_REPLY) {
+            menu_visible = 0u;
+        } else if (phase == H265_PH_STOP_UNREGISTER_REPLY) {
+            menu_handle = 0u;
+        } else if (phase == H265_PH_STOP_MENU_CLOSE_REPLY) {
+            menu_binding = 0u;
+        } else if (phase == H265_PH_STOP_CLOSE_REPLY) {
+            if (reply.result != FX_BUSY || stop_close_attempts >= H265_STOP_ATTEMPTS)
+                binding = 0u;
+        } else if (reply.result == FX_OK) {
+            if (phase == H265_PH_MENU_OPEN_REPLY && reply.value[0])
+                menu_binding = reply.value[0];
+            else if (phase == H265_PH_MENU_REGISTER_REPLY && reply.value[0] &&
+                     reply.value[0] <= UINT32_MAX)
+                menu_handle = (uint32_t)reply.value[0];
+            else if (phase == H265_PH_MENU_SHOW_REPLY)
+                menu_visible = 1u;
+            else if (phase == H265_PH_OPEN_REPLY && reply.value[0])
+                binding = reply.value[0];
         }
-        if (phase == H265_PH_STOP_CLOSE_REPLY) {
-            if (reply.result == FX_BUSY &&
-                stop_close_attempts < H265_STOP_ATTEMPTS) {
-                ++stop_close_attempts;
-                return submit_stop_close(api);
-            }
-            binding = 0u;
-            phase = H265_PH_STOPPED;
-            return 0;
-        }
-        if (phase == H265_PH_OPEN_REPLY && reply.result == FX_OK)
-            binding = reply.value[0];
         phase = H265_PH_IDLE;
     }
-    if (!binding) {
-        phase = H265_PH_STOPPED;
-        return 0;
-    }
-    /* The plugin is leaving: CLEAR returns the shared service state and the
-     * Port's native-menu selection to stock before the lease is closed. */
-    ++stop_clear_attempts;
-    return submit_stop_clear(api);
+    return stop_next(api);
 }
 
 int fenestra_module_entry(const FxModuleServices *base) {
@@ -555,6 +694,9 @@ int fenestra_module_entry(const FxModuleServices *base) {
         if (taken == FX_BUSY) return 0;
         if (taken != FX_OK) return (int)taken;
         switch (phase) {
+        case H265_PH_MENU_OPEN_REPLY: return handle_menu_open(api, &reply);
+        case H265_PH_MENU_REGISTER_REPLY: return handle_menu_register(api, &reply);
+        case H265_PH_MENU_SHOW_REPLY: return handle_menu_show(api, &reply);
         case H265_PH_OPEN_REPLY: return handle_open(api, &reply);
         case H265_PH_STATUS_REPLY: return handle_status(api, &reply);
         case H265_PH_APPLY_REPLY: return handle_apply(api, &reply);
@@ -565,6 +707,9 @@ int fenestra_module_entry(const FxModuleServices *base) {
         }
     }
     if (api->time_ms < retry_at) return 0;
+    if (!menu_binding) return queue_menu_open(api);
+    if (!menu_handle) return queue_menu_register(api);
+    if (!menu_visible) return queue_menu_show(api);
     if (!binding) return queue_open(api);
     return queue_status(api);
 }

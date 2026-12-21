@@ -1,31 +1,18 @@
 #ifndef M6GA_H265_QUALITY_SERVICE_H
 #define M6GA_H265_QUALITY_SERVICE_H
 
-#include <stdint.h>
+#include "fenestra_z63_sdk.h"
 
-/* Wire contract exposed by the C2.01 Port binding z63.h265.quality/v1.
- * The exported SDK currently omits this plugin-facing wrapper, so the
- * pointer-free request/status records are declared here without addresses. */
-#define FX_H265_QUALITY_BINDING "z63.h265.quality"
-#define FX_H265_QUALITY_VERSION 1u
-
+/* Compatibility names used by the existing module tests and UI state
+ * machine; the wire layout is owned by the public SDK header. */
+#define FX_H265_QUALITY_BINDING FX_Z63_H265_QUALITY_BINDING
+#define FX_H265_QUALITY_VERSION FX_Z63_H265_QUALITY_VERSION
 enum {
-    FX_H265_QUALITY_STATUS = 0u,
-    FX_H265_QUALITY_SET = 1u,
-    FX_H265_QUALITY_CLEAR = 2u,
+    FX_H265_QUALITY_STATUS = FX_Z63_H265_STATUS,
+    FX_H265_QUALITY_SET = FX_Z63_H265_SET,
+    FX_H265_QUALITY_CLEAR = FX_Z63_H265_CLEAR,
 };
-
-typedef struct {
-    uint32_t revision, readable, writable, tier, active;
-    uint32_t last_index, last_source_bps, last_target_bps;
-    uint32_t last_result, applied;
-} FxH265QualityStatus;
-
-typedef struct {
-    uint32_t expected_revision, tier, reserved;
-} FxH265QualitySet;
-
-_Static_assert(sizeof(FxH265QualityStatus) == 40u, "H.265 quality status ABI");
-_Static_assert(sizeof(FxH265QualitySet) == 12u, "H.265 quality set ABI");
+typedef FxZ63H265QualityStatus FxH265QualityStatus;
+typedef FxZ63H265QualitySet FxH265QualitySet;
 
 #endif

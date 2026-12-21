@@ -204,6 +204,29 @@ static void test_state_word(void) {
     }
 }
 
+static void test_policy_config(void) {
+    static const uint32_t shares[Z63_H265_TIER_COUNT] = {100u, 60u, 45u, 30u, 20u};
+    FxZ63H265PolicyConfig config;
+    for (uint32_t tier = 0u; tier < Z63_H265_TIER_COUNT; ++tier) {
+        CHECK(fx_z63_h265_policy_config(tier, &config) == 1);
+        CHECK(config.tier == tier);
+        CHECK(config.scale_numerator == shares[tier]);
+        CHECK(config.scale_denominator == 100u);
+        CHECK(config.rate_min_inclusive == 0x30d40u);
+        CHECK(config.rate_max_exclusive == 0x3a980u);
+        CHECK(config.selector_key_expected == 1u);
+        CHECK((config.eligible_rows & (UINT64_C(1) << 12u)) == 0u);
+        CHECK((config.eligible_rows & (UINT64_C(1) << 61u)) == 0u);
+        for (uint32_t index = Z63_H265_FIRST_ROW; index <= Z63_H265_LAST_ROW; ++index) {
+            uint32_t local = (index - Z63_H265_FIRST_ROW) % 24u;
+            int expected = local < 5u || local > 7u;
+            CHECK(((config.eligible_rows >> index) & 1u) == (uint64_t)expected);
+        }
+    }
+    CHECK(fx_z63_h265_policy_config(Z63_H265_TIER_COUNT, &config) == 0);
+    CHECK(fx_z63_h265_policy_config(Z63_H265_TIER_60, NULL) == 0);
+}
+
 int main(void) {
     test_all_rows();
     test_target_values();
@@ -212,6 +235,7 @@ int main(void) {
     test_labels();
     test_rejections();
     test_state_word();
+    test_policy_config();
     if (failures) {
         printf("FAIL h265_quality_policy: %u/%u assertions failed\n",
                failures, checks);
