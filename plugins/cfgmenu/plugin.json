@@ -1,0 +1,31 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "cfgmenu",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [
+    "src/switch_policy.c",
+    "src/fxmc_config.c"
+  ],
+  "includes": [
+    "include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.cfgmenu",
+  "requires": [
+    "z63.gate",
+    "z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "cfgmenu",
+    "name_zh": "配置菜单",
+    "description": "Fenestra 扩展总开关/功能开关策略与 FXMC 配置格式（默认关闭）",
+    "default": false,
+    "group": "system"
+  }
+}
