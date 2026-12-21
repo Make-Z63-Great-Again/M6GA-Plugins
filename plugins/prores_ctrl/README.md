@@ -1,10 +1,12 @@
 # prores_ctrl
 
-ProRes 档位读写、writer 描述符改写与退出恢复的纯业务策略模块（阶段 3 拆出）。
+ProRes 档位读写、writer 描述符改写与退出恢复的 portable ABI-1 WLM。
+纯业务决策仍在 `src/prc_policy.c`，实际命名服务调用在 `src/module.c`。
 
 - 插件 ID：`prores_ctrl`，产物 `prores_ctrl.wlm` / `prores_ctrl.manifest.json`。
 - 默认状态：**关闭**（`switch.default=false`），关闭时保持原厂 HQ 路径。
-- 不含任何固件地址、`*_routes.S`、cave 写入或卡 I/O；全部读写经下述服务。
+- 不含固件地址、`*_routes.S`、cave 写入或直接卡 I/O；模块不会调用
+  `z63.gate SET` 强制开启，只响应服务返回的启用状态。
 
 ## 依赖的 SDK 服务
 
@@ -19,7 +21,16 @@ ProRes 档位读写、writer 描述符改写与退出恢复的纯业务策略模
 
 - `include/prc_policy.h` / `src/prc_policy.c`：纯 C11 策略，仅依赖
   `<stdint.h>` / `<string.h>`，可直接在 host 编译测试。
-- `src/module.c`：WLM 入口占位，声明三项服务绑定，不持有地址。
+- `src/module.c`：`FxModuleServices` / `FxServiceModule` 异步状态机。依次绑定
+  `z63.gate`、`z63.menu`、`z63.prores`；默认关闭时不打开 ProRes、不注册菜单、
+  不持久化。启用后注册并显示菜单，用 `prc_menu_select` 处理
+  `FX_EVENT_ACTION` 的 `event_value`（0..3），再由 `prc_plan_apply` 驱动
+  `z63.prores APPLY`。`z63.gate PERSIST` 只在 gate/prores 均打开、菜单已注册且
+  `z63.gate GET` 返回启用后发出；服务端仍保留 APP_READY / booted 硬门，早于
+  APP_READY 的打开只返回 `FX_INTERRUPTED` 并重试，不触发卡 I/O。
+- 关闭特性或收到 `FX_EVENT_STOP` 时，模块通过 `prc_plan_master_off` /
+  `prc_plan_restore` 调用 `z63.prores RESTORE`，忙时保留 pending 重试并注销菜单；
+  平台停止时的服务 `DETACH` 仍兜底恢复首次捕获的原厂文件类型与 Tone。
 - `plugin.json`：`m6ga.plugin/v1` 清单。
 
 ## 从 Fenestra 9085628 提取的规则
@@ -50,13 +61,28 @@ ProRes 档位读写、writer 描述符改写与退出恢复的纯业务策略模
 
 ## 构建与测试
 
-- 入口：`src/module.c` 导出 `fenestra_module_entry`；构建使用
-  `scripts/build_plugin.py prores_ctrl --compile`，需 `FENESTRA_SDK_DIR`
-  指向导出的 SDK 头目录。
-- Host 测试：`python tests/run_tests.py`（自动编译
-  `tests/prc_policy_test.c` + `src/prc_policy.c`，不生成仓库内构建产物）。
+- 入口：`src/module.c` 导出 `fenestra_module_entry`。使用 SDK 的
+  `build_module.py`、`clang` 与 `ld.lld` 编译 portable ABI-1 `.wlm`；默认启用
+  `-Werror`，并保留被入口真正调用的策略段：
+
+  ```powershell
+  python -B "$env:FENESTRA_SDK_DIR/build_module.py" plugins/prores_ctrl/src/module.c `
+    --id prores_ctrl --version 0.1.0 --portable --required 0x310000 --optional 0x0 `
+    --feature-id org.m6ga.prores_ctrl `
+    --include-dir plugins/prores_ctrl/include `
+    --source plugins/prores_ctrl/src/prc_policy.c `
+    --requires service:z63.prores --requires service:z63.menu --requires service:z63.gate `
+    --emit-manifest --output-dir build/prores_ctrl
+  ```
+
+- Host 测试：`python tests/run_tests.py` 编译并运行 `tests/prc_policy_test.c`
+  与 `src/prc_policy.c`。设置 `FENESTRA_SDK_DIR` 时还编译并运行
+  `tests/prores_ctrl_module_test.c`，验证默认关闭、APP_READY 前无请求、服务调用
+  顺序、忙重试、关闭/STOP 恢复与菜单注销。
 
 ## 验收边界
 
-当前仅通过 host 单元测试、清单校验与脱敏检查；未使用 SDK 编译 WLM、未跑
-QEMU、未上真机、未验证真实录像 FourCC/NCTG 与卡持久化。
+当前已验证 host 策略测试与异步服务契约 fixture、公开导出 0 违规，以及指定 SDK
+下的 portable ABI-1 `.wlm` 编译与 `.map` / 符号 / 字节检查。尚未跑 QEMU、未上真机，
+未验证真实录像 FourCC/NCTG、真实卡持久化或真实 UI 事件源；这些边界不能由 host
+测试代替。
