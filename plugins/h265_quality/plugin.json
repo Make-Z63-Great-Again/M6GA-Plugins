@@ -15,7 +15,7 @@
   "optional": "0x0",
   "feature_id": "org.m6ga.h265_quality",
   "requires": [
-    "z63.h265.quality",
+    "camera.video.quality",
     "z63.menu"
   ],
   "provides": [],

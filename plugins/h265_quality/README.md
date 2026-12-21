@@ -1,13 +1,13 @@
 # h265_quality
 
 Nikon Z6III C2.01 的 H.265 五档目标码率 WLM 插件。插件默认关闭
-（`switch.default=false`），运行时通过 Port 的 `z63.h265.quality/v2` 服务读取和应用策略；
+（`switch.default=false`），运行时通过 Port 的 `camera.video.quality/v2` 服务读取和应用策略；
 插件不包含固件地址、路由汇编，也不读取或写入卡、Flash、NOR、NVM。
 
 ## 运行时接线
 
 - `src/module.c` 先通过 `z63.menu/v1` 注册 feature id 6 与显示该行，再打开
-  `z63.h265.quality/v2`；停用时按 CLEAR、隐藏、注销、关闭绑定顺序清理。
+  `camera.video.quality/v2`；停用时按 CLEAR、隐藏、注销、关闭绑定顺序清理。
 - `FX_INTERRUPTED`（APP_READY 前）和 `FX_CAPABILITY`（功能开关关闭）视为等待态：返回 0、
   限频重试，不报故障；模块没有卡 I/O 路径，因此不会在 APP_READY 前触卡。
 - 打开后轮询 STATUS（40 B），用 `h265_quality_policy.c` 校验档位标签、目标码率、
@@ -34,7 +34,7 @@ Port 已删除 `h265_quality.c/.h` 与 `h265_quality_service.c` 的业务实现�
 
 ### 已知未闭合的 SDK/Port 钩子
 
-- 导出 SDK 的 `fenestra_z63_sdk.h` 已导出 `z63.h265.quality/v2` 指针无关线格式；
+- 导出 SDK 的 `fenestra_z63_sdk.h` 已导出 `camera.video.quality/v2` 指针无关线格式；
   `include/h265_quality_service.h` 只做兼容别名，不复制地址。
 - `external_owner` 继续保护已存在的非本插件活动档，避免抢写。
 - 当前 C2.01 worker 没有 SL-18 `FX_EVENT_STOP` 投递；插件已实现 stop 清理路径，但该路径需要

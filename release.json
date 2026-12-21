@@ -18,7 +18,7 @@
       "id": "h265_quality",
       "version": "0.1.0",
       "required_sdk_services": [
-        "z63.h265.quality",
+        "camera.video.quality",
         "z63.menu"
       ],
       "default_state": "disabled",
