@@ -210,31 +210,13 @@ static FxResult submit_gate_set(const FxServiceModule *api, uint32_t on)
 
 static int submit_stop(const FxServiceModule *api)
 {
-    if (!is_stop_op(pc.op))
-        pc.op = PC_OP_STOP_GATE;
-    if (pc.op == PC_OP_STOP_GATE) {
-        if (pc.gate_binding && pc.gate_on) {
-            (void)submit_gate_set(api, 0u);
-            return 0;
-        }
-        pc.gate_on = 0u;
-        if (pc.gate_binding && pc.ready && pc.needs_persist)
-            pc.op = PC_OP_STOP_PERSIST;
-        else
-            pc.op = PC_OP_STOPPED;
-    }
-    if (pc.op == PC_OP_STOP_PERSIST) {
-        if (pc.gate_binding && pc.ready && pc.needs_persist) {
-            (void)fx_sdk_z63_gate_persist(&pc.client, api,
-                                          pc.gate_binding);
-            return 0;
-        }
-        pc.op = PC_OP_STOPPED;
-    }
-    if (pc.op == PC_OP_STOPPED) {
-        reset_observation(&pc);
-        pc.stopped = 1u;
-    }
+    (void)api;
+    /* Shutdown must never disable the user's saved GATE.CFG switch. */
+    pc.gate_on = 0u;
+    pc.needs_persist = 0u;
+    reset_observation(&pc);
+    pc.op = PC_OP_STOPPED;
+    pc.stopped = 1u;
     return 0;
 }
 
@@ -280,7 +262,9 @@ static void finish_reply(const FxServiceReply *reply)
             pc.ready = 0u;
             pc.op = PC_OP_GATE_GET;
         } else {
-            pc.op = PC_OP_GATE_DISABLE;
+            /* Stay passive without modifying the user's saved GATE.CFG. */
+            reset_observation(&pc);
+            pc.op = PC_OP_GATE_GET;
         }
         return;
     }
@@ -295,7 +279,7 @@ static void finish_reply(const FxServiceReply *reply)
             pc.op = PC_OP_GATE_GET;
         } else {
             reset_observation(&pc);
-            pc.op = PC_OP_GATE_DISABLE;
+            pc.op = PC_OP_GATE_GET;
         }
         return;
     }
@@ -307,7 +291,7 @@ static void finish_reply(const FxServiceReply *reply)
             pc.op = PC_OP_GATE_GET;
         } else {
             reset_observation(&pc);
-            pc.op = PC_OP_GATE_DISABLE;
+            pc.op = PC_OP_GATE_GET;
         }
         return;
     }
@@ -316,18 +300,16 @@ static void finish_reply(const FxServiceReply *reply)
             reply->bytes == (uint32_t)sizeof(FxZ63RawPrecaptureStatus)) {
             FxZ63RawPrecaptureStatus status;
             decode_bytes(&status, reply->data, (uint32_t)sizeof(status));
-            if (evaluate_status(&pc, &status)) {
-                pc.op = PC_OP_GATE_GET;
-            } else {
+            if (!evaluate_status(&pc, &status))
                 reset_observation(&pc);
-                pc.op = PC_OP_GATE_DISABLE;
-            }
+            /* Never auto-disable GATE.CFG on transient hsfc/frame_mode mismatch. */
+            pc.op = PC_OP_GATE_GET;
         } else if (result == FX_INTERRUPTED) {
             pc.ready = 0u;
             pc.op = PC_OP_GATE_GET;
         } else {
             reset_observation(&pc);
-            pc.op = PC_OP_GATE_DISABLE;
+            pc.op = PC_OP_GATE_GET;
         }
         return;
     }
