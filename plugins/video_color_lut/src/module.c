@@ -4,6 +4,7 @@
 #include "vcl_log_interlock.h"
 #include "vcl_lut3d.h"
 #include "vcl_menu.h"
+#include "vcl_log_png.h"
 #include "vcl_view_assist.h"
 
 /*
@@ -52,6 +53,11 @@ _Static_assert(FX_Z63_VIDEO_COLOR_TONE_LOG == VCL_LOG_TONE_NLOG,
                "camera.video.color tone 2 carrier");
 _Static_assert(VCL_VA_RECORD_BYTES == FX_Z63_VIDEO_COLOR_VA_BYTES,
                "View Assist record length");
+_Static_assert(sizeof(slog3_fill) <= FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES &&
+               sizeof(slog3_outline) <= FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES &&
+               sizeof(log3g10_fill) <= FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES &&
+               sizeof(log3g10_outline) <= FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES,
+               "Log display PNG assets fit the fixed payload");
 
 enum {
     VCL_STEP_IDLE = 0,
@@ -75,6 +81,9 @@ enum {
     VCL_STEP_STAGE_VA,
     VCL_STEP_COMMIT,
     VCL_STEP_STATUS_AFTER,
+    VCL_STEP_DISPLAY_CONFIG,
+    VCL_STEP_DISPLAY_ASSET,
+    VCL_STEP_DISPLAY_COMMIT,
     VCL_STEP_CLEAN_FILE,
     VCL_STEP_CLEAN_RESTORE,
     VCL_STEP_CLEAN_PHOTO,
@@ -143,6 +152,7 @@ typedef struct {
     uint32_t tone_generation;
     uint32_t va_stage;
     uint32_t curve_from_lut;
+    uint32_t display_asset;
     uint64_t color_binding;
     uint64_t tone_binding;
     uint64_t photo_binding;
@@ -485,6 +495,57 @@ static FxResult submit_commit(const FxServiceModule *api)
                                          vcl.color_binding, &commit);
 }
 
+static const uint8_t *log_display_asset_data(uint32_t index, uint32_t *bytes)
+{
+    switch (index) {
+    case 0u:
+        *bytes = (uint32_t)sizeof(slog3_fill);
+        return slog3_fill;
+    case 1u:
+        *bytes = (uint32_t)sizeof(slog3_outline);
+        return slog3_outline;
+    case 2u:
+        *bytes = (uint32_t)sizeof(log3g10_fill);
+        return log3g10_fill;
+    case 3u:
+        *bytes = (uint32_t)sizeof(log3g10_outline);
+        return log3g10_outline;
+    default:
+        *bytes = 0u;
+        return 0;
+    }
+}
+
+static FxResult submit_display_config(const FxServiceModule *api)
+{
+    FxZ63LogDisplayConfig config;
+    zero_bytes(&config, (uint32_t)sizeof(config));
+    config.fill = 0x7013u + 2u * vcl.requested_type;
+    config.selected = vcl.requested_type;
+    const char *label = vcl.requested_type == VCL_LOG_SLOG3 ? "S-Log3" :
+                                                             "Log3G10";
+    uint32_t n = text_length(label) + 1u;
+    copy_bytes(config.label[0], label, n);
+    copy_bytes(config.label[1], label, n);
+    return fx_sdk_z63_video_log_display_config(&vcl.client, api,
+                                               vcl.display_binding, &config);
+}
+
+static FxResult submit_display_asset(const FxServiceModule *api)
+{
+    FxZ63LogDisplayAsset asset;
+    uint32_t bytes = 0u;
+    const uint8_t *data = log_display_asset_data(vcl.display_asset, &bytes);
+    if (!data || !bytes)
+        return FX_ARGUMENT;
+    zero_bytes(&asset, (uint32_t)sizeof(asset));
+    asset.index = vcl.display_asset;
+    asset.bytes = bytes;
+    copy_bytes(asset.data, data, bytes);
+    return fx_sdk_z63_video_log_display_asset(&vcl.client, api,
+                                              vcl.display_binding, &asset);
+}
+
 static FxResult submit_step(const FxServiceModule *api, uint32_t step)
 {
     switch (step) {
@@ -507,6 +568,13 @@ static FxResult submit_step(const FxServiceModule *api, uint32_t step)
     case VCL_STEP_STATUS_AFTER:
         return fx_sdk_z63_video_color_status(&vcl.client, api,
                                              vcl.color_binding);
+    case VCL_STEP_DISPLAY_CONFIG:
+        return submit_display_config(api);
+    case VCL_STEP_DISPLAY_ASSET:
+        return submit_display_asset(api);
+    case VCL_STEP_DISPLAY_COMMIT:
+        return fx_sdk_z63_video_log_display_commit(&vcl.client, api,
+                                                   vcl.display_binding);
     case VCL_STEP_GET_FILE_TYPE:
         return fx_sdk_z63_video_tone_get(&vcl.client, api,
                                          vcl.tone_binding,
@@ -1073,9 +1141,36 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         FxZ63VideoColorStatus status;
         if (fx_sdk_z63_video_color_take_status(reply, &status) == FX_OK)
             vcl.color_generation = status.generation;
-        finish_apply();
+        if ((vcl.requested_type == VCL_LOG_SLOG3 ||
+             vcl.requested_type == VCL_LOG_LOG3G10) &&
+            vcl_log_tone_key(vcl.file_type) != 0u) {
+            vcl.display_asset = 0u;
+            vcl.step = VCL_STEP_DISPLAY_CONFIG;
+        } else {
+            finish_apply();
+        }
         break;
     }
+    case VCL_STEP_DISPLAY_CONFIG:
+        if (result == FX_OK) {
+            vcl.display_asset = 0u;
+            vcl.step = VCL_STEP_DISPLAY_ASSET;
+        } else {
+            finish_apply();
+        }
+        break;
+    case VCL_STEP_DISPLAY_ASSET:
+        if (result == FX_OK && vcl.display_asset < 3u) {
+            ++vcl.display_asset;
+        } else if (result == FX_OK) {
+            vcl.step = VCL_STEP_DISPLAY_COMMIT;
+        } else {
+            finish_apply();
+        }
+        break;
+    case VCL_STEP_DISPLAY_COMMIT:
+        finish_apply();
+        break;
     case VCL_STEP_CLEAN_FILE:
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;

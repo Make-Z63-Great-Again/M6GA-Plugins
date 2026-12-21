@@ -1248,6 +1248,23 @@ def test_zh_font_policy_host() -> None:
               (result.stdout + result.stderr).strip())
 
 
+def test_log_icons() -> None:
+    plugin = ROOT / "plugins" / "video_color_lut"
+    with tempfile.TemporaryDirectory(prefix="m6ga-log-icons-") as tmp:
+        header = Path(tmp) / "vcl_log_png.h"
+        built = subprocess.run(
+            [sys.executable, "-B",
+             str(plugin / "tools" / "make_log_icons.py"),
+             "--out", str(Path(tmp) / "png"),
+             "--header", str(header)],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+        same = (built.returncode == 0 and header.exists() and
+                header.read_bytes() ==
+                (plugin / "include" / "vcl_log_png.h").read_bytes())
+        check("video_color_lut: Log display icons regenerate from geometry",
+              same, (built.stdout + built.stderr).strip()[:200])
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -1282,6 +1299,7 @@ def main() -> int:
     test_fn3_policy_host()
     test_ai_model_switch_policy_host()
     test_zh_font_policy_host()
+    test_log_icons()
     test_public_export_gate()
     print()
     if failures:

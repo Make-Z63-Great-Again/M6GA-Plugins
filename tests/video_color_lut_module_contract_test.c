@@ -56,6 +56,11 @@ static FxZ63VideoColorCommit last_commit;
 static uint32_t restore_calls;
 static uint32_t photo_clear_calls;
 static uint32_t display_clear_calls;
+static uint32_t display_config_calls;
+static uint32_t display_asset_calls;
+static uint32_t display_commit_calls;
+static uint32_t display_asset_mask;
+static FxZ63LogDisplayConfig last_display_config;
 static uint32_t gate_on;
 static uint32_t gate_set_calls;
 static uint32_t persist_calls;
@@ -145,6 +150,10 @@ static void reset_module(void)
     restore_calls = 0u;
     photo_clear_calls = 0u;
     display_clear_calls = 0u;
+    display_config_calls = 0u;
+    display_asset_calls = 0u;
+    display_commit_calls = 0u;
+    display_asset_mask = 0u;
     gate_on = 0u;
     gate_set_calls = 0u;
     persist_calls = 0u;
@@ -327,10 +336,44 @@ static void respond(const FxServiceRequest *request)
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == DISPLAY_TOKEN) {
-        if (request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_CLEAR &&
+        uint32_t op = (uint32_t)request->arg[2];
+        if (op == FX_Z63_VIDEO_LOG_DISPLAY_CLEAR &&
             request->bytes == 0u) {
             ++display_clear_calls;
+            display_asset_mask = 0u;
             reply.result = FX_OK;
+        } else if (op == FX_Z63_VIDEO_LOG_DISPLAY_CONFIG &&
+                   request->bytes == sizeof(FxZ63LogDisplayConfig)) {
+            memcpy(&last_display_config, request->data,
+                   sizeof(last_display_config));
+            ++display_config_calls;
+            display_asset_mask = 0u;
+            reply.result = (last_display_config.fill <= 0xffffu &&
+                            last_display_config.selected <= 2u &&
+                            last_display_config.flags == 0u &&
+                            last_display_config.reserved == 0u &&
+                            last_display_config.label[0][15] == 0u &&
+                            last_display_config.label[1][15] == 0u)
+                ? FX_OK : FX_ARGUMENT;
+        } else if (op == FX_Z63_VIDEO_LOG_DISPLAY_ASSET &&
+                   request->bytes == sizeof(FxZ63LogDisplayAsset)) {
+            FxZ63LogDisplayAsset asset;
+            memcpy(&asset, request->data, sizeof(asset));
+            ++display_asset_calls;
+            if (asset.reserved != 0u || asset.index >= 4u ||
+                asset.bytes == 0u ||
+                asset.bytes > FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES) {
+                reply.result = FX_ARGUMENT;
+            } else {
+                display_asset_mask |= 1u << asset.index;
+                reply.result = FX_OK;
+            }
+        } else if (op == FX_Z63_VIDEO_LOG_DISPLAY_COMMIT &&
+                   request->bytes == 0u) {
+            ++display_commit_calls;
+            reply.result = (display_config_calls > 0u &&
+                            display_asset_mask == 0x0fu)
+                ? FX_OK : FX_ARGUMENT;
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -707,6 +750,37 @@ int main(void)
     check(take_request(FX_EVENT_TICK, 0u, &request) &&
           is_call(&request, COLOR_TOKEN, FX_Z63_VIDEO_COLOR_STATUS),
           "queries camera.video.color status after commit");
+    check(take_request(FX_EVENT_TICK, 0u, &request) &&
+          is_call(&request, DISPLAY_TOKEN, FX_Z63_VIDEO_LOG_DISPLAY_CONFIG) &&
+          request.bytes == sizeof(FxZ63LogDisplayConfig) &&
+          last_display_config.fill == 0x7015u &&
+          last_display_config.selected == VCL_LOG_SLOG3 &&
+          text_eq((const char *)last_display_config.label[0], "S-Log3") &&
+          text_eq((const char *)last_display_config.label[1], "S-Log3"),
+          "publishes the S-Log3 Log display config and labels");
+    uint32_t display_asset_bytes[4] = {0u, 0u, 0u, 0u};
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        int ok = take_request(FX_EVENT_TICK, 0u, &request) &&
+                 is_call(&request, DISPLAY_TOKEN,
+                         FX_Z63_VIDEO_LOG_DISPLAY_ASSET) &&
+                 request.bytes == sizeof(FxZ63LogDisplayAsset);
+        if (ok) {
+            FxZ63LogDisplayAsset asset;
+            memcpy(&asset, request.data, sizeof(asset));
+            ok = asset.index == i && asset.bytes > 0u &&
+                 asset.bytes <= FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES;
+            display_asset_bytes[i] = asset.bytes;
+        }
+        check(ok, "publishes one fixed Log display PNG asset");
+    }
+    check(display_asset_bytes[0] == 523u &&
+          display_asset_bytes[1] == 746u &&
+          display_asset_bytes[2] == 540u &&
+          display_asset_bytes[3] == 730u,
+          "Log display assets keep the stock PNG byte lengths");
+    check(take_request(FX_EVENT_TICK, 0u, &request) &&
+          is_call(&request, DISPLAY_TOKEN, FX_Z63_VIDEO_LOG_DISPLAY_COMMIT),
+          "commits Log display config and four assets together");
     check(!take_request(FX_EVENT_TICK, 0u, &request),
           "S-Log3 apply cycle completes");
     check(va_stage_calls == 0u && tone_set_calls == 0u &&
@@ -739,6 +813,11 @@ int main(void)
           last_va_record.record[0] == 1u &&
           last_va_record.record[1] == 1u,
           "stages a fixed 280-byte View Assist record with the curve");
+    check(display_config_calls == 2u && display_commit_calls == 2u &&
+          display_asset_calls == 8u &&
+          last_display_config.fill == 0x7017u &&
+          text_eq((const char *)last_display_config.label[0], "Log3G10"),
+          "publishes the Log3G10 Log display config and assets");
     check(commit_calls == 2u && last_commit.log_type == VCL_LOG_LOG3G10 &&
           last_commit.tone == FX_Z63_VIDEO_COLOR_TONE_LOG &&
           tone_set_calls == 0u,
