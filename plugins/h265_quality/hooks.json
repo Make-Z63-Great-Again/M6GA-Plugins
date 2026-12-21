@@ -1,0 +1,25 @@
+{
+  "schema": "m6ga.hooks/v1",
+  "owner": "h265_quality",
+  "routes": [
+    {
+      "site": "0x402fbfcc",
+      "before": "0x144cfd7d",
+      "target": "0x4163b5c0",
+      "kind": "tail",
+      "handler": "fx_z63_h265_selector_gate"
+    },
+    {
+      "site": "0x402ff284",
+      "before": "0x940001f1",
+      "target": "0x402ffa48",
+      "kind": "call",
+      "handler": "fx_z63_h265_rate_gate"
+    }
+  ],
+  "stock": {
+    "fx_z63_h265_stock_copy": "0x4163b5c0",
+    "fx_z63_h265_stock_rate": "0x402ffa48"
+  },
+  "after": "photo_log"
+}
