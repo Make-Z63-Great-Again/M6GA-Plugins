@@ -528,8 +528,9 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         return FX_OK;
 
     case WAIT_UI_POLL:
-        if (reply->result == FX_OK && reply->bytes >= 8u && m2_handle) {
-            const uint8_t *p = reply->data;
+        if (reply->result == FX_OK && reply->bytes >= 12u && m2_handle) {
+            /* FxZ63Menu2Event wire layout: {handle, event, value, reserved}. */
+            const uint8_t *p = reply->data + 4u;
             uint32_t ev = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
                           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
             uint32_t val = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
