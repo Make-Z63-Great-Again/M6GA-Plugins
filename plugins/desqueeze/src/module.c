@@ -429,7 +429,8 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             }
         }
         desq.ready = 1u;
-        desq.op = desq.setup_done ? DS_OP_ACTIVE : DS_OP_MENU_REGISTER;
+        desq.setup_done = 1u;
+        desq.op = DS_OP_ACTIVE;
         break;
     case DS_OP_MENU_REGISTER:
         if (!reply->value[0] || reply->value[0] > UINT32_MAX) {
