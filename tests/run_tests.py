@@ -375,6 +375,32 @@ def test_policy_hosts() -> None:
             check(f"{plugin}: policy host tests", ok, detail)
 
 
+def test_nlog_nr_module_compile() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    check("nlog_nr: module compiler and SDK header available",
+          compiler is not None and (include / "fenestra_sdk.h").is_file())
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    plugin = ROOT / "plugins" / "nlog_nr"
+    with tempfile.TemporaryDirectory(prefix="nlog-nr-module-") as temporary:
+        object_path = Path(temporary) / "nlog_nr_module.o"
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow", "-c",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"), "-o", str(object_path),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("nlog_nr: v2 service module compiles", built.returncode == 0,
+              detail[-400:])
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -391,6 +417,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_nlog_nr_module_compile()
     test_public_export_gate()
     print()
     if failures:

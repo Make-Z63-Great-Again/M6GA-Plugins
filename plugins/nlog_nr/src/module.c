@@ -18,21 +18,14 @@
 #define NLOG_NR_LEVEL_POLL_MS 2000u
 #define NLOG_NR_RETRY_MS 500u
 #define NLOG_NR_BUSY_RETRY_MS 250u
+#define NLOG_NR_REQUEST_POLL_MS 250u
 #define NLOG_NR_STOP_RESTORE_ATTEMPTS 3u
 
 _Static_assert(FX_Z63_TONE_VERSION == 1u, "nlog_nr tone ABI");
 _Static_assert(FX_Z63_LOG_CURVE_VERSION == 1u, "nlog_nr log curve ABI");
 _Static_assert(FX_Z63_MENU_VERSION == 1u, "nlog_nr menu ABI");
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "nlog_nr gate ABI");
-_Static_assert(FX_Z63_NLOG_NR_VERSION == 1u, "nlog_nr ABI");
-_Static_assert(NLOG_NR_TIER_OFF == FX_Z63_NLOG_NR_LEVEL_OFF,
-               "nlog_nr off level");
-_Static_assert(NLOG_NR_TIER_LOW == FX_Z63_NLOG_NR_LEVEL_LOW,
-               "nlog_nr low level");
-_Static_assert(NLOG_NR_TIER_NORMAL == FX_Z63_NLOG_NR_LEVEL_NORMAL,
-               "nlog_nr normal level");
-_Static_assert(NLOG_NR_TIER_HIGH == FX_Z63_NLOG_NR_LEVEL_HIGH,
-               "nlog_nr high level");
+_Static_assert(FX_Z63_NLOG_NR_VERSION == 2u, "nlog_nr ABI");
 _Static_assert(NLOG_NR_LOG_NLOG == FX_Z63_LOG_CURVE_NLOG,
                "nlog_nr N-Log type");
 _Static_assert(NLOG_NR_LOG_SLOG3 == FX_Z63_LOG_CURVE_SLOG3,
@@ -57,7 +50,9 @@ typedef enum {
     NLOG_NR_CALL_LEVEL_BEFORE_APPLY,
     NLOG_NR_CALL_NR_APPLY,
     NLOG_NR_CALL_LEVEL_VERIFY,
-    NLOG_NR_CALL_NR_RESTORE
+    NLOG_NR_CALL_NR_RESTORE,
+    NLOG_NR_CALL_CONFIGURE,
+    NLOG_NR_CALL_TAKE_REQUEST
 } nlog_nr_call;
 
 typedef struct {
@@ -72,6 +67,8 @@ typedef struct {
     uint64_t tone_binding;
     uint64_t log_binding;
     uint64_t nr_binding;
+    FxZ63NlogNrPlan sent_plan;
+    int wire_sent;
     int menu_open;
     int gate_open;
     int tone_open;
@@ -106,6 +103,7 @@ typedef struct {
     uint64_t log_due;
     uint64_t nr_due;
     uint64_t native_due;
+    uint64_t request_due;
     int stopping;
     int stopped;
 } nlog_nr_runtime;
@@ -245,16 +243,73 @@ static int submit_log_detect(const FxServiceModule *api)
 
 static int submit_nr_apply(const FxServiceModule *api, uint32_t tier)
 {
-    return submitted(fx_sdk_z63_nlog_nr_apply(
-                         &runtime.client, api, runtime.nr_binding, tier),
+    return submitted(fx_sdk_z63_tone(
+                         &runtime.client, api, runtime.tone_binding,
+                         FX_Z63_TONE_SET, FX_Z63_TONE_KEY_NLOG_NR_LEVEL, tier),
                      NLOG_NR_CALL_NR_APPLY);
 }
 
-static int submit_nr_restore(const FxServiceModule *api)
+static int submit_nr_restore(const FxServiceModule *api, uint32_t level)
 {
-    return submitted(fx_sdk_z63_nlog_nr_restore(
-                         &runtime.client, api, runtime.nr_binding),
+    return submitted(fx_sdk_z63_tone(
+                         &runtime.client, api, runtime.tone_binding,
+                         FX_Z63_TONE_SET, FX_Z63_TONE_KEY_NLOG_NR_LEVEL, level),
                      NLOG_NR_CALL_NR_RESTORE);
+}
+
+static void build_hook_plan(FxZ63NlogNrPlan *plan)
+{
+    if (!plan)
+        return;
+    *plan = (FxZ63NlogNrPlan){0};
+    plan->active = runtime.gate_on && nlog_nr_active(&runtime.policy) ? 1u : 0u;
+    plan->r115_stock_result = NLOG_NR_STOCK_TONE_SHARED;
+    plan->r115_key0 = NLOG_NR_TONE_KEY_H265;
+    plan->r115_key1 = NLOG_NR_TONE_KEY_PRORES;
+    plan->frame_tone = NLOG_NR_STOCK_TONE_SHARED;
+    plan->file_type_key = NLOG_NR_FILE_TYPE_KEY;
+    plan->file_type0 = NLOG_NR_FILE_H265;
+    plan->file_type1 = NLOG_NR_FILE_PRORES;
+    plan->level_key = FX_Z63_TONE_KEY_NLOG_NR_LEVEL;
+    plan->level_count = NLOG_NR_TIER_COUNT;
+    plan->rollback_valid = runtime.policy.saved_valid ? 1u : 0u;
+    plan->rollback_level = runtime.policy.saved_level;
+    plan->mirror_allowed = plan->active ? 1u : 0u;
+    plan->mirror_selected = plan->active &&
+                            runtime.policy.nlog_nr_selected ? 1u : 0u;
+    plan->mirror_level = nlog_nr_selected_tier(&runtime.policy);
+}
+
+static int plan_same(const FxZ63NlogNrPlan *left,
+                     const FxZ63NlogNrPlan *right)
+{
+    const uint32_t *a = (const uint32_t *)left;
+    const uint32_t *b = (const uint32_t *)right;
+    if (!left || !right)
+        return 0;
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof(*left) / sizeof(uint32_t)); ++i)
+        if (a[i] != b[i])
+            return 0;
+    return 1;
+}
+
+static int submit_configure(const FxServiceModule *api)
+{
+    FxZ63NlogNrPlan plan;
+    build_hook_plan(&plan);
+    if (!submitted(fx_sdk_z63_nlog_nr_configure(
+                       &runtime.client, api, runtime.nr_binding, &plan),
+                   NLOG_NR_CALL_CONFIGURE))
+        return 0;
+    runtime.sent_plan = plan;
+    return 1;
+}
+
+static int submit_take_request(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_nlog_nr_take_request(
+                         &runtime.client, api, runtime.nr_binding),
+                     NLOG_NR_CALL_TAKE_REQUEST);
 }
 
 static void queue_menu_event(uint32_t event, uint32_t value)
@@ -293,6 +348,8 @@ static void set_gate_on(void)
     runtime.log_due = 0u;
     runtime.native_due = 0u;
     runtime.menu_value_valid = 0;
+    runtime.wire_sent = 0;
+    runtime.request_due = 0u;
 }
 
 static void set_gate_off(int restore)
@@ -311,6 +368,8 @@ static void set_gate_off(int restore)
     runtime.native_due = 0u;
     runtime.menu_value_valid = 0;
     runtime.menu_due = 0u;
+    runtime.wire_sent = 0;
+    runtime.request_due = 0u;
     if (restore && had_work) {
         runtime.restore_pending = 1;
         runtime.restore_force = 1;
@@ -330,6 +389,7 @@ static void finish_restore(const FxServiceModule *api)
     runtime.desired_tier = NLOG_NR_TIER_OFF;
     runtime.native_due = 0u;
     runtime.menu_value_valid = 0;
+    runtime.wire_sent = 0;
     if (!runtime.gate_on) {
         runtime.policy.nlog_nr = NLOG_NR_TIER_OFF;
         runtime.policy.nlog_nr_selected = 0u;
@@ -355,6 +415,7 @@ static void begin_stop(void)
         runtime.restore_force = 1;
     }
     runtime.wait_until = 0u;
+    runtime.wire_sent = 0;
 }
 
 static int select_tier(uint32_t tier)
@@ -436,27 +497,27 @@ static int policy_self_check(void)
 
 static int step_restore(const FxServiceModule *api)
 {
-    if (runtime.policy.saved_valid) {
-        nlog_nr_restore_plan plan = nlog_nr_plan_restore(&runtime.policy);
-        if (plan.result != NLOG_NR_OK) {
-            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+    if (!runtime.policy.saved_valid) {
+        finish_restore(api);
+        return 0;
+    }
+    nlog_nr_restore_plan plan = nlog_nr_plan_restore(&runtime.policy);
+    if (plan.result != NLOG_NR_OK) {
+        schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return 1;
+    }
+    if (!plan.needs_write && !runtime.restore_force) {
+        finish_restore(api);
+        return 0;
+    }
+    runtime.policy.saved_level = plan.level;
+    if (!runtime.tone_open) {
+        if (submit_open_tone(api))
             return 1;
-        }
-        if (!plan.needs_write && !runtime.restore_force) {
-            finish_restore(api);
-            return 0;
-        }
-        runtime.policy.saved_level = plan.level;
-    } else if (!runtime.restore_force &&
-               !runtime.policy.nlog_nr_selected) {
-        finish_restore(api);
-        return 0;
+        schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return 1;
     }
-    if (!runtime.nr_open) {
-        finish_restore(api);
-        return 0;
-    }
-    if (!submit_nr_restore(api)) {
+    if (!submit_nr_restore(api, plan.level)) {
         schedule(api, NLOG_NR_BUSY_RETRY_MS);
         return 1;
     }
@@ -540,6 +601,28 @@ static void handle_reply(const FxServiceModule *api,
         } else {
             runtime.nr_due = deadline(api, NLOG_NR_RETRY_MS);
             schedule(api, 100u);
+        }
+        break;
+    case NLOG_NR_CALL_CONFIGURE:
+        if (reply->result == (uint32_t)FX_OK) {
+            runtime.wire_sent = 1;
+            runtime.request_due = api->time_ms;
+        } else {
+            runtime.wire_sent = 0;
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        }
+        break;
+    case NLOG_NR_CALL_TAKE_REQUEST:
+        if (reply->result == (uint32_t)FX_OK && reply->value[0] <= 3u) {
+            (void)select_tier((uint32_t)reply->value[0]);
+            runtime.request_due = 0u;
+            runtime.wait_until = api->time_ms;
+        } else if (reply->result == (uint32_t)FX_EMPTY) {
+            runtime.request_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.request_due = deadline(api, NLOG_NR_RETRY_MS);
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
         }
         break;
     case NLOG_NR_CALL_GATE_GET:
@@ -684,6 +767,10 @@ static void handle_reply(const FxServiceModule *api,
             if (plan.result == NLOG_NR_OK && plan.read_current) {
                 runtime.plan_tier = plan.tier;
                 runtime.plan_valid = 1;
+                if (!runtime.policy.saved_valid) {
+                    runtime.policy.saved_level = value;
+                    runtime.policy.saved_valid = 1u;
+                }
                 if (!submit_nr_apply(api, plan.tier))
                     schedule(api, NLOG_NR_BUSY_RETRY_MS);
             } else if (plan.result == NLOG_NR_ERR_INACTIVE) {
@@ -948,6 +1035,37 @@ static void step_normal(const FxServiceModule *api)
             runtime.native_due = deadline(api, 300u);
         }
         schedule(api, 100u);
+        return;
+    }
+
+    FxZ63NlogNrPlan plan;
+    build_hook_plan(&plan);
+    if (!runtime.wire_sent || !plan_same(&plan, &runtime.sent_plan)) {
+        if (!runtime.nr_open) {
+            if (runtime.nr_due <= now) {
+                if (submit_open_nr(api))
+                    return;
+                runtime.nr_due = deadline(api, NLOG_NR_RETRY_MS);
+            }
+            schedule(api, 100u);
+            return;
+        }
+        if (submit_configure(api)) {
+            runtime.request_due = deadline(api, 100u);
+            schedule(api, 50u);
+            return;
+        }
+        schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return;
+    }
+    if (runtime.request_due <= now) {
+        if (submit_take_request(api)) {
+            runtime.request_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+            schedule(api, 50u);
+            return;
+        }
+        runtime.request_due = deadline(api, NLOG_NR_BUSY_RETRY_MS);
+        schedule(api, 50u);
         return;
     }
 

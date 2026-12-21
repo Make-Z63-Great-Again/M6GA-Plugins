@@ -6,28 +6,29 @@ N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与退出恢复的纯�
 - 插件 ID：`nlog_nr`，产物 `nlog_nr.wlm` / `nlog_nr.manifest.json`。
 - 默认状态：**关闭**（`switch.default=false`），关闭时保持原厂路径。
 - 不含任何固件地址、帧偏移写入、`*_routes.S`、cave、TDNR 表数据或卡 I/O；
-  全部读写经下述服务。
+  全部原生设置读写经下述服务，函数体不持有地址。
 
 ## 依赖的 SDK 服务
 
-- `z63.tone`：`READ(level, file_type)` / `WRITE(level)`。Port 在白名单内解析
-  原生键，插件不持有任何固定键值。
+- `z63.tone`：`READ(level, file_type)` / `WRITE(level)`。应用、回读、失败
+  回滚与恢复直接由插件发起；Port 只做白名单和 APP_READY 校验。
 - `z63.log_curve`：查询当前选中的 Log 类型，用于 N-Log 互锁。
 - `z63.menu`：注册降噪档位行（高 / 标准 / 低 / 关）并分发选择事件。
 - `z63.gate`：master 开关、功能准入与持久化；默认关闭，APP_READY 前不持久化。
-- `z63.nlog_nr`：Port 侧原语封装——原厂 reason-115 tone 查询、原厂降噪档位
-  查询、以及把判定结果写入帧槽并切换原厂 TDNR 表。
+- `z63.nlog_nr` v2：插件发布 `CONFIGURE(plan)` 标量计划并轮询
+  `TAKE_REQUEST` 菜单请求；Port 只保留同步钩子（reason-115、帧构建）、
+  原厂查询与失活回滚，不再持有 apply/restore 状态机。
 
 ## 目录
 
 - `include/nlog_nr_policy.h` / `src/nlog_nr_policy.c`：纯 C11 策略，仅依赖
   `<stdint.h>`，无 SDK 头、无 I/O、无全局状态，可直接在主机编译测试。
-- `src/module.c`：WLM 入口占位，声明五项服务绑定，不持有地址。
+- `src/module.c`：WLM 入口，执行策略、调用 tone 事务并向 Port 发布钩子计划。
 - `plugin.json`：`m6ga.plugin/v1` 清单，`switch.default=false`。
 
 ## 从 Fenestra 9085628 提取的规则
 
-来源：`src/platform/z63_c201/nlog_nr_runtime.c` / `.h` 与 `item51.c` 中的
+来源：`src/platform/z63_c201/nlog_nr_runtime.c` / `.h`（迁出前）与 `item51.c` 中的
 N-Log NR 状态读取，配套 `docs/z63-item51.md` 的行为说明。
 
 - 档位：关=0 / 低=1 / 标准=2 / 高=3，共 4 档；越界档位一律拒绝。
@@ -57,7 +58,8 @@ N-Log NR 状态读取，配套 `docs/z63-item51.md` 的行为说明。
   `FENESTRA_SDK_DIR` 指向导出的 SDK 头目录（含 `fenestra_sdk.h`）。
 - Host 测试：`python -B tests/run_tests.py`，自动查找 `gcc`/`clang`
   编译并运行 `tests/nlog_nr_policy_test.c` + `src/nlog_nr_policy.c`，
-  同时校验清单、默认关闭、无裸地址、无路由汇编及公开发布 0 违规。
+  同时校验清单、默认关闭、无裸地址、无路由汇编、v2 模块编译及公开发布
+  0 违规。
 
 ## 来源与许可
 
@@ -66,7 +68,7 @@ N-Log NR 状态读取，配套 `docs/z63-item51.md` 的行为说明。
 
 ## 验收边界
 
-当前已通过 host 单元测试、清单校验与脱敏检查，并使用扩展 SDK 以
-`-Werror` 编译 portable ABI-1 `nlog_nr.wlm`（保留完整策略符号）；未跑 QEMU、
-未上真机，未验证真实帧 NR 写入、菜单接线与卡持久化；本仓库不写卡、
-不写 Flash/NVM。
+当前已通过 host 单元测试、v2 模块编译、清单校验与脱敏检查；本分支未跑
+QEMU、未上真机，未验证真实帧 NR 写入、菜单接线与卡持久化；本仓库不写卡、
+不写 Flash/NVM。现有 `z63.menu` 仅注册功能行，原生档位页仍是 Port 兼容
+入口并把点击转为 `TAKE_REQUEST`，完整自声明待 `z63.menu v2`。
