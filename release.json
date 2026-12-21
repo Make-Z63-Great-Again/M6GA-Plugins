@@ -12,6 +12,16 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "raw_precapture",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.raw.precapture",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/raw_precapture"
     }
   ]
 }
