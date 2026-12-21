@@ -9,9 +9,12 @@ no third-party deps.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,11 +32,28 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 # Bare firmware addresses: 8-hex-digit constants like 0x00C12345 in plugin
 # C sources. Plugins must go through SDK service handles, never raw addresses.
 BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
+EXPECTED_PHOTO_TOOLS_SERVICES = {
+    "z63.photo.tools", "z63.menu", "z63.gate",
+}
+FORBIDDEN_PHOTO_TOOLS_TOKENS = (
+    ("route_asm", re.compile(r"_routes\.S\b")),
+    ("firmware_symbol", re.compile(r"\bfx_z63_")),
+    ("cave_write_primitive", re.compile(
+        r"\b(?:patch32|patch_block|a64_emit|a64_buf_mov64)\b")),
+    ("direct_mmio", re.compile(
+        r"\b(?:MMIO|NOR_WRITE)\b|volatile\s+uint(?:8|16|32)_t\s*\*")),
+    ("atomic_or_volatile", re.compile(r"\batomic_|\bvolatile\b")),
+    ("direct_card_io", re.compile(
+        r"\bfx_card_boot_(?:open|read_native)\b")),
+)
 
 failures: list[str] = []
+checks_run = 0
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
+    global checks_run
+    checks_run += 1
     status = "PASS" if ok else "FAIL"
     print(f"[{status}] {name}" + (f" - {detail}" if detail else ""))
     if not ok:
@@ -114,6 +134,120 @@ def test_no_bare_addresses() -> None:
           "; ".join(offenders[:5]))
 
 
+def test_photo_tools_contract() -> None:
+    plugin_dir = ROOT / "plugins" / "photo_tools"
+    manifest = load_json(plugin_dir / "plugin.json")
+    if manifest is None:
+        return
+    check("photo_tools: requires three SDK services",
+          set(manifest.get("requires", [])) == EXPECTED_PHOTO_TOOLS_SERVICES,
+          f"requires={manifest.get('requires')}")
+    module = plugin_dir / "src" / "module.c"
+    module_text = module.read_text(encoding="utf-8") if module.is_file() else ""
+    missing = sorted(
+        service for service in EXPECTED_PHOTO_TOOLS_SERVICES
+        if service not in module_text
+    )
+    check("photo_tools: module references all service names",
+          not missing, f"missing={missing}")
+    for rel in manifest.get("sources", []):
+        check(f"photo_tools: source exists {rel}",
+              (plugin_dir / rel).is_file())
+    for rel in manifest.get("includes", []):
+        check(f"photo_tools: include dir exists {rel}",
+              (plugin_dir / rel).is_dir())
+    asm_files = [
+        path.relative_to(ROOT).as_posix()
+        for path in plugin_dir.rglob("*.S")
+    ]
+    check("photo_tools: no route assembly in plugin", not asm_files,
+          "; ".join(asm_files[:5]))
+    offenders = []
+    for c_file in sorted(plugin_dir.glob("src/*.c")) + sorted(
+            plugin_dir.glob("include/*.h")):
+        for number, line in enumerate(
+                c_file.read_text(encoding="utf-8").splitlines(), 1):
+            for name, pattern in FORBIDDEN_PHOTO_TOOLS_TOKENS:
+                if pattern.search(line):
+                    offenders.append(
+                        f"{c_file.relative_to(ROOT)}:{number}:{name}"
+                    )
+    check("photo_tools: pure policy has no firmware or card primitives",
+          not offenders, "; ".join(offenders[:5]))
+
+
+def find_c_compiler() -> str | None:
+    candidates = []
+    env = os.environ.get("CC")
+    if env:
+        candidates.append(env)
+    candidates += ["gcc", "clang", "cc"]
+    drive = os.environ.get("SystemDrive", "C:")
+    candidates += [
+        f"{drive}/msys64/mingw64/bin/gcc.exe",
+        f"{drive}/msys64/ucrt64/bin/gcc.exe",
+    ]
+    program_files = os.environ.get("ProgramFiles")
+    if program_files:
+        candidates.append(
+            str(Path(program_files) / "LLVM" / "bin" / "clang.exe")
+        )
+    for candidate in candidates:
+        found = shutil.which(candidate)
+        if found:
+            return found
+        path = Path(candidate)
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def test_photo_tools_host() -> None:
+    compiler = find_c_compiler()
+    check("photo_tools: host C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = (
+        str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    )
+    plugin_dir = ROOT / "plugins" / "photo_tools"
+    with tempfile.TemporaryDirectory(prefix="m6ga-photo-tools-") as temporary:
+        binary = Path(temporary) / (
+            "photo_tools_policy_test.exe"
+            if os.name == "nt"
+            else "photo_tools_policy_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "photo_tools_policy.c"),
+            str(ROOT / "tests" / "photo_tools_policy_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(
+            command, capture_output=True, text=True, env=env
+        )
+        detail = (built.stdout + built.stderr).strip()
+        check("photo_tools: host unit test builds", built.returncode == 0,
+              detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run(
+            [str(binary)], capture_output=True, text=True,
+            timeout=120, env=env
+        )
+        output = (result.stdout + result.stderr).strip()
+        match = re.search(r"photo_tools policy: (\d+) checks passed", output)
+        count = int(match.group(1)) if match else 0
+        check("photo_tools: host unit tests pass",
+              result.returncode == 0 and match is not None,
+              output.splitlines()[-1] if output else "")
+        check("photo_tools: host check count", count >= 140,
+              f"{count} checks")
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -127,12 +261,14 @@ def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_photo_tools_contract()
+    test_photo_tools_host()
     test_public_export_gate()
     print()
     if failures:
         print(f"{len(failures)} check(s) failed: {failures}")
         return 1
-    print("all scaffold checks passed")
+    print(f"all scaffold checks passed ({checks_run} checks)")
     return 0
 
 
