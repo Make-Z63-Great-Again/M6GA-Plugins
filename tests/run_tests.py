@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Host-side checks for the M6GA-Plugins scaffold.
+"""Host-side checks for the M6GA-Plugins tree.
 
 Validates release.json against plugins/*/plugin.json, scans plugin sources
-for bare firmware addresses, and runs the public-export gate. Pure stdlib,
-no third-party deps.
+for bare firmware addresses and route assembly, compiles/runs the pure C
+pixel_shift policy tests, and runs the public-export gate. Pure stdlib.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,13 +34,19 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
 
 failures: list[str] = []
+passed_checks = 0
+pixel_shift_cases = 0
+pixel_shift_total = 0
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
+    global passed_checks
     status = "PASS" if ok else "FAIL"
     print(f"[{status}] {name}" + (f" - {detail}" if detail else ""))
     if not ok:
         failures.append(name)
+    else:
+        passed_checks += 1
 
 
 def load_json(path: Path) -> dict | None:
@@ -114,6 +123,86 @@ def test_no_bare_addresses() -> None:
           "; ".join(offenders[:5]))
 
 
+def test_no_route_assembly() -> None:
+    offenders = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted(ROOT.glob("plugins/**/*_routes.S"))
+    ]
+    check("no *_routes.S in plugin tree", not offenders,
+          "; ".join(offenders[:5]))
+
+
+def find_c_compiler() -> str | None:
+    candidates = []
+    env_cc = os.environ.get("CC", "").strip()
+    if env_cc:
+        candidates.append(env_cc)
+    candidates.extend(["gcc", "clang", "cc"])
+    for candidate in candidates:
+        found = shutil.which(candidate)
+        if found:
+            return found
+    if os.name == "nt":
+        drive = Path(os.environ.get("SystemDrive", "C:") + os.sep)
+        roots = (
+            drive / "msys64" / "mingw64" / "bin",
+            drive / "msys64" / "ucrt64" / "bin",
+            Path(os.environ.get("ProgramFiles", "C:/Program Files")) /
+            "LLVM" / "bin",
+        )
+        for root in roots:
+            for exe in ("gcc.exe", "clang.exe"):
+                candidate = root / exe
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
+def test_pixel_shift_policy_host() -> None:
+    global pixel_shift_cases, pixel_shift_total
+    compiler = find_c_compiler()
+    check("pixel_shift: host C compiler available", compiler is not None,
+          "" if compiler else "set CC or install gcc/clang")
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    plugin = ROOT / "plugins" / "pixel_shift"
+    with tempfile.TemporaryDirectory(prefix="m6ga-pixel-shift-") as temporary:
+        binary = Path(temporary) / (
+            "pixel_shift_policy_test.exe" if os.name == "nt"
+            else "pixel_shift_policy_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "pixel_shift_policy.c"),
+            str(ROOT / "tests" / "pixel_shift_policy_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("pixel_shift: policy host tests compile", built.returncode == 0,
+              detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=30, env=env)
+        output = (result.stdout + result.stderr).strip()
+        match = re.search(
+            r"PASS pixel_shift_policy: (\d+)/(\d+) assertions", output)
+        if match:
+            pixel_shift_cases = int(match.group(1))
+            pixel_shift_total = int(match.group(2))
+        summary = output.splitlines()[-1] if output else ""
+        ok = (result.returncode == 0 and match is not None and
+              pixel_shift_cases == pixel_shift_total and
+              pixel_shift_cases > 0)
+        check("pixel_shift: policy host tests", ok, summary)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -127,12 +216,17 @@ def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_no_route_assembly()
+    test_pixel_shift_policy_host()
     test_public_export_gate()
     print()
     if failures:
         print(f"{len(failures)} check(s) failed: {failures}")
         return 1
-    print("all scaffold checks passed")
+    print(
+        f"all scaffold checks passed ({passed_checks} checks, "
+        f"{pixel_shift_cases}/{pixel_shift_total} pixel_shift host assertions)"
+    )
     return 0
 
 

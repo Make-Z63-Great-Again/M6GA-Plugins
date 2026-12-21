@@ -12,6 +12,16 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "pixel_shift",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.photo.pixel_shift",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/pixel_shift"
     }
   ]
 }
