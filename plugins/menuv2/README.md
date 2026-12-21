@@ -25,7 +25,7 @@ Port 内置目录（`z63_feature_catalog`）里没有 `menuv2.*`。
 ```sh
 python3 -B "$FENESTRA_SDK/fenestra.py" module src/module.c \
   --id menuv2 --version 0.1.0 --portable --required 0x330000 --optional 0x0 \
-  --feature-id org.m6ga.menuv2 --include-dir "$FENESTRA_SDK/include" \
+  --feature-id org.m6ga.menuv2 --requires service:z63.menu --include-dir "$FENESTRA_SDK/include" \
   --emit-manifest --output-dir build/menuv2
 ```
 
