@@ -478,6 +478,49 @@ def test_desqueeze_policy_host() -> None:
         check("desqueeze: policy host tests", ok, summary)
 
 
+def test_desqueeze_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    check("desqueeze: module contract compiler available",
+          compiler is not None and (include / "fenestra_sdk.h").is_file())
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    plugin = ROOT / "plugins" / "desqueeze"
+    with tempfile.TemporaryDirectory(prefix="desqueeze-module-") as temporary:
+        exe = Path(temporary) / (
+            "desqueeze_module_contract_test.exe" if os.name == "nt"
+            else "desqueeze_module_contract_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "desqueeze_policy.c"),
+            str(ROOT / "tests" / "desqueeze_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("desqueeze: module contract test builds",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                timeout=30)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed_lines = [line for line in lines if line.startswith("FAIL ")]
+        summary = f"{passed}/{passed + len(failed_lines)} cases"
+        check("desqueeze: module service contract",
+              result.returncode == 0 and passed > 0 and not failed_lines,
+              summary)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -500,6 +543,7 @@ def main() -> int:
     test_nraw_tier_policy_host()
     test_opengate_policy()
     test_desqueeze_policy_host()
+    test_desqueeze_module_contract()
     test_public_export_gate()
     print()
     if failures:
