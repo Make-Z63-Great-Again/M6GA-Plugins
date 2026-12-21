@@ -56,7 +56,6 @@ static uint32_t m2_shown_valid;
 static uint32_t phase;
 static uint32_t revision;
 static uint32_t record_revision;
-static uint32_t ui_caps;
 static uint32_t ui_choice_ready;
 static uint32_t shown_value;
 static uint32_t shown_enabled;
@@ -69,10 +68,6 @@ static uint32_t stop_requested;
 static prc_state policy;
 static FxZ63ProResStatus status;
 static FxZ63RecordStatus record_status;
-
-static const char *const grade_labels[PRC_GRADE_COUNT] = {
-    "422 HQ", "422", "422 LT", "422 Proxy",
-};
 
 static void copy_text(char *dst, uint32_t capacity, const char *src) {
     uint32_t i = 0u;

@@ -72,9 +72,6 @@ typedef struct {
 } DesqRuntime;
 
 static DesqRuntime desq;
-static const char *const ratio_labels[FX_Z63_DESQ_COUNT] = {
-    "Off", "1.25x", "1.30x", "1.33x", "1.50x", "1.60x", "1.80x", "2.00x",
-};
 
 static uint32_t read_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |

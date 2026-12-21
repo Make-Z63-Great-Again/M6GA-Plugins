@@ -79,47 +79,6 @@ static void publish_status_text(const char *text)
     if (!ui_step(api)) return 0; \
 } while (0)
 
-static void build_page(FxUiControl *control)
-{
-    zero_bytes(control, (uint32_t)sizeof(*control));
-    control->abi = 1u;
-    control->bytes = (uint32_t)sizeof(*control);
-    control->id = UI_PAGE_ID;
-    control->kind = FX_UI_PAGE;
-    control->flags = FX_UI_VISIBLE | FX_UI_ENABLED;
-    copy_text(control->label, (uint32_t)sizeof(control->label), "AI 模型");
-}
-
-static void build_choice(FxUiControl *control)
-{
-    zero_bytes(control, (uint32_t)sizeof(*control));
-    control->abi = 1u;
-    control->bytes = (uint32_t)sizeof(*control);
-    control->id = UI_CHOICE_ID;
-    control->parent = UI_PAGE_ID;
-    control->kind = FX_UI_CHOICE;
-    control->flags = FX_UI_VISIBLE | FX_UI_ENABLED;
-    control->value = g.subject;
-    control->option_count = FX_Z63_AI_SUBJECT_COUNT;
-    copy_text(control->label, (uint32_t)sizeof(control->label), "AF 主体");
-    for (uint32_t i = 0u; i < FX_Z63_AI_SUBJECT_COUNT; ++i)
-        copy_text(control->options[i], (uint32_t)sizeof(control->options[i]),
-                  ai_subject_label(i));
-}
-
-static void build_action(FxUiControl *control)
-{
-    zero_bytes(control, (uint32_t)sizeof(*control));
-    control->abi = 1u;
-    control->bytes = (uint32_t)sizeof(*control);
-    control->id = UI_ACTION_ID;
-    control->parent = UI_PAGE_ID;
-    control->kind = FX_UI_ACTION;
-    control->flags = FX_UI_VISIBLE | FX_UI_ENABLED;
-    copy_text(control->label, (uint32_t)sizeof(control->label), "切换模型版本");
-    copy_text(control->text, (uint32_t)sizeof(control->text), g.status);
-}
-
 static const uint32_t k_ai_bird_variants[FX_Z63_MENU2_OPTIONS] = {
     FX_Z63_AI_VARIANT_STOCK, FX_Z63_AI_VARIANT_OPT,
     FX_Z63_AI_VARIANT_BIRD_V3, FX_Z63_AI_VARIANT_BIRD_V4,

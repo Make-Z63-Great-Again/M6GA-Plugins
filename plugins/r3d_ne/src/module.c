@@ -69,7 +69,6 @@ static uint64_t card_binding;
 static uint64_t ready_probe_binding;
 static uint64_t menu_binding;
 static uint32_t m2_handle;
-static uint32_t m2_shown_valid;
 static uint64_t file_handle;
 static uint64_t r3d_open_retry_at;
 static uint64_t ready_probe_retry_at;
@@ -520,11 +519,9 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             ui_dirty = 1u;
         } else if (ui_stage == 1u && reply->value[0]) {
             m2_handle = (uint32_t)reply->value[0];
-            m2_shown_valid = 0u;
             ui_stage = 3u;
             ui_dirty = 1u;
         } else {
-            m2_shown_valid = 1u;
             ui_stage = 3u;
             ui_dirty = 0u;
         }
@@ -538,7 +535,6 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             uint32_t val = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
                            ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
             if (ev == FX_Z63_MENU2_CONTROL_TOGGLE) {
-                m2_shown_valid = 0u;
                 ui_dirty = 1u;
                 FxUiEvent event = {0};
                 event.control = R3D_UI_SWITCH_ID;
