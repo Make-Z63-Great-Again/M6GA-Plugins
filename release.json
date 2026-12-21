@@ -17,9 +17,7 @@
       "id": "photo_enhance",
       "version": "0.1.0",
       "required_sdk_services": [
-        "camera.photo.color",
         "camera.photo.enhance",
-        "card.files",
         "z63.gate",
         "z63.menu"
       ],
