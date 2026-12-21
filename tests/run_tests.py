@@ -272,6 +272,57 @@ def test_dehaze_policy_host() -> None:
         check("dehaze: policy host tests", ok, detail)
 
 
+def test_dehaze_module_runtime() -> None:
+    compiler = find_c_compiler()
+    check("dehaze: module host C compiler available", compiler is not None,
+          "" if compiler else "set CC or install gcc/clang")
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    plugin_dir = ROOT / "plugins" / "dehaze"
+    raw_sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not raw_sdk:
+        print("[SKIP] dehaze: module runtime requires FENESTRA_SDK_DIR")
+        return
+    sdk_root = Path(raw_sdk)
+    if not (sdk_root / "include" / "fenestra_sdk.h").is_file():
+        check("dehaze: module host SDK headers available", False,
+              f"FENESTRA_SDK_DIR missing headers; checked {sdk_root}")
+        return
+    with tempfile.TemporaryDirectory(prefix="m6ga-dehaze-module-") as temporary:
+        binary = Path(temporary) / (
+            "dehaze_module_test.exe" if os.name == "nt"
+            else "dehaze_module_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(sdk_root / "include"),
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "module.c"),
+            str(plugin_dir / "src" / "dehaze_policy.c"),
+            str(ROOT / "tests" / "dehaze_module_contract_test.c"),
+            "-o", str(binary),
+        ]
+        build = subprocess.run(command, capture_output=True, text=True, env=env)
+        if build.returncode != 0:
+            lines = (build.stdout + build.stderr).strip().splitlines()
+            check("dehaze: module host tests compile", False,
+                  lines[-1] if lines else f"exit {build.returncode}")
+            return
+        check("dehaze: module host tests compile", True)
+        result = subprocess.run(
+            [str(binary)], capture_output=True, text=True, env=env, timeout=30)
+        lines = result.stdout.splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        ok = result.returncode == 0 and passed > 0 and not failed
+        detail = f"{passed}/{passed + len(failed)} cases"
+        if not ok:
+            detail += "; " + (failed[0] if failed else result.stderr.strip())
+        check("dehaze: module runtime contract", ok, detail)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -288,6 +339,7 @@ def main() -> int:
     test_no_route_assembly()
     test_dehaze_contract()
     test_dehaze_policy_host()
+    test_dehaze_module_runtime()
     test_public_export_gate()
     print()
     if failures:
