@@ -15,7 +15,9 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE★ RAW 预拍 portable WLM 模块
   HE strip 保活账本。
 - 固件地址、原厂对象/设置读取、请求与帧对象指针校验、内存屏障、临时模式
   写回/CAS、strip 释放调用、站点 hook/cave 和全部 `*_routes.S` 留在 Port
-  服务侧；本插件不含任何固件地址、汇编、卡 I/O、Flash/NVM 写入或锁等待。
+  钩子侧；业务选择、HSFC/组合/有效画质判定和策略参数在本模块中计算，经
+  `z63.raw.precapture CONFIGURE` 发布。本插件不含任何固件地址、汇编、卡 I/O、
+  Flash/NVM 写入或锁等待。
 
 ## 目标与依赖
 
@@ -25,9 +27,10 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE★ RAW 预拍 portable WLM 模块
   （QUERY | FILES | MENU | BINDING）；最低 BOOT/Port 组合待 Port 服务冻结。
 - 默认状态：**关闭**（`switch.default=false`）。原功能不新增 Fenestra 菜单行，
   只读取原生释放模式、画质、RAW 记录压缩、JPEG 档位与星标设置。
-- 依赖服务（阶段 3 接线待冻结）：
-  - `z63.raw.precapture`：Port 侧预拍钩子、设置读取、帧/strip 元数据与账本
-    诊断计数适配。
+- 依赖服务：
+  - `z63.raw.precapture`：`SNAPSHOT` 读取标量输入，插件计算后
+    `CONFIGURE` 发布钩子计划，`STATUS` 核验 Port 实际值与账本计数；Port 侧
+    只保留原厂调用、帧/strip 安全校验和同步钩子。
   - `z63.gate`：Fenestra 总开关、主开关与 `raw_precapture` feature gate 查询。
 - 配置：本模块不写配置、菜单或卡文件；停用方式为保持开关关闭或按框架约定
   将 WLM 重命名为 `.wlm.disabled`。
@@ -86,7 +89,7 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE★ RAW 预拍 portable WLM 模块
 ## 入口与构建
 
 - 入口：`src/module.c` 导出 `fenestra_module_entry`，经 `FxModuleServices`
-  打开 `z63.gate` / `z63.raw.precapture` 并调用策略层；默认关闭，卸载时清 gate
+  读取快照、计算策略、发布计划并按现任策略核验状态；默认关闭，卸载时清 gate
   并在就绪后持久化。
 - 构建：使用 `FENESTRA_SDK_DIR/host/build_sdk_module.py` 的 `--portable` 模式，
   传入本插件两个策略源文件，并由 LLVM bin 提供 `clang` / `ld.lld`。
@@ -98,7 +101,7 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE★ RAW 预拍 portable WLM 模块
 ## 验收边界
 
 - 主机侧通过：`tests/run_tests.py` 全部通过，其中 `raw_precapture`
-  纯策略 host 用例 385/385、模块服务契约 41/41；`tools/check_public_export.py` 0 违规。
+  纯策略 host 用例 385/385、模块服务契约 53/53；`tools/check_public_export.py` 0 违规。
 - 未做：QEMU、真机
   C15/C30/C60/C120 预拍、HE★ 实际码流、写卡兼容性、热/带宽与原厂性能验收。
   本仓库只读源码与主机策略验证，不写卡、不写 Flash/NVM、不刷机。
