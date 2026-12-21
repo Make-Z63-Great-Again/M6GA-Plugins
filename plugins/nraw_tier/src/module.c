@@ -1,13 +1,13 @@
 /* N-RAW tier WLM module wired to camera.video.codec_nraw v2 and z63.menu v2.
  * Declares "N-RAW 档位" under 扩展功能 > 视频功能 with five option rows
- * (原厂 / High / Fine / Normal / Basic) showing real applied status. */
+ * (默认 / High / Fine / Normal / Basic) showing real applied status. */
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "nraw_tier_policy.h"
 
 #define NRAW_RETRY_MS 250u
 #define NRAW_STATUS_MS 1000u
-#define NRAW_MENU_ROWS 6u /* [0]=subpage, [1..5]=原厂/High/Fine/Normal/Basic */
+#define NRAW_MENU_ROWS 6u /* [0]=subpage, [1..5]=默认/High/Fine/Normal/Basic */
 #define NRAW_ROWS 5u
 #define NRAW_OPT_IDLE 0u
 #define NRAW_OPT_ACTIVE 1u
@@ -59,10 +59,10 @@ static const uint16_t k_opt_active[] = {0x5df2u, 0x751fu, 0x6548u, 0u}; /* 已�
 static const uint16_t k_opt_fail[] = {0x5931u, 0x8d25u, 0u};           /* 失败 */
 static const uint16_t k_parent_zh[] = {'N','-','R','A','W',' ',0x6863u,0x4f4du,0u}; /* N-RAW 档位 */
 static const uint16_t k_parent_en[] = {'N','-','R','A','W',' ','T','i','e','r',0u};
-static const uint16_t k_off_zh[] = {0x539fu, 0x5382u, 0u};             /* 原厂 */
-static const uint16_t k_off_en[] = {'S','t','o','c','k',0u};
-static const uint16_t k_high_zh[] = {'H','i','g','h','(',0x539fu,0x5382u,')',0u}; /* High(原厂) */
-static const uint16_t k_high_en[] = {'H','i','g','h','(','S','t','o','c','k',')',0u};
+static const uint16_t k_off_zh[] = {0x9ed8u, 0x8ba4u, 0u};             /* 默认 */
+static const uint16_t k_off_en[] = {'D','e','f','a','u','l','t',0u};
+static const uint16_t k_high_zh[] = {'H','i','g','h',0u};
+static const uint16_t k_high_en[] = {'H','i','g','h',0u};
 static const uint16_t k_fine[] = {'F','i','n','e',0u};
 static const uint16_t k_norm[] = {'N','o','r','m','a','l',0u};
 static const uint16_t k_basic[] = {'B','a','s','i','c',0u};

@@ -85,7 +85,7 @@ static const uint32_t k_ai_bird_variants[FX_Z63_MENU2_OPTIONS] = {
 };
 static const uint16_t k_ai_title_zh[] = {'A','I',' ',0x9e1fu,0x7c7bu,0x6a21u,0x578bu,0u}; /* AI 鸟类模型 */
 static const uint16_t k_ai_title_en[] = {'A','I',' ','B','i','r','d',' ','M','o','d','e','l',0u};
-static const uint16_t k_ai_opt0[] = {0x539fu,0x5382u,0u}; /* 原厂 */
+static const uint16_t k_ai_opt0[] = {0x9ed8u,0x8ba4u,0u}; /* 默认 */
 static const uint16_t k_ai_opt1[] = {0x4f18u,0x5316u,0u}; /* 优化 */
 static const uint16_t k_ai_opt2[] = {'V','3',0u};
 static const uint16_t k_ai_opt3[] = {'V','4',0u};
@@ -175,12 +175,12 @@ static void describe_model(void)
 {
     int slot = ai_subject_slot(g.subject);
     if (slot < 0) {
-        publish_status_text("原厂模型");
+        publish_status_text("默认模型");
         return;
     }
     uint32_t variant = g.variants[(uint32_t)slot];
     if (variant == FX_Z63_AI_VARIANT_STOCK) {
-        append_text(g.status, (uint32_t)sizeof(g.status), " / 原厂");
+        append_text(g.status, (uint32_t)sizeof(g.status), " / 默认");
         return;
     }
     if (slot == FX_Z63_AI_SLOT_BIRD) {
@@ -224,7 +224,7 @@ static int action_step(const FxServiceModule *api)
     if (g.reply.result != FX_OK) {
         g.action_ack_result = (int32_t)g.reply.result;
         g.last_result = (uint32_t)g.reply.result;
-        publish_status_text("恢复原厂失败");
+        publish_status_text("恢复默认失败");
         goto done;
     }
     g.active_mask = 0u;
@@ -249,7 +249,7 @@ static int action_step(const FxServiceModule *api)
         if (g.reply.result != FX_OK) {
             g.action_ack_result = (int32_t)g.reply.result;
             g.last_result = (uint32_t)g.reply.result;
-            publish_status_text("模型不可用，保留原厂");
+            publish_status_text("模型不可用，保留默认");
             goto done;
         }
         g.variants[g.action_slot] = g.action_variant;
@@ -262,7 +262,7 @@ static int action_step(const FxServiceModule *api)
             g.ui_dirty = 1u;
         }
     } else if (g.action_mode == 1u) {
-        publish_status_text("原厂模型");
+        publish_status_text("默认模型");
     }
 done:
     if (g.action_mode == 0u) {
@@ -271,7 +271,7 @@ done:
                                         FX_Z63_CB_AI_MODEL, g.request_sequence,
                                         g.action_ack_result));
         g.request_sequence = 0u;
-        publish_status_text("已恢复原厂模型");
+        publish_status_text("已恢复默认模型");
     }
     g.action_active = 0u;
     g.action_line = 0u;

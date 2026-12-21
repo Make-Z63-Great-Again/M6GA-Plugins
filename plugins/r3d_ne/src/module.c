@@ -245,7 +245,7 @@ static int submit_action(const FxServiceModule *api)
     if (action == R3D_NE_ACTION_CLEAR) {
         action_pending = 0u;
         busy_attempts = 0u;
-        set_text("正在恢复原厂");
+        set_text("正在恢复默认");
         return submit_action_request(api, R3D_NE_SERVICE_CLEAR);
     }
     if (action == R3D_NE_ACTION_SET) {
@@ -475,7 +475,7 @@ static FxResult handle_status_reply(const FxServiceReply *reply)
             busy_attempts = 0u;
             if (r3d_ne_apply_verified(status.enabled, action_target)) {
                 if (action_restore) {
-                    set_text(action_target ? "已恢复 R3D NE" : "已恢复原厂");
+                    set_text(action_target ? "已恢复 R3D NE" : "已恢复默认");
                     action_restore = 0u;
                 } else {
                     set_text(action_target ? "R3D NE 已启用" : "R3D NE 已关闭");
