@@ -300,6 +300,12 @@ static void test_enhance_formula_policy(void)
            8u);
     assert(pe_enhance_smooth_gradient(PE_FLICKER_SMOOTH_COUNT, 64u, 5u) ==
            0u);
+    assert(pe_enhance_flicker_limit_q8(PE_FLICKER_SMOOTH_OFF) == 0u);
+    assert(pe_enhance_flicker_limit_q8(PE_FLICKER_SMOOTH_LOW) == 86u);
+    assert(pe_enhance_flicker_limit_q8(PE_FLICKER_SMOOTH_HIGH) == 43u);
+    assert(pe_enhance_flicker_limit_q8(PE_FLICKER_SMOOTH_COUNT) == 0u);
+    assert(pe_enhance_lenr_units_floor(PE_DARK_CURRENT_STOCK) == 0u);
+    assert(pe_enhance_lenr_units_floor(PE_DARK_CURRENT_EXTENDED) == 352u);
 
     assert(pe_enhance_dark_threshold(0u, 0u, 20u) == 72u);
     assert(pe_enhance_dark_threshold(0u, 400u, 20u) == 172u);

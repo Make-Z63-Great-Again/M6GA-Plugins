@@ -1,9 +1,9 @@
 /*
  * photo_enhance runtime adapter.
  *
- * Policy stays in photo_enhance_policy.c. This file only binds the Port's
- * camera.photo.enhance / z63.gate / z63.menu services and never performs
- * direct card I/O, firmware access, or feature-gate writes.
+ * Port exposes only stock observation/writes, hook reporting, raw config I/O
+ * and the two photo routes. This module owns selection, rollback, config
+ * codec, menu state and retries; it never touches card or firmware directly.
  */
 
 #include "fenestra_sdk.h"
@@ -21,23 +21,18 @@
 #define PE_RETRY_TICKS 8u
 #define PE_POLL_TICKS 6u
 #define PE_BUSY_TICKS 2u
-#define PE_STOP_ATTEMPTS 4u
 
-_Static_assert(FX_Z63_PHOTO_ENHANCE_VERSION == 1u,
-               "photo enhance service ABI");
+_Static_assert(FX_Z63_PHOTO_ENHANCE_VERSION == 2u,
+               "photo enhance primitive ABI");
 _Static_assert(FX_Z63_PHOTO_ENHANCE_STATUS == 0u &&
-                   FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER == 1u &&
-                   FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT == 2u &&
-                   FX_Z63_PHOTO_ENHANCE_RESTORE == 3u,
+                   FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING == 1u &&
+                   FX_Z63_PHOTO_ENHANCE_REPORT == 2u &&
+                   FX_Z63_PHOTO_ENHANCE_CLEAR == 3u &&
+                   FX_Z63_PHOTO_ENHANCE_CONFIG_READ == 4u &&
+                   FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE == 5u,
                "photo enhance operation ABI");
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "photo enhance gate ABI");
 _Static_assert(FX_Z63_MENU_VERSION == 1u, "photo enhance menu ABI");
-_Static_assert(PE_FLICKER_SMOOTH_COUNT ==
-                   FX_Z63_PHOTO_ENHANCE_FLICKER_HIGH + 1u,
-               "flicker level ABI");
-_Static_assert(PE_DARK_CURRENT_COUNT ==
-                   FX_Z63_PHOTO_ENHANCE_DARK_EXTENDED + 1u,
-               "dark-current level ABI");
 
 enum {
     PE_ACTION_FLICKER_OFF = 0u,
@@ -58,13 +53,22 @@ typedef enum {
     PE_OP_MENU_DISPATCH,
     PE_OP_MENU_UNREGISTER,
     PE_OP_STATUS,
-    PE_OP_SELECT_FLICKER,
-    PE_OP_SELECT_DARK,
-    PE_OP_RESTORE,
+    PE_OP_CONFIG_READ,
+    PE_OP_WRITE_SMOOTHING,
+    PE_OP_REPORT,
+    PE_OP_CONFIG_WRITE,
+    PE_OP_CLEAR_HOOK,
     PE_OP_CLOSE_PHOTO,
     PE_OP_CLOSE_MENU,
     PE_OP_CLOSE_GATE,
 } pe_op;
+
+enum {
+    PE_TXN_NONE = 0u,
+    PE_TXN_APPLY,
+    PE_TXN_ROLLBACK,
+    PE_TXN_RESTORE,
+};
 
 typedef struct {
     FxSdkClient client;
@@ -84,37 +88,44 @@ typedef struct {
     uint32_t menu_handle;
     uint32_t menu_visible;
     uint32_t menu_show_want;
-    uint32_t menu_register_failed;
 
     uint32_t gate_on;
+    uint32_t observation_valid;
     uint32_t status_valid;
+    uint32_t menu_allowed;
+    uint32_t env_flags;
     uint32_t flicker;
     uint32_t dark_current;
-    uint32_t menu_allowed;
-    uint32_t restore_needed;
+    uint32_t stock_valid;
+    uint32_t stock_smoothing;
+    uint32_t smoothing_applied;
+    uint32_t config_loaded;
+
     uint32_t last_flicker;
     uint32_t last_dark_current;
     uint32_t dispatched;
-    uint32_t after_restore_close;
-    uint32_t close_photo_pending;
 
     uint32_t action_pending;
     uint32_t action_dark;
     uint32_t action_level;
 
+    uint32_t txn_kind;
+    uint32_t txn_save;
+    uint32_t txn_initial;
+    uint32_t txn_prev_f;
+    uint32_t txn_prev_d;
+    uint32_t txn_next_f;
+    uint32_t txn_next_d;
+    uint32_t txn_prev_smoothing;
+    uint32_t txn_next_smoothing;
+    uint32_t txn_value;
+
     uint32_t stopping;
     uint32_t stopped;
     uint32_t stop_phase;
-    uint32_t stop_attempts;
 } pe_runtime;
 
 static pe_runtime rt;
-
-static uint32_t read_u32(const uint8_t *data)
-{
-    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
-           ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-}
 
 static int open_reply_ok(const FxServiceReply *reply)
 {
@@ -125,8 +136,7 @@ static int open_reply_ok(const FxServiceReply *reply)
 
 static uint32_t retry_for(uint32_t result)
 {
-    if (result == (uint32_t)FX_BUSY) return PE_BUSY_TICKS;
-    return PE_RETRY_TICKS;
+    return result == (uint32_t)FX_BUSY ? PE_BUSY_TICKS : PE_RETRY_TICKS;
 }
 
 static void reset_runtime(void)
@@ -243,6 +253,9 @@ static int policy_self_check(void)
     if (pe_enhance_smooth_gradient(PE_FLICKER_SMOOTH_HIGH, 300u, 5u) != 43u ||
         pe_enhance_dark_threshold(0u, 0u, 20u) != 72u)
         return 0;
+    if (pe_enhance_flicker_limit_q8(PE_FLICKER_SMOOTH_HIGH) != 43u ||
+        pe_enhance_lenr_units_floor(PE_DARK_CURRENT_EXTENDED) != 352u)
+        return 0;
     if (!pe_enhance_runtime_allowed(1, 1) ||
         !pe_enhance_menu_allowed(1, 1, 0) ||
         !pe_enhance_select_allowed(1, 1, 1, 0, 1, 0, 2u) ||
@@ -268,175 +281,6 @@ static int policy_self_check(void)
     return 1;
 }
 
-static void finish_stop_reply(const FxServiceReply *reply)
-{
-    uint32_t done = rt.op;
-    rt.op = (uint32_t)PE_OP_NONE;
-    if (done == (uint32_t)PE_OP_OPEN_GATE && open_reply_ok(reply))
-        rt.gate_binding = reply->value[0];
-    else if (done == (uint32_t)PE_OP_OPEN_MENU && open_reply_ok(reply))
-        rt.menu_binding = reply->value[0];
-    else if (done == (uint32_t)PE_OP_OPEN_PHOTO && open_reply_ok(reply))
-        rt.photo_binding = reply->value[0];
-    else if (done == (uint32_t)PE_OP_MENU_REGISTER &&
-             reply->result == (uint32_t)FX_OK &&
-             reply->value[0] != 0u && reply->value[0] <= UINT32_MAX) {
-        rt.menu_handle = (uint32_t)reply->value[0];
-        rt.menu_visible = 0u;
-    } else if (done == (uint32_t)PE_OP_MENU_SHOW) {
-        rt.menu_visible = reply->result == (uint32_t)FX_OK ?
-                              rt.menu_show_want : 0u;
-    } else if (done == (uint32_t)PE_OP_MENU_UNREGISTER) {
-        rt.menu_handle = 0u;
-        rt.menu_visible = 0u;
-    } else if (done == (uint32_t)PE_OP_RESTORE) {
-        if (reply->result == (uint32_t)FX_BUSY &&
-            rt.stop_attempts < PE_STOP_ATTEMPTS)
-            return;
-        rt.restore_needed = 0u;
-        rt.stop_phase = 1u;
-    } else if (done == (uint32_t)PE_OP_CLOSE_PHOTO) {
-        rt.photo_binding = 0u;
-        rt.stop_phase = 2u;
-    } else if (done == (uint32_t)PE_OP_CLOSE_MENU) {
-        rt.menu_binding = 0u;
-        rt.stop_phase = 5u;
-    } else if (done == (uint32_t)PE_OP_CLOSE_GATE) {
-        rt.gate_binding = 0u;
-        rt.stop_phase = 6u;
-    }
-}
-
-static int submit_close(const FxServiceModule *api, uint64_t binding,
-                        pe_op op)
-{
-    FxResult result = fx_sdk_platform(&rt.client, api, FX_BIND_CLOSE,
-                                      binding, 0u, 0u, NULL, 0u);
-    if (result != FX_OK) {
-        rt.wait_ticks = retry_for((uint32_t)result);
-        return 0;
-    }
-    rt.op = (uint32_t)op;
-    return 1;
-}
-
-static int submit_stop_close(const FxServiceModule *api, uint64_t binding,
-                             pe_op op, uint32_t next_phase)
-{
-    FxResult result = fx_sdk_platform(&rt.client, api, FX_BIND_CLOSE,
-                                      binding, 0u, 0u, NULL, 0u);
-    if (result == FX_OK) {
-        rt.op = (uint32_t)op;
-    } else {
-        if (binding == rt.photo_binding) rt.photo_binding = 0u;
-        else if (binding == rt.menu_binding) rt.menu_binding = 0u;
-        else if (binding == rt.gate_binding) rt.gate_binding = 0u;
-        rt.stop_phase = next_phase;
-        rt.wait_ticks = retry_for((uint32_t)result);
-    }
-    return 0;
-}
-
-static int stop_step(const FxServiceModule *api)
-{
-    if (rt.stopped) return 0;
-    if (rt.client.pending) {
-        FxServiceReply reply;
-        FxResult taken = fx_sdk_take(&rt.client, api, &reply);
-        if (taken == FX_BUSY) return 0;
-        if (taken != FX_OK) {
-            rt.client.pending = 0u;
-            rt.op = (uint32_t)PE_OP_NONE;
-            return 0;
-        }
-        finish_stop_reply(&reply);
-        return 0;
-    }
-    if (rt.wait_ticks) {
-        --rt.wait_ticks;
-        return 0;
-    }
-    switch ((pe_op)rt.stop_phase) {
-    case PE_OP_NONE:
-        if (!rt.photo_binding) {
-            rt.stop_phase = 1u;
-            return 0;
-        }
-        if (rt.stop_attempts < PE_STOP_ATTEMPTS) {
-            ++rt.stop_attempts;
-            FxResult result = fx_sdk_z63_photo_enhance_restore(
-                &rt.client, api, rt.photo_binding);
-            if (result == FX_OK) rt.op = (uint32_t)PE_OP_RESTORE;
-            else rt.wait_ticks = retry_for((uint32_t)result);
-        } else {
-            rt.stop_phase = 1u;
-        }
-        return 0;
-    case 1u:
-        if (rt.photo_binding)
-            return submit_stop_close(api, rt.photo_binding,
-                                     PE_OP_CLOSE_PHOTO, 2u);
-        rt.stop_phase = 2u;
-        return 0;
-    case 2u:
-        if (!rt.menu_handle) {
-            rt.stop_phase = 3u;
-            return 0;
-        }
-        if (rt.menu_visible) {
-            rt.menu_show_want = 0u;
-            FxResult result = fx_sdk_z63_menu_show(
-                &rt.client, api, rt.menu_binding, rt.menu_handle, 0u);
-            if (result == FX_OK) rt.op = (uint32_t)PE_OP_MENU_SHOW;
-            else {
-                rt.menu_visible = 0u;
-                rt.wait_ticks = retry_for((uint32_t)result);
-            }
-            return 0;
-        }
-        rt.stop_phase = 3u;
-        return 0;
-    case 3u:
-        if (!rt.menu_handle) {
-            rt.stop_phase = 4u;
-            return 0;
-        }
-        {
-            FxResult result = fx_sdk_z63_menu_unregister(
-                &rt.client, api, rt.menu_binding, rt.menu_handle);
-            if (result == FX_OK) rt.op = (uint32_t)PE_OP_MENU_UNREGISTER;
-            else {
-                rt.menu_handle = 0u;
-                rt.menu_visible = 0u;
-                rt.stop_phase = 4u;
-                rt.wait_ticks = retry_for((uint32_t)result);
-            }
-        }
-        return 0;
-    case 4u:
-        if (rt.menu_binding)
-            return submit_stop_close(api, rt.menu_binding,
-                                     PE_OP_CLOSE_MENU, 5u);
-        rt.stop_phase = 5u;
-        return 0;
-    case 5u:
-        if (rt.gate_binding)
-            return submit_stop_close(api, rt.gate_binding,
-                                     PE_OP_CLOSE_GATE, 6u);
-        rt.stop_phase = 6u;
-        return 0;
-    default:
-        rt.menu_handle = 0u;
-        rt.menu_visible = 0u;
-        rt.menu_binding = 0u;
-        rt.photo_binding = 0u;
-        rt.gate_binding = 0u;
-        rt.op = (uint32_t)PE_OP_NONE;
-        rt.stopped = 1u;
-        return 0;
-    }
-}
-
 static int queue(pe_op op, FxResult result)
 {
     if (result != FX_OK) {
@@ -447,25 +291,187 @@ static int queue(pe_op op, FxResult result)
     return 1;
 }
 
-static void submit_restore_after_disable(const FxServiceModule *api)
+static int submit_status(const FxServiceModule *api)
 {
-    rt.restore_needed = 0u;
-    rt.after_restore_close = 0u;
-    if (!rt.photo_binding) return;
-    FxResult result = fx_sdk_z63_photo_enhance_restore(
-        &rt.client, api, rt.photo_binding);
-    if (result != FX_OK)
-        rt.wait_ticks = retry_for((uint32_t)result);
-    else
-        rt.op = (uint32_t)PE_OP_RESTORE;
+    return queue(PE_OP_STATUS,
+                 fx_sdk_z63_photo_enhance_status(&rt.client, api,
+                                                 rt.photo_binding));
 }
 
-static void finish_running_reply(const FxServiceModule *api,
-                                 const FxServiceReply *reply)
+static int submit_gate_get(const FxServiceModule *api)
 {
-    pe_op done = (pe_op)rt.op;
+    return queue(PE_OP_GATE_GET,
+                 fx_sdk_z63_gate_get(&rt.client, api, rt.gate_binding,
+                                     PE_FEATURE_ID));
+}
+
+static int submit_config_read(const FxServiceModule *api)
+{
+    return queue(PE_OP_CONFIG_READ,
+                 fx_sdk_z63_photo_enhance_config_read(
+                     &rt.client, api, rt.photo_binding));
+}
+
+static int submit_config_write(const FxServiceModule *api,
+                               uint32_t flicker, uint32_t dark)
+{
+    uint8_t raw[PE_ENHANCE_CFG_BYTES];
+    if (pe_enhance_cfg_encode(raw, sizeof(raw), flicker, dark) != PE_OK)
+        return 0;
+    return queue(PE_OP_CONFIG_WRITE,
+                 fx_sdk_z63_photo_enhance_config_write(
+                     &rt.client, api, rt.photo_binding, raw, sizeof(raw)));
+}
+
+static int submit_write_smoothing(const FxServiceModule *api, uint32_t value)
+{
+    return queue(PE_OP_WRITE_SMOOTHING,
+                 fx_sdk_z63_photo_enhance_write_smoothing(
+                     &rt.client, api, rt.photo_binding, value));
+}
+
+static int submit_report(const FxServiceModule *api,
+                         uint32_t flicker, uint32_t dark)
+{
+    FxZ63PhotoEnhanceReport report = {
+        .active = (uint32_t)pe_enhance_selected(flicker, dark),
+        .flicker_level = flicker,
+        .dark_level = dark,
+        .flicker_limit_q8 = pe_enhance_flicker_limit_q8(flicker),
+        .lenr_units_floor = pe_enhance_lenr_units_floor(dark),
+        .reserved = 0u,
+    };
+    return queue(PE_OP_REPORT,
+                 fx_sdk_z63_photo_enhance_report(
+                     &rt.client, api, rt.photo_binding, &report));
+}
+
+static int submit_clear(const FxServiceModule *api)
+{
+    return queue(PE_OP_CLEAR_HOOK,
+                 fx_sdk_z63_photo_enhance_clear(
+                     &rt.client, api, rt.photo_binding));
+}
+
+static int submit_close(const FxServiceModule *api, uint64_t binding, pe_op op)
+{
+    return queue(op, fx_sdk_platform(&rt.client, api, FX_BIND_CLOSE,
+                                     binding, 0u, 0u, NULL, 0u));
+}
+
+static int start_transaction(const FxServiceModule *api,
+                             uint32_t next_f, uint32_t next_d,
+                             uint32_t save, uint32_t initial)
+{
+    if (next_f >= PE_FLICKER_SMOOTH_COUNT ||
+        next_d >= PE_DARK_CURRENT_COUNT)
+        return 0;
+    rt.txn_kind = PE_TXN_APPLY;
+    rt.txn_save = save;
+    rt.txn_initial = initial;
+    rt.txn_prev_f = rt.flicker;
+    rt.txn_prev_d = rt.dark_current;
+    rt.txn_next_f = next_f;
+    rt.txn_next_d = next_d;
+    rt.txn_prev_smoothing = rt.smoothing_applied;
+    rt.txn_next_smoothing = pe_enhance_flicker_stock_value(next_f);
+    rt.status_valid = 0u;
+    if (rt.txn_next_smoothing != rt.smoothing_applied) {
+        rt.txn_value = rt.txn_next_smoothing;
+        return submit_write_smoothing(api, rt.txn_value);
+    }
+    return submit_report(api, next_f, next_d);
+}
+
+static int rollback_transaction(const FxServiceModule *api)
+{
+    rt.txn_kind = PE_TXN_ROLLBACK;
+    rt.txn_save = 0u;
+    if (rt.txn_prev_smoothing != rt.smoothing_applied) {
+        rt.txn_value = rt.txn_prev_smoothing;
+        return submit_write_smoothing(api, rt.txn_value);
+    }
+    return submit_report(api, rt.txn_prev_f, rt.txn_prev_d);
+}
+
+static void finish_transaction(void)
+{
+    rt.txn_kind = PE_TXN_NONE;
+    rt.txn_save = 0u;
+    rt.txn_initial = 0u;
+    rt.action_pending = 0u;
+    rt.status_valid = rt.gate_on && rt.observation_valid ? 1u : 0u;
+    rt.status_poll_ticks = PE_POLL_TICKS;
+    rt.gate_poll_ticks = PE_POLL_TICKS;
+}
+
+static void finish_rollback(void)
+{
+    rt.flicker = rt.txn_prev_f;
+    rt.dark_current = rt.txn_prev_d;
+    finish_transaction();
+}
+
+static void finish_commit(void)
+{
+    rt.flicker = rt.txn_next_f;
+    rt.dark_current = rt.txn_next_d;
+    finish_transaction();
+}
+
+static int start_restore(const FxServiceModule *api)
+{
+    rt.txn_kind = PE_TXN_RESTORE;
+    rt.txn_value = rt.stock_valid ? rt.stock_smoothing : 0u;
+    if (rt.stock_valid && rt.smoothing_applied != rt.stock_smoothing)
+        return submit_write_smoothing(api, rt.txn_value);
+    return submit_clear(api);
+}
+
+static void handle_status_reply(const FxServiceModule *api,
+                                const FxServiceReply *reply)
+{
+    if (reply->result == (uint32_t)FX_OK &&
+        reply->bytes == (uint32_t)sizeof(FxZ63PhotoEnhanceStatus)) {
+        FxZ63PhotoEnhanceStatus status;
+        memcpy(&status, reply->data, sizeof(status));
+        rt.env_flags = status.flags;
+        rt.menu_allowed =
+            (status.flags & FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED) != 0u;
+        if (!rt.stock_valid) {
+            rt.stock_smoothing = status.smoothing_stock;
+            rt.stock_valid = 1u;
+            rt.smoothing_applied = status.smoothing_stock;
+        } else if (rt.txn_kind == PE_TXN_NONE) {
+            rt.smoothing_applied = status.smoothing_stock;
+        }
+        rt.observation_valid = 1u;
+        rt.status_poll_ticks = PE_POLL_TICKS;
+        rt.gate_poll_ticks = PE_POLL_TICKS;
+        rt.wait_ticks = 0u;
+        if (!rt.config_loaded) {
+            rt.status_valid = 0u;
+            (void)submit_config_read(api);
+        }
+        return;
+    }
+    if (reply->result == (uint32_t)FX_BUSY) {
+        rt.observation_valid = 0u;
+        rt.wait_ticks = PE_BUSY_TICKS;
+    } else {
+        rt.observation_valid = 0u;
+        rt.status_valid = 0u;
+        rt.wait_ticks = retry_for(reply->result);
+        rt.gate_poll_ticks = 0u;
+    }
+}
+
+static void handle_normal_reply(const FxServiceModule *api,
+                                const FxServiceReply *reply)
+{
+    pe_op op = (pe_op)rt.op;
     rt.op = (uint32_t)PE_OP_NONE;
-    switch (done) {
+    switch (op) {
     case PE_OP_OPEN_GATE:
         if (open_reply_ok(reply)) {
             rt.gate_binding = reply->value[0];
@@ -486,12 +492,14 @@ static void finish_running_reply(const FxServiceModule *api,
     case PE_OP_OPEN_PHOTO:
         if (open_reply_ok(reply)) {
             rt.photo_binding = reply->value[0];
+            rt.observation_valid = 0u;
             rt.status_valid = 0u;
+            rt.config_loaded = 0u;
             rt.status_poll_ticks = 0u;
+            rt.gate_poll_ticks = PE_POLL_TICKS;
             rt.wait_ticks = 0u;
         } else {
             rt.wait_ticks = retry_for(reply->result);
-            rt.gate_poll_ticks = 0u;
         }
         break;
     case PE_OP_GATE_GET:
@@ -500,24 +508,32 @@ static void finish_running_reply(const FxServiceModule *api,
             rt.gate_on = (uint32_t)reply->value[0];
             rt.gate_poll_ticks = PE_POLL_TICKS;
             if (!rt.gate_on) {
+                rt.observation_valid = 0u;
                 rt.status_valid = 0u;
+                rt.config_loaded = 0u;
                 rt.action_pending = 0u;
-                rt.menu_register_failed = 0u;
-                if (was_on && rt.restore_needed)
-                    submit_restore_after_disable(api);
-                else if (rt.menu_handle)
+                rt.flicker = PE_FLICKER_SMOOTH_OFF;
+                rt.dark_current = PE_DARK_CURRENT_STOCK;
+                rt.last_flicker = rt.flicker;
+                rt.last_dark_current = rt.dark_current;
+                rt.dispatched = 0u;
+                if (rt.menu_handle) {
                     (void)queue(PE_OP_MENU_UNREGISTER,
                                 fx_sdk_z63_menu_unregister(
                                     &rt.client, api, rt.menu_binding,
                                     rt.menu_handle));
-            } else {
+                }
+            } else if (!was_on) {
+                rt.observation_valid = 0u;
                 rt.status_valid = 0u;
+                rt.config_loaded = 0u;
                 rt.status_poll_ticks = 0u;
+                rt.wait_ticks = 0u;
             }
         } else {
             rt.gate_on = 0u;
+            rt.observation_valid = 0u;
             rt.status_valid = 0u;
-            rt.action_pending = 0u;
             rt.wait_ticks = retry_for(reply->result);
             rt.gate_poll_ticks = PE_BUSY_TICKS;
         }
@@ -527,13 +543,7 @@ static void finish_running_reply(const FxServiceModule *api,
             reply->value[0] != 0u && reply->value[0] <= UINT32_MAX) {
             rt.menu_handle = (uint32_t)reply->value[0];
             rt.menu_visible = 0u;
-            rt.menu_register_failed = 0u;
             rt.wait_ticks = 0u;
-        } else if (reply->result == (uint32_t)FX_STATE) {
-            rt.menu_handle = 0u;
-            rt.menu_visible = 0u;
-            rt.menu_register_failed = 1u;
-            rt.wait_ticks = PE_RETRY_TICKS;
         } else {
             rt.menu_handle = 0u;
             rt.menu_visible = 0u;
@@ -548,13 +558,9 @@ static void finish_running_reply(const FxServiceModule *api,
         } else {
             rt.menu_visible = 0u;
             if (reply->result == (uint32_t)FX_STALE ||
-                reply->result == (uint32_t)FX_CAPABILITY) {
+                reply->result == (uint32_t)FX_CAPABILITY)
                 rt.menu_handle = 0u;
-                rt.wait_ticks = reply->result == (uint32_t)FX_STALE ?
-                                    0u : PE_RETRY_TICKS;
-            } else {
-                rt.wait_ticks = retry_for(reply->result);
-            }
+            rt.wait_ticks = retry_for(reply->result);
         }
         break;
     case PE_OP_MENU_DISPATCH:
@@ -576,117 +582,217 @@ static void finish_running_reply(const FxServiceModule *api,
     case PE_OP_MENU_UNREGISTER:
         rt.menu_handle = 0u;
         rt.menu_visible = 0u;
-        rt.restore_needed = 0u;
         rt.dispatched = 0u;
         rt.wait_ticks = 0u;
         break;
     case PE_OP_STATUS:
+        handle_status_reply(api, reply);
+        break;
+    case PE_OP_CONFIG_READ:
         if (reply->result == (uint32_t)FX_OK &&
-            reply->bytes == (uint32_t)sizeof(FxZ63PhotoEnhanceStatus)) {
-            uint32_t allowed = read_u32(reply->data + 0u);
-            uint32_t flicker = read_u32(reply->data + 4u);
-            uint32_t dark = read_u32(reply->data + 8u);
-            uint32_t reserved = read_u32(reply->data + 12u);
-            if (allowed <= 1u && flicker < PE_FLICKER_SMOOTH_COUNT &&
-                dark < PE_DARK_CURRENT_COUNT && reserved == 0u) {
-                rt.menu_allowed = allowed;
-                rt.flicker = flicker;
-                rt.dark_current = dark;
-                rt.status_valid = 1u;
-                rt.restore_needed =
-                    (uint32_t)pe_enhance_selected(flicker, dark);
-                rt.status_poll_ticks = PE_POLL_TICKS;
-                rt.gate_poll_ticks = PE_POLL_TICKS;
-                rt.wait_ticks = 0u;
-            } else {
-                rt.status_valid = 0u;
-                rt.restore_needed = 0u;
-                rt.wait_ticks = PE_RETRY_TICKS;
-                if (rt.photo_binding) {
-                    rt.after_restore_close = 1u;
-                    if (!queue(PE_OP_RESTORE,
-                               fx_sdk_z63_photo_enhance_restore(
-                                   &rt.client, api, rt.photo_binding)))
-                        rt.after_restore_close = 0u;
-                }
+            reply->bytes == PE_ENHANCE_CFG_BYTES) {
+            uint32_t flicker = PE_FLICKER_SMOOTH_OFF;
+            uint32_t dark = PE_DARK_CURRENT_STOCK;
+            if (!pe_enhance_cfg_decode(reply->data, reply->bytes,
+                                       &flicker, &dark)) {
+                flicker = PE_FLICKER_SMOOTH_OFF;
+                dark = PE_DARK_CURRENT_STOCK;
             }
-        } else if (reply->result == (uint32_t)FX_CAPABILITY ||
-                   reply->result == (uint32_t)FX_INTERRUPTED) {
-            rt.status_valid = 0u;
-            rt.action_pending = 0u;
-            rt.wait_ticks = retry_for(reply->result);
-            rt.gate_poll_ticks = 0u;
-        } else if (reply->result == (uint32_t)FX_BUSY) {
-            rt.status_valid = 0u;
-            rt.wait_ticks = PE_BUSY_TICKS;
-        } else {
-            rt.status_valid = 0u;
-            rt.restore_needed = 0u;
-            rt.wait_ticks = PE_RETRY_TICKS;
-            if (rt.photo_binding) {
-                rt.after_restore_close = 1u;
-                if (!queue(PE_OP_RESTORE,
-                           fx_sdk_z63_photo_enhance_restore(
-                               &rt.client, api, rt.photo_binding)))
-                    rt.after_restore_close = 0u;
-            }
-        }
-        break;
-    case PE_OP_SELECT_FLICKER:
-    case PE_OP_SELECT_DARK:
-        rt.status_valid = 0u;
-        rt.status_poll_ticks = 0u;
-        if (reply->result == (uint32_t)FX_OK) {
-            rt.restore_needed = 1u;
+            rt.config_loaded = 1u;
             rt.wait_ticks = 0u;
+            (void)start_transaction(api, flicker, dark, 0u, 1u);
+        } else if (reply->result == (uint32_t)FX_EMPTY) {
+            rt.config_loaded = 1u;
+            rt.wait_ticks = 0u;
+            (void)start_transaction(api, PE_FLICKER_SMOOTH_OFF,
+                                    PE_DARK_CURRENT_STOCK, 0u, 1u);
         } else {
-            if (reply->result == (uint32_t)FX_CAPABILITY ||
-                reply->result == (uint32_t)FX_INTERRUPTED)
-                rt.gate_poll_ticks = 0u;
             rt.wait_ticks = retry_for(reply->result);
         }
         break;
-    case PE_OP_RESTORE:
-        if (rt.after_restore_close) {
-            rt.after_restore_close = 0u;
-            rt.close_photo_pending = 1u;
-            rt.wait_ticks = reply->result == (uint32_t)FX_BUSY ?
-                                PE_BUSY_TICKS : 0u;
-        } else if (reply->result == (uint32_t)FX_OK) {
-            rt.restore_needed = 0u;
-            if (rt.menu_handle)
-                (void)queue(PE_OP_MENU_UNREGISTER,
-                            fx_sdk_z63_menu_unregister(
-                                &rt.client, api, rt.menu_binding,
-                                rt.menu_handle));
+    case PE_OP_WRITE_SMOOTHING:
+        if (reply->result == (uint32_t)FX_OK) {
+            rt.smoothing_applied = rt.txn_value;
+            if (rt.txn_kind == PE_TXN_RESTORE)
+                (void)submit_clear(api);
+            else if (rt.txn_kind == PE_TXN_ROLLBACK)
+                (void)submit_report(api, rt.txn_prev_f, rt.txn_prev_d);
+            else
+                (void)submit_report(api, rt.txn_next_f, rt.txn_next_d);
+        } else if (rt.txn_kind == PE_TXN_APPLY) {
+            (void)rollback_transaction(api);
         } else {
-            rt.restore_needed = 0u;
-            rt.wait_ticks = retry_for(reply->result);
+            (void)submit_clear(api);
         }
         break;
-    case PE_OP_CLOSE_PHOTO:
-        rt.photo_binding = 0u;
-        rt.close_photo_pending = 0u;
+    case PE_OP_REPORT:
+        if (reply->result == (uint32_t)FX_OK) {
+            if (rt.txn_kind == PE_TXN_ROLLBACK) {
+                finish_rollback();
+            } else if (rt.txn_kind == PE_TXN_RESTORE) {
+                (void)submit_clear(api);
+            } else {
+                rt.flicker = rt.txn_next_f;
+                rt.dark_current = rt.txn_next_d;
+                if (rt.txn_save)
+                    (void)submit_config_write(api, rt.txn_next_f,
+                                              rt.txn_next_d);
+                else
+                    finish_commit();
+            }
+        } else if (rt.txn_kind == PE_TXN_APPLY) {
+            (void)rollback_transaction(api);
+        } else {
+            (void)submit_clear(api);
+        }
+        break;
+    case PE_OP_CONFIG_WRITE:
+        if (reply->result == (uint32_t)FX_OK)
+            finish_commit();
+        else
+            (void)rollback_transaction(api);
+        break;
+    case PE_OP_CLEAR_HOOK:
+        rt.flicker = PE_FLICKER_SMOOTH_OFF;
+        rt.dark_current = PE_DARK_CURRENT_STOCK;
+        rt.last_flicker = rt.flicker;
+        rt.last_dark_current = rt.dark_current;
+        rt.observation_valid = 0u;
         rt.status_valid = 0u;
-        rt.wait_ticks = PE_RETRY_TICKS;
+        rt.config_loaded = 0u;
+        rt.action_pending = 0u;
+        rt.txn_kind = PE_TXN_NONE;
+        rt.wait_ticks = reply->result == (uint32_t)FX_OK
+            ? PE_RETRY_TICKS : retry_for(reply->result);
         break;
     default:
         break;
     }
 }
 
-static int submit_status(const FxServiceModule *api)
+static void handle_stop_reply(const FxServiceModule *api,
+                              const FxServiceReply *reply)
 {
-    return queue(PE_OP_STATUS,
-                 fx_sdk_z63_photo_enhance_status(&rt.client, api,
-                                                 rt.photo_binding));
+    pe_op op = (pe_op)rt.op;
+    rt.op = (uint32_t)PE_OP_NONE;
+    switch (op) {
+    case PE_OP_WRITE_SMOOTHING:
+        if (reply->result == (uint32_t)FX_OK)
+            rt.smoothing_applied = rt.txn_value;
+        (void)submit_clear(api);
+        break;
+    case PE_OP_CLEAR_HOOK:
+        rt.txn_kind = PE_TXN_NONE;
+        rt.flicker = PE_FLICKER_SMOOTH_OFF;
+        rt.dark_current = PE_DARK_CURRENT_STOCK;
+        rt.status_valid = 0u;
+        rt.observation_valid = 0u;
+        rt.config_loaded = 0u;
+        rt.stop_phase = 1u;
+        break;
+    case PE_OP_CLOSE_PHOTO:
+        rt.photo_binding = 0u;
+        rt.stop_phase = 2u;
+        break;
+    case PE_OP_MENU_SHOW:
+        rt.menu_visible = 0u;
+        rt.stop_phase = 3u;
+        break;
+    case PE_OP_MENU_UNREGISTER:
+        rt.menu_handle = 0u;
+        rt.menu_visible = 0u;
+        rt.stop_phase = 4u;
+        break;
+    case PE_OP_CLOSE_MENU:
+        rt.menu_binding = 0u;
+        rt.stop_phase = 5u;
+        break;
+    case PE_OP_CLOSE_GATE:
+        rt.gate_binding = 0u;
+        rt.stop_phase = 6u;
+        break;
+    default:
+        rt.txn_kind = PE_TXN_NONE;
+        break;
+    }
 }
 
-static int submit_gate_get(const FxServiceModule *api)
+static int stop_step(const FxServiceModule *api)
 {
-    return queue(PE_OP_GATE_GET,
-                 fx_sdk_z63_gate_get(&rt.client, api, rt.gate_binding,
-                                     PE_FEATURE_ID));
+    if (rt.wait_ticks) {
+        --rt.wait_ticks;
+        return 1;
+    }
+    switch (rt.stop_phase) {
+    case 0u:
+        if (!rt.photo_binding) {
+            rt.stop_phase = 1u;
+        } else if (rt.txn_kind == PE_TXN_NONE) {
+            if (!start_restore(api)) {
+                rt.stop_phase = 1u;
+                rt.op = (uint32_t)PE_OP_NONE;
+            }
+        }
+        return 1;
+    case 1u:
+        if (rt.photo_binding) {
+            (void)submit_close(api, rt.photo_binding, PE_OP_CLOSE_PHOTO);
+        } else {
+            rt.stop_phase = 2u;
+        }
+        return 1;
+    case 2u:
+        if (rt.menu_handle && rt.menu_visible) {
+            rt.menu_show_want = 0u;
+            if (!queue(PE_OP_MENU_SHOW,
+                       fx_sdk_z63_menu_show(
+                           &rt.client, api, rt.menu_binding,
+                           rt.menu_handle, 0u))) {
+                rt.menu_visible = 0u;
+                rt.stop_phase = 3u;
+            }
+        } else {
+            rt.stop_phase = 3u;
+        }
+        return 1;
+    case 3u:
+        if (rt.menu_handle) {
+            if (!queue(PE_OP_MENU_UNREGISTER,
+                       fx_sdk_z63_menu_unregister(
+                           &rt.client, api, rt.menu_binding,
+                           rt.menu_handle))) {
+                rt.menu_handle = 0u;
+                rt.menu_visible = 0u;
+                rt.stop_phase = 4u;
+            }
+        } else {
+            rt.stop_phase = 4u;
+        }
+        return 1;
+    case 4u:
+        if (rt.menu_binding) {
+            (void)submit_close(api, rt.menu_binding, PE_OP_CLOSE_MENU);
+        } else {
+            rt.stop_phase = 5u;
+        }
+        return 1;
+    case 5u:
+        if (rt.gate_binding) {
+            (void)submit_close(api, rt.gate_binding, PE_OP_CLOSE_GATE);
+        } else {
+            rt.stop_phase = 6u;
+        }
+        return 1;
+    default:
+        rt.menu_handle = 0u;
+        rt.menu_visible = 0u;
+        rt.menu_binding = 0u;
+        rt.photo_binding = 0u;
+        rt.gate_binding = 0u;
+        rt.op = (uint32_t)PE_OP_NONE;
+        rt.stopped = 1u;
+        return 0;
+    }
 }
 
 static void handle_action(const FxServiceModule *api)
@@ -706,6 +812,128 @@ static void handle_action(const FxServiceModule *api)
     rt.action_pending = 1u;
 }
 
+static int step_normal(const FxServiceModule *api)
+{
+    if (rt.wait_ticks) {
+        --rt.wait_ticks;
+        return 0;
+    }
+    if (rt.txn_kind != PE_TXN_NONE)
+        return 0;
+    if (!rt.gate_binding) {
+        (void)queue(PE_OP_OPEN_GATE,
+                    fx_sdk_open(&rt.client, api, FX_Z63_GATE_BINDING,
+                                FX_Z63_GATE_VERSION));
+        return 0;
+    }
+    if (!rt.menu_binding) {
+        (void)queue(PE_OP_OPEN_MENU,
+                    fx_sdk_open(&rt.client, api, FX_Z63_MENU_BINDING,
+                                FX_Z63_MENU_VERSION));
+        return 0;
+    }
+    if (!rt.photo_binding) {
+        (void)queue(PE_OP_OPEN_PHOTO,
+                    fx_sdk_open(&rt.client, api,
+                                FX_Z63_PHOTO_ENHANCE_BINDING,
+                                FX_Z63_PHOTO_ENHANCE_VERSION));
+        return 0;
+    }
+    if (rt.gate_poll_ticks == 0u) {
+        (void)submit_gate_get(api);
+        return 0;
+    }
+    if (!rt.gate_on) {
+        if (rt.menu_handle) {
+            (void)queue(PE_OP_MENU_UNREGISTER,
+                        fx_sdk_z63_menu_unregister(
+                            &rt.client, api, rt.menu_binding,
+                            rt.menu_handle));
+        } else if (rt.gate_poll_ticks) {
+            --rt.gate_poll_ticks;
+        }
+        return 0;
+    }
+    if (!rt.observation_valid) {
+        if (rt.status_poll_ticks) {
+            --rt.status_poll_ticks;
+        } else {
+            (void)submit_status(api);
+        }
+        return 0;
+    }
+    if (!rt.config_loaded) {
+        (void)submit_config_read(api);
+        return 0;
+    }
+    uint32_t want_visible = rt.menu_allowed && rt.status_valid ? 1u : 0u;
+    if (want_visible && !rt.menu_handle) {
+        (void)queue(PE_OP_MENU_REGISTER,
+                    fx_sdk_z63_menu_register(
+                        &rt.client, api, rt.menu_binding, PE_FEATURE_ID));
+        return 0;
+    }
+    if (rt.menu_handle && rt.menu_visible != want_visible) {
+        rt.menu_show_want = want_visible;
+        (void)queue(PE_OP_MENU_SHOW,
+                    fx_sdk_z63_menu_show(
+                        &rt.client, api, rt.menu_binding,
+                        rt.menu_handle, want_visible));
+        return 0;
+    }
+    if (want_visible && rt.menu_visible) {
+        if (rt.action_pending) {
+            uint32_t preimage =
+                (rt.env_flags & FX_Z63_PHOTO_ENHANCE_FLAG_PREIMAGE) != 0u;
+            uint32_t busy =
+                (rt.env_flags & FX_Z63_PHOTO_ENHANCE_FLAG_BUSY) != 0u;
+            uint32_t ordinary =
+                (rt.env_flags & FX_Z63_PHOTO_ENHANCE_FLAG_ORDINARY) != 0u;
+            uint32_t next_f = rt.flicker;
+            uint32_t next_d = rt.dark_current;
+            uint32_t level = rt.action_level;
+            rt.action_pending = 0u;
+            if (rt.action_dark) {
+                if (level >= PE_DARK_CURRENT_COUNT ||
+                    !pe_enhance_select_allowed(1, 1, (int)preimage,
+                                               (int)busy, (int)ordinary,
+                                               1, level))
+                    return 0;
+                next_d = level;
+            } else {
+                if (level >= PE_FLICKER_SMOOTH_COUNT ||
+                    !pe_enhance_select_allowed(1, 1, (int)preimage,
+                                               (int)busy, (int)ordinary,
+                                               0, level))
+                    return 0;
+                next_f = level;
+            }
+            if (next_f == rt.flicker && next_d == rt.dark_current)
+                return 0;
+            (void)start_transaction(api, next_f, next_d, 1u, 0u);
+            return 0;
+        }
+        if (!rt.dispatched || rt.last_flicker != rt.flicker ||
+            rt.last_dark_current != rt.dark_current) {
+            const uint32_t packed = (rt.flicker & UINT32_C(0xffff)) |
+                ((rt.dark_current & UINT32_C(0xffff)) << 16);
+            (void)queue(PE_OP_MENU_DISPATCH,
+                        fx_sdk_z63_menu_dispatch(
+                            &rt.client, api, rt.menu_binding,
+                            rt.menu_handle, FX_INPUT_CHANGE, packed));
+            return 0;
+        }
+    }
+    if (rt.gate_poll_ticks)
+        --rt.gate_poll_ticks;
+    if (rt.status_poll_ticks) {
+        --rt.status_poll_ticks;
+    } else {
+        (void)submit_status(api);
+    }
+    return 0;
+}
+
 int fenestra_module_entry(const FxModuleServices *base)
 {
     if (!base || base->abi != FX_ABI ||
@@ -718,7 +946,8 @@ int fenestra_module_entry(const FxModuleServices *base)
     if ((api->capabilities & required) != required)
         return (int)FX_CAPABILITY;
     if (!rt.policy_checked) {
-        if (!policy_self_check()) return (int)FX_INTEGRITY;
+        if (!policy_self_check())
+            return (int)FX_INTEGRITY;
         rt.policy_checked = 1u;
     }
     if (!rt.session_ready || rt.owner != api->owner ||
@@ -733,15 +962,34 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (!rt.stopping) {
             rt.stopping = 1u;
             rt.stop_phase = 0u;
-            rt.stop_attempts = 0u;
             rt.action_pending = 0u;
         }
-        return stop_step(api);
+        return 0;
     }
-    if (rt.stopping) return stop_step(api);
+    if (rt.stopping) {
+        if (rt.client.pending) {
+            FxServiceReply reply;
+            FxResult taken = fx_sdk_take(&rt.client, api, &reply);
+            if (taken == FX_BUSY) return 0;
+            if (taken != FX_OK) {
+                rt.client.pending = 0u;
+                rt.op = (uint32_t)PE_OP_NONE;
+                return 0;
+            }
+            if (rt.stop_phase == 0u &&
+                (rt.txn_kind == PE_TXN_APPLY ||
+                 rt.txn_kind == PE_TXN_ROLLBACK))
+                handle_normal_reply(api, &reply);
+            else
+                handle_stop_reply(api, &reply);
+            return 0;
+        }
+        (void)stop_step(api);
+        return 0;
+    }
     if (rt.stopped) return 0;
-
-    if (api->event == FX_EVENT_ACTION) handle_action(api);
+    if (api->event == FX_EVENT_ACTION)
+        handle_action(api);
     if (rt.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&rt.client, api, &reply);
@@ -751,122 +999,8 @@ int fenestra_module_entry(const FxModuleServices *base)
             rt.op = (uint32_t)PE_OP_NONE;
             return 0;
         }
-        finish_running_reply(api, &reply);
+        handle_normal_reply(api, &reply);
         return 0;
     }
-    if (rt.wait_ticks) {
-        --rt.wait_ticks;
-        return 0;
-    }
-    if (!rt.gate_binding) {
-        (void)queue(PE_OP_OPEN_GATE,
-                    fx_sdk_open(&rt.client, api, FX_Z63_GATE_BINDING,
-                                FX_Z63_GATE_VERSION));
-        return 0;
-    }
-    if (!rt.gate_on) {
-        if (rt.menu_handle) {
-            (void)queue(PE_OP_MENU_UNREGISTER,
-                        fx_sdk_z63_menu_unregister(
-                            &rt.client, api, rt.menu_binding,
-                            rt.menu_handle));
-            return 0;
-        }
-        if (rt.gate_poll_ticks) {
-            --rt.gate_poll_ticks;
-            return 0;
-        }
-        (void)submit_gate_get(api);
-        return 0;
-    }
-    if (rt.close_photo_pending) {
-        if (rt.photo_binding)
-            (void)submit_close(api, rt.photo_binding, PE_OP_CLOSE_PHOTO);
-        else {
-            rt.close_photo_pending = 0u;
-            rt.wait_ticks = PE_RETRY_TICKS;
-        }
-        return 0;
-    }
-    if (!rt.menu_binding) {
-        (void)queue(PE_OP_OPEN_MENU,
-                    fx_sdk_open(&rt.client, api, FX_Z63_MENU_BINDING,
-                                FX_Z63_MENU_VERSION));
-        return 0;
-    }
-    if (!rt.photo_binding) {
-        (void)queue(PE_OP_OPEN_PHOTO,
-                    fx_sdk_open(&rt.client, api, FX_Z63_PHOTO_ENHANCE_BINDING,
-                                FX_Z63_PHOTO_ENHANCE_VERSION));
-        return 0;
-    }
-    if (rt.gate_poll_ticks == 0u) {
-        (void)submit_gate_get(api);
-        return 0;
-    }
-    if (!rt.status_valid) {
-        if (rt.status_poll_ticks) {
-            --rt.status_poll_ticks;
-            return 0;
-        }
-        (void)submit_status(api);
-        return 0;
-    }
-    uint32_t want_visible = rt.menu_allowed ? 1u : 0u;
-    if (!want_visible) rt.action_pending = 0u;
-    if (want_visible && !rt.menu_handle) {
-        if (rt.menu_register_failed) {
-            if (rt.wait_ticks) {
-                --rt.wait_ticks;
-                return 0;
-            }
-            rt.menu_register_failed = 0u;
-        }
-        (void)queue(PE_OP_MENU_REGISTER,
-                    fx_sdk_z63_menu_register(
-                        &rt.client, api, rt.menu_binding, PE_FEATURE_ID));
-        return 0;
-    }
-    if (rt.menu_handle && rt.menu_visible != want_visible) {
-        rt.menu_show_want = want_visible;
-        (void)queue(PE_OP_MENU_SHOW,
-                    fx_sdk_z63_menu_show(
-                        &rt.client, api, rt.menu_binding, rt.menu_handle,
-                        want_visible));
-        return 0;
-    }
-    if (want_visible && rt.menu_visible) {
-        if (rt.action_pending) {
-            rt.action_pending = 0u;
-            if (rt.action_dark) {
-                (void)queue(PE_OP_SELECT_DARK,
-                            fx_sdk_z63_photo_enhance_select_dark_current(
-                                &rt.client, api, rt.photo_binding,
-                                rt.action_level));
-            } else {
-                (void)queue(PE_OP_SELECT_FLICKER,
-                            fx_sdk_z63_photo_enhance_select_flicker(
-                                &rt.client, api, rt.photo_binding,
-                                rt.action_level));
-            }
-            return 0;
-        }
-        if (!rt.dispatched || rt.last_flicker != rt.flicker ||
-            rt.last_dark_current != rt.dark_current) {
-            const uint32_t packed = (rt.flicker & UINT32_C(0xffff)) |
-                ((rt.dark_current & UINT32_C(0xffff)) << 16);
-            (void)queue(PE_OP_MENU_DISPATCH,
-                        fx_sdk_z63_menu_dispatch(
-                            &rt.client, api, rt.menu_binding, rt.menu_handle,
-                            FX_INPUT_CHANGE, packed));
-            return 0;
-        }
-    }
-    --rt.gate_poll_ticks;
-    if (rt.status_poll_ticks) {
-        --rt.status_poll_ticks;
-    } else {
-        (void)submit_status(api);
-    }
-    return 0;
+    return step_normal(api);
 }

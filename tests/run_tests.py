@@ -217,12 +217,55 @@ def test_public_export_gate() -> None:
           if (result.stdout + result.stderr).strip() else "")
 
 
+def test_photo_enhance_module_contract() -> None:
+    sdk = Path(os.environ.get("FENESTRA_SDK_DIR", ""))
+    if not (sdk / "include" / "fenestra_sdk.h").is_file():
+        return
+    compiler = find_c_compiler()
+    check("photo_enhance: module compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "photo_enhance"
+    env = os.environ.copy()
+    compiler_dir = str(Path(compiler).resolve().parent)
+    env["PATH"] = compiler_dir + os.pathsep + env.get("PATH", "")
+    with tempfile.TemporaryDirectory(prefix="m6ga-photo-enhance-module-") as temporary:
+        binary = Path(temporary) / (
+            "photo_enhance_module_test.exe"
+            if os.name == "nt" else "photo_enhance_module_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(sdk / "include"), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "photo_enhance_policy.c"),
+            str(ROOT / "tests" / "photo_enhance_module_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, cwd=ROOT, env=env, capture_output=True,
+                               text=True, timeout=120)
+        if built.returncode != 0:
+            lines = (built.stdout + built.stderr).strip().splitlines()
+            check("photo_enhance: module contract compiles", False,
+                  lines[-1] if lines else f"exit {built.returncode}")
+            return
+        check("photo_enhance: module contract compiles", True)
+        ran = subprocess.run([str(binary)], cwd=ROOT, env=env,
+                             capture_output=True, text=True, timeout=30)
+        check("photo_enhance: module policy transaction contract",
+              ran.returncode == 0 and
+              "photo_enhance module contract:" in (ran.stdout or ""),
+              (ran.stdout + ran.stderr).strip())
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
     test_no_route_assembly()
     test_photo_enhance_policy_host()
+    test_photo_enhance_module_contract()
     test_public_export_gate()
     print()
     if failures:
