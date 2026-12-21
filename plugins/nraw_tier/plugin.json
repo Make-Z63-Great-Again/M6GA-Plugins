@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "nraw_tier",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
@@ -17,7 +17,8 @@
   "requires": [
     "camera.video.codec_nraw",
     "camera.sensor.window",
-    "card.files"
+    "card.files",
+    "z63.menu"
   ],
   "provides": [],
   "conflicts": [],
