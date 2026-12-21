@@ -188,6 +188,27 @@ prc_menu_action prc_menu_select(uint32_t current_grade, uint32_t selected_grade,
 int prc_config_restore_needed(uint32_t saved_grade, uint32_t current_grade,
                               int writable, int recording_active);
 
+/* Complete pointer-free writer/rate policy published by z63.prores/v2. */
+typedef struct {
+    uint32_t file_type_prores, file_type_max, tone_max, grade_count;
+    uint32_t template_len, name_len_off, name_off, name_capacity;
+    uint32_t fourcc_tail[PRC_GRADE_COUNT];
+    uint32_t type_value[PRC_GRADE_COUNT];
+    uint32_t name_len[PRC_GRADE_COUNT];
+    uint8_t names[PRC_GRADE_COUNT][24];
+    uint32_t fourcc_count;
+    uint32_t fourcc_from[4];
+    uint32_t fourcc_to[4];
+    uint32_t rate_rows, rate_den;
+    uint32_t rate_num[PRC_GRADE_COUNT];
+    uint32_t rate_round, rate_unit;
+    uint32_t nctg_grade, nctg_file_type, nctg_from_class, nctg_to_class;
+    uint32_t type_min_grade, type_max_grade, type_stock_value;
+    uint32_t reserved[3];
+} prc_policy_config_t;
+
+int prc_policy_config(prc_policy_config_t *out);
+
 #ifdef __cplusplus
 }
 #endif

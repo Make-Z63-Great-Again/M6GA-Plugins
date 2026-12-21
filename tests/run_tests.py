@@ -325,28 +325,33 @@ def test_prores_module_contract() -> None:
     manifest = load_json(plugin_dir / "plugin.json")
     if manifest is None:
         return
-    expected_services = {"z63.prores", "z63.menu", "z63.gate"}
-    check("prores_ctrl: requires z63.prores/menu/gate",
+    expected_services = {"z63.prores"}
+    check("prores_ctrl: requires only z63.prores",
           set(manifest.get("requires", [])) == expected_services,
           f"requires={manifest.get('requires')}")
     module = plugin_dir / "src" / "module.c"
     module_text = module.read_text(encoding="utf-8") if module.is_file() else ""
     required_tokens = (
-        "FX_Z63_PRO_RES_BINDING", "FX_Z63_MENU_BINDING", "FX_Z63_GATE_BINDING",
+        "FX_Z63_PRO_RES_BINDING", "FX_Z63_PRO_RES_VERSION",
+        "fx_sdk_z63_prores_status", "fx_sdk_z63_prores_policy",
         "fx_sdk_z63_prores_apply", "fx_sdk_z63_prores_restore",
-        "fx_sdk_z63_menu_register", "fx_sdk_z63_menu_show",
-        "fx_sdk_z63_menu_unregister", "fx_sdk_z63_menu_dispatch",
-        "fx_sdk_z63_gate_get", "fx_sdk_z63_gate_persist",
-        "prc_menu_select", "prc_plan_apply", "prc_plan_master_off",
-        "prc_plan_restore", "prc_read_row", "prc_capture_before_apply",
-        "prc_commit_apply", "prc_fail_apply", "prc_commit_restore",
-        "prc_writer_restore", "FX_EVENT_STOP",
+        "fx_sdk_ui", "fx_sdk_ui_query", "fx_sdk_events",
+        "prc_policy_config",
+        "prc_menu_select", "prc_plan_apply",
+        "prc_plan_restore", "prc_read_row", "prc_commit_apply",
+        "prc_fail_apply", "prc_commit_restore", "FX_EVENT_STOP",
     )
     missing = [token for token in required_tokens if token not in module_text]
-    check("prores_ctrl: module wires services and policy",
+    check("prores_ctrl: module wires v2 service, UI and policy",
           not missing, f"missing={missing}")
+    stale = [token for token in (
+        "FX_Z63_MENU_BINDING", "FX_Z63_GATE_BINDING",
+        "fx_sdk_z63_menu", "fx_sdk_z63_gate", "fx_sdk_z63_gate_set",
+    ) if token in module_text]
+    check("prores_ctrl: module uses direct UI without menu/gate",
+          not stale, f"stale={stale}")
     check("prores_ctrl: module does not force the feature on",
-          "fx_sdk_z63_gate_set" not in module_text)
+          "gate_set" not in module_text)
     check("prores_ctrl: module performs no direct card I/O",
           not any(token in module_text for token in
                   ("card.files", "fx_sdk_z63_file", "fx_card_boot_")))

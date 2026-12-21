@@ -590,6 +590,63 @@ static void test_retire_and_menu(void)
     CHECK(prc_config_restore_needed(2u, 0u, 1, 1) == 0);
 }
 
+static void test_wire_policy_config(void)
+{
+    prc_policy_config_t config;
+    memset(&config, 0xa5, sizeof(config));
+    CHECK(prc_policy_config(&config) == 1);
+    CHECK(sizeof(config) == 284u);
+    CHECK(prc_policy_config(NULL) == 0);
+    CHECK(config.grade_count == PRC_GRADE_COUNT);
+    CHECK(config.file_type_prores == PRC_FILE_TYPE_PRO_RES);
+    CHECK(config.file_type_max == PRC_FILE_TYPE_MAX);
+    CHECK(config.tone_max == PRC_TONE_MAX);
+    CHECK(config.template_len == PRC_TEMPLATE_LEN);
+    CHECK(config.name_len_off == PRC_TEMPLATE_NAME_LEN_OFF);
+    CHECK(config.name_off == PRC_TEMPLATE_NAME_OFF);
+    CHECK(config.name_capacity == PRC_TEMPLATE_NAME_BYTES);
+    CHECK(config.fourcc_tail[PRC_GRADE_HQ] == 'h');
+    CHECK(config.fourcc_tail[PRC_GRADE_422] == 'n');
+    CHECK(config.fourcc_tail[PRC_GRADE_LT] == 's');
+    CHECK(config.fourcc_tail[PRC_GRADE_PROXY] == 'o');
+    CHECK(config.type_value[PRC_GRADE_HQ] == 0u);
+    CHECK(config.type_value[PRC_GRADE_422] == 1u);
+    CHECK(config.type_value[PRC_GRADE_LT] == 2u);
+    CHECK(config.type_value[PRC_GRADE_PROXY] == 3u);
+    CHECK(config.name_len[PRC_GRADE_HQ] == 19u);
+    CHECK(config.name_len[PRC_GRADE_422] == 16u);
+    CHECK(config.name_len[PRC_GRADE_LT] == 19u);
+    CHECK(config.name_len[PRC_GRADE_PROXY] == 22u);
+    CHECK(memcmp(config.names[PRC_GRADE_HQ], "Apple ProRes 422 HQ", 19u) == 0);
+    CHECK(memcmp(config.names[PRC_GRADE_422], "Apple ProRes 422", 16u) == 0);
+    CHECK(memcmp(config.names[PRC_GRADE_LT], "Apple ProRes 422 LT", 19u) == 0);
+    CHECK(memcmp(config.names[PRC_GRADE_PROXY], "Apple ProRes 422 Proxy",
+                 22u) == 0);
+    for (uint32_t g = 0u; g < PRC_GRADE_COUNT; ++g)
+        CHECK(config.names[g][23] == 0u);
+    CHECK(config.fourcc_count == 4u);
+    CHECK(config.fourcc_from[0] == 0x61706368u);
+    CHECK(config.fourcc_from[1] == 0x6170636eu);
+    CHECK(config.fourcc_from[2] == 0x61706373u);
+    CHECK(config.fourcc_from[3] == 0x6170636fu);
+    for (uint32_t i = 0u; i < 4u; ++i)
+        CHECK(config.fourcc_to[i] == 0x61706368u);
+    CHECK(config.rate_rows == PRC_RATE_ROWS);
+    CHECK(config.rate_den == PRC_RATE_DEN);
+    CHECK(config.rate_num[0] == 220u && config.rate_num[1] == 147u);
+    CHECK(config.rate_num[2] == 102u && config.rate_num[3] == 45u);
+    CHECK(config.rate_round == (1u << 19));
+    CHECK(config.rate_unit == (1u << 20));
+    CHECK(config.nctg_grade == PRC_GRADE_HQ);
+    CHECK(config.nctg_file_type == PRC_FILE_TYPE_PRO_RES);
+    CHECK(config.nctg_from_class == 0u && config.nctg_to_class == 1u);
+    CHECK(config.type_min_grade == PRC_GRADE_422);
+    CHECK(config.type_max_grade == PRC_GRADE_PROXY);
+    CHECK(config.type_stock_value == 0u);
+    CHECK(config.reserved[0] == 0u && config.reserved[1] == 0u &&
+          config.reserved[2] == 0u);
+}
+
 int main(void)
 {
     test_grades_and_row();
@@ -600,6 +657,7 @@ int main(void)
     test_writer_state_and_gates();
     test_row_bps();
     test_retire_and_menu();
+    test_wire_policy_config();
 
     if (checks_failed != 0) {
         fprintf(stderr, "prores_ctrl policy: %d of %d checks failed\n",

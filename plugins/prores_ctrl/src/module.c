@@ -1,621 +1,552 @@
-/*
- * prores_ctrl runtime adapter.
+/* ProRes grade control plugin for C2.01.
  *
- * The policy remains the compiled prc_policy.c implementation. This file only
- * translates policy decisions into bounded z63.gate / z63.menu / z63.prores
- * service calls; it carries no firmware address, route assembly, or card I/O.
+ * Enabling the module only opens z63.prores/v2, publishes policy and shows a
+ * readback-backed UI. It never changes the camera format until the user picks
+ * a grade. Port owns the privileged stock getters/setters and writer hooks.
  */
-
 #include "fenestra_sdk.h"
-#include "fenestra_services.h"
 #include "fenestra_z63_sdk.h"
 #include "prc_policy.h"
 
-#define PRC_FEATURE_ID 10u
-#define PRC_GATE_POLL_TICKS 15u
-#define PRC_RETRY_TICKS 4u
+_Static_assert(sizeof(prc_policy_config_t) + sizeof(uint32_t) ==
+               sizeof(FxZ63ProResPolicySet), "ProRes policy wire layout");
 
-typedef enum {
-    PRC_CALL_NONE = 0,
-    PRC_CALL_OPEN_GATE,
-    PRC_CALL_OPEN_MENU,
-    PRC_CALL_OPEN_PRO_RES,
-    PRC_CALL_GATE_GET,
-    PRC_CALL_MENU_REGISTER,
-    PRC_CALL_MENU_SHOW,
-    PRC_CALL_MENU_DISPATCH,
-    PRC_CALL_MENU_UNREGISTER,
-    PRC_CALL_GATE_PERSIST,
-    PRC_CALL_PRO_RES_APPLY,
-    PRC_CALL_PRO_RES_RESTORE
-} prc_call;
+enum {
+    PH_BOOT = 0,
+    PH_OPEN_WAIT,
+    PH_OPEN_STATUS_WAIT,
+    PH_POLICY_WAIT,
+    PH_UI_QUERY_WAIT,
+    PH_UI_PAGE_WAIT,
+    PH_UI_CHOICE_WAIT,
+    PH_EVENTS_SUBMIT,
+    PH_EVENTS_WAIT,
+    PH_POLL_STATUS_WAIT,
+    PH_APPLY_WAIT,
+    PH_VERIFY_WAIT,
+    PH_POST_VERIFY_WAIT,
+    PH_RESTORE_WAIT,
+    PH_CLOSE_AFTER_ERROR_WAIT,
+    PH_STOP_RESTORE_WAIT,
+    PH_STOP_CLOSE_WAIT,
+    PH_STOPPED,
+};
+
+enum {
+    UI_PAGE_ID = 1u,
+    UI_CHOICE_ID = 2u,
+};
+enum { DESIRED_NONE = UINT32_MAX };
 
 static FxSdkClient client;
-static prc_call call;
+static uint64_t binding;
+static uint32_t phase;
+static uint32_t revision;
+static uint32_t ui_caps;
+static uint32_t ui_choice_ready;
+static uint32_t shown_value;
+static uint32_t shown_enabled;
+static uint32_t want_value;
+static uint32_t want_enabled;
+static uint32_t desired_grade = DESIRED_NONE;
+static uint64_t next_retry_ms;
+static uint64_t next_status_ms;
+static uint32_t stop_requested;
 static prc_state policy;
-static prc_apply_plan in_flight_plan;
-static uint32_t in_flight_grade;
+static FxZ63ProResStatus status;
 
-static uint32_t session_owner;
-static uint32_t session_generation;
-static int session_ready;
-static uint32_t wait_ticks;
+static const char *const grade_labels[PRC_GRADE_COUNT] = {
+    "422 HQ", "422", "422 LT", "422 Proxy",
+};
 
-static uint64_t gate_binding;
-static uint64_t menu_binding;
-static uint64_t prores_binding;
-static uint32_t menu_handle;
+static void copy_text(char *dst, uint32_t capacity, const char *src) {
+    uint32_t i = 0u;
+    if (!dst || !capacity)
+        return;
+    while (src && src[i] && i + 1u < capacity) {
+        dst[i] = src[i];
+        ++i;
+    }
+    dst[i] = 0;
+}
 
-static int gate_open;
-static int menu_open;
-static int prores_open;
-static int gate_enabled;
-static int menu_registered;
-static int menu_visible;
-static int menu_show_failed;
-static int menu_already_registered;
+static uint32_t read_u32(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
+           (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
 
-static uint32_t desired_grade;
-static int apply_force;
-static int apply_pending;
-static int restore_pending;
-static int unregister_pending;
-static int persist_pending;
-static int menu_dispatch_pending;
-static uint32_t menu_dispatch_event;
-static uint32_t menu_dispatch_value;
+static void load_status(const FxZ63ProResStatus *s) {
+    policy.file_type = s->file_type;
+    policy.tone = s->tone;
+    policy.movie = s->movie;
+    policy.writer_slot = (prc_slot)s->writer_slot;
+    policy.writer_ready = s->writer_ready ? 1 : 0;
+    policy.writer_active = s->writer_active ? 1 : 0;
+    policy.master = 1;
+    policy.admitted = 1;
+    policy.captured = s->captured ? 1 : 0;
+    policy.pending = s->pending ? 1 : 0;
+    policy.saved_type = s->saved_type;
+    policy.saved_tone = s->saved_tone;
+    policy.grade = s->captured ? (s->grade & 3u) : PRC_GRADE_HQ;
+}
 
-static int stopping;
-static int stopped;
-static int stop_restore_done;
+static int status_reply_ok(const FxServiceReply *reply) {
+    return reply->result == (uint32_t)FX_OK &&
+           reply->bytes == (uint32_t)sizeof(status);
+}
 
-static int submitted(FxResult result, prc_call op)
-{
-    if (result != FX_OK) return 0;
-    call = op;
+static int parse_status(const FxServiceReply *reply) {
+    if (!status_reply_ok(reply))
+        return 0;
+    {
+        const uint8_t *src = reply->data;
+        uint8_t *dst = (uint8_t *)&status;
+        for (uint32_t i = 0u; i < (uint32_t)sizeof(status); ++i)
+            dst[i] = src[i];
+    }
+    revision = status.revision;
+    load_status(&status);
     return 1;
 }
 
-static uint32_t retry_delay(uint32_t result)
-{
-    if (result == (uint32_t)FX_BUSY) return 2u;
-    if (result == (uint32_t)FX_INTERRUPTED || result == (uint32_t)FX_STATE)
-        return PRC_RETRY_TICKS;
-    return PRC_GATE_POLL_TICKS;
+static int submit_open(const FxServiceModule *api) {
+    if (fx_sdk_open(&client, api, FX_Z63_PRO_RES_BINDING,
+                    FX_Z63_PRO_RES_VERSION) != FX_OK)
+        return 0;
+    phase = PH_OPEN_WAIT;
+    return 1;
 }
 
-static prc_result policy_error(uint32_t result)
-{
-    switch (result) {
-        case FX_CAPABILITY: return PRC_ERR_CAPABILITY;
-        case FX_STATE: return PRC_ERR_STATE;
-        case FX_BUSY: return PRC_ERR_BUSY;
-        case FX_INTERRUPTED: return PRC_ERR_INTERRUPTED;
-        case FX_INTEGRITY: return PRC_ERR_INTEGRITY;
-        default: return PRC_ERR_IO;
+static int submit_status(const FxServiceModule *api, uint32_t next_phase) {
+    if (fx_sdk_z63_prores_status(&client, api, binding) != FX_OK)
+        return 0;
+    phase = next_phase;
+    return 1;
+}
+
+static int submit_policy(const FxServiceModule *api) {
+    prc_policy_config_t config;
+    if (!prc_policy_config(&config))
+        return 0;
+    FxZ63ProResPolicySet set = {0};
+    set.expected_revision = revision;
+    const uint8_t *src = (const uint8_t *)&config;
+    uint8_t *dst = (uint8_t *)&set + sizeof(set.expected_revision);
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(config); ++i)
+        dst[i] = src[i];
+    if (fx_sdk_z63_prores_policy(&client, api, binding, &set) != FX_OK)
+        return 0;
+    phase = PH_POLICY_WAIT;
+    return 1;
+}
+
+static int queue_choice(const FxServiceModule *api, uint32_t value,
+                        uint32_t enabled) {
+    if (value >= PRC_GRADE_COUNT)
+        value = PRC_GRADE_HQ;
+    enabled = enabled ? 1u : 0u;
+    FxUiControl control = {0};
+    control.abi = FX_PLATFORM_ABI;
+    control.bytes = (uint32_t)sizeof(control);
+    control.id = UI_CHOICE_ID;
+    control.parent = UI_PAGE_ID;
+    control.kind = FX_UI_CHOICE;
+    control.flags = (uint32_t)FX_UI_VISIBLE |
+                    (enabled ? (uint32_t)FX_UI_ENABLED : 0u);
+    control.value = value;
+    control.option_count = PRC_GRADE_COUNT;
+    copy_text(control.label, (uint32_t)sizeof(control.label), "ProRes grade");
+    for (uint32_t i = 0u; i < PRC_GRADE_COUNT; ++i)
+        copy_text(control.options[i], (uint32_t)sizeof(control.options[i]),
+                  grade_labels[i]);
+    want_value = value;
+    want_enabled = enabled;
+    if (fx_sdk_ui(&client, api, &control) != FX_OK)
+        return 0;
+    phase = PH_UI_CHOICE_WAIT;
+    return 1;
+}
+
+static int queue_page(const FxServiceModule *api) {
+    FxUiControl control = {0};
+    control.abi = FX_PLATFORM_ABI;
+    control.bytes = (uint32_t)sizeof(control);
+    control.id = UI_PAGE_ID;
+    control.kind = FX_UI_PAGE;
+    control.flags = (uint32_t)FX_UI_VISIBLE |
+                    (uint32_t)FX_UI_ENABLED |
+                    ((ui_caps & (uint32_t)FX_UI_CAP_ROOT) ?
+                     (uint32_t)FX_UI_ROOT : 0u);
+    copy_text(control.label, (uint32_t)sizeof(control.label), "ProRes");
+    copy_text(control.text, (uint32_t)sizeof(control.text),
+              "ProRes 422 grade (readback verified)");
+    if (fx_sdk_ui(&client, api, &control) != FX_OK)
+        return 0;
+    phase = PH_UI_PAGE_WAIT;
+    return 1;
+}
+
+static int refresh_choice(const FxServiceModule *api, int force) {
+    prc_row_status row = prc_read_row(&policy);
+    uint32_t value = row.value;
+    uint32_t enabled = row.writable ? 1u : 0u;
+    if (!force && ui_choice_ready &&
+        shown_value == value && shown_enabled == enabled) {
+        phase = PH_EVENTS_SUBMIT;
+        return 1;
     }
+    return queue_choice(api, value, enabled);
 }
 
-static void reset_policy(void)
-{
-    policy = (prc_state){0};
-    policy.master = gate_enabled ? 1 : 0;
-    policy.admitted = prores_open ? 1 : 0;
-    policy.movie = 0u;
-    policy.grade = PRC_GRADE_HQ;
-    policy.file_type = 0u;
-    policy.tone = PRC_TONE_SDR;
-    prc_writer_probe(&policy, PRC_SLOT_STOCK);
-    if (!prores_open) policy.writer_ready = 0;
+static void schedule_boot(const FxServiceModule *api, uint32_t delay) {
+    binding = 0u;
+    phase = PH_BOOT;
+    next_retry_ms = api->time_ms + delay;
 }
 
-static void reset_session(uint32_t owner, uint32_t generation)
-{
-    session_owner = owner;
-    session_generation = generation;
-    session_ready = 1;
-    client = (FxSdkClient){0};
-    call = PRC_CALL_NONE;
-    wait_ticks = 0u;
-    gate_binding = 0u;
-    menu_binding = 0u;
-    prores_binding = 0u;
-    menu_handle = 0u;
-    gate_open = 0;
-    menu_open = 0;
-    prores_open = 0;
-    gate_enabled = 0;
-    menu_registered = 0;
-    menu_visible = 0;
-    menu_show_failed = 0;
-    menu_already_registered = 0;
-    desired_grade = PRC_GRADE_HQ;
-    apply_force = 0;
-    apply_pending = 0;
-    restore_pending = 0;
-    unregister_pending = 0;
-    persist_pending = 0;
-    menu_dispatch_pending = 0;
-    menu_dispatch_event = 0u;
-    menu_dispatch_value = 0u;
-    stopping = 0;
-    stopped = 0;
-    stop_restore_done = 0;
-    in_flight_plan = (prc_apply_plan){0};
-    in_flight_grade = PRC_GRADE_HQ;
-    reset_policy();
-}
-
-static int open_reply_ok(const FxServiceReply *reply)
-{
-    return reply->result == (uint32_t)FX_OK &&
-           reply->value[0] != 0u &&
-           reply->value[1] == (uint64_t)FX_BIND_DEVICE &&
-           reply->value[2] == (uint64_t)FX_CALL_DEVICE;
-}
-
-static void queue_menu_dispatch(uint32_t event, uint32_t value)
-{
-    if (!menu_registered || !menu_visible) return;
-    menu_dispatch_pending = 1;
-    menu_dispatch_event = event;
-    menu_dispatch_value = value;
-}
-
-static int submit_open_gate(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_open(&client, api, FX_Z63_GATE_BINDING,
-                                 FX_Z63_GATE_VERSION), PRC_CALL_OPEN_GATE);
-}
-
-static int submit_open_menu(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_open(&client, api, FX_Z63_MENU_BINDING,
-                                 FX_Z63_MENU_VERSION), PRC_CALL_OPEN_MENU);
-}
-
-static int submit_open_prores(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_open(&client, api, FX_Z63_PRO_RES_BINDING,
-                                 FX_Z63_PRO_RES_VERSION),
-                     PRC_CALL_OPEN_PRO_RES);
-}
-
-static int submit_gate_get(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_gate_get(&client, api, gate_binding,
-                                         PRC_FEATURE_ID),
-                     PRC_CALL_GATE_GET);
-}
-
-static int submit_gate_persist(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_gate_persist(&client, api, gate_binding),
-                     PRC_CALL_GATE_PERSIST);
-}
-
-static int submit_menu_register(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_menu_register(&client, api, menu_binding,
-                                              PRC_FEATURE_ID),
-                     PRC_CALL_MENU_REGISTER);
-}
-
-static int submit_menu_show(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_menu_show(&client, api, menu_binding,
-                                          menu_handle, 1u),
-                     PRC_CALL_MENU_SHOW);
-}
-
-static int submit_menu_dispatch(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_menu_dispatch(&client, api, menu_binding,
-                                              menu_handle,
-                                              menu_dispatch_event,
-                                              menu_dispatch_value),
-                     PRC_CALL_MENU_DISPATCH);
-}
-
-static int submit_menu_unregister(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_menu_unregister(&client, api, menu_binding,
-                                                menu_handle),
-                     PRC_CALL_MENU_UNREGISTER);
-}
-
-static int submit_prores_apply(const FxServiceModule *api, uint32_t grade)
-{
-    return submitted(fx_sdk_z63_prores_apply(&client, api, prores_binding,
-                                             grade),
-                     PRC_CALL_PRO_RES_APPLY);
-}
-
-static int submit_prores_restore(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_prores_restore(&client, api, prores_binding),
-                     PRC_CALL_PRO_RES_RESTORE);
-}
-
-static void handle_reply(const FxServiceReply *reply)
-{
-    prc_call done = call;
-    call = PRC_CALL_NONE;
-    switch (done) {
-        case PRC_CALL_OPEN_GATE:
-            if (open_reply_ok(reply)) {
-                gate_binding = reply->value[0];
-                gate_open = 1;
-                wait_ticks = 0u;
-            } else {
-                wait_ticks = retry_delay(reply->result);
-            }
-            break;
-        case PRC_CALL_OPEN_MENU:
-            if (open_reply_ok(reply)) {
-                menu_binding = reply->value[0];
-                menu_open = 1;
-                wait_ticks = 0u;
-            } else {
-                wait_ticks = retry_delay(reply->result);
-            }
-            break;
-        case PRC_CALL_OPEN_PRO_RES:
-            if (open_reply_ok(reply)) {
-                prores_binding = reply->value[0];
-                prores_open = 1;
-                policy.admitted = 1;
-                prc_writer_probe(&policy, PRC_SLOT_STOCK);
-                apply_force = 1;
-                apply_pending = 1;
-                wait_ticks = 0u;
-            } else {
-                if (reply->result == (uint32_t)FX_CAPABILITY) {
-                    gate_enabled = 0;
-                    policy.master = 0;
-                }
-                wait_ticks = retry_delay(reply->result);
-            }
-            break;
-        case PRC_CALL_GATE_GET: {
-            if (reply->result != (uint32_t)FX_OK || reply->value[0] > 1u) {
-                wait_ticks = retry_delay(reply->result);
-                break;
-            }
-            const int was_on = gate_enabled;
-            gate_enabled = reply->value[0] != 0u ? 1 : 0;
-            policy.master = gate_enabled;
-            if (gate_enabled) {
-                if (!was_on) {
-                    desired_grade = prc_grade_valid(policy.grade)
-                                        ? policy.grade
-                                        : PRC_GRADE_HQ;
-                    prc_writer_probe(&policy, PRC_SLOT_STOCK);
-                    apply_force = 1;
-                    apply_pending = 1;
-                    persist_pending = 1;
-                    unregister_pending = 0;
-                }
-                wait_ticks = was_on ? PRC_GATE_POLL_TICKS : 0u;
-            } else {
-                apply_pending = 0;
-                persist_pending = 0;
-                menu_dispatch_pending = 0;
-                desired_grade = PRC_GRADE_HQ;
-                apply_force = 0;
-                menu_already_registered = 0;
-                menu_show_failed = 0;
-                if ((was_on && prores_open) || policy.captured ||
-                    policy.pending)
-                    restore_pending = 1;
-                if (menu_registered) unregister_pending = 1;
-                wait_ticks = was_on ? 0u : PRC_GATE_POLL_TICKS;
-            }
-            break;
-        }
-        case PRC_CALL_MENU_REGISTER:
-            if (reply->result == (uint32_t)FX_OK &&
-                reply->value[0] != 0u && reply->value[0] <= UINT32_MAX) {
-                menu_handle = (uint32_t)reply->value[0];
-                menu_registered = 1;
-                menu_visible = 0;
-                menu_show_failed = 0;
-                wait_ticks = 0u;
-            } else if (reply->result == (uint32_t)FX_STATE) {
-                menu_already_registered = 1;
-                wait_ticks = 0u;
-            } else {
-                wait_ticks = retry_delay(reply->result);
-            }
-            break;
-        case PRC_CALL_MENU_SHOW:
-            if (reply->result == (uint32_t)FX_OK) {
-                menu_visible = 1;
-                const prc_row_status row = prc_read_row(&policy);
-                queue_menu_dispatch(FX_INPUT_CHANGE, row.value);
-            } else {
-                menu_show_failed = 1;
-            }
-            wait_ticks = 0u;
-            break;
-        case PRC_CALL_MENU_DISPATCH:
-            wait_ticks = 0u;
-            break;
-        case PRC_CALL_MENU_UNREGISTER:
-            menu_registered = 0;
-            menu_visible = 0;
-            menu_show_failed = 0;
-            menu_handle = 0u;
-            unregister_pending = 0;
-            wait_ticks = 0u;
-            break;
-        case PRC_CALL_GATE_PERSIST:
-            /* PERSIST is reached only after admitted opens and an enabled GET. */
-            persist_pending = 0;
-            wait_ticks = (reply->result == (uint32_t)FX_BUSY ||
-                          reply->result == (uint32_t)FX_INTERRUPTED)
-                             ? retry_delay(reply->result)
-                             : 0u;
-            break;
-        case PRC_CALL_PRO_RES_APPLY:
-            if (reply->result == (uint32_t)FX_OK) {
-                prc_commit_apply(&policy, in_flight_grade);
-                if (in_flight_plan.writer_install) {
-                    (void)prc_writer_install_verify(&policy, PRC_SLOT_OWN);
-                } else if (in_flight_plan.writer_restore) {
-                    int need_restore = 0;
-                    prc_writer_restore(&policy, &need_restore);
-                }
-                if (prc_verify_after_apply(policy.file_type, policy.tone) !=
-                    PRC_OK) {
-                    prc_fail_apply(&policy);
-                    apply_pending = 0;
-                    restore_pending = 1;
-                    queue_menu_dispatch(FX_INPUT_CHANGE, PRC_GRADE_HQ);
-                } else {
-                    apply_pending = 0;
-                    apply_force = 0;
-                    queue_menu_dispatch(FX_INPUT_ACCEPT,
-                                        prc_effective_grade(&policy));
-                }
-                wait_ticks = 0u;
-            } else if (reply->result == (uint32_t)FX_BUSY) {
-                prc_fail_apply(&policy);
-                apply_pending = 1;
-                wait_ticks = retry_delay(reply->result);
-            } else {
-                prc_fail_apply(&policy);
-                if (reply->result == (uint32_t)FX_CAPABILITY &&
-                    in_flight_grade != PRC_GRADE_HQ) {
-                    policy.writer_ready = 0;
-                    desired_grade = PRC_GRADE_HQ;
-                    apply_force = 1;
-                    apply_pending = 1;
-                    wait_ticks = 0u;
-                } else {
-                    desired_grade = PRC_GRADE_HQ;
-                    apply_pending = 0;
-                    apply_force = 0;
-                    restore_pending = 1;
-                    wait_ticks = 0u;
-                }
-            }
-            break;
-        case PRC_CALL_PRO_RES_RESTORE:
-            if (reply->result == (uint32_t)FX_OK) {
-                prc_commit_restore(&policy, PRC_OK);
-                int need_restore = 0;
-                prc_writer_restore(&policy, &need_restore);
-                restore_pending = 0;
-                apply_pending = 0;
-                apply_force = 0;
-                desired_grade = PRC_GRADE_HQ;
-                wait_ticks = 0u;
-            } else {
-                prc_commit_restore(&policy, policy_error(reply->result));
-                restore_pending = stopping ? 0 : 1;
-                wait_ticks = retry_delay(reply->result);
-            }
-            if (stopping) stop_restore_done = 1;
-            break;
-        default:
-            break;
+static int begin_close(const FxServiceModule *api, uint32_t wait_phase) {
+    if (!binding) {
+        phase = wait_phase == PH_STOP_CLOSE_WAIT ? PH_STOPPED : PH_BOOT;
+        next_retry_ms = api->time_ms + 500u;
+        return 0;
     }
+    if (fx_sdk_platform(&client, api, FX_BIND_CLOSE, binding,
+                        0u, 0u, 0, 0u) != FX_OK)
+        return 0;
+    phase = wait_phase;
+    return 1;
 }
 
-static void run_apply(const FxServiceModule *api)
-{
+static int submit_restore(const FxServiceModule *api, const prc_restore_plan *plan,
+                          uint32_t next_phase) {
+    uint32_t flags = 0u;
+    if (plan->restore_type) flags |= FX_Z63_PRO_RES_RESTORE_TYPE;
+    if (plan->restore_tone) flags |= FX_Z63_PRO_RES_RESTORE_TONE;
+    if (plan->writer_restore) flags |= FX_Z63_PRO_RES_RESTORE_WRITER_RESTORE;
+    if (plan->clear_capture) flags |= FX_Z63_PRO_RES_RESTORE_CLEAR_CAPTURE;
+    if (plan->reset_grade) flags |= FX_Z63_PRO_RES_RESTORE_RESET_GRADE;
+    if (!flags)
+        flags = FX_Z63_PRO_RES_RESTORE_WRITER_RESTORE |
+                FX_Z63_PRO_RES_RESTORE_RESET_GRADE;
+    FxZ63ProResRestore request = {
+        revision, flags, policy.saved_type, policy.saved_tone
+    };
+    if (fx_sdk_z63_prores_restore(&client, api, binding, &request) != FX_OK)
+        return 0;
+    phase = next_phase;
+    return 1;
+}
+
+static int begin_user_apply(const FxServiceModule *api, uint32_t grade) {
+    prc_apply_plan plan = prc_plan_apply(&policy, grade);
+    if (plan.result != PRC_OK) {
+        (void)refresh_choice(api, 1);
+        return 1;
+    }
+    uint32_t flags = 0u;
+    if (plan.capture) flags |= FX_Z63_PRO_RES_APPLY_CAPTURE;
+    if (plan.set_type) flags |= FX_Z63_PRO_RES_APPLY_SET_TYPE;
+    if (plan.reset_tone) flags |= FX_Z63_PRO_RES_APPLY_RESET_TONE;
+    if (plan.writer_install) flags |= FX_Z63_PRO_RES_APPLY_WRITER_INSTALL;
+    if (plan.writer_restore) flags |= FX_Z63_PRO_RES_APPLY_WRITER_RESTORE;
+    FxZ63ProResApply request = {
+        revision, grade, flags, policy.file_type, policy.tone
+    };
+    desired_grade = grade;
+    if (fx_sdk_z63_prores_apply(&client, api, binding, &request) != FX_OK) {
+        desired_grade = DESIRED_NONE;
+        return 0;
+    }
+    phase = PH_APPLY_WAIT;
+    return 1;
+}
+
+static int handle_event(const FxServiceModule *api, const FxUiEvent *event) {
+    if (event->control != UI_CHOICE_ID ||
+        (event->event != (uint32_t)FX_INPUT_CHANGE &&
+         event->event != (uint32_t)FX_INPUT_ACCEPT))
+        return refresh_choice(api, 0);
     prc_row_status row = prc_read_row(&policy);
     prc_menu_action action = prc_menu_select(
-        row.value, desired_grade, row.writable, policy.movie != 0u);
-    if (apply_force && row.writable && prc_grade_valid(desired_grade))
-        action = PRC_MENU_SUBMIT;
-    if (action != PRC_MENU_SUBMIT) {
-        apply_pending = 0;
-        apply_force = 0;
-        desired_grade = row.value < PRC_GRADE_COUNT ? row.value : PRC_GRADE_HQ;
-        if (action == PRC_MENU_READONLY)
-            queue_menu_dispatch(FX_INPUT_CANCEL, row.value);
-        else if (action == PRC_MENU_REFRESH)
-            queue_menu_dispatch(FX_INPUT_CHANGE, row.value);
-        return;
-    }
-
-    prc_apply_plan plan = prc_plan_apply(&policy, desired_grade);
-    if (plan.result != PRC_OK) {
-        if (plan.result == PRC_ERR_BUSY ||
-            plan.result == PRC_ERR_INTERRUPTED) {
-            wait_ticks = PRC_RETRY_TICKS;
-            return;
-        }
-        apply_pending = 0;
-        apply_force = 0;
-        if (policy.captured || policy.pending) restore_pending = 1;
-        queue_menu_dispatch(FX_INPUT_CANCEL, row.value);
-        return;
-    }
-
-    if (plan.capture) prc_capture_before_apply(&policy);
-    in_flight_plan = plan;
-    in_flight_grade = desired_grade;
-    if (!submit_prores_apply(api, desired_grade))
-        wait_ticks = PRC_RETRY_TICKS;
+        prc_effective_grade(&policy), event->value, row.writable,
+        policy.movie != 0u);
+    if (action == PRC_MENU_SUBMIT)
+        return begin_user_apply(api, event->value);
+    return refresh_choice(api, 1);
 }
 
-static void run_restore(const FxServiceModule *api)
-{
-    const prc_master_off_plan off = prc_plan_master_off(&policy);
-    const prc_restore_plan plan = prc_plan_restore(&policy);
-    if (plan.result == PRC_ERR_BUSY || off.defer) {
-        wait_ticks = PRC_RETRY_TICKS;
-        return;
+static int begin_stop(const FxServiceModule *api) {
+    if (!binding) {
+        phase = PH_STOPPED;
+        return 0;
     }
-    if (off.settings_restore || off.writer_restore || plan.writer_restore ||
-        plan.restore_type || plan.restore_tone || policy.captured ||
-        policy.pending) {
-        if (!submit_prores_restore(api)) wait_ticks = PRC_RETRY_TICKS;
-        return;
+    if (policy.captured || policy.pending) {
+        prc_restore_plan plan = prc_plan_restore(&policy);
+        if (plan.result == PRC_OK && submit_restore(api, &plan, PH_STOP_RESTORE_WAIT))
+            return 0;
     }
-    prc_commit_restore(&policy, PRC_OK);
-    restore_pending = 0;
-    desired_grade = PRC_GRADE_HQ;
-    queue_menu_dispatch(FX_INPUT_CHANGE, PRC_GRADE_HQ);
+    if (!begin_close(api, PH_STOP_CLOSE_WAIT))
+        return 0;
+    return 0;
 }
 
-static void step_normal(const FxServiceModule *api)
-{
-    if (wait_ticks) {
-        --wait_ticks;
-        return;
-    }
-    if (!gate_open) {
-        if (!submit_open_gate(api)) wait_ticks = 1u;
-        return;
-    }
-    if (!menu_open) {
-        if (!submit_open_menu(api)) wait_ticks = 1u;
-        return;
-    }
-    if (!gate_enabled) {
-        if (unregister_pending && menu_registered) {
-            if (!submit_menu_unregister(api)) wait_ticks = PRC_RETRY_TICKS;
-            return;
-        }
-        if (restore_pending && prores_open) {
-            run_restore(api);
-            return;
-        }
-        if (!submit_gate_get(api)) wait_ticks = 1u;
-        return;
-    }
-
-    policy.master = 1;
-    policy.admitted = prores_open ? 1 : 0;
-    if (!prores_open) {
-        if (!submit_open_prores(api)) wait_ticks = 1u;
-        return;
-    }
-    if (unregister_pending && menu_registered) {
-        if (!submit_menu_unregister(api)) wait_ticks = PRC_RETRY_TICKS;
-        return;
-    }
-    if (restore_pending) {
-        run_restore(api);
-        return;
-    }
-    if (menu_registered && !menu_visible && !menu_show_failed) {
-        if (!submit_menu_show(api)) wait_ticks = 1u;
-        return;
-    }
-    if (!menu_registered && !menu_already_registered && !menu_show_failed) {
-        if (!submit_menu_register(api)) wait_ticks = 1u;
-        return;
-    }
-    if (persist_pending) {
-        if (!submit_gate_persist(api)) wait_ticks = 1u;
-        return;
-    }
-    if (menu_dispatch_pending) {
-        menu_dispatch_pending = 0;
-        if (!submit_menu_dispatch(api)) wait_ticks = 1u;
-        return;
-    }
-    if (apply_pending) {
-        run_apply(api);
-        return;
-    }
-    if (!submit_gate_get(api)) wait_ticks = 1u;
+static int finish_stop_close(const FxServiceModule *api) {
+    (void)api;
+    binding = 0u;
+    desired_grade = DESIRED_NONE;
+    phase = PH_STOPPED;
+    return 0;
 }
 
-static void step_stop(const FxServiceModule *api)
-{
-    if (stopped) return;
-    if (prores_open && !stop_restore_done) {
-        const prc_master_off_plan off = prc_plan_master_off(&policy);
-        const prc_restore_plan plan = prc_plan_restore(&policy);
-        if (off.writer_restore || off.settings_restore || plan.writer_restore ||
-            policy.captured || policy.pending) {
-            run_restore(api);
-            return;
+static int handle_stop_reply(const FxServiceModule *api,
+                             const FxServiceReply *reply) {
+    if (phase == PH_STOP_RESTORE_WAIT) {
+        if (reply->result == (uint32_t)FX_OK) {
+            prc_commit_restore(&policy, PRC_OK);
+            if (reply->value[0])
+                revision = (uint32_t)reply->value[0];
+            (void)begin_close(api, PH_STOP_CLOSE_WAIT);
+        } else if (reply->result == (uint32_t)FX_STATE) {
+            (void)begin_close(api, PH_STOP_CLOSE_WAIT);
         }
-        prc_commit_restore(&policy, PRC_OK);
-        stop_restore_done = 1;
+        return 0;
     }
-    if (menu_registered) {
-        if (!submit_menu_unregister(api)) wait_ticks = 1u;
-        return;
-    }
-    stopped = 1;
+    if (phase == PH_STOP_CLOSE_WAIT &&
+        (reply->result == (uint32_t)FX_OK ||
+         reply->result == (uint32_t)FX_STATE))
+        return finish_stop_close(api);
+    return 0;
 }
 
-int fenestra_module_entry(const FxModuleServices *base)
-{
-    if (!base || base->abi != FX_ABI ||
-        base->bytes < (uint32_t)sizeof(FxServiceModule))
-        return FX_ARGUMENT;
+static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply) {
+    switch (phase) {
+    case PH_OPEN_WAIT:
+        if (reply->result == (uint32_t)FX_OK && reply->value[0]) {
+            binding = reply->value[0];
+            if (!submit_status(api, PH_OPEN_STATUS_WAIT))
+                schedule_boot(api, 100u);
+        } else {
+            schedule_boot(api, 500u);
+        }
+        break;
+    case PH_OPEN_STATUS_WAIT:
+        if (parse_status(reply)) {
+            if (!submit_policy(api))
+                schedule_boot(api, 100u);
+        } else if (reply->result == (uint32_t)FX_BUSY) {
+            if (!submit_status(api, PH_OPEN_STATUS_WAIT))
+                schedule_boot(api, 100u);
+        } else {
+            (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        }
+        break;
+    case PH_POLICY_WAIT:
+        if (reply->result == (uint32_t)FX_OK) {
+            if (fx_sdk_ui_query(&client, api, 0u) != FX_OK)
+                schedule_boot(api, 100u);
+            else
+                phase = PH_UI_QUERY_WAIT;
+        } else if (reply->result == (uint32_t)FX_STALE) {
+            if (!submit_status(api, PH_OPEN_STATUS_WAIT))
+                schedule_boot(api, 100u);
+        } else {
+            (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        }
+        break;
+    case PH_UI_QUERY_WAIT:
+        if (reply->result == (uint32_t)FX_OK &&
+            reply->bytes >= (uint32_t)sizeof(FxUiInfo)) {
+            ui_caps = read_u32(reply->data + 8u);
+            ui_choice_ready = 0u;
+            if (!queue_page(api))
+                (void)refresh_choice(api, 1);
+        } else if (reply->result == (uint32_t)FX_BUSY) {
+            if (fx_sdk_ui_query(&client, api, 0u) != FX_OK)
+                schedule_boot(api, 100u);
+        } else {
+            (void)queue_page(api);
+        }
+        break;
+    case PH_UI_PAGE_WAIT:
+        if (reply->result == (uint32_t)FX_OK) {
+            if (!refresh_choice(api, 1)) {
+                phase = PH_EVENTS_SUBMIT;
+                next_status_ms = api->time_ms + 500u;
+            }
+        } else if (reply->result == (uint32_t)FX_BUSY) {
+            (void)queue_page(api);
+        } else {
+            (void)refresh_choice(api, 1);
+        }
+        break;
+    case PH_UI_CHOICE_WAIT:
+        if (reply->result == (uint32_t)FX_OK) {
+            ui_choice_ready = 1u;
+            shown_value = want_value;
+            shown_enabled = want_enabled;
+            phase = PH_EVENTS_SUBMIT;
+            next_status_ms = api->time_ms + 500u;
+        } else if (reply->result == (uint32_t)FX_BUSY) {
+            (void)refresh_choice(api, 1);
+        } else {
+            phase = PH_EVENTS_SUBMIT;
+            next_status_ms = api->time_ms + 500u;
+        }
+        break;
+    case PH_EVENTS_WAIT:
+        if (reply->result == (uint32_t)FX_OK &&
+            reply->bytes >= (uint32_t)sizeof(FxUiEvent)) {
+            FxUiEvent event;
+            for (uint32_t i = 0u; i < (uint32_t)sizeof(event); ++i)
+                ((uint8_t *)&event)[i] = reply->data[i];
+            (void)handle_event(api, &event);
+        } else {
+            phase = PH_EVENTS_SUBMIT;
+        }
+        break;
+    case PH_POLL_STATUS_WAIT:
+        if (parse_status(reply)) {
+            if (!refresh_choice(api, 0))
+                phase = PH_EVENTS_SUBMIT;
+            next_status_ms = api->time_ms + 500u;
+        } else if (reply->result == (uint32_t)FX_BUSY) {
+            next_status_ms = api->time_ms + 100u;
+            phase = PH_EVENTS_SUBMIT;
+        } else {
+            (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        }
+        break;
+    case PH_APPLY_WAIT:
+        if (reply->result == (uint32_t)FX_OK) {
+            if (!submit_status(api, PH_VERIFY_WAIT)) {
+                desired_grade = DESIRED_NONE;
+                phase = PH_EVENTS_SUBMIT;
+            }
+        } else {
+            desired_grade = DESIRED_NONE;
+            if (!submit_status(api, PH_POST_VERIFY_WAIT)) {
+                next_status_ms = api->time_ms + 250u;
+                phase = PH_EVENTS_SUBMIT;
+            }
+        }
+        break;
+    case PH_VERIFY_WAIT:
+        if (!parse_status(reply)) {
+            if (reply->result == (uint32_t)FX_BUSY) {
+                if (!submit_status(api, PH_VERIFY_WAIT)) {
+                    desired_grade = DESIRED_NONE;
+                    phase = PH_EVENTS_SUBMIT;
+                }
+            } else {
+                desired_grade = DESIRED_NONE;
+                phase = PH_EVENTS_SUBMIT;
+            }
+            break;
+        }
+        if (desired_grade < PRC_GRADE_COUNT &&
+            prc_verify_after_apply(policy.file_type, policy.tone) == PRC_OK &&
+            policy.grade == prc_writer_type_value(desired_grade)) {
+            prc_commit_apply(&policy, desired_grade);
+            desired_grade = DESIRED_NONE;
+            if (!refresh_choice(api, 0))
+                phase = PH_EVENTS_SUBMIT;
+        } else {
+            prc_fail_apply(&policy);
+            prc_restore_plan plan = prc_plan_restore(&policy);
+            desired_grade = DESIRED_NONE;
+            if (plan.result != PRC_OK ||
+                !submit_restore(api, &plan, PH_POST_VERIFY_WAIT)) {
+                if (!submit_status(api, PH_POST_VERIFY_WAIT)) {
+                    next_status_ms = api->time_ms + 250u;
+                    phase = PH_EVENTS_SUBMIT;
+                }
+            }
+        }
+        break;
+    case PH_POST_VERIFY_WAIT:
+        if (parse_status(reply)) {
+            if (!refresh_choice(api, 0))
+                phase = PH_EVENTS_SUBMIT;
+            next_status_ms = api->time_ms + 500u;
+        } else {
+            next_status_ms = api->time_ms + 250u;
+            phase = PH_EVENTS_SUBMIT;
+        }
+        break;
+    case PH_RESTORE_WAIT:
+        if (!submit_status(api, PH_POST_VERIFY_WAIT)) {
+            next_status_ms = api->time_ms + 250u;
+            phase = PH_EVENTS_SUBMIT;
+        }
+        break;
+    case PH_CLOSE_AFTER_ERROR_WAIT:
+        binding = 0u;
+        phase = PH_BOOT;
+        next_retry_ms = api->time_ms + 500u;
+        break;
+    case PH_STOP_RESTORE_WAIT:
+    case PH_STOP_CLOSE_WAIT:
+        return handle_stop_reply(api, reply);
+    default:
+        schedule_boot(api, 100u);
+        break;
+    }
+    return 0;
+}
+
+static int drive(const FxServiceModule *api) {
+    if (stop_requested)
+        return begin_stop(api);
+    switch (phase) {
+    case PH_BOOT:
+        if (api->time_ms >= next_retry_ms)
+            (void)submit_open(api);
+        break;
+    case PH_EVENTS_SUBMIT:
+        if (api->time_ms >= next_status_ms) {
+            if (!submit_status(api, PH_POLL_STATUS_WAIT))
+                (void)fx_sdk_events(&client, api);
+        } else if (fx_sdk_events(&client, api) == FX_OK) {
+            phase = PH_EVENTS_WAIT;
+        }
+        break;
+    case PH_STOPPED:
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+int fenestra_module_entry(const FxModuleServices *base) {
+    if (!base || base->bytes < (uint32_t)sizeof(FxServiceModule))
+        return (int)FX_ARGUMENT;
     const FxServiceModule *api = (const FxServiceModule *)base;
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange)
-        return FX_ARGUMENT;
-    const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
+        return (int)FX_ARGUMENT;
+    const uint32_t required = (uint32_t)FX_SDK_QUERY |
+                              (uint32_t)FX_SDK_MENU |
+                              (uint32_t)FX_SDK_BINDING;
     if ((api->capabilities & required) != required)
-        return FX_CAPABILITY;
-
-    if (!session_ready || api->owner != session_owner ||
-        api->generation != session_generation)
-        reset_session(api->owner, api->generation);
-
-    if (api->event == FX_EVENT_STOP && !stopping) {
-        stopping = 1;
-        stop_restore_done = 0;
-        apply_pending = 0;
-        persist_pending = 0;
-        menu_dispatch_pending = 0;
-    }
-
+        return (int)FX_CAPABILITY;
+    if (api->event == (uint32_t)FX_EVENT_STOP)
+        stop_requested = 1u;
+    if (phase == PH_STOPPED)
+        return 0;
     if (client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&client, api, &reply);
-        if (taken == FX_BUSY) return 0;
-        if (taken != FX_OK) {
-            client.pending = 0u;
-            call = PRC_CALL_NONE;
-            wait_ticks = PRC_RETRY_TICKS;
+        if (taken == FX_BUSY)
             return 0;
-        }
-        handle_reply(&reply);
+        if (taken != FX_OK)
+            return (int)taken;
+        if (stop_requested && (phase == PH_STOP_RESTORE_WAIT ||
+                               phase == PH_STOP_CLOSE_WAIT))
+            return handle_stop_reply(api, &reply);
+        (void)handle_reply(api, &reply);
     }
-
-    if (stopping) {
-        step_stop(api);
-        return 0;
-    }
-    if (api->event == FX_EVENT_ACTION && gate_enabled && prores_open &&
-        api->event_value < PRC_GRADE_COUNT) {
-        desired_grade = api->event_value;
-        apply_force = 0;
-        apply_pending = 1;
-        wait_ticks = 0u;
-    }
-    step_normal(api);
-    return 0;
+    if (stop_requested)
+        return begin_stop(api);
+    return drive(api);
 }

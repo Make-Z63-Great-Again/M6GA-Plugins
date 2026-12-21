@@ -25,11 +25,9 @@
     },
     {
       "id": "prores_ctrl",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "required_sdk_services": [
-        "z63.prores",
-        "z63.menu",
-        "z63.gate"
+        "z63.prores"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/prores_ctrl"

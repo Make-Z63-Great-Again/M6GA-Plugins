@@ -1,5 +1,14 @@
 #include "prc_policy.h"
 
+static const char prc_names[PRC_GRADE_COUNT][23] = {
+    "Apple ProRes 422 HQ",
+    "Apple ProRes 422",
+    "Apple ProRes 422 LT",
+    "Apple ProRes 422 Proxy",
+};
+static const uint8_t prc_name_len[PRC_GRADE_COUNT] = {19u, 16u, 19u, 22u};
+static const char prc_fourcc_tail[PRC_GRADE_COUNT] = {'h', 'n', 's', 'o'};
+
 int prc_grade_valid(uint32_t grade)
 {
     return grade < PRC_GRADE_COUNT;
@@ -167,26 +176,17 @@ int prc_writer_type_rewrite(uint32_t *type_field, uint32_t grade)
 int prc_writer_template(const uint8_t *stock, uint8_t *out, uint32_t length,
                         uint32_t grade)
 {
-    static const char names[PRC_GRADE_COUNT][23] = {
-        "Apple ProRes 422 HQ",
-        "Apple ProRes 422",
-        "Apple ProRes 422 LT",
-        "Apple ProRes 422 Proxy",
-    };
-    static const uint8_t name_len[PRC_GRADE_COUNT] = {19u, 16u, 19u, 22u};
-    static const char fourcc_tail[PRC_GRADE_COUNT] = {'h', 'n', 's', 'o'};
-
     if (!stock || !out || length != PRC_TEMPLATE_LEN ||
         !prc_grade_valid(grade))
         return 0;
     for (uint32_t i = 0u; i < PRC_TEMPLATE_LEN; ++i) out[i] = stock[i];
     if (grade == PRC_GRADE_HQ) return 0;
 
-    out[7] = (uint8_t)fourcc_tail[grade];
-    out[PRC_TEMPLATE_NAME_LEN_OFF] = name_len[grade];
+    out[7] = (uint8_t)prc_fourcc_tail[grade];
+    out[PRC_TEMPLATE_NAME_LEN_OFF] = prc_name_len[grade];
     for (uint32_t i = 0u; i < PRC_TEMPLATE_NAME_BYTES; ++i)
         out[PRC_TEMPLATE_NAME_OFF + i] =
-            i < (uint32_t)name_len[grade] ? (uint8_t)names[grade][i] : 0u;
+            i < (uint32_t)prc_name_len[grade] ? (uint8_t)prc_names[grade][i] : 0u;
     return 1;
 }
 
@@ -389,4 +389,51 @@ int prc_config_restore_needed(uint32_t saved_grade, uint32_t current_grade,
                    writable && !recording_active
                ? 1
                : 0;
+}
+
+int prc_policy_config(prc_policy_config_t *out)
+{
+    if (!out)
+        return 0;
+    static const uint32_t rate_num[PRC_GRADE_COUNT] = {220u, 147u, 102u, 45u};
+    static const uint32_t fourcc[4] = {
+        0x61706368u, 0x6170636eu, 0x61706373u, 0x6170636fu
+    };
+    prc_policy_config_t c = {0};
+    c.grade_count = PRC_GRADE_COUNT;
+    c.file_type_prores = PRC_FILE_TYPE_PRO_RES;
+    c.file_type_max = PRC_FILE_TYPE_MAX;
+    c.tone_max = PRC_TONE_MAX;
+    c.template_len = PRC_TEMPLATE_LEN;
+    c.name_len_off = PRC_TEMPLATE_NAME_LEN_OFF;
+    c.name_off = PRC_TEMPLATE_NAME_OFF;
+    c.name_capacity = PRC_TEMPLATE_NAME_BYTES;
+    for (uint32_t g = 0u; g < PRC_GRADE_COUNT; ++g) {
+        c.fourcc_tail[g] = (uint32_t)(uint8_t)prc_fourcc_tail[g];
+        c.type_value[g] = prc_writer_type_value(g);
+        c.name_len[g] = prc_name_len[g];
+        for (uint32_t i = 0u; i < 24u; ++i)
+            c.names[g][i] = i < 23u && prc_names[g][i] ?
+                (uint8_t)prc_names[g][i] : 0u;
+    }
+    c.fourcc_count = 4u;
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        c.fourcc_from[i] = fourcc[i];
+        c.fourcc_to[i] = prc_writer_fourcc(fourcc[i]);
+    }
+    c.rate_rows = PRC_RATE_ROWS;
+    c.rate_den = PRC_RATE_DEN;
+    c.rate_round = 1u << 19;
+    c.rate_unit = 1u << 20;
+    for (uint32_t g = 0u; g < PRC_GRADE_COUNT; ++g)
+        c.rate_num[g] = rate_num[g];
+    c.nctg_grade = PRC_GRADE_HQ;
+    c.nctg_file_type = PRC_FILE_TYPE_PRO_RES;
+    c.nctg_from_class = 0u;
+    c.nctg_to_class = 1u;
+    c.type_min_grade = PRC_GRADE_422;
+    c.type_max_grade = PRC_GRADE_PROXY;
+    c.type_stock_value = 0u;
+    *out = c;
+    return 1;
 }
