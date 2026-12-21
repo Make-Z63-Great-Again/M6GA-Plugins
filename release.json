@@ -47,9 +47,8 @@
     },
     {
       "id": "nraw_tier",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "required_sdk_services": [
-        "z63.nraw.tier",
         "camera.video.codec_nraw",
         "camera.sensor.window",
         "card.files"

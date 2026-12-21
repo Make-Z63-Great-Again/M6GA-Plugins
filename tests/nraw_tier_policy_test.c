@@ -107,9 +107,9 @@ int main(void)
     const uint32_t uhd = 3840u | (2160u << 16);
     int capped = 0;
 
-    check_str("constants: binding", NRAW_TIER_BINDING, "z63.nraw.tier");
+    check_str("constants: binding", NRAW_TIER_BINDING, "camera.video.codec_nraw");
     check_true("constants: version, ops and phases",
-               NRAW_TIER_BINDING_VERSION == 1u &&
+               NRAW_TIER_BINDING_VERSION == 2u &&
                NRAW_TIER_OP_STATUS == 0u && NRAW_TIER_OP_SET == 1u &&
                NRAW_TIER_OP_CLEAR == 2u &&
                NRAW_TIER_PHASE_IDLE == 0u &&
@@ -840,6 +840,34 @@ int main(void)
                    nraw_tier_parse_window_status(0, sizeof(window), &ws) == 0);
         check_true("window status: null output rejected",
                    nraw_tier_parse_window_status(window, sizeof(window), 0) == 0);
+    }
+
+    {
+        nraw_tier_policy_config_t config;
+        memset(&config, 0, sizeof(config));
+        check_true("v2 config: complete policy publishes",
+                   nraw_tier_policy_config(&config) == 1 &&
+                   nraw_tier_policy_config(0) == 0);
+        check_true("v2 config: fixed geometry and interpolation",
+                   config.type == NRAW_TIER_TYPE_NRAW &&
+                   config.index_count == NRAW_TIER_MAP_INDICES &&
+                   config.factor_den == NRAW_TIER_FACTOR_DEN &&
+                   config.bytes_align == NRAW_TIER_BYTES_ALIGN &&
+                   config.open_rows == NRAW_TIER_6K_ROWS &&
+                   config.open_width_min == NRAW_TIER_6K_WIDTH_MIN &&
+                   config.open_width_max == NRAW_TIER_6K_WIDTH_MAX &&
+                   config.open_usable_bytes == NRAW_TIER_OPEN_USABLE &&
+                   config.cap_index == NRAW_TIER_FINE &&
+                   config.row_count == NRAW_TIER_ROW_COUNT &&
+                   config.row_pair == NRAW_TIER_ROW_PAIR &&
+                   config.row_high_index == 2u && config.row_norm_index == 7u &&
+                   config.row_bias == 15u && config.row_den == 15u);
+        check_true("v2 config: lease and open maps match policy",
+                   config.lease_map[NRAW_TIER_BASIC][7] == 0u &&
+                   config.lease_map[NRAW_TIER_FINE][2] == 1u &&
+                   config.lease_map[NRAW_TIER_HIGH][2] == 2u &&
+                   config.open_lease_map[NRAW_TIER_HIGH][2] == 8u &&
+                   config.factor10[8] == 25u);
     }
 
     printf("\n%d/%d checks passed\n", total - failed, total);

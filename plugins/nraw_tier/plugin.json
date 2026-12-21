@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "nraw_tier",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
@@ -11,11 +11,10 @@
   "includes": [
     "include"
   ],
-  "required": "0x310000",
+  "required": "0x370000",
   "optional": "0x0",
   "feature_id": "org.m6ga.nraw_tier",
   "requires": [
-    "z63.nraw.tier",
     "camera.video.codec_nraw",
     "camera.sensor.window",
     "card.files"
