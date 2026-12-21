@@ -366,6 +366,7 @@ def test_video_color_lut_host() -> None:
     sources = [
         ROOT / "tests" / "video_color_lut_fixture.c",
         plugin / "src" / "lut3d.c",
+        plugin / "src" / "lut_config.c",
         plugin / "src" / "log_curves.c",
         plugin / "src" / "log_interlock.c",
         plugin / "src" / "view_assist_policy.c",

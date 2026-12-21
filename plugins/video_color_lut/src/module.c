@@ -289,17 +289,16 @@ static vcl_va_state va_snapshot(void)
         vcl.va_mode == VCL_VA_ON ? 1u : 0u;
     state.lut3d_selected = vcl.lut_ready ? 1u : 0u;
     state.lut3d_active = vcl.lut_ready ? 1u : 0u;
-    state.lut3d_route = VCL_VA_MODE_BOTH;
+    state.lut3d_route = vcl.cfg_valid && vcl.cfg_state.route < VCL_VA_MODE_COUNT ?
+        vcl.cfg_state.route : VCL_LUT3D_ROUTE_DEFAULT;
     state.lut3d_strength = vcl.cfg_valid ?
         vcl.cfg_state.strength : VCL_LUT3D_STRENGTH_DEFAULT;
+    state.lut3d_kind_mask = vcl.cfg_valid ?
+        (vcl.cfg_state.flags & 7u) : 0u;
     state.native_va = vcl.va_mode;
     state.native_va_ok = vcl.va_read_ok ? 1 : 0;
     state.va_index = 0u;
     state.va_variant = 0u;
-    uint32_t kind = vcl_va_effective_kind(&state, vcl.requested_type);
-    if (kind == VCL_LUT3D_KIND_PASSTHROUGH &&
-        vcl.requested_type < VCL_LOG_COUNT)
-        state.lut3d_kind_mask = UINT32_C(1) << vcl.requested_type;
     return state;
 }
 

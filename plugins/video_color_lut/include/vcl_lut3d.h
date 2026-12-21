@@ -53,6 +53,7 @@ enum {
     VCL_VA_MODE_BOTH = 3u,
     VCL_VA_MODE_COUNT = 4u,
 };
+#define VCL_LUT3D_ROUTE_DEFAULT VCL_VA_MODE_BOTH
 
 enum {
     VCL_LUT3D_KIND_CREATIVE = 0u,
