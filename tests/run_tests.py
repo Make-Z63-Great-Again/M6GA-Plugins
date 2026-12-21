@@ -46,6 +46,10 @@ EXPECTED_SERVICES = {
     "gyro_sidecar": {
         "camera.motion.gyro", "card.files", "z63.menu", "z63.gate",
     },
+    "video_color_lut": {
+        "z63.log_curve", "z63.view_assist", "z63.tone", "z63.file",
+        "z63.menu", "z63.gate",
+    },
 }
 FORBIDDEN_TOKENS = {
     "photo_tools": (
@@ -136,12 +140,29 @@ HOST_TESTS = {
             r"gyro_sidecar host tests: (?P<passed>\d+)/(?P<total>\d+) passed"),
         "minimum": 250,
     },
+    "video_color_lut": {
+        "sources": (
+            "src/lut3d.c", "src/log_curves.c", "src/log_interlock.c",
+            "src/view_assist_policy.c",
+        ),
+        "harness": "video_color_lut_fixture.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+        "summary": re.compile(
+            r"video_color_lut host tests: (?P<passed>\d+)/(?P<total>\d+) "
+            r"passed"),
+        "minimum": 100,
+    },
 }
 MENU_V2_TESTS = {
     "cfgmenu": {
         "source": "src/menu.c",
         "harness": "cfgmenu_menu_v2_test.c",
         "prefix": "PASS cfgmenu menu v2: ",
+    },
+    "video_color_lut": {
+        "source": "src/menu.c",
+        "harness": "video_color_lut_menu_v2_test.c",
+        "prefix": "PASS video_color_lut menu v2: ",
     },
 }
 
@@ -485,6 +506,47 @@ def test_menu_module_contracts() -> None:
               result.returncode == 0 and passed > 0 and not failed,
               summary or (failed[0] if failed else
                           f"exit {result.returncode}"))
+
+    plugin = ROOT / "plugins" / "video_color_lut"
+    with tempfile.TemporaryDirectory(prefix="m6ga-vcl-contract-") as tmp:
+        exe = Path(tmp) / (
+            "video_color_lut_module_contract_test.exe"
+            if os.name == "nt" else "video_color_lut_module_contract_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "menu.c"),
+            str(plugin / "src" / "lut3d.c"),
+            str(plugin / "src" / "log_curves.c"),
+            str(plugin / "src" / "log_interlock.c"),
+            str(plugin / "src" / "view_assist_policy.c"),
+            str(ROOT / "tests" / "video_color_lut_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(
+            command, cwd=ROOT, capture_output=True, text=True,
+            timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        detail = detail.splitlines()[-1] if detail else ""
+        check("video_color_lut: module contract test compiles",
+              built.returncode == 0, detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run(
+            [str(exe)], cwd=ROOT, capture_output=True, text=True,
+            timeout=60, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        summary = next((line for line in lines
+                        if line.startswith("SUMMARY ")), "")
+        check("video_color_lut: module menu v2 runtime contract",
+              result.returncode == 0 and passed > 0 and not failed,
+              summary or (failed[0] if failed else
+                          f"exit {result.returncode}"))
+
 
 def test_public_export_gate() -> None:
     result = subprocess.run(

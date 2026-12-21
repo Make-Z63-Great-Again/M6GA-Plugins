@@ -1,0 +1,861 @@
+/* Host unit tests for the pure video_color_lut modules.
+ * Compiled and run by tests/run_tests.py; no SDK, device, or card access. */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "vcl_log_curves.h"
+#include "vcl_log_interlock.h"
+#include "vcl_lut3d.h"
+#include "vcl_view_assist.h"
+
+static int g_checks;
+static int g_failures;
+
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        g_checks++;                                                          \
+        if (!(cond)) {                                                       \
+            g_failures++;                                                    \
+            printf("FAIL line %d: %s\n", __LINE__, #cond);                   \
+        }                                                                    \
+    } while (0)
+
+static vcl_lut3d_state g_lut;
+
+enum {
+    CUBE_IDENTITY = 0,
+    CUBE_SWAP_RB = 1,
+    CUBE_GRAY_CONST = 2,
+    CUBE_LINEAR_R = 3,
+};
+
+typedef struct {
+    const char *data;
+    size_t len;
+    size_t pos;
+    size_t chunk;
+    int fail;
+    int oversize;
+    int synthetic_comments;
+} MemReader;
+
+static int mem_read(void *ctx, uint8_t *dst, uint32_t cap)
+{
+    MemReader *r = (MemReader *)ctx;
+    if (r->fail)
+        return -1;
+    if (r->oversize)
+        return (int)(cap + 1u);
+    if (r->synthetic_comments) {
+        uint32_t i;
+        for (i = 0u; i + 1u < cap; i += 2u) {
+            dst[i] = '#';
+            dst[i + 1u] = '\n';
+        }
+        if (i < cap)
+            dst[i] = '\n';
+        return (int)cap;
+    }
+    if (r->pos >= r->len)
+        return 0;
+    size_t avail = r->len - r->pos;
+    size_t n = avail < (size_t)cap ? avail : (size_t)cap;
+    if (r->chunk && n > r->chunk)
+        n = r->chunk;
+    memcpy(dst, r->data + r->pos, n);
+    r->pos += n;
+    return (int)n;
+}
+
+static int parse_text(const char *text, size_t len, uint32_t *out_size)
+{
+    MemReader r;
+    memset(&r, 0, sizeof(r));
+    r.data = text;
+    r.len = len;
+    return vcl_lut3d_parse_stream(&g_lut, mem_read, &r, out_size);
+}
+
+static int parse_lit(const char *text, uint32_t *out_size)
+{
+    return parse_text(text, strlen(text), out_size);
+}
+
+static char *build_cube(uint32_t size, int mode, size_t *out_len)
+{
+    size_t cap = (size_t)size * size * size * 28u + 512u;
+    char *buf = (char *)malloc(cap);
+    if (!buf)
+        return NULL;
+    char *p = buf;
+    int n = snprintf(p, cap, "TITLE \"host test\"\nLUT_3D_SIZE %u\n"
+                             "DOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n", size);
+    p += n;
+    uint32_t denom = size - 1u;
+    for (uint32_t b = 0u; b < size; b++) {
+        for (uint32_t g = 0u; g < size; g++) {
+            for (uint32_t r = 0u; r < size; r++) {
+                double rv = (double)r / (double)denom;
+                double gv = (double)g / (double)denom;
+                double bv = (double)b / (double)denom;
+                double o0 = rv, o1 = gv, o2 = bv;
+                if (mode == CUBE_SWAP_RB) {
+                    o0 = bv;
+                    o1 = gv;
+                    o2 = rv;
+                } else if (mode == CUBE_GRAY_CONST) {
+                    o0 = o1 = o2 = 0.5;
+                } else if (mode == CUBE_LINEAR_R) {
+                    o0 = o1 = o2 = rv;
+                }
+                n = snprintf(p, cap - (size_t)(p - buf), "%.6f %.6f %.6f\n",
+                             o0, o1, o2);
+                p += n;
+            }
+        }
+    }
+    *out_len = (size_t)(p - buf);
+    return buf;
+}
+
+static int parse_cube_file(uint32_t size, int mode, uint32_t *out_size)
+{
+    size_t len = 0u;
+    char *buf = build_cube(size, mode, &len);
+    if (!buf)
+        return -999;
+    int rc = parse_text(buf, len, out_size);
+    free(buf);
+    return rc;
+}
+
+static void test_cube_incremental(void)
+{
+    size_t len = 0u;
+    char *cube = build_cube(17u, CUBE_SWAP_RB, &len);
+    CHECK(cube != NULL);
+    if (!cube)
+        return;
+    while (len > 0u && (cube[len - 1u] == '\n' || cube[len - 1u] == '\r'))
+        len--;
+
+    vcl_lut3d_state st;
+    vcl_lut3d_parser parser;
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    size_t pos = 0u;
+    uint32_t chunk = 1u;
+    int rc = 0;
+    while (pos < len && rc == 0) {
+        size_t left = len - pos;
+        size_t take = left < (size_t)chunk ? left : (size_t)chunk;
+        rc = vcl_lut3d_parse_feed(&parser,
+                                  (const uint8_t *)cube + pos,
+                                  (uint32_t)take);
+        pos += take;
+        chunk = chunk % 23u + 1u;
+    }
+    uint32_t size = 0u;
+    CHECK(rc == 0);
+    CHECK(vcl_lut3d_parse_finish(&parser, &size) == 0);
+    CHECK(size == 17u && vcl_lut3d_size(&st) == 17u);
+    uint16_t rgb[3] = {0u, 0u, 0u};
+    CHECK(vcl_lut3d_sample_q16(&st, 65535u, 0u, 0u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
+    free(cube);
+
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    const char partial[] = "LUT_3D_SIZE 17\n";
+    CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)partial,
+                               (uint32_t)(sizeof(partial) - 1u)) == 0);
+    CHECK(vcl_lut3d_parse_finish(&parser, &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(!vcl_lut3d_active(&st));
+
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    const char bad[] = "LUT_3D_SIZE 9\n";
+    CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)bad,
+                               (uint32_t)(sizeof(bad) - 1u)) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(!vcl_lut3d_active(&st));
+}
+
+static int near_u16(uint16_t got, uint32_t want, int tol)
+{
+    int diff = (int)got - (int)want;
+    return diff >= -tol && diff <= tol;
+}
+
+static void test_cube_parse_and_sample(void)
+{
+    uint32_t size = 0u;
+    vcl_lut3d_init(&g_lut);
+    CHECK(!vcl_lut3d_active(&g_lut));
+    CHECK(vcl_lut3d_size(&g_lut) == 0u);
+    CHECK(vcl_lut3d_generation(&g_lut) == 0u);
+    uint16_t rgb[3] = {1u, 1u, 1u};
+    CHECK(!vcl_lut3d_sample_q16(&g_lut, 0u, 0u, 0u, rgb));
+
+    /* Identity 17^3 cube. */
+    CHECK(parse_cube_file(17u, CUBE_IDENTITY, &size) == 0);
+    CHECK(size == 17u);
+    CHECK(vcl_lut3d_active(&g_lut));
+    CHECK(vcl_lut3d_size(&g_lut) == 17u);
+    CHECK(vcl_lut3d_generation(&g_lut) == 1u);
+    CHECK(vcl_lut3d_parse_stream(NULL, NULL, NULL, &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 0u, 0u, 0u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 0u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 65535u, 65535u, rgb) &&
+          rgb[0] == 65535u && rgb[1] == 65535u && rgb[2] == 65535u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 32768u, 32768u, 32768u, rgb) &&
+          near_u16(rgb[0], 32768u, 2) && near_u16(rgb[1], 32768u, 2) &&
+          near_u16(rgb[2], 32768u, 2));
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 0u, 0u, rgb) &&
+          near_u16(rgb[0], 65535u, 1) && near_u16(rgb[1], 0u, 1) &&
+          near_u16(rgb[2], 0u, 1));
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 12345u, 54321u, 22222u, rgb) &&
+          near_u16(rgb[0], 12345u, 2) && near_u16(rgb[1], 54321u, 2) &&
+          near_u16(rgb[2], 22222u, 2));
+    CHECK(!vcl_lut3d_sample_q16(&g_lut, 0u, 0u, 0u, NULL));
+
+    /* Channel-swap cube exercises corner ordering and interpolation. */
+    CHECK(parse_cube_file(17u, CUBE_SWAP_RB, &size) == 0);
+    CHECK(vcl_lut3d_generation(&g_lut) == 2u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 0u, 0u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 0u, 65535u, 0u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 65535u && rgb[2] == 0u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 0u, 0u, 65535u, rgb) &&
+          rgb[0] == 65535u && rgb[1] == 0u && rgb[2] == 0u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 32768u, 0u, 0u, rgb) &&
+          near_u16(rgb[0], 0u, 2) && near_u16(rgb[2], 32768u, 2));
+
+    /* Strength mixing: 0 = identity, 100 = LUT, >100 clamps to 100. */
+    CHECK(vcl_lut3d_sample_mix_q16(&g_lut, 65535u, 0u, 0u, 0u, rgb) &&
+          rgb[0] == 65535u && rgb[1] == 0u && rgb[2] == 0u);
+    CHECK(vcl_lut3d_sample_mix_q16(&g_lut, 65535u, 0u, 0u, 100u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
+    CHECK(vcl_lut3d_sample_mix_q16(&g_lut, 65535u, 0u, 0u, 200u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
+    CHECK(vcl_lut3d_sample_mix_q16(&g_lut, 65535u, 0u, 0u, 50u, rgb) &&
+          near_u16(rgb[0], 32768u, 2) && near_u16(rgb[2], 32768u, 2));
+    CHECK(vcl_lut3d_sample_mix_q16(&g_lut, 65535u, 0u, 0u, 75u, rgb) &&
+          near_u16(rgb[0], 16384u, 3) && near_u16(rgb[2], 49152u, 3));
+    CHECK(!vcl_lut3d_sample_mix_q16(&g_lut, 0u, 0u, 0u, 50u, NULL));
+
+    /* LUT mapping every node to red input (gray ramp from red). */
+    CHECK(parse_cube_file(17u, CUBE_LINEAR_R, &size) == 0);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 12345u, 54321u, 22222u, rgb) &&
+          near_u16(rgb[0], 12345u, 2) && near_u16(rgb[1], 12345u, 2) &&
+          near_u16(rgb[2], 12345u, 2));
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 0u, 0u, rgb) &&
+          rgb[0] == 65535u && rgb[1] == 65535u && rgb[2] == 65535u);
+
+    /* 33^3 accepted directly. */
+    CHECK(parse_cube_file(33u, CUBE_IDENTITY, &size) == 0);
+    CHECK(size == 33u && vcl_lut3d_size(&g_lut) == 33u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 30000u, 40000u, 50000u, rgb) &&
+          near_u16(rgb[0], 30000u, 2) && near_u16(rgb[1], 40000u, 2) &&
+          near_u16(rgb[2], 50000u, 2));
+
+    /* 65^3 downsampled in place to 33^3. */
+    CHECK(parse_cube_file(65u, CUBE_IDENTITY, &size) == 0);
+    CHECK(size == 33u && vcl_lut3d_size(&g_lut) == 33u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 0u, 0u, 0u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 0u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 65535u, 65535u, rgb) &&
+          rgb[0] == 65535u && rgb[1] == 65535u && rgb[2] == 65535u);
+    CHECK(vcl_lut3d_sample_q16(&g_lut, 32768u, 32768u, 32768u, rgb) &&
+          near_u16(rgb[0], 32768u, 2) && near_u16(rgb[1], 32768u, 2) &&
+          near_u16(rgb[2], 32768u, 2));
+
+    /* Clear drops active state and bumps generation. */
+    uint64_t gen = vcl_lut3d_generation(&g_lut);
+    vcl_lut3d_clear(&g_lut);
+    CHECK(!vcl_lut3d_active(&g_lut));
+    CHECK(vcl_lut3d_size(&g_lut) == 0u);
+    CHECK(vcl_lut3d_generation(&g_lut) == gen + 1u);
+    CHECK(!vcl_lut3d_sample_q16(&g_lut, 0u, 0u, 0u, rgb));
+    vcl_lut3d_clear(&g_lut);
+    CHECK(vcl_lut3d_generation(&g_lut) == gen + 1u);
+}
+
+static void test_cube_resample(void)
+{
+    uint32_t size = 0u;
+    uint16_t curve[229];
+    CHECK(parse_cube_file(17u, CUBE_IDENTITY, &size) == 0);
+    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 100u, curve));
+    CHECK(curve[0] == 0u);
+    CHECK(curve[228] == 32767u);
+    int monotonic = 1, close = 1;
+    for (uint32_t i = 0u; i < 229u; i++) {
+        uint32_t ident = (i * 32767u + 114u) / 228u;
+        if (!near_u16(curve[i], ident, 2))
+            close = 0;
+        if (i > 0u && curve[i] < curve[i - 1u])
+            monotonic = 0;
+    }
+    CHECK(monotonic);
+    CHECK(close);
+    CHECK(near_u16(curve[114], 16384u, 2));
+
+    /* Constant gray 0.5 LUT: strength 100 floors to ~0.5, strength 0 = identity. */
+    CHECK(parse_cube_file(17u, CUBE_GRAY_CONST, &size) == 0);
+    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 100u, curve));
+    CHECK(near_u16(curve[0], 16384u, 1));
+    CHECK(near_u16(curve[228], 16384u, 1));
+    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 0u, curve));
+    for (uint32_t i = 0u; i < 229u; i++) {
+        uint32_t ident = (i * 32767u + 114u) / 228u;
+        CHECK(curve[i] == (uint16_t)ident);
+    }
+    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 50u, curve));
+    CHECK(curve[0] == 8192u);
+    CHECK(curve[228] == 24576u);
+
+    /* Inactive state cannot resample. */
+    vcl_lut3d_clear(&g_lut);
+    CHECK(!vcl_lut3d_resample_curve229_q15(&g_lut, 100u, curve));
+    CHECK(!vcl_lut3d_resample_curve229_q15(&g_lut, 100u, NULL));
+}
+
+static void test_cube_strict_errors(void)
+{
+    uint32_t size = 0u;
+    vcl_lut3d_init(&g_lut);
+    CHECK(parse_lit("LUT_3D_SIZE 9\n", &size) == VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("LUT_3D_SIZE\n", &size) == VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("DOMAIN_MIN 0.1 0 0\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("DOMAIN_MAX 1 1 0.9\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("LUT_3D_INPUT_RANGE 0 0.5\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("LUT_3D_INPUT_RANGE 0.1 1\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("DOMAIN_MIN 0 0 0\nLUT_3D_INPUT_RANGE 0 1\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("DOMAIN_MIN 0 0 0\nDOMAIN_MIN 0 0 0\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("LUT_3D_SIZE 17\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("TITLE x\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("TITLE x\nTITLE y\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("0 0 0\nLUT_3D_SIZE 17\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("LUT_3D_SIZE 17\n0 0\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("LUT_3D_SIZE 17\n0 0 0 0\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(parse_lit("LUT_3D_SIZE 17\n-0.1 0 0\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("LUT_3D_SIZE 17\n1.1 0 0\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("LUT_3D_SIZE 17\nabc 0 0\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("LUT_3D_SIZE 17\nnan 0 0\n", &size) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(parse_lit("LUT_3D_SIZE 17\n0.0e-05 0 0\n", &size) ==
+          VCL_LUT3D_ERR_FORMAT); /* one entry only, cube incomplete */
+
+    /* Complete valid cube exercised through comments, CR, CRLF, BOM, sci notation. */
+    size_t len = 0u;
+    char *cube = build_cube(17u, CUBE_IDENTITY, &len);
+    CHECK(cube != NULL);
+    if (cube) {
+        CHECK(parse_text(cube, len, &size) == 0 && size == 17u);
+        char *crlf = (char *)malloc(len * 2u + 16u);
+        char *p = crlf;
+        *p++ = (char)0xef;
+        *p++ = (char)0xbb;
+        *p++ = (char)0xbf;
+        const char comment[] = "# generated\r\n\r\n";
+        memcpy(p, comment, sizeof(comment) - 1u);
+        p += sizeof(comment) - 1u;
+        for (size_t i = 0u; i < len; i++) {
+            if (cube[i] == '\n') {
+                *p++ = '\r';
+                *p++ = '\n';
+            } else {
+                *p++ = cube[i];
+            }
+        }
+        CHECK(parse_text(crlf, (size_t)(p - crlf), &size) == 0 && size == 17u);
+        free(crlf);
+        /* Replace newlines with lone CR. */
+        for (size_t i = 0u; i < len; i++)
+            if (cube[i] == '\n')
+                cube[i] = '\r';
+        CHECK(parse_text(cube, len, &size) == 0 && size == 17u);
+        free(cube);
+    }
+
+    /* Truncated and over-long entry lists. */
+    size_t total = 17u * 17u * 17u;
+    size_t cap = total * 8u + 64u;
+    char *big = (char *)malloc(cap);
+    CHECK(big != NULL);
+    if (big) {
+        int n = snprintf(big, cap, "LUT_3D_SIZE 17\n");
+        for (size_t i = 0u; i < total - 1u; i++) {
+            memcpy(big + n, "0 0 0\n", 6u);
+            n += 6;
+        }
+        CHECK(parse_text(big, (size_t)n, &size) == VCL_LUT3D_ERR_FORMAT);
+        for (size_t i = 0u; i < 2u; i++) {
+            memcpy(big + n, "0 0 0\n", 6u);
+            n += 6;
+        }
+        CHECK(parse_text(big, (size_t)n, &size) == VCL_LUT3D_ERR_FORMAT);
+        free(big);
+    }
+
+    /* Reader failures and 16 MB stream limit. */
+    MemReader r;
+    memset(&r, 0, sizeof(r));
+    r.fail = 1;
+    CHECK(vcl_lut3d_parse_stream(&g_lut, mem_read, &r, &size) ==
+          VCL_LUT3D_ERR_IO);
+    memset(&r, 0, sizeof(r));
+    r.oversize = 1;
+    CHECK(vcl_lut3d_parse_stream(&g_lut, mem_read, &r, &size) ==
+          VCL_LUT3D_ERR_IO);
+    memset(&r, 0, sizeof(r));
+    r.synthetic_comments = 1;
+    CHECK(vcl_lut3d_parse_stream(&g_lut, mem_read, &r, &size) ==
+          VCL_LUT3D_ERR_LIMIT);
+    CHECK(!vcl_lut3d_active(&g_lut));
+
+    /* A failed parse clears a previously active LUT. */
+    CHECK(parse_cube_file(17u, CUBE_IDENTITY, &size) == 0);
+    CHECK(vcl_lut3d_active(&g_lut));
+    CHECK(parse_lit("LUT_3D_SIZE 9\n", &size) == VCL_LUT3D_ERR_RANGE);
+    CHECK(!vcl_lut3d_active(&g_lut));
+}
+
+static void test_lut_paths(void)
+{
+    CHECK(vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG\\film.cube"));
+    CHECK(vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\SLOG3\\a.cube"));
+    CHECK(vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\LOG3G10\\red.cube"));
+    CHECK(!vcl_lut3d_path_valid(NULL));
+    CHECK(!vcl_lut3d_path_valid(""));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG\\"));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG\\."));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG\\.."));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG\\..\\x.cube"));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG\\sub\\x.cube"));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG/x.cube"));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\NLOG\\a:b.cube"));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\OTHER\\x.cube"));
+    CHECK(!vcl_lut3d_path_valid("A:\\FENESTRA\\LUTS\\x.cube"));
+    CHECK(!vcl_lut3d_path_valid("film.cube"));
+    char long_path[200];
+    memset(long_path, 'a', sizeof(long_path));
+    memcpy(long_path, "A:\\FENESTRA\\LUTS\\NLOG\\", 21u);
+    long_path[21u + 127u] = '\0';
+    CHECK(!vcl_lut3d_path_valid(long_path));
+    CHECK(strcmp(vcl_lut3d_log_prefix(VCL_LOG_NLOG),
+                 VCL_LUT3D_NLOG_PREFIX) == 0);
+    CHECK(strcmp(vcl_lut3d_log_prefix(VCL_LOG_SLOG3),
+                 VCL_LUT3D_SLOG3_PREFIX) == 0);
+    CHECK(strcmp(vcl_lut3d_log_prefix(VCL_LOG_LOG3G10),
+                 VCL_LUT3D_LOG3G10_PREFIX) == 0);
+    CHECK(vcl_lut3d_log_prefix(VCL_LOG_COUNT) == NULL);
+}
+
+static void test_curve_selection(void)
+{
+    CHECK(vcl_log_curve_default(VCL_LOG_NLOG) == NULL);
+    CHECK(vcl_log_curve_default(VCL_LOG_SLOG3) == vcl_slog3_curve);
+    CHECK(vcl_log_curve_default(VCL_LOG_LOG3G10) == vcl_log3g10_curve);
+    CHECK(vcl_log_curve_default(VCL_LOG_COUNT) == NULL);
+    CHECK(vcl_log3g10_curve[0] == 0x0BB8u);
+    CHECK(vcl_log3g10_curve[228] == 0x3F29u);
+    CHECK(vcl_slog3_curve[0] == 0x0BE3u);
+    CHECK(vcl_slog3_curve[228] == 0x4C4Bu);
+    int mono_g = 1, mono_s = 1;
+    for (uint32_t i = 1u; i < 229u; i++) {
+        if (vcl_log3g10_curve[i] < vcl_log3g10_curve[i - 1u])
+            mono_g = 0;
+        if (vcl_slog3_curve[i] < vcl_slog3_curve[i - 1u])
+            mono_s = 0;
+    }
+    CHECK(mono_g && mono_s);
+
+    vcl_log_curve_choice c;
+    CHECK(vcl_log_curve_select(VCL_LOG_NLOG, NULL, NULL, &c) == 1);
+    CHECK(c.curve == NULL && !c.custom && strcmp(c.name, "N-Log") == 0);
+    CHECK(vcl_log_curve_select(VCL_LOG_SLOG3, NULL, NULL, &c) == 1);
+    CHECK(c.curve == vcl_slog3_curve && c.custom &&
+          strcmp(c.name, "S-LOG3") == 0);
+    CHECK(vcl_log_curve_select(VCL_LOG_LOG3G10, NULL, NULL, &c) == 1);
+    CHECK(c.curve == vcl_log3g10_curve && c.custom &&
+          strcmp(c.name, "RWGLOG3G10") == 0);
+    CHECK(vcl_log_curve_select(VCL_LOG_COUNT, NULL, NULL, &c) == 0);
+    CHECK(vcl_log_curve_select(VCL_LOG_SLOG3, NULL, NULL, NULL) == 0);
+    uint16_t override_curve[229];
+    memset(override_curve, 0, sizeof(override_curve));
+    CHECK(vcl_log_curve_select(VCL_LOG_LOG3G10, override_curve, "3D LUT", &c) == 1);
+    CHECK(c.curve == override_curve && c.custom &&
+          strcmp(c.name, "3D LUT") == 0);
+    CHECK(vcl_log_curve_select(VCL_LOG_NLOG, override_curve, "3D LUT", &c) == 1);
+    CHECK(c.curve == NULL && !c.custom && strcmp(c.name, "N-Log") == 0);
+
+    uint8_t name[16];
+    CHECK(vcl_log_curve_name16(VCL_LOG_SLOG3, NULL, name) == 1);
+    CHECK(memcmp(name, "S-LOG3\0\0\0\0\0\0\0\0\0\0", 16) == 0);
+    CHECK(vcl_log_curve_name16(VCL_LOG_LOG3G10, NULL, name) == 1);
+    CHECK(memcmp(name, "RWGLOG3G10\0\0\0\0\0\0", 16) == 0);
+    CHECK(vcl_log_curve_name16(VCL_LOG_LOG3G10, "3D LUT", name) == 1);
+    CHECK(memcmp(name, "3D LUT\0\0\0\0\0\0\0\0\0\0", 16) == 0);
+    CHECK(vcl_log_curve_name16(VCL_LOG_SLOG3, "ABCDEFGHIJKLMNOP", name) == 1);
+    CHECK(memcmp(name, "ABCDEFGHIJK\0\0\0\0\0", 16) == 0);
+    CHECK(vcl_log_curve_name16(VCL_LOG_NLOG, NULL, name) == 0);
+    CHECK(vcl_log_curve_name16(VCL_LOG_SLOG3, NULL, NULL) == 0);
+}
+
+static void test_curve_decode33(void)
+{
+    uint16_t nlog[33], slog3[33], log3g10[33];
+    CHECK(vcl_log_decode_curve33(VCL_LOG_NLOG, nlog) == 1);
+    CHECK(vcl_log_decode_curve33(VCL_LOG_SLOG3, slog3) == 1);
+    CHECK(vcl_log_decode_curve33(VCL_LOG_LOG3G10, log3g10) == 1);
+    CHECK(vcl_log_decode_curve33(VCL_LOG_COUNT, nlog) == 0);
+    CHECK(vcl_log_decode_curve33(VCL_LOG_NLOG, NULL) == 0);
+    CHECK(nlog[0] == 0u && nlog[32] == 8192u);
+    CHECK(slog3[0] == 0u && slog3[32] == 8192u);
+    CHECK(log3g10[0] == 0u && log3g10[32] == 8192u);
+    int mono_n = 1, mono_s = 1, mono_g = 1;
+    for (uint32_t i = 1u; i < 33u; i++) {
+        if (nlog[i] < nlog[i - 1u])
+            mono_n = 0;
+        if (slog3[i] < slog3[i - 1u])
+            mono_s = 0;
+        if (log3g10[i] < log3g10[i - 1u])
+            mono_g = 0;
+    }
+    CHECK(mono_n && mono_s && mono_g);
+    CHECK(nlog[16] > 2000u && nlog[16] < 6000u);
+    CHECK(slog3[6] > log3g10[6]);
+    CHECK(slog3[16] < log3g10[16]);
+    CHECK(slog3[32] == log3g10[32]);
+}
+
+static void test_interlock(void)
+{
+    CHECK(vcl_log_tone_key(VCL_LOG_FILE_H265_10) == VCL_LOG_TONE_KEY_H265);
+    CHECK(vcl_log_tone_key(VCL_LOG_FILE_PRORES) == VCL_LOG_TONE_KEY_PRORES);
+    CHECK(vcl_log_tone_key(0u) == 0u);
+    CHECK(vcl_log_tone_key(2u) == 0u);
+    CHECK(vcl_log_tone_key(5u) == 0u);
+
+    CHECK(vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG));
+    CHECK(vcl_log_tone_gate(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_NLOG));
+    CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_SDR));
+    CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_HLG));
+    CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, 3u));
+    CHECK(!vcl_log_tone_gate(2u, VCL_LOG_TONE_NLOG));
+
+    const uint32_t file_types[2] = {
+        VCL_LOG_FILE_H265_10, VCL_LOG_FILE_PRORES,
+    };
+    for (uint32_t f = 0u; f < 2u; f++) {
+        for (uint32_t type = VCL_LOG_NLOG; type < VCL_LOG_COUNT; type++) {
+            CHECK(vcl_log_expected_tone(file_types[f], type) ==
+                  VCL_LOG_TONE_NLOG);
+            CHECK(vcl_log_custom_allowed(file_types[f], VCL_LOG_TONE_NLOG,
+                                         type));
+        }
+    }
+    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_LOG3G10) ==
+          VCL_LOG_TONE_NLOG);
+    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_COUNT) ==
+          UINT32_MAX);
+    CHECK(vcl_log_expected_tone(2u, VCL_LOG_SLOG3) == UINT32_MAX);
+    CHECK(vcl_log_expected_tone(0u, VCL_LOG_NLOG) == UINT32_MAX);
+
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
+                                 VCL_LOG_NLOG));
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
+                                 VCL_LOG_SLOG3));
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
+                                 VCL_LOG_LOG3G10));
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, 3u,
+                                  VCL_LOG_LOG3G10));
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_NLOG,
+                                 VCL_LOG_LOG3G10));
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, 3u,
+                                  VCL_LOG_LOG3G10));
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_SDR,
+                                  VCL_LOG_SLOG3));
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_HLG,
+                                  VCL_LOG_SLOG3));
+    CHECK(!vcl_log_custom_allowed(2u, VCL_LOG_TONE_NLOG, VCL_LOG_SLOG3));
+
+    CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_SLOG3, VCL_LOG_FILE_H265_10, 1,
+                                VCL_LOG_TONE_NLOG) == VCL_LOG_SLOG3);
+    CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_NLOG, VCL_LOG_FILE_H265_10, 1,
+                                VCL_LOG_TONE_NLOG) == 0u);
+    CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_H265_10,
+                                1, VCL_LOG_TONE_NLOG) == VCL_LOG_LOG3G10);
+    CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_H265_10,
+                                1, 3u) == 0u);
+    CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_PRORES,
+                                1, VCL_LOG_TONE_NLOG) == VCL_LOG_LOG3G10);
+    CHECK(vcl_log_selected_type(0u, 1, VCL_LOG_SLOG3, VCL_LOG_FILE_H265_10, 1,
+                                VCL_LOG_TONE_NLOG) == 0u);
+    CHECK(vcl_log_selected_type(1u, 0, VCL_LOG_SLOG3, VCL_LOG_FILE_H265_10, 1,
+                                VCL_LOG_TONE_NLOG) == 0u);
+    CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_SLOG3, VCL_LOG_FILE_H265_10, 0,
+                                VCL_LOG_TONE_NLOG) == 0u);
+    CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_SLOG3, 2u, 1,
+                                VCL_LOG_TONE_NLOG) == 0u);
+    CHECK(vcl_log_fill_id(0u) == 0u);
+    CHECK(vcl_log_fill_id(VCL_LOG_SLOG3) == 0x7015u);
+    CHECK(vcl_log_fill_id(VCL_LOG_LOG3G10) == 0x7017u);
+
+    CHECK(strcmp(vcl_log_label_override("N-Log", 2u, 70u, VCL_LOG_SLOG3),
+                 "S-Log3") == 0);
+    CHECK(strcmp(vcl_log_label_override("N-Log", 3u, 70u, VCL_LOG_LOG3G10),
+                 "Log3G10") == 0);
+    CHECK(strcmp(vcl_log_label_override("N-Log", 3u, 70u, 0u), "N-Log") == 0);
+    CHECK(strcmp(vcl_log_label_override("N-Log", 1u, 70u, VCL_LOG_SLOG3),
+                 "N-Log") == 0);
+    CHECK(strcmp(vcl_log_label_override("N-Log", 2u, 71u, VCL_LOG_SLOG3),
+                 "N-Log") == 0);
+    CHECK(strcmp(vcl_log_label_override("SDR", 2u, 70u, VCL_LOG_SLOG3),
+                 "SDR") == 0);
+    CHECK(strcmp(vcl_log_label_override("HLG*", 3u, 70u, VCL_LOG_SLOG3),
+                 "HLG*") == 0);
+    CHECK(vcl_log_label_override(NULL, 2u, 70u, VCL_LOG_SLOG3) == NULL);
+}
+
+static vcl_va_state va_baseline(void)
+{
+    vcl_va_state s;
+    memset(&s, 0, sizeof(s));
+    s.master = 1u;
+    s.allowed_mask = VCL_ITEM51_ALLOW_LOG_ALL;
+    s.log_type_ok = 1;
+    s.log_type = VCL_LOG_SLOG3;
+    s.view_assist_selected = 1u;
+    s.lut3d_selected = 0u;
+    s.lut3d_active = 0u;
+    s.lut3d_route = VCL_VA_MODE_BOTH;
+    s.lut3d_kind_mask = 0u;
+    s.lut3d_strength = VCL_LUT3D_STRENGTH_100;
+    s.native_va = VCL_VA_ON;
+    s.native_va_ok = 1;
+    s.photo_context = 0;
+    s.photo_log_effective = 0;
+    s.va_index = 0u;
+    s.va_variant = 0u;
+    return s;
+}
+
+static void test_va_policy(void)
+{
+    CHECK(vcl_va_feature_allowed(1u, VCL_ITEM51_ALLOW_LOG_ALL,
+                                 VCL_ITEM51_ALLOW_VIEW_ASSIST));
+    CHECK(!vcl_va_feature_allowed(0u, VCL_ITEM51_ALLOW_VIEW_ASSIST,
+                                  VCL_ITEM51_ALLOW_VIEW_ASSIST));
+    CHECK(!vcl_va_feature_allowed(1u, 0u, VCL_ITEM51_ALLOW_VIEW_ASSIST));
+    CHECK(!vcl_va_feature_allowed(1u, VCL_ITEM51_ALLOW_LUT3D,
+                                  VCL_ITEM51_ALLOW_VIEW_ASSIST));
+    CHECK(!vcl_va_feature_allowed(1u, VCL_ITEM51_ALLOW_VIEW_ASSIST, 0u));
+
+    vcl_va_state s = va_baseline();
+    CHECK(vcl_va_active(&s));
+    CHECK(vcl_va_log_type(&s) == VCL_LOG_SLOG3);
+    CHECK(vcl_va_active(NULL) == 0);
+
+    s.allowed_mask = VCL_ITEM51_ALLOW_LOG_TYPE | VCL_ITEM51_ALLOW_LUT3D;
+    CHECK(!vcl_va_active(&s));
+    s = va_baseline();
+    s.master = 0u;
+    CHECK(!vcl_va_active(&s));
+    s = va_baseline();
+    s.view_assist_selected = 0u;
+    CHECK(!vcl_va_active(&s));
+    s.lut3d_selected = 1u;
+    s.lut3d_active = 0u;
+    CHECK(!vcl_va_active(&s));
+    s.lut3d_active = 1u;
+    CHECK(vcl_va_active(&s));
+    s = va_baseline();
+    s.photo_context = 1;
+    CHECK(!vcl_va_active(&s));
+    s = va_baseline();
+    s.native_va_ok = 0;
+    CHECK(!vcl_va_active(&s));
+    s.native_va_ok = 1;
+    s.native_va = VCL_VA_OFF;
+    CHECK(!vcl_va_active(&s));
+
+    s = va_baseline();
+    s.log_type = VCL_LOG_COUNT;
+    CHECK(vcl_va_log_type(&s) == VCL_LOG_NLOG);
+    s = va_baseline();
+    s.log_type_ok = 0;
+    CHECK(vcl_va_log_type(&s) == VCL_LOG_NLOG);
+    s = va_baseline();
+    s.allowed_mask = VCL_ITEM51_ALLOW_VIEW_ASSIST;
+    CHECK(vcl_va_log_type(&s) == VCL_LOG_NLOG);
+    s = va_baseline();
+    s.log_type = VCL_LOG_LOG3G10;
+    CHECK(vcl_va_log_type(&s) == VCL_LOG_LOG3G10);
+
+    /* Custom LUT allowance matrix. */
+    s = va_baseline();
+    s.lut3d_active = 1u;
+    s.lut3d_route = VCL_VA_MODE_BOTH;
+    CHECK(vcl_va_custom_lut_allowed(&s));
+    s.lut3d_route = VCL_VA_MODE_MONITOR;
+    CHECK(vcl_va_custom_lut_allowed(&s));
+    s.lut3d_route = VCL_VA_MODE_OFF;
+    CHECK(!vcl_va_custom_lut_allowed(&s));
+    s.lut3d_route = VCL_VA_MODE_BURN;
+    CHECK(!vcl_va_custom_lut_allowed(&s));
+    s.lut3d_route = VCL_VA_MODE_COUNT;
+    CHECK(!vcl_va_custom_lut_allowed(&s));
+    s = va_baseline();
+    s.lut3d_active = 1u;
+    s.allowed_mask = VCL_ITEM51_ALLOW_LOG_TYPE | VCL_ITEM51_ALLOW_VIEW_ASSIST;
+    CHECK(!vcl_va_custom_lut_allowed(&s));
+    s = va_baseline();
+    s.lut3d_active = 0u;
+    CHECK(!vcl_va_custom_lut_allowed(&s));
+    s = va_baseline();
+    s.lut3d_active = 1u;
+    s.photo_context = 1;
+    s.photo_log_effective = 0;
+    CHECK(!vcl_va_custom_lut_allowed(&s));
+    s.photo_log_effective = 1;
+    CHECK(vcl_va_custom_lut_allowed(&s));
+    s.photo_context = 0;
+    s.photo_log_effective = 1;
+    CHECK(vcl_va_custom_lut_allowed(&s));
+    CHECK(!vcl_va_custom_lut_allowed(NULL));
+
+    /* Strength and kind defaults. */
+    s = va_baseline();
+    CHECK(vcl_va_effective_strength(&s) == 100u);
+    s.lut3d_strength = VCL_LUT3D_STRENGTH_75;
+    CHECK(vcl_va_effective_strength(&s) == 75u);
+    s.lut3d_strength = VCL_LUT3D_STRENGTH_50;
+    CHECK(vcl_va_effective_strength(&s) == 50u);
+    s.lut3d_strength = VCL_LUT3D_STRENGTH_25;
+    CHECK(vcl_va_effective_strength(&s) == 25u);
+    s.lut3d_strength = 60u;
+    CHECK(vcl_va_effective_strength(&s) == 100u);
+    s.allowed_mask = VCL_ITEM51_ALLOW_VIEW_ASSIST;
+    CHECK(vcl_va_effective_strength(&s) == 100u);
+    CHECK(vcl_va_effective_strength(NULL) == 100u);
+    s = va_baseline();
+    CHECK(vcl_va_effective_kind(&s, VCL_LOG_SLOG3) ==
+          VCL_LUT3D_KIND_CREATIVE);
+    s.lut3d_kind_mask = 1u << VCL_LOG_LOG3G10;
+    CHECK(vcl_va_effective_kind(&s, VCL_LOG_LOG3G10) ==
+          VCL_LUT3D_KIND_PASSTHROUGH);
+    CHECK(vcl_va_effective_kind(&s, VCL_LOG_SLOG3) ==
+          VCL_LUT3D_KIND_CREATIVE);
+    s.allowed_mask = VCL_ITEM51_ALLOW_VIEW_ASSIST;
+    CHECK(vcl_va_effective_kind(&s, VCL_LOG_LOG3G10) ==
+          VCL_LUT3D_KIND_CREATIVE);
+    CHECK(vcl_va_effective_kind(&s, VCL_LOG_COUNT) ==
+          VCL_LUT3D_KIND_CREATIVE);
+    CHECK(vcl_va_effective_kind(NULL, VCL_LOG_LOG3G10) ==
+          VCL_LUT3D_KIND_CREATIVE);
+
+    /* Table selection: stock first, then custom, then curve A. */
+    vcl_va_table_selection t;
+    s = va_baseline();
+    s.lut3d_active = 1u;
+    s.lut3d_route = VCL_VA_MODE_OFF;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_STOCK && t.group == 0u &&
+          t.variant == 0u && t.log_type == VCL_LOG_SLOG3);
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_CURVE_B, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_STOCK && t.group == 0u);
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_CURVE_A, &t) == 0);
+    s.log_type = VCL_LOG_LOG3G10;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_STOCK && t.group == 1u);
+    s.log_type = VCL_LOG_NLOG;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 0);
+    s = va_baseline();
+    s.lut3d_active = 1u;
+    s.lut3d_route = VCL_VA_MODE_BOTH;
+    s.log_type = VCL_LOG_LOG3G10;
+    s.va_variant = 1u;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_CUSTOM && t.group == 2u &&
+          t.variant == 1u && t.log_type == VCL_LOG_LOG3G10);
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_CURVE_A, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_CUSTOM && t.group == 2u);
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_CURVE_B, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_CUSTOM && t.group == 2u);
+    /* Photo context disables the live-view table query; the snapshot's
+     * photo_log_effective flag still maps the custom group to stock N-Log. */
+    s.photo_context = 1;
+    s.photo_log_effective = 1;
+    s.va_variant = 0u;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 0);
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_CURVE_A, &t) == 0);
+    s.photo_context = 0;
+    s.photo_log_effective = 1;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_CUSTOM && t.group == 0u &&
+          t.log_type == VCL_LOG_NLOG);
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_CURVE_A, &t) == 1);
+    CHECK(t.source == VCL_VA_SOURCE_CUSTOM && t.group == 0u);
+    /* Inactive VA, invalid cache index/variant, bad role. */
+    s = va_baseline();
+    s.native_va = VCL_VA_OFF;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 0);
+    s = va_baseline();
+    s.va_index = 2u;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 0);
+    s.va_index = 0u;
+    s.va_variant = 2u;
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, &t) == 0);
+    s.va_variant = 0u;
+    CHECK(vcl_va_select_table(&s, 9u, &t) == 0);
+    CHECK(vcl_va_select_table(NULL, VCL_VA_TABLE_MATRIX, &t) == 0);
+    CHECK(vcl_va_select_table(&s, VCL_VA_TABLE_MATRIX, NULL) == 0);
+
+    /* Cache byte policy. */
+    CHECK(vcl_va_cache_invalidate_value() == 0xFFu);
+    CHECK(!vcl_va_table_cache_valid(0xFFu, 0u));
+    CHECK(!vcl_va_table_cache_valid(0xFFu, 1u));
+    CHECK(vcl_va_table_cache_valid(0u, 0u));
+    CHECK(vcl_va_table_cache_valid(1u, 1u));
+    CHECK(!vcl_va_table_cache_valid(0u, 1u));
+    CHECK(!vcl_va_table_cache_valid(2u, 2u));
+}
+
+int main(void)
+{
+    test_cube_parse_and_sample();
+    test_cube_incremental();
+    test_cube_resample();
+    test_cube_strict_errors();
+    test_lut_paths();
+    test_curve_selection();
+    test_curve_decode33();
+    test_interlock();
+    test_va_policy();
+    printf("video_color_lut host tests: %d/%d passed\n",
+           g_checks - g_failures, g_checks);
+    return g_failures ? 1 : 0;
+}
