@@ -376,6 +376,51 @@ def test_public_export_gate() -> None:
           if (result.stdout + result.stderr).strip() else "")
 
 
+def test_photo_tools_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    ready = compiler is not None and (include / "fenestra_sdk.h").is_file()
+    check("photo_tools: module contract compiler and SDK available", ready)
+    if not ready:
+        return
+    plugin = ROOT / "plugins" / "photo_tools"
+    with tempfile.TemporaryDirectory(prefix="photo-tools-module-") as temporary:
+        exe = Path(temporary) / (
+            "photo_tools_module_contract_test.exe" if os.name == "nt"
+            else "photo_tools_module_contract_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "photo_tools_policy.c"),
+            str(ROOT / "tests" / "photo_tools_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("photo_tools: module contract test builds",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                timeout=30)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed_lines = [line for line in lines if line.startswith("FAIL ")]
+        summary = f"{passed}/{passed + len(failed_lines)} cases"
+        if failed_lines:
+            summary += "; " + failed_lines[0]
+        check("photo_tools: module service contract",
+              result.returncode == 0 and passed > 0 and not failed_lines,
+              summary)
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
@@ -383,6 +428,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_photo_tools_module_contract()
     test_public_export_gate()
     print()
     if failures:
