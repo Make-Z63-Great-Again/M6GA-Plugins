@@ -7,7 +7,9 @@
   "entry": "src/module.c",
   "sources": [
     "src/pixel_shift_policy.c",
-    "src/nefx_merge_core.c"
+    "src/nefx_merge_core.c",
+    "src/pixel_shift_file.c",
+    "src/pixel_shift_menu.c"
   ],
   "includes": [
     "include"

@@ -402,6 +402,9 @@ def test_pixel_shift_module_contract() -> None:
             "-I", str(include), "-I", str(plugin / "include"),
             str(plugin / "src" / "module.c"),
             str(plugin / "src" / "pixel_shift_policy.c"),
+            str(plugin / "src" / "nefx_merge_core.c"),
+            str(plugin / "src" / "pixel_shift_file.c"),
+            str(plugin / "src" / "pixel_shift_menu.c"),
             str(ROOT / "tests" / "pixel_shift_module_contract_test.c"),
             "-o", str(exe),
         ]
@@ -459,6 +462,45 @@ def test_nefx_merge_core_host() -> None:
               f"{passed}/{passed + len(failed)} cases")
 
 
+def test_pixel_shift_flow_host() -> None:
+    compiler = find_c_compiler()
+    if compiler is None:
+        check("pixel shift flow: host compiler available", False)
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    plugin = ROOT / "plugins" / "pixel_shift"
+    with tempfile.TemporaryDirectory(prefix="pixel-shift-flow-") as temporary:
+        exe = Path(temporary) / (
+            "pixel_shift_flow_test.exe" if os.name == "nt"
+            else "pixel_shift_flow_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow", "-I", str(plugin / "include"),
+            str(plugin / "src" / "nefx_merge_core.c"),
+            str(plugin / "src" / "pixel_shift_policy.c"),
+            str(plugin / "src" / "pixel_shift_file.c"),
+            str(ROOT / "tests" / "pixel_shift_flow_test.c"), "-o", str(exe),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("pixel shift flow: host test builds", built.returncode == 0,
+              detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=120, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        check("pixel shift flow: host tests",
+              result.returncode == 0 and passed > 0 and not failed,
+              f"{passed}/{passed + len(failed)} cases")
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
@@ -467,6 +509,7 @@ def main() -> int:
     test_service_contracts()
     test_policy_hosts()
     test_nefx_merge_core_host()
+    test_pixel_shift_flow_host()
     test_pixel_shift_module_contract()
     test_public_export_gate()
     print()
