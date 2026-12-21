@@ -510,20 +510,21 @@ static void test_interlock(void)
     CHECK(vcl_log_tone_gate(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_NLOG));
     CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_SDR));
     CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_HLG));
-    CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_LOG3G10));
+    CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, 3u));
     CHECK(!vcl_log_tone_gate(2u, VCL_LOG_TONE_NLOG));
 
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_NLOG) ==
-          VCL_LOG_TONE_NLOG);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_SLOG3) ==
-          VCL_LOG_TONE_NLOG);
+    const uint32_t file_types[2] = {
+        VCL_LOG_FILE_H265_10, VCL_LOG_FILE_PRORES,
+    };
+    for (uint32_t f = 0u; f < 2u; f++) {
+        for (uint32_t type = VCL_LOG_NLOG; type < VCL_LOG_COUNT; type++) {
+            CHECK(vcl_log_expected_tone(file_types[f], type) ==
+                  VCL_LOG_TONE_NLOG);
+            CHECK(vcl_log_custom_allowed(file_types[f], VCL_LOG_TONE_NLOG,
+                                         type));
+        }
+    }
     CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_LOG3G10) ==
-          VCL_LOG_TONE_LOG3G10);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_PRORES, VCL_LOG_NLOG) ==
-          VCL_LOG_TONE_NLOG);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_PRORES, VCL_LOG_SLOG3) ==
-          VCL_LOG_TONE_NLOG);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_PRORES, VCL_LOG_LOG3G10) ==
           VCL_LOG_TONE_NLOG);
     CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_COUNT) ==
           UINT32_MAX);
@@ -531,14 +532,16 @@ static void test_interlock(void)
     CHECK(vcl_log_expected_tone(0u, VCL_LOG_NLOG) == UINT32_MAX);
 
     CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
+                                 VCL_LOG_NLOG));
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
                                  VCL_LOG_SLOG3));
-    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_LOG3G10,
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
                                  VCL_LOG_LOG3G10));
-    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, 3u,
                                   VCL_LOG_LOG3G10));
     CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_NLOG,
                                  VCL_LOG_LOG3G10));
-    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_LOG3G10,
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, 3u,
                                   VCL_LOG_LOG3G10));
     CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_SDR,
                                   VCL_LOG_SLOG3));
@@ -551,9 +554,9 @@ static void test_interlock(void)
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_NLOG, VCL_LOG_FILE_H265_10, 1,
                                 VCL_LOG_TONE_NLOG) == 0u);
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_H265_10,
-                                1, VCL_LOG_TONE_NLOG) == 0u);
+                                1, VCL_LOG_TONE_NLOG) == VCL_LOG_LOG3G10);
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_H265_10,
-                                1, VCL_LOG_TONE_LOG3G10) == VCL_LOG_LOG3G10);
+                                1, 3u) == 0u);
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_PRORES,
                                 1, VCL_LOG_TONE_NLOG) == VCL_LOG_LOG3G10);
     CHECK(vcl_log_selected_type(0u, 1, VCL_LOG_SLOG3, VCL_LOG_FILE_H265_10, 1,

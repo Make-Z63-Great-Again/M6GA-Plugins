@@ -10,6 +10,7 @@ third-party deps.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -256,6 +257,50 @@ def test_video_color_lut_host() -> None:
                   f"{match.group(2)} checks")
 
 
+def test_video_color_lut_curve_formulas() -> None:
+    source = (
+        ROOT / "plugins" / "video_color_lut" / "src" / "log_curves.c"
+    ).read_text(encoding="utf-8")
+    for name in ("vcl_log3g10_curve", "vcl_slog3_curve"):
+        body = source.split(f"const uint16_t {name}[229] = {{", 1)[1].split(
+            "};", 1)[0]
+        values = [int(value, 16) for value in re.findall(
+            r"0x([0-9A-Fa-f]+)u", body)]
+        check(f"video_color_lut: {name} has 229 points", len(values) == 229)
+        check(f"video_color_lut: {name} is monotonic",
+              values == sorted(values))
+        if len(values) == 229:
+            if name == "vcl_log3g10_curve":
+                def curve(x: float) -> float:
+                    return 0.224282 * math.log10(
+                        (x + 0.01) * 155.975327 + 1.0)
+                expected_codes = [94, 341, 494]
+            else:
+                def curve(x: float) -> float:
+                    if x < 0.01125:
+                        return (
+                            x * (171.2102946929 - 95.0) / 0.01125 + 95.0
+                        ) / 1023.0
+                    return (
+                        420.0 + 261.5 * math.log10((x + 0.01) / 0.19)
+                    ) / 1023.0
+                expected_codes = [95, 420, 598]
+            expected = [int(math.floor(curve(i / 228.0) * 32768.0 + 0.5))
+                        for i in range(229)]
+            check(f"video_color_lut: {name} matches source formula",
+                  values == expected)
+
+            def code10(x: float) -> int:
+                t = x * 228.0
+                i = min(int(t), 228)
+                v = (values[i] if i == 228 else
+                     values[i] + (values[i + 1] - values[i]) * (t - i))
+                return int(round(v / 32768.0 * 1023.0))
+
+            check(f"video_color_lut: {name} 0/18/90% code values",
+                  [code10(x) for x in (0.0, 0.18, 0.90)] == expected_codes)
+
+
 def test_h265_quality_policy() -> None:
     compiler = find_c_compiler()
     check("h265_quality: C compiler available", compiler is not None)
@@ -494,6 +539,7 @@ def main() -> int:
     test_no_route_assembler()
     test_video_color_lut_contract()
     test_video_color_lut_host()
+    test_video_color_lut_curve_formulas()
     test_h265_quality_policy()
     test_prores_policy_host()
     test_r3d_ne_policy_host()

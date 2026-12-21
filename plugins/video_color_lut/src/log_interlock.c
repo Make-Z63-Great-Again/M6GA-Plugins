@@ -27,12 +27,9 @@ int vcl_log_tone_gate(uint32_t file_type, uint32_t tone)
 
 uint32_t vcl_log_expected_tone(uint32_t file_type, uint32_t log_type)
 {
-    if (vcl_log_tone_key(file_type) != 0u && log_type == VCL_LOG_NLOG)
-        return VCL_LOG_TONE_NLOG;
-    if (file_type == VCL_LOG_FILE_H265_10 && log_type == VCL_LOG_LOG3G10)
-        return VCL_LOG_TONE_LOG3G10;
-    if (vcl_log_tone_key(file_type) != 0u &&
-        (log_type == VCL_LOG_SLOG3 || log_type == VCL_LOG_LOG3G10))
+    /* C2.01 accepts only tone 1 (HLG) and tone 2 (N-Log) in this branch.
+     * Both custom Logs use tone 2; their rows are selected by log_type. */
+    if (vcl_log_tone_key(file_type) != 0u && log_type < VCL_LOG_COUNT)
         return VCL_LOG_TONE_NLOG;
     return UINT32_MAX;
 }
