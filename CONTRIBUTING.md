@@ -2,6 +2,20 @@
 
 适用范围为 Nikon Z6III C2.01 的 M6GA 插件。本文定义将来统一构建的输入和输出。下文的 `plugin.json` 和 `release.json` 是拟议的仓库约定，当前 Fenestra 不读取这两个文件。本文未要求开发者现在移动仓库。
 
+## 0. 三仓边界、分支规范与安全红线
+
+三仓按职责拆分，不把单仓目录原样复制到每个仓库：
+
+| 仓库 | 职责 | 分支命名 |
+|---|---|---|
+| `M6GA-Fenestra` | 薄 Boot / Core / SDK / Port 原语：启动与门控、Hook/cave 骨架、快照回滚、SDK 服务宿主 | `<topic>-<yyyymmdd>` |
+| `M6GA-Plugins` | 插件业务逻辑与 `.wlm` 交付物：菜单交互、解析、状态机、配置、曲线数据等 | `dev-<功能名>` |
+| `M6GA-devtools` | 调试、审计与 CLI 工具：debug bridge、导出检查、只读分析工具等 | `<topic>-<yyyymmdd>` |
+
+- M6GA-Plugins 中每个新功能开发，以及从 Fenestra 迁出的既有功能收口，都必须开统一命名的 `dev-<功能名>` 分支，例如 `dev-video-color-lut`、`dev-opengate`。一个分支只做一件事，功能合入后删除；禁止直接在 `main` 或杂名分支上提交。
+- `dev-<功能名>` 只在 M6GA-Plugins 使用；M6GA-Fenestra 与 M6GA-devtools 沿用各自的 `<topic>-<yyyymmdd>` 规范，两套并行、不混用。
+- 三仓共守的安全红线：不写 Flash / NOR / NVM，不写卡；`APP_READY` 之前禁止任何卡 I/O；新功能默认关闭（fail-closed）；插件内禁止裸固件地址（地址表与 `*_routes.S` 不进插件仓，插件只经 SDK 服务句柄访问）；`push` 前 `tools/check_public_export.py` 必须 0 违规，且不得自行 `push`。
+
 ## 1. 一个目录交付一个插件
 
 独立仓库根目录与将来的 `plugins/<id>/` 内容一致。以示例插件 `frame_guide` 为例，编译所需文件都随这个目录交付。

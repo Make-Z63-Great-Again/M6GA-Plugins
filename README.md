@@ -4,6 +4,8 @@
 
 [WLM 插件开发与交付规范 v1 草案](CONTRIBUTING.md) 供各插件仓库的维护者评审。当前只定义约定，现有源码与构建入口仍在原仓库。
 
+三仓边界与分支规则见 [CONTRIBUTING.md 第 0 节](CONTRIBUTING.md#0-三仓边界分支规范与安全红线)：本仓承载 `.wlm` 业务逻辑，新功能与迁移功能收口统一使用 `dev-<功能名>` 分支，禁止直接提交 `main`；M6GA-Fenestra 保留薄 Boot/Core/SDK/Port 原语，M6GA-devtools 收录调试/审计/CLI 工具，两仓沿用 `<topic>-<yyyymmdd>` 分支规范。
+
 ## 目录约定
 
 - 开发时，一个插件对应一个独立目录。私有仓库的插件根目录应能整体放入 `plugins/<id>/`，无需改代码或调整相对路径。
