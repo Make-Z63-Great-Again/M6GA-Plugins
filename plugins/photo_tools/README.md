@@ -1,68 +1,83 @@
 # photo_tools
 
-Z6III C2.01 照片工具的纯业务逻辑：画幅与 SDR HEIF 门控、宽幅裁切几何、
-2.39:1 / 65:24 Route B 私有选区、编码源描述符校验、LiveView 和 AF 映射。
+Z6III C2.01 照片工具的 portable WLM：四项原厂画幅选择、SDR JPEG/HEIF 偏好、
+RAW 不裁切切换、Route B 2.39:1 / 65:24 私有宽幅，以及从 Port 搬来的
+裁剪几何、RAW 帧决策、NEF 裁剪记录与 XMP 元数据核心。插件默认关闭
+（`switch.default=false`），关闭时只轮询 gate，不调用任何 `camera.photo.tools`
+写入操作。
 
-- 插件 ID：`photo_tools`，产物 `photo_tools.wlm` /
-  `photo_tools.manifest.json`。
-- 默认状态：**关闭**（`switch.default=false`）；关闭时保持原厂画幅、
-  格式和取景路径。
-- 不含裸固件地址、`*_routes.S`、固件写入原语、原子锁、分配器或卡 I/O。
+## 运行时接线
 
-## 依赖的 SDK 服务
+- `src/module.c` 通过 `FxModuleServices` 依次打开 `camera.photo.tools` v2、
+  `z63.menu` v1、`z63.gate` v1。所有请求异步提交，一次只保留一个在途请求。
+- 只有 `z63.gate GET(21)` 成功才记录 APP_READY；绑定失败、能力门控、
+  `FX_INTERRUPTED` 或 `FX_BUSY` 时保持停用并限频重试，不进行策略写入或卡持久化。
+- APP_READY 后注册并显示 catalog feature 21，再在 gate 开启时读取
+  `camera.photo.tools STATUS`。v2 的 STATUS 只报告 Port 观察（准入、前像、
+  普通照片模式、录制忙、stock 画幅键与 Tone 键）；菜单、SDR 与 Route B 的
+  就绪判断全部由 `photo_tools_policy.c` 从这些位推导。
+- 用户在 Port 原厂菜单页上的选择由 Port 以 `FX_EVENT_ACTION` 回传（见
+  `include/photo_tools_protocol.h`，动作 1..11）。动作生效前会重新确认 gate 和
+  STATUS，再由策略函数决定走哪条 v2 操作。
+- 插件自己的选择（SDR HEIF、RAW 不裁切、Route B 私有选区）不写任何原厂键，
+  只通过 `REPORT` 发布；Port 的固件 hook 与菜单投影只读这份 REPORT。
+  gate 首次开启时先发一次全 stock 的 REPORT，避免 Port 在未发布时把画幅当成 FX。
+- 每次状态变化都用 `z63.menu DISPATCH(FX_INPUT_CHANGE)` 投影一个 32 位摘要：
+  低 8 位为显示画幅（Route B 选中时为私有选区 3 / 6），bit8 为 SDR HEIF，
+  bit9 为 RAW 不裁切，bit10 为 Route B 活动。
+- gate 被外部关闭时，若插件做过修改则调用 `RESTORE` 回到原厂，不写 gate
+  或卡。收到 `FX_EVENT_STOP` 时按“清 gate → 已确认 ready 后 PERSIST →
+  RESTORE → 隐藏菜单 → 注销菜单 → 关闭三个绑定”的顺序收尾；未到
+  APP_READY 的停止只关闭已打开的绑定，不碰 gate、持久化或恢复写入。
+- 服务返回 `FX_ARGUMENT`、`FX_CAPABILITY`、`FX_STALE`、`FX_BUSY` 等错误时
+  不推进本地策略，不绕过服务；Port 保持原厂行为，插件限频重试或 fail-closed。
 
-- `z63.photo.tools`：画幅、SDR/HEIF 偏好、RAW 不裁切状态及 Route B 独立
-  缓冲租约；Port 负责原厂设置读写、请求对象校验、指针临时替换和恢复。
-- `z63.menu`：照片画幅 / Tone mode 页面与行的注册和回调派发。
-- `z63.gate`：总开关、`photo_tools` 分项、原厂前像、普通照片模式和录制
-  忙状态。
+## 动作命令
 
-## 目录
+| `FX_EVENT_ACTION` 值 | 含义 | v2 操作 |
+| ---: | --- | --- |
+| 1 / 2 | SDR JPEG / SDR HEIF | `WRITE_TONE(HLG/SDR)` 写原厂 Tone 键；HEIF 偏好本身只经 `REPORT(SDR_HEIF)` 发布 |
+| 3 / 4 / 5 / 6 | FX / DX / 16:9 / 1:1 | `WRITE_AREA(0/1/4/8)` 写原厂画幅键（Port 写 + 回读 + 失败恢复），再 `REPORT` |
+| 7 | 切换 RAW 不裁切 | 纯插件决定：只 `REPORT(RAW_UNCROPPED)`，不写原厂键 |
+| 8 | 恢复原厂状态 | `RESTORE` |
+| 9 / 10 | Route B 2.39:1 / 65:24 | 只在 stock 画幅为 FX 时：`ROUTEB_CONFIG`（ROI、LiveView 比例、AF 框），再 `REPORT(ROUTEB_ACTIVE|WIDE_DIRTY)` |
+| 11 | 菜单页打开 | 清状态缓存，重新读取 STATUS 与 stock 画幅键 |
 
-- `include/photo_tools_policy.h` / `src/photo_tools_policy.c`：纯 C11 策略，
-  只依赖标准整数和内存操作，可直接在 host 编译测试。
-- `src/module.c`：WLM 入口占位，声明三项服务，不持有地址。
-- `plugin.json`：`m6ga.plugin/v1` 清单。
+## 与 Port 的职责划分
 
-## 从 Fenestra 9085628 提取的规则
+| 能力 | 归属 |
+| --- | --- |
+| 画幅键 / Tone 键写入、读回、失败恢复 | Port 写原语（只有 Port 能写 stock 键）；是否允许由插件 `pt_select_area_result` / `pt_select_sdr_result` 决定 |
+| 退役 4:3、旧 2.39:1、旧 65:24 永不写原厂 ImageFrame | `pt_retired_area` 拒绝；宽幅只走私有 selector + `ROUTEB_CONFIG`，stock 键保持 FX |
+| SDR HEIF 就绪、编码链模式 | `pt_sdr_route_ready`、`pt_sdr_effective_mode`、`pt_sdr_chain_mode`；插件把结论发布为 `REPORT(SDR_READY)`，Port hook 只做投影 |
+| RAW 不裁切时 NEF / 压缩帧决策 | `pt_raw_frames`：NEF 保留全 FX 帧，压缩图走裁剪；经 `REPORT(RAW_UNCROPPED)` 交给 Port 的 NEF hook |
+| NEF MakerNote 0x0045 / NEFInfo 0x000B 裁剪记录与 CRC-16 | `pt_nef_write_crop45`、`pt_nef_write_info0b`、`pt_nef_crc16`；Port 在 stock 写入后从暂存副本提交，出错保留原片 |
+| 居中 ROI 与 8 像素对齐、各画幅裁剪尺寸 | `pt_crop_dims`、`pt_crop_rect_area`、`pt_rect_fit`、`pt_roi_area`；保持 6048×4032 基线、2.39:1 `y=752/h=2528`、65:24 `y=900/h=2232` |
+| Route B JPEG/HEIF ROI 复制、描述符校验/重打包 | 纯策略 `pt_plane_span`、`pt_plane_copy`、`pt_routeb_desc_parse`、`pt_routeb_prepare_plan`、`pt_routeb_copy_crop`、`pt_routeb_repack_descriptor`；数据面拷贝仍在 Port hook 内，只消费插件发布的 ROI |
+| LiveView 比例、AF 8.8 坐标 | `pt_routeb_liveview`、`pt_routeb_af_map`、`pt_routeb_af`；几何经 `ROUTEB_CONFIG(lv_num/lv_den, af_*)` 发布，Port 的 LiveView/AF hook 只做平移与夹取 |
+| XMP 裁剪元数据 | `xmp_meta_core.c` 生成 packet，经 `XMP_CHUNK` 分块 + `XMP_COMMIT` 提交；Port 只在完整提交且不超 stock 记录长度时写入 |
+| 菜单页布局、菜单回调、固件 hook 入口 | Port 保留：回调只转发动作码，不保留策略 |
+| 固件前像、路由汇编、状态槽与卡接口 | 不搬入 `.wlm`；`module.c` 不含裸地址、原子/volatile 状态槽、路由汇编或卡读写 |
 
-来源：`src/platform/z63_c201/photo_tools.c`、`photo_tools.h` 及它依赖的
-`photo_roi.c`、`photo_roi.h` 纯几何子集。
+## 验证边界
 
-- 原厂可写画幅只有 FX(0)、DX(1)、16:9(4)、1:1(8)。已退役的
-  4:3(2)、2.39:1(3)、65:24(6) 永不写给原厂 ImageFrame；非法值返回参数
-  错误，退役值返回能力错误。
-- SDR/HEIF 偏好只有在功能开启、SDR 路线 wired、前像通过、普通照片模式、
-  未录制、Tone 回读为 SDR、画幅为原厂档且 RAW 不裁切关闭时生效。
-  仅把原厂 JPEG 模式 0 映射为 HEIF 模式 1，combo 仅接受 0/3；编码链还
-  要求 DCF type=1 且 container job=3，否则原样回退。
-- RAW 不裁切和宽幅私有选区不写原厂画幅设置。Route B 只接受私有的
-  2.39:1 / 65:24，不要求 evidence 位；关闭、前像失败、录制中、锁冲突或
-  已有未回收缓冲时 fail-closed。
-- 全帧基线是 6048×4032，传感器基线原点 (8,4)。2.39:1 ROI 为
-  6048×2528、y=752；65:24 ROI 为 6048×2232、y=900；宽高按 8 像素边界
-  居中取整。
-- 平面裁剪检查子采样、行跨、偏移、容量、地址溢出和源/目标重叠；
-  4:2:2 紧排裁切返回输出高度，失败返回 0 并保留原厂路径。
-- Route B JPEG/HEIF 源描述符必须匹配 6048×4032 两对宽高、原点 (8,4)、
-  行跨相等、32 字节对齐的 JPEG 或 1.5 字节/像素 HEIF 行跨，以及非零且
-  足以容纳整帧的基址/末端。独立缓冲逐行复制 ROI，描述符副本只改输出
-  宽高、原点 (0,0) 与缓冲边界，其余 40 字节保持。
-- LiveView 在偶数化后的显示窗口内按 ROI 比例适配，stride 保持原窗口
-  宽度；AF 四角按全帧 8.8 定点域校验、平移并夹到 ROI 内，越域时保持
-  stock 输出；AF 框只保留 ROI 内的有效半径与中心。
+- 宿主策略与契约测试覆盖状态机、策略拒绝、服务错误、gate 关闭恢复、unload
+  顺序与 card I/O 边界；不等于真机验收。
+- Route B 在真机上的运行期失败由 Port 撤回已发布的 selector（`DIAG.TXT` 的
+  `wide_failed_stage` / `wide_rollback`），插件下一次 STATUS 会读到 stock 画幅回落。
 
-## 构建与测试
+## 构建与验证
 
-- 入口：`src/module.c` 导出 `fenestra_module_entry`；构建使用
-  `scripts/build_plugin.py photo_tools --compile`，需要 `FENESTRA_SDK_DIR`
-  指向导出的 SDK 头目录。
-- Host 测试：`python tests/run_tests.py`，自动编译并运行
-  `tests/photo_tools_policy_test.c`，不生成仓库内构建产物。
+- 清单：`plugin.json`（`m6ga.plugin/v1`），产物
+  `photo_tools.wlm` / `photo_tools.manifest.json`。
+- Host 策略：`python -B tests/run_tests.py` 编译运行
+  `tests/photo_tools_policy_test.c`。
+- 设置 `FENESTRA_SDK_DIR` 后，同一命令还会用真实 SDK 头编译运行
+  `tests/photo_tools_module_contract_test.c`，覆盖异步打开、APP_READY、
+  默认关闭、策略拒绝、服务错误、gate 关闭恢复、unload 顺序与 card I/O 边界。
+- 链接后的 `.wlm` 可用 `llvm-nm` / `llvm-objdump` 核对
+  `fenestra_module_entry` 与 `pt_*` 策略符号；宿主或 QEMU 结果不等于真机验收。
 
-## 验收边界
-
-当前仅通过 host 单元测试、清单校验与脱敏检查；未用 SDK 编译 WLM、未跑
-QEMU、未上真机。请求/作业内存布局、固件前像钩子、独立缓冲分配与回收、
-菜单接线、真实 JPEG/HEIF 裁切、LiveView、AF 和写入回读仍需 Port/SDK
-及真机验收。
+策略来源：M6GA-Fenestra `9085628` 的
+`src/platform/z63_c201/photo_tools.c`、`photo_tools.h`、`photo_roi.c`、
+`photo_roi.h`；组织私有分析与固件原文未进入本仓库。

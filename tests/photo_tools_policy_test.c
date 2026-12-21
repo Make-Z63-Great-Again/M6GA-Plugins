@@ -868,11 +868,177 @@ static void test_routeb_descriptor_and_crop(void)
                                        new_base, new_end, repack));
 }
 
+static uint16_t rd16at(const uint8_t *base, size_t offset)
+{
+    return (uint16_t)((uint16_t)base[offset] |
+                      (uint16_t)((uint16_t)base[offset + 1u] << 8));
+}
+
+/* Crop geometry, RAW frame decision, REPORT flags, Route B config and the
+ * NEF crop records moved out of Port into this plugin. */
+static void test_crop_raw_report_and_nef_records(void)
+{
+    pt_crop_rect dims;
+    pt_crop_rect crop;
+    pt_crop_rect nef;
+    pt_crop_rect compressed;
+    pt_report report;
+    pt_routeb_config config;
+    pt_state state;
+    uint32_t flags = 0u;
+    uint8_t rec45[PT_NEF_CROP45_BYTES];
+    uint8_t rec0b[PT_NEF_INFO0B_BYTES];
+    static const uint8_t check[] = "123456789";
+
+    /* CRC-16/CCITT-FALSE reference value. */
+    CHECK(pt_nef_crc16(check, sizeof(check) - 1u) == 0x29b1u);
+    CHECK(pt_nef_crc16(NULL, 0u) == 0xffffu);
+    CHECK(pt_nef_crc16(NULL, 4u) == 0u);
+
+    /* Centred, 8-aligned crops of the 6048x4032 FX frame. */
+    CHECK(pt_crop_dims((uint32_t)PT_IMAGE_AREA_FX, PT_FX_WIDTH, PT_FX_HEIGHT,
+                       &dims));
+    CHECK(dims.width == PT_FX_WIDTH && dims.height == PT_FX_HEIGHT);
+    CHECK(pt_crop_dims((uint32_t)PT_IMAGE_AREA_DX, PT_FX_WIDTH, PT_FX_HEIGHT,
+                       &dims));
+    CHECK(dims.width == 4032u && dims.height == 2688u);
+    CHECK(pt_crop_dims((uint32_t)PT_IMAGE_AREA_169, PT_FX_WIDTH, PT_FX_HEIGHT,
+                       &dims));
+    CHECK(dims.width == 6048u && dims.height == 3400u);
+    CHECK(pt_crop_dims((uint32_t)PT_IMAGE_AREA_11, PT_FX_WIDTH, PT_FX_HEIGHT,
+                       &dims));
+    CHECK(dims.width == 4032u && dims.height == 4032u);
+    CHECK(pt_crop_dims((uint32_t)PT_IMAGE_AREA_43, PT_FX_WIDTH, PT_FX_HEIGHT,
+                       &dims));
+    CHECK(dims.width == 5376u && dims.height == 4032u);
+    CHECK(pt_crop_dims((uint32_t)PT_IMAGE_AREA_239, PT_FX_WIDTH, PT_FX_HEIGHT,
+                       &dims));
+    CHECK(dims.height == 2528u);
+    CHECK(pt_crop_dims((uint32_t)PT_IMAGE_AREA_6524, PT_FX_WIDTH, PT_FX_HEIGHT,
+                       &dims));
+    CHECK(dims.height == 2232u);
+    CHECK(!pt_crop_dims(99u, PT_FX_WIDTH, PT_FX_HEIGHT, &dims));
+    CHECK(!pt_crop_dims(0u, 0u, PT_FX_HEIGHT, &dims));
+    CHECK(!pt_crop_dims(0u, PT_FX_WIDTH, PT_FX_HEIGHT, NULL));
+    CHECK(!pt_crop_dims(0u, 70000u, PT_FX_HEIGHT, &dims));
+
+    /* 16:9 crop rect: x0 = (6048-6048)/2, y0 = (4032-3400)/2 = 316. */
+    CHECK(pt_crop_rect_area((uint32_t)PT_IMAGE_AREA_169, &crop));
+    CHECK(crop.x0 == 0u && crop.y0 == 316u);
+    CHECK(crop.width == 6048u && crop.height == 3400u);
+    /* 1:1: x0 = (6048-4032)/2 = 1008. */
+    CHECK(pt_crop_rect_area((uint32_t)PT_IMAGE_AREA_11, &crop));
+    CHECK(crop.x0 == 1008u && crop.y0 == 0u);
+    CHECK(!pt_crop_rect_area(7u, &crop));
+    CHECK(!pt_crop_rect_area(0u, NULL));
+
+    /* DX stock writer reference from the Port fixture: {1008,672,4032,2688}
+     * was the pre-split fixture value; ours is centred on the FX frame. */
+    CHECK(pt_crop_rect_area((uint32_t)PT_IMAGE_AREA_DX, &crop));
+    CHECK(crop.x0 == 1008u && crop.y0 == 672u);
+    CHECK(crop.width == 4032u && crop.height == 2688u);
+
+    /* NEF MakerNote 0x0045 and NEFInfo 0x000B records. */
+    memset(rec45, 0, sizeof(rec45));
+    crop.x0 = 336u; crop.y0 = 0u; crop.width = 5376u; crop.height = 4032u;
+    CHECK(pt_nef_write_crop45(rec45, &crop) == PT_OK);
+    CHECK(rec45[0] == 0x50u && rec45[1] == 0x01u);
+    CHECK(rec45[4] == 0x00u && rec45[5] == 0x15u);
+    CHECK(rec45[6] == 0xc0u && rec45[7] == 0x0fu);
+    CHECK(pt_nef_write_crop45(NULL, &crop) == PT_ERR_ARGUMENT);
+    CHECK(pt_nef_write_crop45(rec45, NULL) == PT_ERR_ARGUMENT);
+    {
+        pt_crop_rect empty = {0u, 0u, 0u, 0u};
+        memset(rec45, 0xa5, sizeof(rec45));
+        CHECK(pt_nef_write_crop45(rec45, &empty) == PT_ERR_INTEGRITY);
+        CHECK(rec45[0] == 0xa5u); /* failure leaves the record untouched */
+    }
+    memset(rec0b, 0, sizeof(rec0b));
+    rec0b[0] = 1u; rec0b[1] = 2u; rec0b[2] = 3u; rec0b[3] = 4u;
+    CHECK(pt_nef_write_info0b(rec0b, &crop) == PT_OK);
+    CHECK(rec0b[0] == 1u && rec0b[3] == 4u); /* version bytes kept */
+    CHECK(rec0b[4] == 0x50u && rec0b[5] == 0x01u);
+    CHECK(rec0b[8] == 0x00u && rec0b[9] == 0x15u);
+    CHECK(rd16at(rec0b, PT_NEF_INFO0B_CRC_AT) ==
+          pt_nef_crc16(rec0b, PT_NEF_INFO0B_CRC_SPAN));
+    CHECK(pt_nef_write_info0b(NULL, &crop) == PT_ERR_ARGUMENT);
+
+    /* REPORT flags follow the plugin selection. */
+    state = base_state();
+    CHECK(pt_report_flags(NULL, &flags) == PT_ERR_ARGUMENT);
+    CHECK(pt_report_flags(&state, NULL) == PT_ERR_ARGUMENT);
+    CHECK(pt_report_flags(&state, &flags) == PT_OK && flags == 0u);
+    state.sdr_heif = 1u;
+    CHECK(pt_report_flags(&state, &flags) == PT_OK);
+    CHECK(flags == (PT_REPORT_F_SDR_HEIF | PT_REPORT_F_SDR_READY));
+    state.tone_mode = PT_TONE_MODE_HLG;
+    CHECK(pt_report_flags(&state, &flags) == PT_OK);
+    CHECK(flags == PT_REPORT_F_SDR_HEIF);
+    state = base_state();
+    state.raw_uncropped = 1u;
+    CHECK(pt_report_flags(&state, &flags) == PT_OK);
+    CHECK(flags == PT_REPORT_F_RAW_UNCROPPED);
+    state = routeb_state((uint32_t)PT_IMAGE_AREA_239);
+    CHECK(pt_report_flags(&state, &flags) == PT_OK);
+    CHECK(flags == (PT_REPORT_F_ROUTEB_ACTIVE | PT_REPORT_F_WIDE_DIRTY));
+    state.feature_allowed = 0;
+    CHECK(pt_report_flags(&state, &flags) == PT_ERR_CAPABILITY);
+
+    /* Route B config: full-width crop, published ratio, AF == ROI. */
+    state = routeb_state((uint32_t)PT_IMAGE_AREA_239);
+    CHECK(pt_routeb_config_build(NULL, &config) == PT_ERR_ARGUMENT);
+    CHECK(pt_routeb_config_build(&state, NULL) == PT_ERR_ARGUMENT);
+    CHECK(pt_routeb_config_build(&state, &config) == PT_OK);
+    CHECK(config.selector == (uint32_t)PT_IMAGE_AREA_239);
+    CHECK(config.roi.x == 0u && config.roi.y == 752u);
+    CHECK(config.roi.w == 6048u && config.roi.h == 2528u);
+    CHECK(config.lv_num == 239u && config.lv_den == 100u);
+    state.selected_custom = (uint32_t)PT_IMAGE_AREA_6524;
+    CHECK(pt_routeb_config_build(&state, &config) == PT_OK);
+    CHECK(config.selector == (uint32_t)PT_IMAGE_AREA_6524);
+    CHECK(config.roi.y == 900u && config.roi.h == 2232u);
+    CHECK(config.lv_num == 65u && config.lv_den == 24u);
+    /* No selection publishes an empty config, never a stale one. */
+    state = base_state();
+    CHECK(pt_routeb_config_build(&state, &config) == PT_OK);
+    CHECK(config.selector == 0u && config.roi.h == 0u);
+    state = routeb_state((uint32_t)PT_IMAGE_AREA_DX);
+    CHECK(pt_routeb_config_build(&state, &config) == PT_OK);
+    CHECK(config.selector == 0u);
+
+    /* RAW uncropped keeps the full FX frame in the NEF. */
+    state = base_state();
+    state.active_stock_area = (uint32_t)PT_IMAGE_AREA_DX;
+    CHECK(pt_raw_frames(NULL, &nef, &compressed) == 0);
+    CHECK(pt_raw_frames(&state, NULL, &compressed) == 0);
+    CHECK(pt_raw_frames(&state, &nef, NULL) == 0);
+    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
+    CHECK(nef.width == 4032u && compressed.width == 4032u);
+    state.raw_uncropped = 1u;
+    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
+    CHECK(nef.x0 == 0u && nef.y0 == 0u);
+    CHECK(nef.width == PT_FX_WIDTH && nef.height == PT_FX_HEIGHT);
+    CHECK(compressed.width == 4032u && compressed.height == 2688u);
+    state.record_busy = 1;
+    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
+    CHECK(nef.width == 4032u); /* busy: no uncropped NEF */
+    state.record_busy = 0;
+    state.active_stock_area = (uint32_t)PT_IMAGE_AREA_FX;
+    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
+    CHECK(nef.width == PT_FX_WIDTH); /* FX is already full frame */
+    state.active_stock_area = 99u;
+    CHECK(pt_raw_frames(&state, &nef, &compressed) == 0);
+
+    (void)report;
+}
+
+
 int main(void)
 {
     test_area_and_gate_policy();
     test_sdr_policy();
     test_selection_and_routeb_policy();
+    test_crop_raw_report_and_nef_records();
     test_roi_geometry();
     test_plane_and_crop();
     test_view_and_af_geometry();

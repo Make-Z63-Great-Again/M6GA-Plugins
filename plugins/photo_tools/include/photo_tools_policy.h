@@ -6,10 +6,12 @@
  *
  * No SDK headers, firmware addresses, atomics, allocation, or I/O live here.
  * Callers supply a state snapshot and execute returned decisions through
- * z63.photo.tools / z63.menu / z63.gate.
+ * camera.photo.tools / z63.menu / z63.gate.
  */
 
 #include <stdint.h>
+
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -152,6 +154,41 @@ typedef struct {
     uint32_t selected_custom;
 } pt_state;
 
+/* Crop of the stock FX frame (6048x4032) for each image-area selector. */
+typedef struct {
+    uint32_t x0;
+    uint32_t y0;
+    uint32_t width;
+    uint32_t height;
+} pt_crop_rect;
+
+/* Fields of camera.photo.tools v2 REPORT and ROUTEB_CONFIG, policy only. */
+typedef struct {
+    uint32_t flags;
+    uint32_t image_area;
+    uint32_t selected_custom;
+} pt_report;
+
+/* Bit values of pt_report.flags (same layout as the service REPORT). */
+#define PT_REPORT_F_SDR_HEIF UINT32_C(1)
+#define PT_REPORT_F_RAW_UNCROPPED UINT32_C(2)
+#define PT_REPORT_F_ROUTEB_ACTIVE UINT32_C(4)
+#define PT_REPORT_F_WIDE_DIRTY UINT32_C(8)
+#define PT_REPORT_F_SDR_READY UINT32_C(16)
+
+typedef struct {
+    uint32_t selector; /* 0 none, else PT_IMAGE_AREA_239 / PT_IMAGE_AREA_6524 */
+    uint32_t lv_num;
+    uint32_t lv_den;
+    pt_rect roi;
+} pt_routeb_config;
+
+/* NEF tag records written by the plugin and installed by the Port hook. */
+#define PT_NEF_CROP45_BYTES 8u
+#define PT_NEF_INFO0B_BYTES 16u
+#define PT_NEF_INFO0B_CRC_AT 12u
+#define PT_NEF_INFO0B_CRC_SPAN 12u
+
 int pt_stock_area_valid(uint32_t area);
 int pt_retired_area(uint32_t area);
 int pt_wide_area(uint32_t area);
@@ -184,6 +221,20 @@ pt_result pt_routeb_select_result(const pt_state *state, uint32_t area);
 int pt_routeb_observe_allowed(const pt_state *state, uint32_t evidence);
 int pt_routeb_active(const pt_state *state);
 uint32_t pt_display_area(const pt_state *state);
+
+int pt_crop_dims(uint32_t area, uint32_t base_width, uint32_t base_height,
+                 pt_crop_rect *out);
+int pt_crop_rect_area(uint32_t area, pt_crop_rect *out);
+int pt_raw_frames(const pt_state *state, pt_crop_rect *nef,
+                  pt_crop_rect *compressed);
+pt_result pt_report_flags(const pt_state *state, uint32_t *out_flags);
+pt_result pt_routeb_config_build(const pt_state *state, pt_routeb_config *out);
+
+uint16_t pt_nef_crc16(const uint8_t *bytes, size_t length);
+pt_result pt_nef_write_crop45(uint8_t record[PT_NEF_CROP45_BYTES],
+                              const pt_crop_rect *rect);
+pt_result pt_nef_write_info0b(uint8_t record[PT_NEF_INFO0B_BYTES],
+                              const pt_crop_rect *rect);
 
 int pt_rect_in_bounds(uint32_t full_w, uint32_t full_h, const pt_rect *rect);
 int pt_rect_aligned(const pt_rect *rect, uint32_t align);

@@ -50,7 +50,7 @@ FORBIDDEN_VCL_TOKENS = (
         r"\bfx_card_boot_(?:open|read_native)\b")),
 )
 EXPECTED_SERVICES = {
-    "photo_tools": {"z63.photo.tools", "z63.menu", "z63.gate"},
+    "photo_tools": {"camera.photo.tools", "z63.menu", "z63.gate"},
     "cfgmenu": {"z63.gate", "z63.menu"},
     "dehaze": {"z63.dehaze", "z63.gate", "z63.menu"},
     "nlog_nr": {
