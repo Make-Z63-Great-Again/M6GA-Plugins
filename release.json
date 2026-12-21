@@ -18,7 +18,6 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.sensor.black_level",
-        "z63.gate",
         "z63.menu"
       ],
       "default_state": "disabled",

@@ -1,6 +1,6 @@
 # blacklevel
 
-Z6III C2.01 黑电平快慢稳定序列的纯 C 业务策略（阶段 3 拆出，WLM 入口仍为占位）。
+Z6III C2.01 黑电平快慢稳定序列与 Stills 开关插件。
 
 - 插件 ID：`blacklevel`，产物 `blacklevel.wlm` / `blacklevel.manifest.json`。
 - 默认状态：**关闭**（`switch.default=false`）。关闭时所有 hook 均不发送稳定包。
@@ -11,13 +11,13 @@ Z6III C2.01 黑电平快慢稳定序列的纯 C 业务策略（阶段 3 拆出�
 提取自 M6GA-Fenestra 提交 `9085628` 的
 `src/platform/z63_c201/blacklevel.c` 与 `blacklevel.h`。
 
-`include/blacklevel_policy.h` + `src/blacklevel_policy.c` 只接收已读取的状态值，返回是否发送快包或慢包；不持有设备指针、不直接访问传感器上下文。`src/module.c` 只声明服务绑定，实际调用顺序、字段读取、原厂调用和包发送留在 Port 实现。
+`include/blacklevel_policy.h` + `src/blacklevel_policy.c` 决定快/慢稳定包动作和全部判定边界。`src/module.c` 通过 `camera.sensor.black_level` 发布 132 字节规则，并通过标准页面提供 Stills 开关；Port 只读取现场值、比较已发布规则、调用原厂函数并机械发送选中的包。
 
 ## 依赖的 SDK 服务
 
-- `camera.sensor.black_level`：传感器 hook 与快/慢稳定包发送。
-- `z63.gate`：Fenestra master 与 `black_level` 独立 feature 门控。
-- `z63.menu`：Stills black level 显式 Off/On 选择及其状态读取。
+- `camera.sensor.black_level` v1：规则 STATUS/SET/CLEAR 与 Stills 状态写入。
+- `z63.menu`：注册并显示黑电平扩展功能行。
+- 功能门控、master、APP_READY 和租约回滚由 Port 服务强制检查；插件在门控关闭时只重试，不写卡。
 
 最低 BOOT/Port 组合与真实服务版本待 Port 服务冻结。
 

@@ -200,6 +200,43 @@ def test_blacklevel_policy_host() -> None:
             detail += f"; {first}"
         check("blacklevel: policy host tests", ok, detail)
 
+def test_blacklevel_module_host() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        print("[SKIP] blacklevel: module contract (set FENESTRA_SDK_DIR)")
+        return
+    compiler = find_c_compiler()
+    check("blacklevel: module compiler available", compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    sdk_path = Path(sdk)
+    plugin_dir = ROOT / "plugins" / "blacklevel"
+    with tempfile.TemporaryDirectory(prefix="m6ga-blacklevel-module-") as temporary:
+        binary = Path(temporary) / "blacklevel_module_test.exe"
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(sdk_path / "include"),
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "blacklevel_policy.c"),
+            str(plugin_dir / "src" / "module.c"),
+            str(ROOT / "tests" / "blacklevel_module_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("blacklevel: module contract compile", built.returncode == 0, detail[:600])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], capture_output=True, text=True, env=env)
+        lines = result.stdout.splitlines()
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        ok = result.returncode == 0 and any(line.startswith("PASS ") for line in lines) and not failed
+        check("blacklevel: module contract host test", ok,
+              failed[0] if failed else (result.stderr.strip() or f"exit {result.returncode}"))
+
 
 def test_public_export_gate() -> None:
     result = subprocess.run(
@@ -216,6 +253,7 @@ def main() -> int:
     test_no_bare_addresses()
     test_no_route_assembly()
     test_blacklevel_policy_host()
+    test_blacklevel_module_host()
     test_public_export_gate()
     print()
     if failures:
