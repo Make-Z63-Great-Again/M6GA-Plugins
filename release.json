@@ -8,10 +8,74 @@
       "required_sdk_services": [
         "z63.log_curve",
         "z63.view_assist",
-        "z63.tone"
+        "z63.tone",
+        "z63.file"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "h265_quality",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.h265.quality"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/h265_quality"
+    },
+    {
+      "id": "prores_ctrl",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.prores",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/prores_ctrl"
+    },
+    {
+      "id": "r3d_ne",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.video.r3d_ne",
+        "card.files"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/r3d_ne"
+    },
+    {
+      "id": "nraw_tier",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.nraw.tier",
+        "camera.video.codec_nraw",
+        "camera.sensor.window",
+        "card.files"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/nraw_tier"
+    },
+    {
+      "id": "opengate",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.opengate",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/opengate"
+    },
+    {
+      "id": "desqueeze",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/desqueeze"
     }
   ]
 }

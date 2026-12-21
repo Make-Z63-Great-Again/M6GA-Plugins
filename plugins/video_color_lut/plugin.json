@@ -5,22 +5,30 @@
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
-  "sources": [],
-  "includes": [],
+  "sources": [
+    "src/lut3d.c",
+    "src/log_curves.c",
+    "src/log_interlock.c",
+    "src/view_assist_policy.c"
+  ],
+  "includes": [
+    "include"
+  ],
   "required": "0x310000",
   "optional": "0x0",
   "feature_id": "org.m6ga.video_color_lut",
   "requires": [
     "z63.log_curve",
     "z63.view_assist",
-    "z63.tone"
+    "z63.tone",
+    "z63.file"
   ],
   "provides": [],
   "conflicts": [],
   "switch": {
     "id": "video_color_lut",
     "name_zh": "视频色彩 LUT",
-    "description": "Log 曲线与监看 LUT 联动（占位骨架，功能默认关闭）",
+    "description": "Log 曲线、监看 LUT 与 tone/file 互锁（纯业务模块，功能默认关闭）",
     "default": false,
     "group": "video"
   }
