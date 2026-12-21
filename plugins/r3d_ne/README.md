@@ -1,6 +1,6 @@
 # r3d_ne
 
-R3D NE 纯业务策略插件（阶段 3 迁移；WLM 入口仍为占位）。
+R3D NE 便携 WLM 插件：策略代码与真实 `FxModuleServices` 适配层同编。
 
 ## 来源与边界
 
@@ -11,9 +11,10 @@ R3D NE 纯业务策略插件（阶段 3 迁移；WLM 入口仍为占位）。
 ## 目标与依赖
 
 - 机型/固件：Nikon Z6III C2.01。SDK 提交对应 M6GA-Fenestra `9085628`（ABI 1）。
-- 容器：沿用阶段 1 脚手架，`kind=portable`、`required=0x310000`（QUERY | FILES | MENU | BINDING）；最低 BOOT/Port 组合待 Port 服务冻结。
+- 容器：`kind=portable`、`required=0x350000`（QUERY | FILES | MENU | BINDING）；Entry ABI 1。
 - 默认状态：**关闭**（`switch.default=false`）。
 - 服务：`camera.video.r3d_ne` v1（STATUS/SET/CLEAR；SET 16 字节、STATUS 24 字节），`card.files`（配置读写）。
+- APP_READY 门禁：先通过无副作用的 `z63.file` attach 探测确认 APP_READY，再打开 `card.files`；目标缺少该探针时，延迟到首个原生 UI 事件后才触卡。
 - 配置：`A:/DCIM/100NCZ63/b_r3d.cfg`，20 字节记录，magic `0x52334431`、version 1，`value0` 仅接受 0/1。
 - 冲突：未声明服务冲突；实际站点占用与 cave 冲突由 Port 服务拒绝。
 
@@ -29,6 +30,7 @@ R3D NE 纯业务策略插件（阶段 3 迁移；WLM 入口仍为占位）。
 ## 验收与停用
 
 - 主机测试：`python3 -B tests/run_tests.py`（编译并运行 `tests/r3d_ne_policy_test.c`）与 `python3 -B tools/check_public_export.py`。
-- 已通过：纯策略主机单测 80/80；公开导出 0 违规。
-- 未做：WLM 编译与真实模块接线（`src/module.c` 为占位）、QEMU、真机菜单/录制链路验收；本仓库不写卡、不写 Flash/NVM。
+- 已通过：纯策略主机单测 80/80、便携 ABI-1 真实 `.wlm` 的 `-Werror` 编译、公开导出 0 违规。
+- 告警与恢复：`FX_BUSY` 由调用方计数并限制 16 次；禁用和 `FX_EVENT_STOP` 均向 `camera.video.r3d_ne` 发 CLEAR 恢复原厂状态。
+- 未做：QEMU、真机菜单/录制链路验收；本仓库不写卡、不写 Flash/NVM。
 - 停用：保持开关关闭，或将 `r3d_ne.wlm` 按框架约定重命名为 `.wlm.disabled`。
