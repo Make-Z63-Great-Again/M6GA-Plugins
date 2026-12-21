@@ -9,7 +9,9 @@
         "z63.log_curve",
         "z63.view_assist",
         "z63.tone",
-        "z63.file"
+        "z63.file",
+        "z63.menu",
+        "z63.gate"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/video_color_lut"

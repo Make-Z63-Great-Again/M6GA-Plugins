@@ -66,6 +66,7 @@ typedef int (*vcl_lut3d_read_fn)(void *ctx, uint8_t *dst, uint32_t cap);
 #define VCL_LUT3D_MAX_SIZE 33u
 #define VCL_LUT3D_MAX_ENTRIES (VCL_LUT3D_MAX_SIZE * VCL_LUT3D_MAX_SIZE * VCL_LUT3D_MAX_SIZE)
 #define VCL_LUT3D_INACTIVE UINT32_MAX
+#define VCL_LUT3D_LINE_MAX 256u
 
 /* Double-buffered LUT state. The host/port owns one instance and serialises
  * parse against reads; the plugin never allocates or touches device memory. */
@@ -76,11 +77,44 @@ typedef struct {
     uint64_t generation;
 } vcl_lut3d_state;
 
+/* Incremental parser state for the asynchronous z63.file service. The host
+ * may also drive it directly; vcl_lut3d_parse_stream() is the synchronous
+ * wrapper. Call begin once, feed arbitrary byte chunks, then finish. */
+typedef struct {
+    vcl_lut3d_state *state;
+    uint16_t *table;
+    uint32_t target;
+    uint32_t size;
+    uint32_t target_grid;
+    uint32_t total;
+    uint32_t entries;
+    uint32_t bytes;
+    uint32_t line_len;
+    char line[VCL_LUT3D_LINE_MAX];
+    int seen_size;
+    int seen_dmin;
+    int seen_dmax;
+    int seen_range;
+    int seen_title;
+    int started;
+    int failed;
+    int limited;
+    int finished;
+    int error;
+} vcl_lut3d_parser;
+
 void vcl_lut3d_init(vcl_lut3d_state *st);
 void vcl_lut3d_clear(vcl_lut3d_state *st);
 int vcl_lut3d_active(const vcl_lut3d_state *st);
 uint32_t vcl_lut3d_size(const vcl_lut3d_state *st);
 uint64_t vcl_lut3d_generation(const vcl_lut3d_state *st);
+
+void vcl_lut3d_parse_begin(vcl_lut3d_parser *parser, vcl_lut3d_state *st);
+/* Returns 0 while valid or a negative VCL_LUT3D_ERR_* code. */
+int vcl_lut3d_parse_feed(vcl_lut3d_parser *parser, const uint8_t *data,
+                         uint32_t bytes);
+/* Validates completion and publishes the parsed grid. */
+int vcl_lut3d_parse_finish(vcl_lut3d_parser *parser, uint32_t *out_size);
 
 /* Streams a .cube file from a caller-provided reader (z63.file READ in the
  * real port) into the inactive buffer. Accepts 17/33/65 grids; 65 is sampled

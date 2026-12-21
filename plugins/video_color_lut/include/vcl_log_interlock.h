@@ -12,20 +12,22 @@
 #define VCL_LOG_TONE_SDR UINT32_C(0)
 #define VCL_LOG_TONE_HLG UINT32_C(1)
 #define VCL_LOG_TONE_NLOG UINT32_C(2)
-#define VCL_LOG_TONE_LOG3G10 UINT32_C(3)
 
 uint32_t vcl_log_tone_key(uint32_t file_type);
 
 /* Returns 1 when the file type has a tone key and the tone is N-Log. */
 int vcl_log_tone_gate(uint32_t file_type, uint32_t tone);
 
-/* Tone a file type needs for a Log type; UINT32_MAX when unsupported. */
+/* Tone a file type needs for a Log type; UINT32_MAX when unsupported.
+ * Both custom Logs ride tone 2 (the stock N-Log carrier); tone 3 is not a
+ * valid carrier and falls to the AUTO/SDR template on C2.01. */
 uint32_t vcl_log_expected_tone(uint32_t file_type, uint32_t log_type);
 
 /* Matrix:
  *   SDR / HLG / other codecs : custom Log off, custom View Assist off, icon off.
  *   tone 2 + N-Log           : stock N-Log View Assist (no custom table).
  *   tone 2 + S-Log3/Log3G10  : custom curves; View Assist tables only when VA is On.
+ * The curve producer selects S-Log3/Log3G10 by log_type; no tone 3 key exists.
  */
 int vcl_log_custom_allowed(uint32_t file_type, uint32_t tone, uint32_t log_type);
 

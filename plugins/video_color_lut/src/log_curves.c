@@ -53,6 +53,9 @@ const uint16_t vcl_slog3_curve[229] = {
 
 const uint16_t *vcl_log_curve_default(uint32_t log_type)
 {
+    /* Rows are chosen by log_type while tone 2 remains the N-Log carrier.
+     * Tone curves stay channel-neutral here; gamut multiplication is not
+     * part of this fix. */
     if (log_type == VCL_LOG_SLOG3)
         return vcl_slog3_curve;
     if (log_type == VCL_LOG_LOG3G10)

@@ -132,6 +132,59 @@ static int parse_cube_file(uint32_t size, int mode, uint32_t *out_size)
     return rc;
 }
 
+static void test_cube_incremental(void)
+{
+    size_t len = 0u;
+    char *cube = build_cube(17u, CUBE_SWAP_RB, &len);
+    CHECK(cube != NULL);
+    if (!cube)
+        return;
+    while (len > 0u && (cube[len - 1u] == '\n' || cube[len - 1u] == '\r'))
+        len--;
+
+    vcl_lut3d_state st;
+    vcl_lut3d_parser parser;
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    size_t pos = 0u;
+    uint32_t chunk = 1u;
+    int rc = 0;
+    while (pos < len && rc == 0) {
+        size_t left = len - pos;
+        size_t take = left < (size_t)chunk ? left : (size_t)chunk;
+        rc = vcl_lut3d_parse_feed(&parser,
+                                  (const uint8_t *)cube + pos,
+                                  (uint32_t)take);
+        pos += take;
+        chunk = chunk % 23u + 1u;
+    }
+    uint32_t size = 0u;
+    CHECK(rc == 0);
+    CHECK(vcl_lut3d_parse_finish(&parser, &size) == 0);
+    CHECK(size == 17u && vcl_lut3d_size(&st) == 17u);
+    uint16_t rgb[3] = {0u, 0u, 0u};
+    CHECK(vcl_lut3d_sample_q16(&st, 65535u, 0u, 0u, rgb) &&
+          rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
+    free(cube);
+
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    const char partial[] = "LUT_3D_SIZE 17\n";
+    CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)partial,
+                               (uint32_t)(sizeof(partial) - 1u)) == 0);
+    CHECK(vcl_lut3d_parse_finish(&parser, &size) ==
+          VCL_LUT3D_ERR_FORMAT);
+    CHECK(!vcl_lut3d_active(&st));
+
+    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    const char bad[] = "LUT_3D_SIZE 9\n";
+    CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)bad,
+                               (uint32_t)(sizeof(bad) - 1u)) ==
+          VCL_LUT3D_ERR_RANGE);
+    CHECK(!vcl_lut3d_active(&st));
+}
+
 static int near_u16(uint16_t got, uint32_t want, int tol)
 {
     int diff = (int)got - (int)want;
@@ -510,20 +563,21 @@ static void test_interlock(void)
     CHECK(vcl_log_tone_gate(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_NLOG));
     CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_SDR));
     CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_HLG));
-    CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_LOG3G10));
+    CHECK(!vcl_log_tone_gate(VCL_LOG_FILE_H265_10, 3u));
     CHECK(!vcl_log_tone_gate(2u, VCL_LOG_TONE_NLOG));
 
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_NLOG) ==
-          VCL_LOG_TONE_NLOG);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_SLOG3) ==
-          VCL_LOG_TONE_NLOG);
+    const uint32_t file_types[2] = {
+        VCL_LOG_FILE_H265_10, VCL_LOG_FILE_PRORES,
+    };
+    for (uint32_t f = 0u; f < 2u; f++) {
+        for (uint32_t type = VCL_LOG_NLOG; type < VCL_LOG_COUNT; type++) {
+            CHECK(vcl_log_expected_tone(file_types[f], type) ==
+                  VCL_LOG_TONE_NLOG);
+            CHECK(vcl_log_custom_allowed(file_types[f], VCL_LOG_TONE_NLOG,
+                                         type));
+        }
+    }
     CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_LOG3G10) ==
-          VCL_LOG_TONE_LOG3G10);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_PRORES, VCL_LOG_NLOG) ==
-          VCL_LOG_TONE_NLOG);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_PRORES, VCL_LOG_SLOG3) ==
-          VCL_LOG_TONE_NLOG);
-    CHECK(vcl_log_expected_tone(VCL_LOG_FILE_PRORES, VCL_LOG_LOG3G10) ==
           VCL_LOG_TONE_NLOG);
     CHECK(vcl_log_expected_tone(VCL_LOG_FILE_H265_10, VCL_LOG_COUNT) ==
           UINT32_MAX);
@@ -531,14 +585,16 @@ static void test_interlock(void)
     CHECK(vcl_log_expected_tone(0u, VCL_LOG_NLOG) == UINT32_MAX);
 
     CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
+                                 VCL_LOG_NLOG));
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
                                  VCL_LOG_SLOG3));
-    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_LOG3G10,
+    CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
                                  VCL_LOG_LOG3G10));
-    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_NLOG,
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, 3u,
                                   VCL_LOG_LOG3G10));
     CHECK(vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_NLOG,
                                  VCL_LOG_LOG3G10));
-    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, VCL_LOG_TONE_LOG3G10,
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, 3u,
                                   VCL_LOG_LOG3G10));
     CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_SDR,
                                   VCL_LOG_SLOG3));
@@ -551,9 +607,9 @@ static void test_interlock(void)
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_NLOG, VCL_LOG_FILE_H265_10, 1,
                                 VCL_LOG_TONE_NLOG) == 0u);
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_H265_10,
-                                1, VCL_LOG_TONE_NLOG) == 0u);
+                                1, VCL_LOG_TONE_NLOG) == VCL_LOG_LOG3G10);
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_H265_10,
-                                1, VCL_LOG_TONE_LOG3G10) == VCL_LOG_LOG3G10);
+                                1, 3u) == 0u);
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_LOG3G10, VCL_LOG_FILE_PRORES,
                                 1, VCL_LOG_TONE_NLOG) == VCL_LOG_LOG3G10);
     CHECK(vcl_log_selected_type(0u, 1, VCL_LOG_SLOG3, VCL_LOG_FILE_H265_10, 1,
@@ -791,6 +847,7 @@ static void test_va_policy(void)
 int main(void)
 {
     test_cube_parse_and_sample();
+    test_cube_incremental();
     test_cube_resample();
     test_cube_strict_errors();
     test_lut_paths();

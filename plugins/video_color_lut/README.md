@@ -43,11 +43,37 @@
 - 无 `FENESTRA_SDK_DIR` 时仅做 schema / 文件存在性校验，不产生二进制。
 - 仍需 `export_sdk` 产出的符号：`FxModuleServices` / `FxServiceModule` 绑定、
   `fx_sdk_open` 与请求派发（`z63.log_curve`、`z63.view_assist`、`z63.tone`、
-  `z63.file` 四个 binding）、`FX_SDK_QUERY | FX_SDK_BINDING | FX_SDK_FILES`
-  能力位；不需要任何裸地址或内存映射能力。
+  `z63.file`、`z63.menu`、`z63.gate`）、`FX_SDK_QUERY | FX_SDK_BINDING |
+  FX_SDK_FILES | FX_SDK_MENU` 能力位；不需要任何裸地址或内存映射能力。
 
 ## 验收边界
 
 已通过 host 侧 C 单元测试（`.cube` 解析/采样/229 点重采样、曲线选择、
 tone×file 互锁、View Assist 选择策略）与 schema / 脱敏校验；未针对 SDK 编译、
 未跑 QEMU、未上真机。
+
+## Runtime wiring
+
+- `module.c` opens `z63.log_curve`, `z63.view_assist`, `z63.tone`, then
+  `z63.file` through `FxModuleServices`. The file binding is last, and
+  `LUT.CFG`/`.cube` reads happen only after its APP_READY-gated attach succeeds.
+- After APP_READY, the module opens `z63.gate`/`z63.menu` v1 and declares one
+  `z63.menu v2` choice row (`video_color_lut.log`) under 扩展功能 › 视频功能,
+  order 40: `N-Log / S-Log3 / Log3G10`, default N-Log. Old feature code 14 is
+  looked up by name, read for the initial state, and updated only after a
+  successful menu selection; persistence stays on `z63.gate PERSIST`.
+- The module is dormant by default. `FX_EVENT_ACTION` value `0` restores stock
+  N-Log, `1` selects S-Log3, `2` selects Log3G10, and other values restore
+  stock. Custom Logs always use the tone 2 N-Log carrier; tone 3 is never sent.
+- `LUT.CFG` is read through relative `z63.file` names, selects the current
+  Log's validated `.cube`, and falls back to the built-in 229-point curve when
+  no LUT is present. Disable and `FX_EVENT_STOP` close open files and restore
+  the stock curve, View Assist state/cache, and tone 2.
+- The `.wlm` retains the LUT, curve, interlock, and View Assist policy code.
+  Gamut multiplication matrices remain out of scope.
+
+## 菜单 v2 测试
+
+`tests/video_color_lut_menu_v2_test.c` 校验 3 个选项、中英文字、位置 40
+与默认 N-Log，并模拟卸载 `video_color_lut.wlm` 后菜单注册表移除该行。
+真机需看 `DIAG.TXT` 的 menu2 槽位/owner 与 `Log 格式` 行是否出现。

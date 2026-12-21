@@ -9,7 +9,8 @@
     "src/lut3d.c",
     "src/log_curves.c",
     "src/log_interlock.c",
-    "src/view_assist_policy.c"
+    "src/view_assist_policy.c",
+    "src/menu.c"
   ],
   "includes": [
     "include"
@@ -21,7 +22,9 @@
     "z63.log_curve",
     "z63.view_assist",
     "z63.tone",
-    "z63.file"
+    "z63.file",
+    "z63.menu",
+    "z63.gate"
   ],
   "provides": [],
   "conflicts": [],
