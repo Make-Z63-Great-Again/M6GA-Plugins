@@ -23,9 +23,9 @@ enum {
     PH_RECORD_OPEN_RETRY,
     PH_RECORD_STATUS_WAIT,
     PH_RECORD_POLICY_WAIT,
-    PH_UI_QUERY_WAIT,
-    PH_UI_PAGE_WAIT,
-    PH_UI_CHOICE_WAIT,
+    PH_MENU_OPEN_WAIT,
+    PH_M2_REG_WAIT,
+    PH_M2_UPD_WAIT,
     PH_EVENTS_SUBMIT,
     PH_EVENTS_WAIT,
     PH_POLL_STATUS_WAIT,
@@ -50,6 +50,9 @@ enum { DESIRED_NONE = UINT32_MAX };
 static FxSdkClient client;
 static uint64_t binding;
 static uint64_t record_binding;
+static uint64_t menu_binding;
+static uint32_t m2_handle;
+static uint32_t m2_shown_valid;
 static uint32_t phase;
 static uint32_t revision;
 static uint32_t record_revision;
@@ -200,49 +203,72 @@ static int submit_record_policy(const FxServiceModule *api) {
     return 1;
 }
 
+static const uint16_t k_prc_title_zh[] = {'P','r','o','R','e','s',' ',0x6863u,0x4f4du,0u}; /* ProRes 档位 */
+static const uint16_t k_prc_title_en[] = {'P','r','o','R','e','s',' ','G','r','a','d','e',0u};
+static const uint16_t k_prc_opt0[] = {'H','Q',0u};
+static const uint16_t k_prc_opt1[] = {'4','2','2',0u};
+static const uint16_t k_prc_opt2[] = {'L','T',0u};
+static const uint16_t k_prc_opt3[] = {'P','r','o','x','y',0u};
+
+static void copy_u16_p(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static void prc_fill_opts(uint16_t opts[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16]) {
+    copy_u16_p(opts[0], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt0);
+    copy_u16_p(opts[1], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt1);
+    copy_u16_p(opts[2], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt2);
+    copy_u16_p(opts[3], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt3);
+}
+
 static int queue_choice(const FxServiceModule *api, uint32_t value,
                         uint32_t enabled) {
     if (value >= PRC_GRADE_COUNT)
         value = PRC_GRADE_HQ;
     enabled = enabled ? 1u : 0u;
-    FxUiControl control = {0};
-    control.abi = FX_PLATFORM_ABI;
-    control.bytes = (uint32_t)sizeof(control);
-    control.id = UI_CHOICE_ID;
-    control.parent = UI_PAGE_ID;
-    control.kind = FX_UI_CHOICE;
-    control.flags = (uint32_t)FX_UI_VISIBLE |
-                    (enabled ? (uint32_t)FX_UI_ENABLED : 0u);
-    control.value = value;
-    control.option_count = PRC_GRADE_COUNT;
-    copy_text(control.label, (uint32_t)sizeof(control.label), "ProRes grade");
-    for (uint32_t i = 0u; i < PRC_GRADE_COUNT; ++i)
-        copy_text(control.options[i], (uint32_t)sizeof(control.options[i]),
-                  grade_labels[i]);
+    if (!menu_binding || !m2_handle)
+        return 0;
+    FxZ63Menu2Update upd = {0};
+    upd.handle = m2_handle;
+    upd.value = value;
+    upd.visible = 1u;
+    upd.enabled = enabled;
+    prc_fill_opts(upd.options);
     want_value = value;
     want_enabled = enabled;
-    if (fx_sdk_ui(&client, api, &control) != FX_OK)
+    if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) != FX_OK)
         return 0;
-    phase = PH_UI_CHOICE_WAIT;
+    phase = PH_M2_UPD_WAIT;
     return 1;
 }
 
 static int queue_page(const FxServiceModule *api) {
-    FxUiControl control = {0};
-    control.abi = FX_PLATFORM_ABI;
-    control.bytes = (uint32_t)sizeof(control);
-    control.id = UI_PAGE_ID;
-    control.kind = FX_UI_PAGE;
-    control.flags = (uint32_t)FX_UI_VISIBLE |
-                    (uint32_t)FX_UI_ENABLED |
-                    ((ui_caps & (uint32_t)FX_UI_CAP_ROOT) ?
-                     (uint32_t)FX_UI_ROOT : 0u);
-    copy_text(control.label, (uint32_t)sizeof(control.label), "ProRes");
-    copy_text(control.text, (uint32_t)sizeof(control.text),
-              "ProRes 422 grade (readback verified)");
-    if (fx_sdk_ui(&client, api, &control) != FX_OK)
+    if (!menu_binding) {
+        if (fx_sdk_open(&client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION) != FX_OK)
+            return 0;
+        phase = PH_MENU_OPEN_WAIT;
+        return 1;
+    }
+    prc_row_status row_st = prc_read_row(&policy);
+    FxZ63Menu2Row row = {0};
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    copy_text(row.id, (uint32_t)sizeof(row.id), "prorctl.grade");
+    row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    row.control = FX_Z63_MENU2_CONTROL_CHOICE;
+    row.order = 40;
+    copy_u16_p(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_prc_title_zh);
+    copy_u16_p(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_prc_title_en);
+    prc_fill_opts(row.options);
+    row.option_count = PRC_GRADE_COUNT;
+    row.value = row_st.value < PRC_GRADE_COUNT ? row_st.value : PRC_GRADE_HQ;
+    row.visible = 1u;
+    row.enabled = 1u;
+    if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) != FX_OK)
         return 0;
-    phase = PH_UI_PAGE_WAIT;
+    phase = PH_M2_REG_WAIT;
     return 1;
 }
 
@@ -250,7 +276,7 @@ static int refresh_choice(const FxServiceModule *api, int force) {
     prc_row_status row = prc_read_row(&policy);
     uint32_t value = row.value;
     uint32_t enabled = row.writable ? 1u : 0u;
-    if (!force && ui_choice_ready &&
+    if (!force && ui_choice_ready && m2_shown_valid &&
         shown_value == value && shown_enabled == enabled) {
         phase = PH_EVENTS_SUBMIT;
         return 1;
@@ -456,10 +482,10 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         break;
     case PH_RECORD_POLICY_WAIT:
         if (reply->result == (uint32_t)FX_OK) {
-            if (fx_sdk_ui_query(&client, api, 0u) != FX_OK)
-                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
-            else
-                phase = PH_UI_QUERY_WAIT;
+            if (!queue_page(api)) {
+                phase = PH_EVENTS_SUBMIT;
+                next_status_ms = api->time_ms + 500u;
+            }
         } else if (reply->result == (uint32_t)FX_STALE ||
                    reply->result == (uint32_t)FX_BUSY) {
             if (!submit_record_status(api, PH_RECORD_STATUS_WAIT))
@@ -468,56 +494,60 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
             (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
         }
         break;
-    case PH_UI_QUERY_WAIT:
-        if (reply->result == (uint32_t)FX_OK &&
-            reply->bytes >= (uint32_t)sizeof(FxUiInfo)) {
-            ui_caps = read_u32(reply->data + 8u);
-            ui_choice_ready = 0u;
-            if (!queue_page(api))
-                (void)refresh_choice(api, 1);
-        } else if (reply->result == (uint32_t)FX_BUSY) {
-            if (fx_sdk_ui_query(&client, api, 0u) != FX_OK)
-                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+    case PH_MENU_OPEN_WAIT:
+        if (reply->result == (uint32_t)FX_OK && reply->value[0]) {
+            menu_binding = reply->value[0];
+            if (!queue_page(api)) {
+                phase = PH_EVENTS_SUBMIT;
+                next_status_ms = api->time_ms + 500u;
+            }
         } else {
-            (void)queue_page(api);
+            phase = PH_EVENTS_SUBMIT;
+            next_status_ms = api->time_ms + 500u;
         }
         break;
-    case PH_UI_PAGE_WAIT:
-        if (reply->result == (uint32_t)FX_OK) {
+    case PH_M2_REG_WAIT:
+        if (reply->result == (uint32_t)FX_OK && reply->value[0]) {
+            m2_handle = (uint32_t)reply->value[0];
+            m2_shown_valid = 0u;
+            ui_choice_ready = 1u;
             if (!refresh_choice(api, 1)) {
                 phase = PH_EVENTS_SUBMIT;
                 next_status_ms = api->time_ms + 500u;
             }
-        } else if (reply->result == (uint32_t)FX_BUSY) {
-            (void)queue_page(api);
         } else {
-            (void)refresh_choice(api, 1);
+            m2_handle = 0u;
+            phase = PH_EVENTS_SUBMIT;
+            next_status_ms = api->time_ms + 500u;
         }
         break;
-    case PH_UI_CHOICE_WAIT:
+    case PH_M2_UPD_WAIT:
         if (reply->result == (uint32_t)FX_OK) {
             ui_choice_ready = 1u;
+            m2_shown_valid = 1u;
             shown_value = want_value;
             shown_enabled = want_enabled;
-            phase = PH_EVENTS_SUBMIT;
-            next_status_ms = api->time_ms + 500u;
-        } else if (reply->result == (uint32_t)FX_BUSY) {
-            (void)refresh_choice(api, 1);
         } else {
-            phase = PH_EVENTS_SUBMIT;
-            next_status_ms = api->time_ms + 500u;
+            m2_shown_valid = 0u;
         }
+        phase = PH_EVENTS_SUBMIT;
+        next_status_ms = api->time_ms + 500u;
         break;
     case PH_EVENTS_WAIT:
-        if (reply->result == (uint32_t)FX_OK &&
-            reply->bytes >= (uint32_t)sizeof(FxUiEvent)) {
-            FxUiEvent event;
-            for (uint32_t i = 0u; i < (uint32_t)sizeof(event); ++i)
-                ((uint8_t *)&event)[i] = reply->data[i];
-            (void)handle_event(api, &event);
-        } else {
-            phase = PH_EVENTS_SUBMIT;
+        if (reply->result == (uint32_t)FX_OK && reply->bytes >= 8u) {
+            uint32_t ev = read_u32(reply->data);
+            uint32_t val = read_u32(reply->data + 4u);
+            if (ev == FX_Z63_MENU2_CONTROL_CHOICE && val < PRC_GRADE_COUNT) {
+                m2_shown_valid = 0u;
+                FxUiEvent event = {0};
+                event.control = UI_CHOICE_ID;
+                event.event = (uint32_t)FX_INPUT_CHANGE;
+                event.value = val;
+                (void)handle_event(api, &event);
+                break;
+            }
         }
+        phase = PH_EVENTS_SUBMIT;
         break;
     case PH_POLL_STATUS_WAIT:
         if (parse_status(reply)) {
@@ -636,10 +666,14 @@ static int drive(const FxServiceModule *api) {
             (void)submit_record_open(api);
         break;
     case PH_EVENTS_SUBMIT:
-        if (api->time_ms >= next_status_ms) {
-            if (!submit_status(api, PH_POLL_STATUS_WAIT))
-                (void)fx_sdk_events(&client, api);
-        } else if (fx_sdk_events(&client, api) == FX_OK) {
+        if (!m2_handle && api->time_ms >= next_status_ms) {
+            if (!queue_page(api))
+                next_status_ms = api->time_ms + 500u;
+        } else if (api->time_ms >= next_status_ms) {
+            if (!submit_status(api, PH_POLL_STATUS_WAIT) && m2_handle)
+                (void)fx_sdk_z63_menu2_event(&client, api, menu_binding, m2_handle);
+        } else if (m2_handle &&
+                   fx_sdk_z63_menu2_event(&client, api, menu_binding, m2_handle) == FX_OK) {
             phase = PH_EVENTS_WAIT;
         }
         break;

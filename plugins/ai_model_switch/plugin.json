@@ -10,7 +10,7 @@
   "required": "0x310000",
   "optional": "0x0",
   "feature_id": "org.m6ga.ai_model_switch",
-  "requires": ["camera.ai.model", "camera.plugin.callback"],
+  "requires": ["camera.ai.model", "camera.plugin.callback", "z63.menu"],
   "provides": [],
   "conflicts": [],
   "switch": {

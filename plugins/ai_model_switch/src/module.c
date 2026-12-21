@@ -11,7 +11,8 @@ typedef struct {
     FxSdkClient client;
     FxServiceReply reply;
     uint32_t main_line, ui_line, action_line;
-    uint64_t callback_binding, ai_binding;
+    uint64_t callback_binding, ai_binding, menu_binding;
+    uint32_t m2_handle, m2_shown_valid, m2_shown_val, m2_dirty;
     uint32_t ui_ready, ui_dirty;
     uint32_t subject, variants[FX_Z63_AI_SLOT_COUNT], active_mask, last_result;
     uint32_t request_sequence, request_kind;
@@ -119,34 +120,92 @@ static void build_action(FxUiControl *control)
     copy_text(control->text, (uint32_t)sizeof(control->text), g.status);
 }
 
+static const uint32_t k_ai_bird_variants[FX_Z63_MENU2_OPTIONS] = {
+    FX_Z63_AI_VARIANT_STOCK, FX_Z63_AI_VARIANT_OPT,
+    FX_Z63_AI_VARIANT_BIRD_V3, FX_Z63_AI_VARIANT_BIRD_V4,
+};
+static const uint16_t k_ai_title_zh[] = {'A','I',' ',0x9e1fu,0x7c7bu,0x6a21u,0x578bu,0u}; /* AI 鸟类模型 */
+static const uint16_t k_ai_title_en[] = {'A','I',' ','B','i','r','d',' ','M','o','d','e','l',0u};
+static const uint16_t k_ai_opt0[] = {0x539fu,0x5382u,0u}; /* 原厂 */
+static const uint16_t k_ai_opt1[] = {0x4f18u,0x5316u,0u}; /* 优化 */
+static const uint16_t k_ai_opt2[] = {'V','3',0u};
+static const uint16_t k_ai_opt3[] = {'V','4',0u};
+
+static void copy_u16_ai(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static uint32_t ai_variant_to_idx(uint32_t variant) {
+    for (uint32_t i = 0u; i < FX_Z63_MENU2_OPTIONS; ++i)
+        if (k_ai_bird_variants[i] == variant) return i;
+    return 0u;
+}
+
+static void ai_fill_opts(uint16_t opts[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16]) {
+    copy_u16_ai(opts[0], FX_Z63_MENU2_OPTION_UTF16, k_ai_opt0);
+    copy_u16_ai(opts[1], FX_Z63_MENU2_OPTION_UTF16, k_ai_opt1);
+    copy_u16_ai(opts[2], FX_Z63_MENU2_OPTION_UTF16, k_ai_opt2);
+    copy_u16_ai(opts[3], FX_Z63_MENU2_OPTION_UTF16, k_ai_opt3);
+}
+
 static int ui_step(const FxServiceModule *api)
 {
-    if (g.ui_ready && !g.ui_dirty) return 1;
+    if (g.ui_ready && !g.ui_dirty && !g.m2_dirty) return 1;
     AI_TAKE();
     AI_START(g.ui_line)
-    FxUiControl control;
-    if (!g.ui_ready) {
-        build_page(&control);
-        AI_CALL(g.ui_line, fx_sdk_ui(&g.client, api, &control));
-        if (g.reply.result != FX_OK) goto retry;
-        build_choice(&control);
-        AI_CALL(g.ui_line, fx_sdk_ui(&g.client, api, &control));
-        if (g.reply.result != FX_OK) goto retry;
-        g.ui_ready = 1u;
-        g.ui_dirty = 1u;
+    if (!g.menu_binding) {
+        AI_CALL(g.ui_line,
+                fx_sdk_open(&g.client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION));
+        if (g.reply.result != FX_OK || !g.reply.value[0]) goto retry;
+        g.menu_binding = g.reply.value[0];
     }
-    build_choice(&control);
-    AI_CALL(g.ui_line, fx_sdk_ui(&g.client, api, &control));
-    if (g.reply.result != FX_OK) goto retry;
-    build_action(&control);
-    AI_CALL(g.ui_line, fx_sdk_ui(&g.client, api, &control));
-    if (g.reply.result != FX_OK) goto retry;
+    if (!g.m2_handle) {
+        FxZ63Menu2Row row;
+        zero_bytes(&row, (uint32_t)sizeof(row));
+        row.size = (uint32_t)sizeof(row);
+        row.version = FX_Z63_MENU2_VERSION;
+        copy_text(row.id, (uint32_t)sizeof(row.id), "aimodels.bird");
+        row.place = FX_Z63_MENU_PLACE_CAT_FOCUS;
+        row.control = FX_Z63_MENU2_CONTROL_CHOICE;
+        row.order = 10;
+        copy_u16_ai(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_ai_title_zh);
+        copy_u16_ai(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_ai_title_en);
+        ai_fill_opts(row.options);
+        row.option_count = FX_Z63_MENU2_OPTIONS;
+        row.value = ai_variant_to_idx(g.variants[FX_Z63_AI_SLOT_BIRD]);
+        row.visible = 1u;
+        row.enabled = 1u;
+        AI_CALL(g.ui_line,
+                fx_sdk_z63_menu2_register(&g.client, api, g.menu_binding, &row));
+        if (g.reply.result != FX_OK || !g.reply.value[0]) goto retry;
+        g.m2_handle = (uint32_t)g.reply.value[0];
+        g.ui_ready = 1u;
+        g.m2_shown_valid = 0u;
+        g.m2_dirty = 1u;
+    }
+    {
+        FxZ63Menu2Update upd;
+        zero_bytes(&upd, (uint32_t)sizeof(upd));
+        upd.handle = g.m2_handle;
+        upd.value = ai_variant_to_idx(g.variants[FX_Z63_AI_SLOT_BIRD]);
+        upd.visible = 1u;
+        upd.enabled = 1u;
+        ai_fill_opts(upd.options);
+        AI_CALL(g.ui_line,
+                fx_sdk_z63_menu2_update(&g.client, api, g.menu_binding, &upd));
+        if (g.reply.result != FX_OK) goto retry;
+        g.m2_shown_val = upd.value;
+        g.m2_shown_valid = 1u;
+    }
     g.ui_dirty = 0u;
+    g.m2_dirty = 0u;
     g.ui_line = 0u;
     return 1;
 retry:
-    g.ui_ready = 0u;
     g.ui_dirty = 1u;
+    g.m2_dirty = 1u;
     g.ui_line = 0u;
     return 0;
     AI_END()
@@ -297,32 +356,20 @@ static int main_step(const FxServiceModule *api)
             return 0;
         }
 
-        AI_CALL(g.main_line, fx_sdk_events(&g.client, api));
-        if (g.reply.result == FX_OK && g.reply.bytes >= sizeof(FxUiEvent)) {
-            FxUiEvent event;
-            const uint8_t *src = g.reply.data;
-            uint8_t *dst = (uint8_t *)&event;
-            for (uint32_t i = 0u; i < sizeof(event); ++i) dst[i] = src[i];
-            if (event.control == UI_CHOICE_ID &&
-                (event.event == FX_INPUT_CHANGE || event.event == FX_INPUT_ACCEPT) &&
-                event.value < FX_Z63_AI_SUBJECT_COUNT) {
-                int slot = ai_subject_slot(event.value);
-                start_action(1u, event.value,
-                             slot >= 0 ? (uint32_t)slot : FX_Z63_AI_SLOT_COUNT,
-                             slot >= 0 ? g.variants[(uint32_t)slot]
-                                       : FX_Z63_AI_VARIANT_STOCK);
+        AI_CALL(g.main_line,
+                fx_sdk_z63_menu2_event(&g.client, api, g.menu_binding, g.m2_handle));
+        if (g.reply.result == FX_OK && g.reply.bytes >= 8u) {
+            const uint8_t *p = g.reply.data;
+            uint32_t ev = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                          ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+            uint32_t val = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+                           ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+            if (ev == FX_Z63_MENU2_CONTROL_CHOICE && val < FX_Z63_MENU2_OPTIONS) {
+                g.m2_shown_valid = 0u;
+                g.m2_dirty = 1u;
+                start_action(1u, FX_Z63_AI_BIRD, FX_Z63_AI_SLOT_BIRD,
+                             k_ai_bird_variants[val]);
                 return 0;
-            }
-            if (event.control == UI_ACTION_ID &&
-                event.event == FX_INPUT_ACTIVATE) {
-                int slot = ai_subject_slot(g.subject);
-                if (slot >= 0) {
-                    uint32_t next = ai_next_variant((uint32_t)slot,
-                                                    g.variants[(uint32_t)slot]);
-                    start_action(1u, g.subject, (uint32_t)slot, next);
-                    return 0;
-                }
-                publish_status_text("请选择主体");
             }
         }
         AI_YIELD(g.main_line);

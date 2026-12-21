@@ -7,7 +7,8 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.ai.model",
-        "camera.plugin.callback"
+        "camera.plugin.callback",
+        "z63.menu"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/ai_model_switch"
@@ -161,7 +162,8 @@
       "version": "0.3.0",
       "required_sdk_services": [
         "z63.prores",
-        "camera.video.record_session"
+        "camera.video.record_session",
+        "z63.menu"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/prores_ctrl"
@@ -171,7 +173,8 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.video.r3d_ne",
-        "card.files"
+        "card.files",
+        "z63.menu"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/r3d_ne"

@@ -6,6 +6,7 @@
  * STOP event restores the stock camera state with camera.video.r3d_ne CLEAR.
  */
 #include "fenestra_sdk.h"
+#include "fenestra_z63_sdk.h"
 #include "r3d_ne_policy.h"
 
 enum {
@@ -66,6 +67,9 @@ static char ui_text[FX_UI_TEXT] = "R3D NE 关";
 static uint64_t r3d_binding;
 static uint64_t card_binding;
 static uint64_t ready_probe_binding;
+static uint64_t menu_binding;
+static uint32_t m2_handle;
+static uint32_t m2_shown_valid;
 static uint64_t file_handle;
 static uint64_t r3d_open_retry_at;
 static uint64_t ready_probe_retry_at;
@@ -157,31 +161,50 @@ static int submit_binding_close(const FxServiceModule *api, uint64_t token,
         kind);
 }
 
+static const uint16_t k_r3d_title_zh[] = {'R','3','D',' ','N','E',0u};
+static const uint16_t k_r3d_title_en[] = {'R','3','D',' ','N','E',0u};
+
+static void copy_u16_r3d(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
 static int submit_ui_put(const FxServiceModule *api)
 {
-    FxUiControl control = {0};
-    control.abi = FX_PLATFORM_ABI;
-    control.bytes = (uint32_t)sizeof(control);
-    control.flags = FX_UI_VISIBLE | FX_UI_ENABLED;
-    if (ui_stage == 0u) {
-        control.id = R3D_UI_PAGE_ID;
-        control.kind = FX_UI_PAGE;
-        copy_text(control.label, sizeof(control.label), R3D_NE_NAME_TEXT);
-        copy_text(control.text, sizeof(control.text), ui_text);
-    } else if (ui_stage == 1u || ui_stage >= 3u) {
-        control.id = R3D_UI_SWITCH_ID;
-        control.parent = R3D_UI_PAGE_ID;
-        control.kind = FX_UI_SWITCH;
-        control.value = current_enabled;
-        copy_text(control.label, sizeof(control.label), R3D_NE_NAME_TEXT);
-        copy_text(control.text, sizeof(control.text), ui_text);
-    } else {
-        control.id = R3D_UI_ACTION_ID;
-        control.parent = R3D_UI_PAGE_ID;
-        control.kind = FX_UI_ACTION;
-        copy_text(control.label, sizeof(control.label), "刷新状态");
+    if (!menu_binding) {
+        ui_stage = 0u;
+        return submit_result(
+            fx_sdk_open(&client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION),
+            WAIT_UI_PUT);
     }
-    return submit_result(fx_sdk_ui(&client, api, &control), WAIT_UI_PUT);
+    if (!m2_handle) {
+        ui_stage = 1u;
+        FxZ63Menu2Row row = {0};
+        row.size = (uint32_t)sizeof(row);
+        row.version = FX_Z63_MENU2_VERSION;
+        copy_text(row.id, sizeof(row.id), "r3d_ne.mode");
+        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        row.order = 50;
+        copy_u16_r3d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_r3d_title_zh);
+        copy_u16_r3d(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_r3d_title_en);
+        row.value = current_enabled ? 1u : 0u;
+        row.visible = 1u;
+        row.enabled = 1u;
+        return submit_result(
+            fx_sdk_z63_menu2_register(&client, api, menu_binding, &row),
+            WAIT_UI_PUT);
+    }
+    ui_stage = 3u;
+    FxZ63Menu2Update upd = {0};
+    upd.handle = m2_handle;
+    upd.value = current_enabled ? 1u : 0u;
+    upd.visible = 1u;
+    upd.enabled = 1u;
+    return submit_result(
+        fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd),
+        WAIT_UI_PUT);
 }
 
 static int submit_status(const FxServiceModule *api, uint32_t job)
@@ -431,6 +454,10 @@ static FxResult handle_ui_event(const FxUiEvent *event)
 
 static int submit_ui_poll(const FxServiceModule *api)
 {
+    if (menu_binding && m2_handle)
+        return submit_result(
+            fx_sdk_z63_menu2_event(&client, api, menu_binding, m2_handle),
+            WAIT_UI_POLL);
     return submit_result(fx_sdk_events(&client, api), WAIT_UI_POLL);
 }
 
@@ -482,23 +509,43 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
     switch (kind) {
     case WAIT_UI_PUT:
         if (reply->result == FX_BUSY) return FX_OK;
-        if (reply->result != FX_OK) return (FxResult)reply->result;
-        if (ui_stage < 3u) {
-            ++ui_stage;
+        if (reply->result != FX_OK) {
+            ui_stage = 3u; /* do not wedge the worker on menu failure */
+            ui_dirty = 0u;
+            return FX_OK;
+        }
+        if (ui_stage == 0u && reply->value[0]) {
+            menu_binding = reply->value[0];
+            ui_stage = 1u;
+            ui_dirty = 1u;
+        } else if (ui_stage == 1u && reply->value[0]) {
+            m2_handle = (uint32_t)reply->value[0];
+            m2_shown_valid = 0u;
+            ui_stage = 3u;
+            ui_dirty = 1u;
         } else {
+            m2_shown_valid = 1u;
+            ui_stage = 3u;
             ui_dirty = 0u;
         }
         return FX_OK;
 
     case WAIT_UI_POLL:
-        if (reply->result == FX_OK &&
-            reply->bytes >= (uint32_t)sizeof(FxUiEvent)) {
-            FxUiEvent event;
-            uint8_t *bytes = (uint8_t *)&event;
-            uint32_t i;
-            for (i = 0u; i < (uint32_t)sizeof(event); ++i)
-                bytes[i] = reply->data[i];
-            return handle_ui_event(&event);
+        if (reply->result == FX_OK && reply->bytes >= 8u && m2_handle) {
+            const uint8_t *p = reply->data;
+            uint32_t ev = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                          ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+            uint32_t val = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+                           ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+            if (ev == FX_Z63_MENU2_CONTROL_TOGGLE) {
+                m2_shown_valid = 0u;
+                ui_dirty = 1u;
+                FxUiEvent event = {0};
+                event.control = R3D_UI_SWITCH_ID;
+                event.event = FX_INPUT_CHANGE;
+                event.value = val ? 1u : 0u;
+                return handle_ui_event(&event);
+            }
         }
         return FX_OK;
 

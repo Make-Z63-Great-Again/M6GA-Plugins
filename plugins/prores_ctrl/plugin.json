@@ -17,7 +17,8 @@
   "feature_id": "org.m6ga.prores_ctrl",
   "requires": [
     "z63.prores",
-    "camera.video.record_session"
+    "camera.video.record_session",
+    "z63.menu"
   ],
   "provides": [],
   "conflicts": [],
