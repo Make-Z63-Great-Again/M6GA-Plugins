@@ -4,8 +4,12 @@
 #include "photo_tools_protocol.h"
 #include "xmp_meta_core.h"
 
-#include <stddef.h>
+#ifdef FX_FREESTANDING
+#include "fenestra_memory.h"
+#else
 #include <string.h>
+#endif
+#include <stddef.h>
 #include <stdint.h>
 
 #define PT_RETRY_MS 250u
@@ -367,13 +371,13 @@ static void drop_pending(const FxServiceModule *api)
 }
 
 /* Publish the plugin-owned selection to the Port hooks and menu projection. */
-static FxResult submit_report(const FxServiceModule *api)
+static int submit_report(const FxServiceModule *api)
 {
     FxZ63PhotoToolsReport report;
     pt_state state = policy_state(&photo.status);
     uint32_t flags = 0u;
     if (pt_report_flags(&state, &flags) != PT_OK)
-        return stage_wait(api, FX_ARGUMENT, PT_PH_ACTIVE);
+        return (int)FX_ARGUMENT;
     report.flags = flags;
     report.image_area = pt_effective_image_area(&state);
     report.selected_custom = photo.selected_custom;
