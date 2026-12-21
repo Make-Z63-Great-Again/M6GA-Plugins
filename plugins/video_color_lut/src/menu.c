@@ -57,13 +57,11 @@ void vcl_menu_fill_log(FxZ63Menu2Row *row, uint32_t value)
     row->size = (uint32_t)sizeof(*row);
     row->version = FX_Z63_MENU2_VERSION;
     put_id(row->id, "video_color_lut.log");
-    row->place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    row->place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
     row->order = 40;
     row->control = FX_Z63_MENU2_CONTROL_CHOICE;
     PUT_TEXT(row->title_zh, u"Log 格式");
     PUT_TEXT(row->title_en, u"Log format");
-    PUT_TEXT(row->help_zh, u"选择视频录制的 Log 曲线");
-    PUT_TEXT(row->help_en, u"Select the video Log curve");
     fill_options(row->options);
     row->option_count = 3u;
     row->value = clamp_log(value);

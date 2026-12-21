@@ -55,8 +55,8 @@ int main(void)
     vcl_menu_fill_log(&row, 0u);
     check(strcmp(row.id, "video_color_lut.log") == 0,
           "video_color_lut row has stable declarative id");
-    check(row.place == FX_Z63_MENU_PLACE_CAT_VIDEO && row.order == 40,
-          "video_color_lut keeps video menu position 40");
+    check(row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265 && row.order == 40,
+          "video_color_lut sits in the native H.265 video menu");
     check(row.control == FX_Z63_MENU2_CONTROL_CHOICE &&
           row.option_count == 3u && row.value == 0u &&
           row.visible == 1u && row.enabled == 1u && row.reserved == 0u,
@@ -68,13 +68,10 @@ int main(void)
     {
         static const uint16_t title_zh[] = u"Log 格式";
         static const uint16_t title_en[] = u"Log format";
-        static const uint16_t help_zh[] = u"选择视频录制的 Log 曲线";
-        static const uint16_t help_en[] = u"Select the video Log curve";
         check(text_eq(row.title_zh, title_zh, FX_Z63_MENU2_TEXT_UTF16) &&
               text_eq(row.title_en, title_en, FX_Z63_MENU2_TEXT_UTF16) &&
-              text_eq(row.help_zh, help_zh, FX_Z63_MENU2_HELP_UTF16) &&
-              text_eq(row.help_en, help_en, FX_Z63_MENU2_HELP_UTF16),
-              "video_color_lut row owns the migrated zh and en title/help");
+              row.help_zh[0] == 0u && row.help_en[0] == 0u,
+              "video_color_lut row has a title and no text hint");
         check(ascii_eq(row.options[0], FX_Z63_MENU2_OPTION_UTF16, "N-Log") &&
               ascii_eq(row.options[1], FX_Z63_MENU2_OPTION_UTF16, "S-Log3") &&
               ascii_eq(row.options[2], FX_Z63_MENU2_OPTION_UTF16, "Log3G10"),
