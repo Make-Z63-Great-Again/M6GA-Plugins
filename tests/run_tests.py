@@ -9,9 +9,12 @@ no third-party deps.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,9 +34,12 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
 
 failures: list[str] = []
+checks_run = 0
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
+    global checks_run
+    checks_run += 1
     status = "PASS" if ok else "FAIL"
     print(f"[{status}] {name}" + (f" - {detail}" if detail else ""))
     if not ok:
@@ -123,16 +129,73 @@ def test_public_export_gate() -> None:
           if (result.stdout + result.stderr).strip() else "")
 
 
+def find_c_compiler() -> str | None:
+    candidates = []
+    env = os.environ.get("CC")
+    if env:
+        candidates.append(env)
+    candidates += ["gcc", "clang", "cc"]
+    drive = os.environ.get("SystemDrive", "C:")
+    candidates += [
+        f"{drive}/msys64/mingw64/bin/gcc.exe",
+        f"{drive}/msys64/ucrt64/bin/gcc.exe",
+    ]
+    program_files = os.environ.get("ProgramFiles")
+    if program_files:
+        candidates.append(str(Path(program_files) / "LLVM" / "bin" / "clang.exe"))
+    for candidate in candidates:
+        found = shutil.which(candidate)
+        if found:
+            return found
+        path = Path(candidate)
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def test_prores_policy_host() -> None:
+    compiler = find_c_compiler()
+    check("prores_ctrl: host C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    plugin_dir = ROOT / "plugins" / "prores_ctrl"
+    with tempfile.TemporaryDirectory(prefix="m6ga-prores-ctrl-") as temporary:
+        binary = Path(temporary) / (
+            "prc_policy_test.exe" if os.name == "nt" else "prc_policy_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "prc_policy.c"),
+            str(ROOT / "tests" / "prc_policy_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("prores_ctrl: host unit test builds", built.returncode == 0,
+              detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], capture_output=True, text=True,
+                                env=env)
+        output = (result.stdout + result.stderr).strip()
+        check("prores_ctrl: host unit tests pass", result.returncode == 0,
+              output.splitlines()[-1] if output else "")
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_prores_policy_host()
     test_public_export_gate()
     print()
     if failures:
         print(f"{len(failures)} check(s) failed: {failures}")
         return 1
-    print("all scaffold checks passed")
+    print(f"all scaffold checks passed ({checks_run} checks)")
     return 0
 
 
