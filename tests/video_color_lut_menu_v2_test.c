@@ -29,6 +29,18 @@ static int ascii_eq(const uint16_t *text, uint32_t cap, const char *want)
     return i < cap && want[i] == '\0' && text[i] == 0u;
 }
 
+
+static int text_eq(const uint16_t *text, const uint16_t *want, uint32_t cap)
+{
+    for (uint32_t i = 0u; i < cap; ++i) {
+        if (text[i] != want[i])
+            return 0;
+        if (want[i] == 0u)
+            return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     FxZ63Menu2Row row;
@@ -53,9 +65,21 @@ int main(void)
           ascii_eq(row.options[1], FX_Z63_MENU2_OPTION_UTF16, "S-Log3") &&
           ascii_eq(row.options[2], FX_Z63_MENU2_OPTION_UTF16, "Log3G10"),
           "video_color_lut keeps N-Log/S-Log3/Log3G10 options");
-    check(row.title_zh[0] != 0u && row.title_en[0] != 0u &&
-          row.help_zh[0] != 0u && row.help_en[0] != 0u,
-          "video_color_lut row has zh and en title/help");
+    {
+        static const uint16_t title_zh[] = u"Log 格式";
+        static const uint16_t title_en[] = u"Log format";
+        static const uint16_t help_zh[] = u"选择视频录制的 Log 曲线";
+        static const uint16_t help_en[] = u"Select the video Log curve";
+        check(text_eq(row.title_zh, title_zh, FX_Z63_MENU2_TEXT_UTF16) &&
+              text_eq(row.title_en, title_en, FX_Z63_MENU2_TEXT_UTF16) &&
+              text_eq(row.help_zh, help_zh, FX_Z63_MENU2_HELP_UTF16) &&
+              text_eq(row.help_en, help_en, FX_Z63_MENU2_HELP_UTF16),
+              "video_color_lut row owns the migrated zh and en title/help");
+        check(ascii_eq(row.options[0], FX_Z63_MENU2_OPTION_UTF16, "N-Log") &&
+              ascii_eq(row.options[1], FX_Z63_MENU2_OPTION_UTF16, "S-Log3") &&
+              ascii_eq(row.options[2], FX_Z63_MENU2_OPTION_UTF16, "Log3G10"),
+              "video_color_lut row keeps migrated option labels");
+    }
 
     check(menu2_registry_add(3u, &row),
           "video_color_lut owner row installs");

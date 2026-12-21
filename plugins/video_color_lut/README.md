@@ -59,7 +59,8 @@ tone×file 互锁、View Assist 选择策略）与 schema / 脱敏校验；未�
   `LUT.CFG`/`.cube` reads happen only after its APP_READY-gated attach succeeds.
 - After APP_READY, the module opens `z63.gate`/`z63.menu` v1 and declares one
   `z63.menu v2` choice row (`video_color_lut.log`) under 扩展功能 › 视频功能,
-  order 40: `N-Log / S-Log3 / Log3G10`, default N-Log. Old feature code 14 is
+  order 40: title `Log 格式` / `Log format`, help `选择视频录制的 Log 曲线` /
+  `Select the video Log curve`, options `N-Log / S-Log3 / Log3G10`, default N-Log. Old feature code 14 is
   looked up by name, read for the initial state, and updated only after a
   successful menu selection; persistence stays on `z63.gate PERSIST`.
 - The module is dormant by default. `FX_EVENT_ACTION` value `0` restores stock

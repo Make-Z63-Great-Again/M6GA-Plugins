@@ -17,8 +17,10 @@ Fenestra 扩展配置开关与旧格式策略的便携式 WLM 插件。
 | 行 ID | `cfgmenu.gate` |
 | 位置 | 相机 Setup 菜单（`FX_Z63_MENU_PLACE_NATIVE_SETUP`），order 120 |
 | 控件 | 开关（默认 0=关闭） |
-| 中文 | `Z63 配置菜单` |
-| English | `Z63 Config Menu` |
+| 中文标题 | `Z63 配置菜单` |
+| 中文说明 | `查看与管理卡内扩展配置参数` |
+| English title | `Z63 Config Menu` |
+| English help | `Manage card extension settings` |
 
 运行时先用 `z63.gate LOOKUP "cfgmenu"` 确认旧功能码仍为 `2`，再 `GET` 旧
 状态作为行初值；每次切换仍 `SET(2, value)` 并仅在成功 `SET` 后 `PERSIST`。

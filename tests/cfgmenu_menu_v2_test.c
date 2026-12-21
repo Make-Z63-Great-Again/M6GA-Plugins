@@ -18,6 +18,18 @@ static void check(int ok, const char *name)
     }
 }
 
+
+static int text_eq(const uint16_t *text, const uint16_t *want, uint32_t cap)
+{
+    for (uint32_t i = 0u; i < cap; ++i) {
+        if (text[i] != want[i])
+            return 0;
+        if (want[i] == 0u)
+            return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     FxZ63Menu2Row row;
@@ -34,9 +46,17 @@ int main(void)
           row.option_count == 0u && row.value == 0u &&
           row.visible == 1u && row.enabled == 1u && row.reserved == 0u,
           "cfgmenu declares default-off visible toggle");
-    check(row.title_zh[0] != 0u && row.title_en[0] != 0u &&
-          row.help_zh[0] != 0u && row.help_en[0] != 0u,
-          "cfgmenu row has zh and en title/help");
+    {
+        static const uint16_t title_zh[] = u"Z63 配置菜单";
+        static const uint16_t title_en[] = u"Z63 Config Menu";
+        static const uint16_t help_zh[] = u"查看与管理卡内扩展配置参数";
+        static const uint16_t help_en[] = u"Manage card extension settings";
+        check(text_eq(row.title_zh, title_zh, FX_Z63_MENU2_TEXT_UTF16) &&
+              text_eq(row.title_en, title_en, FX_Z63_MENU2_TEXT_UTF16) &&
+              text_eq(row.help_zh, help_zh, FX_Z63_MENU2_HELP_UTF16) &&
+              text_eq(row.help_en, help_en, FX_Z63_MENU2_HELP_UTF16),
+              "cfgmenu row owns the migrated zh and en title/help");
+    }
 
     cfgmenu_menu_row(&row, 1u);
     check(menu2_registry_validate(&row) && row.value == 1u,
