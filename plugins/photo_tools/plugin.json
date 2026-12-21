@@ -6,7 +6,8 @@
   "target": "portable",
   "entry": "src/module.c",
   "sources": [
-    "src/photo_tools_policy.c"
+    "src/photo_tools_policy.c",
+    "src/xmp_meta_core.c"
   ],
   "includes": [
     "include"
