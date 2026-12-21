@@ -45,6 +45,11 @@ Z6III C2.01 陀螺仪 `.gcsv` sidecar 与状态页的纯业务策略切片（阶
   `陀螺仪状态不可用`；动作控件激活提交状态并清延迟，其它事件刷新页面，
   无延迟时下一轮提交状态。
 
+本分支同时接收 C12：`thermal_guard` 的温度阈值/滞回、`write_watermark`
+的写速窗口算法、录制等级到热档位/写速上限的映射与安全停录状态机均由本插件
+持有。Port 侧 `camera.video.movie_trace` 只观测原厂调用、维护已打开句柄，
+并机械执行插件发布的 flush/stop 命令。
+
 Port 侧继续独占：固定固件地址、e-VR msg10 hook 与 6 轴采样读取、
 `*_routes.S` / veneer 安装与写码、`APP_READY` 信号、原子状态槽与路径
 seqlock、环形存储区与缓冲、卡文件 open/write/close/remove/rename、
@@ -55,13 +60,15 @@ seqlock、环形存储区与缓冲、卡文件 open/write/close/remove/rename、
 
 - 插件 ID：`gyro_sidecar`；版本：`0.1.0`；开关 `switch.default=false`，
   关闭时保持原厂路径。
-- 依赖服务：`camera.motion.gyro`（状态/打开绑定与 hook 状态）、
+- 依赖服务：`camera.video.movie_trace`（C12 原始观测与 flush/stop 命令）、
+  `camera.motion.gyro`（状态/打开绑定与 hook 状态）、
   `card.files`（`.tmp` 打开/写入/关闭/删除/改名）、`z63.menu`（导出页与
   开关行）、`z63.gate`（功能门控与 APP_READY 准入）。Port 门控 catalog id
   仍为 `gyro_gcsv`。
-- 入口：`src/module.c` 导出 `fenestra_module_entry`（占位，返回 0）；
-  纯策略在 `include/gyro_sidecar_policy.h` 与 `src/gyro_sidecar_policy.c`，
-  不依赖 SDK 头、无全局状态、无动态内存。
+- 入口：`src/module.c` 导出 `fenestra_module_entry`（C12 rounds 已接
+  movie_trace 服务；gyro sidecar 接线在 C13 完成）；纯策略位于
+  `gyro_sidecar_policy`、`thermal_guard`、`write_watermark` 与
+  `movie_trace_policy/runtime`。
 - 停用方式：保持开关关闭，或不安装 / 将 `gyro_sidecar.wlm` 重命名为
   `.wlm.disabled`。后续 SDK 接入需 `export_sdk` 暴露上述四个服务绑定与
   页面/门控符号。

@@ -17,6 +17,7 @@
       "id": "gyro_sidecar",
       "version": "0.1.0",
       "required_sdk_services": [
+        "camera.video.movie_trace",
         "camera.motion.gyro",
         "card.files",
         "z63.menu",

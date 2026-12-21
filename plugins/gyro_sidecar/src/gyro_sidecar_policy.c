@@ -1,6 +1,28 @@
 #include "gyro_sidecar_policy.h"
 
-#include <string.h>
+static void gyro_move(void *destination, const void *source, size_t bytes)
+{
+    uint8_t *out = (uint8_t *)destination;
+    const uint8_t *in = (const uint8_t *)source;
+    if (out <= in) {
+        for (size_t i = 0u; i < bytes; ++i) out[i] = in[i];
+    } else {
+        for (size_t i = bytes; i > 0u; --i) out[i - 1u] = in[i - 1u];
+    }
+}
+
+static void gyro_zero(void *out, size_t bytes)
+{
+    uint8_t *p = (uint8_t *)out;
+    for (size_t i = 0u; i < bytes; ++i) p[i] = 0u;
+}
+
+static void gyro_copy(void *out, const void *in, size_t bytes)
+{
+    uint8_t *to = (uint8_t *)out;
+    const uint8_t *from = (const uint8_t *)in;
+    for (size_t i = 0u; i < bytes; ++i) to[i] = from[i];
+}
 
 /*
  * Status strings are UTF-8 byte sequences matching the WLM status page:
@@ -153,7 +175,7 @@ int gyro_sidecar_make_temp_path(const char *path, char *out, size_t out_cap)
     size_t needed = (size_t)length;
     if (out_cap < needed)
         return 0;
-    memmove(out, path, needed);
+    gyro_move(out, path, needed);
     out[length - 5u] = '.';
     out[length - 4u] = 't';
     out[length - 3u] = 'm';
@@ -408,7 +430,7 @@ gyro_sidecar_stop_plan gyro_sidecar_plan_stop(const char *sidecar_path,
                                               uint32_t tick_hz)
 {
     gyro_sidecar_stop_plan plan;
-    memset(&plan, 0, sizeof(plan));
+    gyro_zero(&plan, sizeof(plan));
     plan.status = GYRO_SIDECAR_STOP_NO_PATH;
     if (!sidecar_path || !sidecar_path[0])
         return plan;
@@ -418,7 +440,7 @@ gyro_sidecar_stop_plan gyro_sidecar_plan_stop(const char *sidecar_path,
         ++path_length;
     if (path_length == 0u || path_length >= GYRO_SIDECAR_PATH_MAX)
         return plan;
-    memcpy(plan.path, sidecar_path, path_length + 1u);
+    gyro_copy(plan.path, sidecar_path, path_length + 1u);
     if (!gyro_sidecar_make_temp_path(plan.path, plan.temp, sizeof(plan.temp))) {
         plan.status = GYRO_SIDECAR_STOP_BAD_TEMP;
         return plan;
@@ -560,7 +582,7 @@ gyro_sidecar_status_reply gyro_sidecar_status_from_reply(int reply_ok,
                                                          size_t bytes)
 {
     gyro_sidecar_status_reply reply;
-    memset(&reply, 0, sizeof(reply));
+    gyro_zero(&reply, sizeof(reply));
     reply.auto_delay = GYRO_SIDECAR_STATUS_DELAY;
     if (!reply_ok || !data || bytes < GYRO_SIDECAR_STATUS_BYTES)
         return reply;

@@ -6,7 +6,11 @@
   "target": "portable",
   "entry": "src/module.c",
   "sources": [
-    "src/gyro_sidecar_policy.c"
+    "src/gyro_sidecar_policy.c",
+    "src/movie_trace_runtime.c",
+    "src/movie_trace_policy.c",
+    "src/thermal_guard.c",
+    "src/write_watermark.c"
   ],
   "includes": [
     "include"
@@ -15,6 +19,7 @@
   "optional": "0x0",
   "feature_id": "org.m6ga.gyro_sidecar",
   "requires": [
+    "camera.video.movie_trace",
     "camera.motion.gyro",
     "card.files",
     "z63.menu",

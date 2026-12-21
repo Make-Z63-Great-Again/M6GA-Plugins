@@ -33,6 +33,7 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 # C sources. Plugins must go through SDK service handles, never raw addresses.
 BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
 EXPECTED_GYRO_SIDECAR_SERVICES = (
+    "camera.video.movie_trace",
     "camera.motion.gyro",
     "card.files",
     "z63.menu",
@@ -244,6 +245,47 @@ def test_public_export_gate() -> None:
           (result.stdout + result.stderr).strip().splitlines()[-1]
           if (result.stdout + result.stderr).strip() else "")
 
+def test_movie_trace_runtime_host() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        print("[SKIP] movie_trace: runtime host tests (set FENESTRA_SDK_DIR)")
+        return
+    compiler = find_c_compiler()
+    check("movie_trace: host compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin_dir = ROOT / "plugins" / "gyro_sidecar"
+    sdk_path = Path(sdk)
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    with tempfile.TemporaryDirectory(prefix="m6ga-movie-trace-") as temporary:
+        binary = Path(temporary) / "movie_trace_runtime_test.exe"
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(sdk_path / "include"),
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "movie_trace_runtime.c"),
+            str(plugin_dir / "src" / "movie_trace_policy.c"),
+            str(plugin_dir / "src" / "thermal_guard.c"),
+            str(plugin_dir / "src" / "write_watermark.c"),
+            str(ROOT / "tests" / "movie_trace_runtime_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("movie_trace: runtime host tests build", built.returncode == 0,
+              detail[:500])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], capture_output=True, text=True,
+                                env=env)
+        output = (result.stdout + result.stderr).strip()
+        failed = [line for line in output.splitlines() if line.startswith("FAIL ")]
+        check("movie_trace: runtime host tests pass",
+              result.returncode == 0 and not failed,
+              failed[0] if failed else output.splitlines()[-1] if output else "")
+
 
 def main() -> int:
     release_by_id = test_release_schema()
@@ -251,6 +293,7 @@ def main() -> int:
     test_no_bare_addresses()
     test_gyro_sidecar_contract()
     test_gyro_sidecar_host()
+    test_movie_trace_runtime_host()
     test_public_export_gate()
     print()
     if failures:
