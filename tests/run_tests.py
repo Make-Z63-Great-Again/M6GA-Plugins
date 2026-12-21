@@ -32,7 +32,11 @@ ID_RE = re.compile(r"^[a-z0-9_-]{1,15}$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 # Bare firmware addresses: 8-hex-digit constants like 0x00C12345 in plugin
 # C sources. Plugins must go through SDK service handles, never raw addresses.
-BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
+BARE_ADDR_RE = re.compile(
+    r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b|"
+    r"\b0x(?:40|41|42|43|44|45)[0-9a-fA-F]{6}\b|"
+    r"\b0x[aA][0-9a-fA-F]{8,}\b"
+)
 EXPECTED_VCL_SERVICES = {
     "z63.log_curve", "z63.view_assist", "z63.tone", "z63.file",
 }
@@ -45,18 +49,121 @@ FORBIDDEN_VCL_TOKENS = (
     ("direct_card_io", re.compile(
         r"\bfx_card_boot_(?:open|read_native)\b")),
 )
+EXPECTED_SERVICES = {
+    "photo_tools": {"z63.photo.tools", "z63.menu", "z63.gate"},
+    "cfgmenu": {"z63.gate", "z63.menu"},
+    "dehaze": {"z63.dehaze", "z63.gate", "z63.menu"},
+    "nlog_nr": {
+        "z63.tone", "z63.log_curve", "z63.menu", "z63.gate", "z63.nlog_nr",
+    },
+    "gyro_sidecar": {
+        "camera.motion.gyro", "card.files", "z63.menu", "z63.gate",
+    },
+}
+FORBIDDEN_TOKENS = {
+    "photo_tools": (
+        ("route_asm", re.compile(r"_routes\.S\b")),
+        ("firmware_symbol", re.compile(r"\bfx_z63_")),
+        ("cave_write_primitive", re.compile(
+            r"\b(?:patch32|patch_block|a64_emit|a64_buf_mov64)\b")),
+        ("direct_mmio", re.compile(
+            r"\b(?:MMIO|NOR_WRITE)\b|volatile\s+uint(?:8|16|32)_t\s*\*")),
+        ("atomic_or_volatile", re.compile(r"\batomic_|\bvolatile\b")),
+        ("direct_card_io", re.compile(
+            r"\bfx_card_boot_(?:open|read_native)\b")),
+    ),
+    "dehaze": (
+        ("route_asm", re.compile(r"_routes\.S\b")),
+        ("raw_photo_setting_hook", re.compile(
+            r"\bfx_z63_photo_setting_(?:get|set)\b")),
+        ("direct_port_preimage", re.compile(
+            r"\bfx_z63_dehaze_preimage_check\b")),
+        ("direct_firmware_read", re.compile(
+            r"volatile\s+uint(?:8|16|32)_t\s*\*")),
+        ("pinned_setter_word", re.compile(r"(?i)14337dbf")),
+    ),
+    "gyro_sidecar": (
+        ("route_asm", re.compile(r"_routes\.S\b")),
+        ("atomic", re.compile(r"\b(?:_Atomic|atomic_[a-z_]+)\b")),
+        ("volatile", re.compile(r"\bvolatile\b")),
+        ("port_raw_io", re.compile(
+            r"\b(?:fx_z63_journal_native_|fx_z63_pixel_card_|fx_card_boot_|"
+            r"fx_z63_gyro_evr_hook|gyro_routes|patch32|a64_emit)\b")),
+    ),
+}
+HOST_TESTS = {
+    "pixel_shift": {
+        "sources": ("src/pixel_shift_policy.c",),
+        "harness": "pixel_shift_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+        "summary": re.compile(
+            r"PASS pixel_shift_policy: (?P<passed>\d+)/(?P<total>\d+) "
+            r"assertions"),
+    },
+    "photo_tools": {
+        "sources": ("src/photo_tools_policy.c",),
+        "harness": "photo_tools_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+        "summary": re.compile(
+            r"photo_tools policy: (?P<passed>\d+) checks passed"),
+        "minimum": 140,
+    },
+    "photo_enhance": {
+        "sources": ("src/photo_enhance_policy.c",),
+        "harness": "photo_enhance_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+    },
+    "cfgmenu": {
+        "sources": ("src/switch_policy.c", "src/fxmc_config.c"),
+        "harness": "cfgmenu_policy_test.c",
+        "flags": ("-Wpedantic",),
+    },
+    "dehaze": {
+        "sources": ("src/dehaze_policy.c",),
+        "harness": "dehaze_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+    },
+    "nlog_nr": {
+        "sources": ("src/nlog_nr_policy.c",),
+        "harness": "nlog_nr_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+        "summary": re.compile(
+            r"nlog_nr host tests: (?P<passed>\d+)/(?P<total>\d+) passed"),
+        "minimum": 180,
+    },
+    "blacklevel": {
+        "sources": ("src/blacklevel_policy.c",),
+        "harness": "blacklevel_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+    },
+    "raw_precapture": {
+        "sources": ("src/raw_pc_ring.c", "src/raw_pc_policy.c"),
+        "harness": "raw_pc_policy_test.c",
+        "flags": (),
+    },
+    "gyro_sidecar": {
+        "sources": ("src/gyro_sidecar_policy.c",),
+        "harness": "gyro_sidecar_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+        "summary": re.compile(
+            r"gyro_sidecar host tests: (?P<passed>\d+)/(?P<total>\d+) passed"),
+        "minimum": 250,
+    },
+}
 
 failures: list[str] = []
-checks_run = 0
+passed_checks = 0
+host_cases: dict[str, int] = {}
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
-    global checks_run
-    checks_run += 1
+    global passed_checks
     status = "PASS" if ok else "FAIL"
     print(f"[{status}] {name}" + (f" - {detail}" if detail else ""))
     if not ok:
         failures.append(name)
+    else:
+        passed_checks += 1
 
 
 def load_json(path: Path) -> dict | None:
@@ -109,6 +216,12 @@ def test_plugin_manifests(release_by_id: dict[str, dict]) -> None:
               bool(VERSION_RE.match(manifest.get("version", ""))))
         check(f"{tag}: entry exists",
               (plugin_dir / manifest.get("entry", "")).is_file())
+        for rel in manifest.get("sources", []):
+            check(f"{tag}: source exists {rel}",
+                  (plugin_dir / rel).is_file())
+        for rel in manifest.get("includes", []):
+            check(f"{tag}: include dir exists {rel}",
+                  (plugin_dir / rel).is_dir())
         switch = manifest.get("switch", {})
         check(f"{tag}: default off", switch.get("default") is False,
               f"default={switch.get('default')}")
@@ -478,6 +591,131 @@ def test_desqueeze_policy_host() -> None:
         check("desqueeze: policy host tests", ok, summary)
 
 
+def test_service_contracts() -> None:
+    for plugin, expected in EXPECTED_SERVICES.items():
+        plugin_dir = ROOT / "plugins" / plugin
+        manifest = load_json(plugin_dir / "plugin.json")
+        if manifest is None:
+            continue
+        check(f"{plugin}: requires expected SDK services",
+              set(manifest.get("requires", [])) == expected,
+              f"requires={manifest.get('requires')}")
+        text_paths = [plugin_dir / "src" / "module.c"]
+        text_paths += sorted((plugin_dir / "include").glob("*.h"))
+        service_text = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in text_paths if path.is_file()
+        )
+        missing = sorted(service for service in expected
+                         if service not in service_text)
+        check(f"{plugin}: module/header reference all service names",
+              not missing, f"missing={missing}")
+
+    for plugin, patterns in FORBIDDEN_TOKENS.items():
+        plugin_dir = ROOT / "plugins" / plugin
+        offenders = []
+        for source in (sorted(plugin_dir.glob("src/*.c")) +
+                       sorted(plugin_dir.glob("include/*.h"))):
+            for number, line in enumerate(
+                    source.read_text(encoding="utf-8").splitlines(), 1):
+                for name, pattern in patterns:
+                    if pattern.search(line):
+                        offenders.append(
+                            f"{source.relative_to(ROOT)}:{number}:{name}")
+        check(f"{plugin}: pure policy has no raw Port/firmware primitives",
+              not offenders, "; ".join(offenders[:5]))
+
+
+def find_c_compiler() -> str | None:
+    candidates = []
+    env_cc = os.environ.get("CC", "").strip()
+    if env_cc:
+        candidates.append(env_cc)
+    candidates.extend(["gcc", "clang", "cc"])
+    if os.name == "nt":
+        drive = Path(os.environ.get("SystemDrive", "C:") + os.sep)
+        candidates.extend([
+            str(drive / "msys64" / "mingw64" / "bin" / "gcc.exe"),
+            str(drive / "msys64" / "ucrt64" / "bin" / "gcc.exe"),
+            str(drive / "msys64" / "clang64" / "bin" / "clang.exe"),
+            str(Path(os.environ.get("ProgramFiles", "C:/Program Files")) /
+                "LLVM" / "bin" / "clang.exe"),
+        ])
+    for candidate in candidates:
+        found = shutil.which(candidate)
+        if found:
+            return found
+        path = Path(candidate)
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def test_policy_hosts() -> None:
+    compiler = find_c_compiler()
+    check("host C compiler available", compiler is not None,
+          "" if compiler else "set CC or install gcc/clang")
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    for plugin, spec in HOST_TESTS.items():
+        plugin_dir = ROOT / "plugins" / plugin
+        sources = [plugin_dir / rel for rel in spec["sources"]]
+        harness = ROOT / "tests" / spec["harness"]
+        with tempfile.TemporaryDirectory(
+                prefix=f"m6ga-{plugin.replace('_', '-')}-") as temporary:
+            binary = Path(temporary) / (
+                spec["harness"].removesuffix(".c") +
+                (".exe" if os.name == "nt" else ""))
+            command = [
+                compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                *spec["flags"], "-I", str(plugin_dir / "include"),
+                *map(str, sources), str(harness), "-o", str(binary),
+            ]
+            built = subprocess.run(
+                command, cwd=ROOT, capture_output=True, text=True,
+                timeout=120, env=env)
+            build_detail = (built.stdout + built.stderr).strip()
+            build_detail = (build_detail.splitlines()[-1]
+                            if build_detail else "")
+            check(f"{plugin}: policy host tests compile",
+                  built.returncode == 0, build_detail[:400])
+            if built.returncode != 0:
+                continue
+            result = subprocess.run(
+                [str(binary)], cwd=ROOT, capture_output=True, text=True,
+                timeout=120, env=env)
+            output = (result.stdout + result.stderr).strip()
+            if "summary" in spec:
+                match = spec["summary"].search(output)
+                passed = int(match.group("passed")) if match else 0
+                groups = match.groupdict() if match else {}
+                total = int(groups["total"]) if "total" in groups else passed
+                minimum = spec.get("minimum", 1)
+                ok = (result.returncode == 0 and match is not None and
+                      passed == total and passed >= minimum)
+                host_cases[plugin] = passed
+                detail = (f"{passed}/{total} cases" if match else
+                          output.splitlines()[-1] if output else
+                          f"exit {result.returncode}")
+            else:
+                lines = result.stdout.splitlines()
+                passed = sum(1 for line in lines if line.startswith("PASS "))
+                failed = [line for line in lines if line.startswith("FAIL ")]
+                total = passed + len(failed)
+                ok = (result.returncode == 0 and passed > 0 and not failed)
+                host_cases[plugin] = passed
+                detail = f"{passed}/{total} cases"
+                if not ok:
+                    first = (failed[0] if failed else
+                             result.stderr.strip() or
+                             f"exit {result.returncode}")
+                    detail += f"; {first}"
+            check(f"{plugin}: policy host tests", ok, detail)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -500,12 +738,18 @@ def main() -> int:
     test_nraw_tier_policy_host()
     test_opengate_policy()
     test_desqueeze_policy_host()
+    test_service_contracts()
+    test_policy_hosts()
     test_public_export_gate()
     print()
     if failures:
         print(f"{len(failures)} check(s) failed: {failures}")
         return 1
-    print(f"all host checks passed ({checks_run} checks)")
+    print(
+        f"all host checks passed ({passed_checks} checks, "
+        f"{sum(host_cases.values())} batch-2 host cases across "
+        f"{len(host_cases)} plugins)"
+    )
     return 0
 
 
