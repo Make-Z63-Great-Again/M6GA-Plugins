@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Build entry for M6GA plugins.
-
-Validates the plugin manifest, checks that the Fenestra SDK header export
-tree (FENESTRA_SDK_DIR) looks sane, and invokes the SDK module builder as a
-build placeholder. Without FENESTRA_SDK_DIR it stops after validation.
-"""
+"""Validate M6GA plugin manifests and optionally build portable WLMs through
+the standalone exported Fenestra SDK (build_module.py)."""
 
 from __future__ import annotations
 
@@ -69,20 +65,24 @@ def validate_sdk_dir() -> Path | None:
             f"build: FENESTRA_SDK_DIR={sdk_dir} does not contain fenestra_sdk.h; "
             "export the SDK headers first (host/export_sdk in M6GA-Fenestra)"
         )
-    if not (sdk_dir / "fenestra.py").is_file():
-        print(
-            f"build: warning: {sdk_dir} has headers but no fenestra.py; "
-            "compile step cannot run, stopping after header check"
+    if not ((sdk_dir / "build_module.py").is_file() or
+            (sdk_dir / "fenestra.py").is_file()):
+        raise SystemExit(
+            f"build: FENESTRA_SDK_DIR={sdk_dir} has no module builder "
+            "(build_module.py or fenestra.py)"
         )
-        return None
     return sdk_dir
 
 
-def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
+def compile_plugin(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
     import subprocess
 
-    cmd = [
-        sys.executable, "-B", str(sdk_dir / "fenestra.py"), "module",
+    standalone = sdk_dir / "build_module.py"
+    builder = standalone if standalone.is_file() else sdk_dir / "fenestra.py"
+    cmd = [sys.executable, "-B", str(builder)]
+    if not standalone.is_file():
+        cmd.append("module")
+    cmd += [
         str(plugin_dir / manifest["entry"]),
         "--id", manifest["id"], "--version", manifest["version"],
         "--portable",
@@ -90,6 +90,7 @@ def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
         "--optional", manifest.get("optional", "0x0"),
         "--emit-manifest",
         "--output-dir", str(ROOT / "build" / manifest["id"]),
+        "--overwrite",
     ]
     for inc in manifest.get("includes", []):
         cmd += ["--include-dir", str(plugin_dir / inc)]
@@ -137,7 +138,7 @@ def main() -> int:
         return 0
     status = 0
     for plugin_dir in plugin_dirs:
-        status |= compile_placeholder(sdk_dir, plugin_dir, manifests[plugin_dir.name])
+        status |= compile_plugin(sdk_dir, plugin_dir, manifests[plugin_dir.name])
     return status
 
 

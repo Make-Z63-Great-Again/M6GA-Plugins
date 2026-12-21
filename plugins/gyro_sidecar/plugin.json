@@ -11,7 +11,7 @@
   "includes": [
     "include"
   ],
-  "required": "0x310000",
+  "required": "0x350000",
   "optional": "0x0",
   "feature_id": "org.m6ga.gyro_sidecar",
   "requires": [
@@ -25,7 +25,7 @@
   "switch": {
     "id": "gyro_sidecar",
     "name_zh": "陀螺仪导出",
-    "description": "录像结束后在视频旁生成 Gyroflow .gcsv 数据（纯业务策略，功能默认关闭）",
+    "description": "陀螺仪导出策略与运行时服务接线（功能默认关闭，恢复原厂由门控回滚）",
     "default": false,
     "group": "video"
   }

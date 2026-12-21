@@ -376,6 +376,52 @@ def test_public_export_gate() -> None:
           if (result.stdout + result.stderr).strip() else "")
 
 
+def test_gyro_sidecar_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    check("gyro_sidecar: module contract compiler available",
+          compiler is not None and (include / "fenestra_sdk.h").is_file())
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    plugin = ROOT / "plugins" / "gyro_sidecar"
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    with tempfile.TemporaryDirectory(prefix="gyro-sidecar-module-") as temporary:
+        exe = Path(temporary) / (
+            "gyro_sidecar_module_contract_test.exe" if os.name == "nt"
+            else "gyro_sidecar_module_contract_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "gyro_sidecar_policy.c"),
+            str(ROOT / "tests" / "gyro_sidecar_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("gyro_sidecar: module contract test builds",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                timeout=30, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed_lines = [line for line in lines if line.startswith("FAIL ")]
+        summary = f"{passed}/{passed + len(failed_lines)} cases"
+        check("gyro_sidecar: module service contract",
+              result.returncode == 0 and passed > 0 and not failed_lines,
+              summary)
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
@@ -383,6 +429,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_gyro_sidecar_module_contract()
     test_public_export_gate()
     print()
     if failures:

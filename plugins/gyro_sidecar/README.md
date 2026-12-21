@@ -1,8 +1,8 @@
 # gyro_sidecar
 
-Z6III C2.01 陀螺仪 `.gcsv` sidecar 与状态页的纯业务策略切片（阶段 3 迁移；
-默认关闭）。插件 ID 为 `gyro_sidecar`，对应原 Port 门控 / WLM 功能名
-`gyro_gcsv`、绑定 `camera.motion.gyro` 与菜单 `shooting.display.gyro_gcsv`。
+Z6III C2.01 陀螺仪 `.gcsv` sidecar 与状态页的 portable ABI-1 WLM（默认关闭）。
+插件 ID 为 `gyro_sidecar`，对应原 Port 门控 / WLM 功能名 `gyro_gcsv`、
+绑定 `camera.motion.gyro` 与菜单 `shooting.display.gyro_gcsv`。
 
 ## 来源与边界
 
@@ -47,34 +47,53 @@ Z6III C2.01 陀螺仪 `.gcsv` sidecar 与状态页的纯业务策略切片（阶
 
 Port 侧继续独占：固定固件地址、e-VR msg10 hook 与 6 轴采样读取、
 `*_routes.S` / veneer 安装与写码、`APP_READY` 信号、原子状态槽与路径
-seqlock、环形存储区与缓冲、卡文件 open/write/close/remove/rename、
-诊断快照、菜单/门控持久化与 `gyro_gcsv` catalog 开关。本目录不含任何
-裸地址、路由汇编、cave 或直接 I/O，不写卡、Flash 或 NVM。
+seqlock、环形存储区与缓冲、卡文件实际内容读写、诊断快照、菜单/门控
+持久化与 `gyro_gcsv` catalog 开关。本目录不含任何裸地址、路由汇编、
+cave 或直接 I/O，不直接写卡、Flash 或 NVM。
+
+## 运行时接线
+
+- `src/module.c` 通过 `FxModuleServices` 顺序打开 `z63.gate`、`z63.menu`、
+  `card.files`、`camera.motion.gyro`（均为 v1）。只有 `z63.gate GET(5)`
+  返回 `FX_OK` 后才视为 APP_READY，之后才打开/查询 `card.files`。
+- 默认关闭时，轮询只读取 gate 状态；不写 gate、不调用状态接口、不执行
+  `card.files` 查询。启用后，`z63.gate SET(5,1)` 派发真实功能门控，
+  `z63.menu` 注册/显示/派发 feature id 5，`camera.motion.gyro` 状态回复
+  由 `gyro_sidecar_status_from_reply` 与 `gyro_sidecar_format_status_text`
+  解析格式化，刷新节奏由 `gyro_sidecar_poll_step` 控制。
+- 外部关闭或收到 `FX_EVENT_ACTION` 禁用时，策略 `gyro_sidecar_plan_enable`
+  产生关闭计划；关闭 motion 绑定并清除本地采集状态，Port 的 gate 回滚
+  路径恢复原厂行为。收到 `FX_EVENT_STOP` 时依次 gate=0、在已确认 READY
+  后 `PERSIST`、派发 stock 菜单状态、隐藏并注销菜单，最后关闭四个绑定。
+- 当前导出 SDK 的 `camera.motion.gyro` v1 只提供 16 字节状态查询，
+  C2.01 `card.files` provider 只读；因此本 WLM 不伪造陀螺仪样本，也不
+  声称已在模块内写入 `.gcsv`。真实 e-VR 采样与 `.gcsv` 文件写入仍由
+  Port 负责；模块侧的 `card.files` 只在 READY 后做 provider 查询。
 
 ## 清单与入口
 
 - 插件 ID：`gyro_sidecar`；版本：`0.1.0`；开关 `switch.default=false`，
   关闭时保持原厂路径。
-- 依赖服务：`camera.motion.gyro`（状态/打开绑定与 hook 状态）、
-  `card.files`（`.tmp` 打开/写入/关闭/删除/改名）、`z63.menu`（导出页与
-  开关行）、`z63.gate`（功能门控与 APP_READY 准入）。Port 门控 catalog id
-  仍为 `gyro_gcsv`。
-- 入口：`src/module.c` 导出 `fenestra_module_entry`（占位，返回 0）；
+- 依赖服务：`camera.motion.gyro`、`card.files`、`z63.menu`、`z63.gate`；
+  能力位 `0x350000`（QUERY / FILES / MENU / BINDING）。Port 门控 catalog id
+  仍为 `gyro_gcsv`，公开服务使用数值 feature id `5`。
+- 入口：`src/module.c` 导出 `fenestra_module_entry`，使用单请求异步状态机；
   纯策略在 `include/gyro_sidecar_policy.h` 与 `src/gyro_sidecar_policy.c`，
   不依赖 SDK 头、无全局状态、无动态内存。
 - 停用方式：保持开关关闭，或不安装 / 将 `gyro_sidecar.wlm` 重命名为
-  `.wlm.disabled`。后续 SDK 接入需 `export_sdk` 暴露上述四个服务绑定与
-  页面/门控符号。
+  `.wlm.disabled`。
 
 ## 构建与验证
 
 - 入口构建：`scripts/build_plugin.py gyro_sidecar --compile`，需要
-  `FENESTRA_SDK_DIR` 指向导出的 SDK 头目录（含 `fenestra_sdk.h`）；
-  无该目录时仅校验 manifest。
+  `FENESTRA_SDK_DIR` 指向导出的 SDK 目录（含 `include/fenestra_sdk.h` 与
+  `build_module.py`）；使用 SDK 的 `--portable` 与默认 `-Werror` 编译。
 - Host 测试：`python -B tests/run_tests.py` 自动查找 `gcc` / `clang`，
   编译并运行 `tests/gyro_sidecar_policy_test.c` + 策略源，随后校验清单、
   默认关闭、无裸地址、无路由汇编、纯策略无原子/Port I/O 记号，以及
-  `tools/check_public_export.py` 0 违规。
+  `tools/check_public_export.py` 0 违规。设置 `FENESTRA_SDK_DIR` 时还编译
+  并运行 `tests/gyro_sidecar_module_contract_test.c`，验证四服务打开顺序、
+  APP_READY 前无卡访问、默认关闭、状态策略与禁用/卸载恢复顺序。
 
 ## 来源与许可
 
@@ -83,6 +102,6 @@ seqlock、环形存储区与缓冲、卡文件 open/write/close/remove/rename、
 
 ## 验收边界
 
-当前仅通过 host 单元测试、清单校验与脱敏检查；未针对 SDK 编译 WLM、
-未跑 QEMU、未上真机，未验证真实 e-VR 采样、录像结束写卡、菜单接线或
-持久化。本仓库不写卡、不写 Flash/NVM。
+已完成 portable ABI-1 `.wlm` 编译与 host 策略/服务契约验证；未跑 QEMU、
+未上真机，未验证真实 e-VR 采样、录像结束写卡、真实菜单显示或相机内
+持久化。真实卡内容写入属于 Port；本仓库不写实体卡、不写 Flash/NVM。
