@@ -6,7 +6,8 @@
   "target": "portable",
   "entry": "src/module.c",
   "sources": [
-    "src/pixel_shift_policy.c"
+    "src/pixel_shift_policy.c",
+    "src/nefx_merge_core.c"
   ],
   "includes": [
     "include"

@@ -422,6 +422,43 @@ def test_pixel_shift_module_contract() -> None:
               f"{passed}/{passed + len(failed)} cases")
 
 
+def test_nefx_merge_core_host() -> None:
+    compiler = find_c_compiler()
+    if compiler is None:
+        check("nefx merge core: host compiler available", False)
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    plugin = ROOT / "plugins" / "pixel_shift"
+    with tempfile.TemporaryDirectory(prefix="nefx-merge-core-") as temporary:
+        exe = Path(temporary) / (
+            "nefx_merge_core_test.exe" if os.name == "nt"
+            else "nefx_merge_core_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow", "-I", str(plugin / "include"),
+            str(plugin / "src" / "nefx_merge_core.c"),
+            str(ROOT / "tests" / "nefx_merge_core_test.c"), "-o", str(exe),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("nefx merge core: host test builds", built.returncode == 0,
+              detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=120, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        check("nefx merge core: host tests",
+              result.returncode == 0 and passed > 0 and not failed,
+              f"{passed}/{passed + len(failed)} cases")
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
@@ -429,6 +466,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_nefx_merge_core_host()
     test_pixel_shift_module_contract()
     test_public_export_gate()
     print()
