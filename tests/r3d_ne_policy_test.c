@@ -262,6 +262,13 @@ int main(void)
                set.mode_selector == 7u && set.flags == 0u);
     check_u32("plan action null set", r3d_ne_plan_action(1, 9u, 7u, NULL),
               R3D_NE_ACTION_NONE);
+    /* Fresh STOCK body reports mode_id=6 (N-RAW selector); SET must still
+     * carry mode_selector=7 for the 9feef41 r3d_ne service. */
+    memset(&set, 0xEE, sizeof(set));
+    check_true("plan action stock selector maps to NEV payload selector",
+               r3d_ne_plan_action(1, 0u, 6u, &set) == R3D_NE_ACTION_SET &&
+               set.expected_revision == 0u && set.enabled == 1u &&
+               set.mode_selector == 7u && set.flags == 0u);
 
     check_true("option action refresh on >1 or same value",
                r3d_ne_option_action(2u, 0u, 7u) == R3D_NE_OPTION_REFRESH &&

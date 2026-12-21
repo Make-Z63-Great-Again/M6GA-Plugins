@@ -179,9 +179,13 @@ r3d_ne_action_t r3d_ne_plan_action(int enable, uint32_t revision,
     if (!enable) return R3D_NE_ACTION_CLEAR;
     if (!set) return R3D_NE_ACTION_NONE;
     if (!r3d_ne_mode_usable(mode_id)) return R3D_NE_ACTION_INVALID_MODE;
+    /* Port 9feef41 SET requires the fixed NEV selector (7), not the current
+     * selector read back by STATUS (which is N-RAW/6 on a fresh STOCK body).
+     * mode_id is still validated above so an unavailable N-RAW selector blocks
+     * enabling, matching the old plugin's option gate. */
     set->expected_revision = revision;
     set->enabled = 1u;
-    set->mode_selector = mode_id;
+    set->mode_selector = R3D_NE_FILE_TYPE_NEV;
     set->flags = 0u;
     return R3D_NE_ACTION_SET;
 }
