@@ -32,8 +32,15 @@ uint32_t fx_z63_opengate_kind_rule(uint32_t latch, uint32_t plan_mode,
 
 int fx_z63_opengate_slots_allow(uint32_t kind, uint32_t file_type,
                                 uint32_t size_key, uint32_t rate_key) {
-    if (file_type != 6u || size_key != kind) return 0;
-    return rate_key >= OG_NRAW_RATE_30 && rate_key <= OG_NRAW_RATE_24;
+    if (file_type == 6u) {
+        if (size_key != kind) return 0;
+        return rate_key >= OG_NRAW_RATE_30 && rate_key <= OG_NRAW_RATE_24;
+    }
+    if (file_type == 4u || file_type == 5u) {
+        uint32_t base = file_type == 4u ? 1u : 3u;
+        return size_key - base <= 2u && rate_key - base <= 2u;
+    }
+    return 0;
 }
 
 uint32_t fx_z63_opengate_plan_path(uint32_t type, uint32_t area) {
@@ -408,10 +415,11 @@ int fx_z63_opengate_leaf_ee00(const OgLeafInput *in, OgPair *out, int h265_activ
 
 uint32_t fx_z63_opengate_classify(uint32_t plan_kind, int h265_active,
                                   uint32_t stock_result, uint32_t in0, uint32_t in1) {
+    (void)in1;
     if ((plan_kind != OG_KIND_4K && plan_kind != OG_KIND_6K) && !h265_active)
         return stock_result;
-    if (stock_result != 10u) return stock_result;
-    if (in0 != 5u || in1 - 4u < 3u) return stock_result;
+    if (in0 != 5u) return stock_result;
+    if (stock_result < 10u || stock_result > 13u) return stock_result;
     return 8u;
 }
 

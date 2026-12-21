@@ -114,7 +114,7 @@
     },
     {
       "id": "opengate",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "required_sdk_services": [
         "z63.opengate",
         "z63.menu",

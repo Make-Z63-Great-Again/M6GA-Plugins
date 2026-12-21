@@ -64,6 +64,7 @@ EXPECTED_SERVICES = {
         "camera.video.log_display", "camera.card.config", "z63.file",
         "z63.menu", "z63.gate",
     },
+    "opengate": {"z63.opengate", "z63.menu", "z63.gate"},
 }
 FORBIDDEN_TOKENS = {
     "photo_tools": (
@@ -791,6 +792,69 @@ def test_opengate_policy() -> None:
         output = (result.stdout + result.stderr).strip()
         summary = output.splitlines()[-1] if output else ""
         check("opengate: policy unit test", result.returncode == 0, summary)
+
+        config_binary = Path(temporary) / (
+            "opengate_config_test.exe" if os.name == "nt"
+            else "opengate_config_test"
+        )
+        config_command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(ROOT / "tests" / "stubs"),
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "opengate_config.c"),
+            str(plugin / "src" / "opengate_policy.c"),
+            str(ROOT / "tests" / "opengate_config_test.c"),
+            "-o", str(config_binary),
+        ]
+        config_built = subprocess.run(config_command, cwd=ROOT,
+                                      capture_output=True, text=True,
+                                      timeout=120)
+        check("opengate: config test builds", config_built.returncode == 0,
+              (config_built.stdout + config_built.stderr).strip()[:400])
+        if config_built.returncode == 0:
+            config_run = subprocess.run([str(config_binary)], cwd=ROOT,
+                                        capture_output=True, text=True,
+                                        timeout=30)
+            config_output = (config_run.stdout + config_run.stderr).strip()
+            check("opengate: config unit test", config_run.returncode == 0,
+                  config_output.splitlines()[-1] if config_output else "")
+
+        sdk = find_nraw_sdk()
+        if sdk is None:
+            print("[SKIP] opengate: module fixture (FENESTRA_SDK_DIR not set)")
+            return
+        module_binary = Path(temporary) / (
+            "opengate_module_test.exe" if os.name == "nt"
+            else "opengate_module_test"
+        )
+        module_command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(ROOT / "tests" / "stubs"),
+            "-I", str(sdk / "include"),
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "opengate_config.c"),
+            str(plugin / "src" / "opengate_policy.c"),
+            str(ROOT / "tests" / "opengate_module_test.c"),
+            "-o", str(module_binary),
+        ]
+        module_built = subprocess.run(module_command, cwd=ROOT,
+                                      capture_output=True, text=True,
+                                      timeout=120)
+        check("opengate: module host test builds",
+              module_built.returncode == 0,
+              (module_built.stdout + module_built.stderr).strip()[-400:])
+        if module_built.returncode == 0:
+            module_run = subprocess.run([str(module_binary)], cwd=ROOT,
+                                        capture_output=True, text=True,
+                                        timeout=30)
+            module_output = (module_run.stdout + module_run.stderr).strip()
+            check("opengate: module runtime wiring",
+                  module_run.returncode == 0 and
+                  "PASS opengate_module:" in module_output,
+                  module_output.splitlines()[-1] if module_output else "")
 
 
 def test_desqueeze_policy_host() -> None:

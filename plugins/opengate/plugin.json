@@ -1,12 +1,13 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "opengate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
   "sources": [
-    "src/opengate_policy.c"
+    "src/opengate_policy.c",
+    "src/opengate_config.c"
   ],
   "includes": [
     "include"
