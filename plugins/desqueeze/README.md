@@ -25,21 +25,24 @@ Z6III C2.01 后屏变形反挤压监看的 portable ABI-1 WLM。插件默认关�
 - 蒙版变化 `fx_z63_desq_mask_delta`：仅当有效倍率变化时更新已见倍率并返回
   变化位，避免重复刷新。
 
-Port 继续独占固定地址、`desqueeze_routes.S`、原厂回调、inset 表读取、
-item51 特性门控与原子状态槽、录制忙检查和快照回滚。本插件目录不包含任何
-路由汇编、固件地址、直接卡接口或 Flash/NVM 写入；持久化只经已确认
-ready 的 `z63.gate PERSIST`。
+Port 只留 `desqueeze_routes.S`、原厂窗口/AF/触摸/lit 调用、inset 表读取
+（地址在 `.S`）、薄坐标钩子与 feature/APP_READY 门控；策略、倍率表、菜单
+文字和给出的行区间都在本插件。`z63.menu DISPATCH` 的值现在是 Port 钩子
+实际采用的 shown 行区间，不再只计数。本插件目录不包含任何路由汇编、
+固件地址、直接卡接口或 Flash/NVM 写入；持久化只经已确认 ready 的
+`z63.gate PERSIST`。
 
 ## 运行时接线
 
 - 初始化先打开两个绑定，再执行 `gate GET(23)`。只有成功回复才视为
   APP_READY；绑定失败或能力门控关闭时保持停用并重试。
-- `gate GET(23)==0` 时使用策略的 stock 行区间；开启后默认按 1.25x
-  计算，`FX_EVENT_ACTION` 的 `event_value=1..7` 可选择
-  1.25x..2.00x。`desqueeze_policy.c` 校验窗口、裁剪、映射、缩放与
-  AF 点后才把 shown 行区间写入 `z63.menu DISPATCH`；校验失败时回写
-  gate=0，保持 fail-closed。
-- `gate` 关闭时通过策略计算并派发 stock 行；收到 `FX_EVENT_STOP`
+- 插件提交一个 `Anamorphic desqueeze / Ratio` 的 `FxUiControl` 页与
+  Off、1.25x..2.00x 八档 CHOICE；`FX_INPUT_CHANGE/ACCEPT` 进入策略计算，
+  `FX_EVENT_ACTION` 的 `event_value=1..7` 继续兼容。功能门控为 0 时
+  选项只读且不派发；开启后默认 1.25x。`desqueeze_policy.c` 校验窗口、
+  裁剪、映射、缩放与 AF 点后，把 shown 行区间写入 `z63.menu DISPATCH`；
+  校验或派发失败时回写 gate=0，保持 fail-closed。
+- gate 从开变关时通过策略计算并派发 stock 行；收到 `FX_EVENT_STOP`
   时依次清 gate、在已确认 ready 后持久化、派发 stock 行、隐藏并注销
   菜单。没有文件服务调用，只有上述已就绪路径会触发 `gate PERSIST`。
 
@@ -58,7 +61,7 @@ ready 的 `z63.gate PERSIST`。
 ## 迁移来源
 
 提取自 M6GA-Fenestra `9085628` 的 `src/platform/z63_c201/desqueeze.c`、
-`desqueeze.h` 中的纯策略部分，依据 `M6GA-SPLIT-DESIGN-20261221.md` §1.2、§2。
+`desqueeze.h` 的完整策略与菜单，依据 `M6GA-SPLIT-DESIGN-20261221.md` §1.2、§2。
 原始实现随 M6GA-Fenestra 按 CC BY-NC-SA 4.0 提供，摄影例外见上游 `EXCEPTIONS.md`。
 
 ## 验证
@@ -67,7 +70,8 @@ ready 的 `z63.gate PERSIST`。
 同时校验清单、默认关闭、无裸地址、无 `*_routes.S` 以及公开发布 0 违规。
 设置 `FENESTRA_SDK_DIR` 时还会编译运行
 `tests/desqueeze_module_contract_test.c`，用真实 SDK 头验证异步服务
-请求/回复、feature id 23、策略行区间、禁用在途恢复和 unload 顺序。
+请求/回复、UI CHOICE 驱动 `z63.menu DISPATCH`、feature id 23、策略行区间、
+禁用在途恢复和 unload 顺序。
 
 portable WLM 由 SDK `build_module.py` 配合 LLVM clang/ld.lld 和
 `-Werror` 构建；`.wlm` 为 v2 容器、entry ABI 1、portable identity。

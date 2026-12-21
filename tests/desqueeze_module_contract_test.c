@@ -27,6 +27,14 @@ static uint32_t last_menu_visible;
 static uint32_t last_dispatch_event;
 static uint32_t last_dispatch_value;
 static uint32_t last_register_id;
+static uint32_t auto_ui = 1u;
+static int32_t queued_ui_value = -1;
+static uint32_t ui_put_calls;
+static uint32_t ui_option_count;
+static uint32_t ui_last_value;
+static uint32_t ui_last_enabled;
+static char ui_last_label[64];
+static char ui_option_zero[64];
 static uint32_t failures;
 static uint32_t checks;
 
@@ -63,6 +71,14 @@ static void reset_module(void) {
     last_dispatch_event = 0u;
     last_dispatch_value = 0u;
     last_register_id = 0u;
+    auto_ui = 1u;
+    queued_ui_value = -1;
+    ui_put_calls = 0u;
+    ui_option_count = 0u;
+    ui_last_value = 0u;
+    ui_last_enabled = 0u;
+    memset(ui_last_label, 0, sizeof(ui_last_label));
+    memset(ui_option_zero, 0, sizeof(ui_option_zero));
 }
 
 static int text_eq(const char *left, const char *right) {
@@ -77,6 +93,41 @@ static void respond(const FxServiceRequest *request) {
     FxServiceReply reply;
     memset(&reply, 0, sizeof(reply));
     reply.sequence = request->sequence;
+    if (request->operation == FX_S_UI && request->arg[0] == FX_UI_PUT) {
+        FxUiControl control;
+        memcpy(&control, request->data, sizeof(control));
+        ++ui_put_calls;
+        ui_last_value = control.value;
+        ui_last_enabled = (control.flags & FX_UI_ENABLED) != 0u ? 1u : 0u;
+        memcpy(ui_last_label, control.label, sizeof(ui_last_label));
+        if (control.kind == FX_UI_CHOICE) {
+            ui_option_count = control.option_count;
+            memcpy(ui_option_zero, control.options[0], sizeof(ui_option_zero));
+        } else {
+            ui_option_count = 0u;
+        }
+        reply.result = FX_OK;
+        exchange.reply = reply;
+        return;
+    }
+    if (request->operation == FX_S_UI && request->arg[0] == FX_UI_POLL) {
+        if (queued_ui_value >= 0) {
+            FxUiEvent event;
+            memset(&event, 0, sizeof(event));
+            event.serial = exchange.request.sequence;
+            event.control = UINT32_C(0xD501);
+            event.event = FX_INPUT_CHANGE;
+            event.value = (uint32_t)queued_ui_value;
+            queued_ui_value = -1;
+            reply.result = FX_OK;
+            reply.bytes = (uint32_t)sizeof(event);
+            memcpy(reply.data, &event, sizeof(event));
+        } else {
+            reply.result = FX_EMPTY;
+        }
+        exchange.reply = reply;
+        return;
+    }
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_OPEN) {
         check(request->bytes == 64u, "open uses copied 64-byte name");
@@ -190,6 +241,9 @@ static FxServiceRequest next_request(uint32_t event, uint32_t event_value) {
         if (exchange.request.sequence != previous) {
             FxServiceRequest submitted = exchange.request;
             respond(&submitted);
+            if (auto_ui && submitted.operation == FX_S_UI &&
+                (submitted.arg[0] == FX_UI_PUT || submitted.arg[0] == FX_UI_POLL))
+                continue;
             return submitted;
         }
     }
@@ -251,6 +305,10 @@ int main(void) {
     check(menu_dispatch_calls == 0u && gate_set_calls == 0u &&
               card_io_calls == 0u,
           "default off performs no policy write or card I/O");
+    check(ui_put_calls >= 2u && ui_option_count == FX_Z63_DESQ_COUNT &&
+              text_eq(ui_option_zero, "Off") && ui_last_enabled == 0u &&
+              ui_last_value == FX_Z63_DESQ_OFF,
+          "default off exposes plugin-owned eight-ratio UI disabled");
 
     gate_state = 1u;
     request = next_request(FX_EVENT_ACTION, FX_Z63_DESQ_200);
@@ -330,6 +388,29 @@ int main(void) {
           "missing dispatch row fails closed by clearing enabled gate");
     check(menu_dispatch_calls == 0u && last_menu_visible == UINT32_MAX,
           "missing dispatch row never advertises or applies policy");
+
+    reset_module();
+    gate_state = 1u;
+    int saw_default = 0;
+    for (uint32_t i = 0u; i < 16u; ++i) {
+        request = next_request(FX_EVENT_TICK, 0u);
+        if (is_call(&request, MENU_TOKEN, FX_Z63_MENU_DISPATCH)) {
+            saw_default = 1;
+            check(last_dispatch_event == FX_INPUT_CHANGE &&
+                      last_dispatch_value == pack_rows(112u, 572u),
+                  "enabled setup applies plugin default 1.25x geometry");
+            break;
+        }
+    }
+    check(saw_default, "enabled plugin reaches a real menu dispatch");
+    request = next_request(FX_EVENT_TICK, 0u);
+    check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_GET),
+          "dispatches settle back into gate polling");
+    queued_ui_value = (int32_t)FX_Z63_DESQ_200;
+    request = next_request(FX_EVENT_TICK, 0u);
+    check(is_call(&request, MENU_TOKEN, FX_Z63_MENU_DISPATCH) &&
+              last_dispatch_value == pack_rows(198u, 486u),
+          "UI CHOICE change drives the hook-applied 2.00x dispatch");
     check(checks > 0u && failures == 0u, "all contract checks passed");
     printf("SUMMARY %u/%u passed\n", checks - failures, checks);
     return failures == 0u ? 0 : 1;
