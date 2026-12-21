@@ -33,6 +33,11 @@ enum {
     R3D_NE_SERVICE_CLEAR = 2u,
 };
 
+enum {
+    R3D_NE_FLAG_BUSY = 1u,
+    R3D_NE_FLAG_READY = 2u,
+};
+
 typedef enum {
     R3D_NE_RESULT_OK = 0,
     R3D_NE_RESULT_ARGUMENT,
@@ -105,6 +110,7 @@ r3d_ne_fourcc_t r3d_ne_fourcc_kind(const uint8_t tag[4]);
 int r3d_ne_rewrite_template_magic(uint8_t *template_bytes, size_t bytes);
 
 /* Site/cave observation and fail-closed transition planning. */
+void r3d_ne_observe_status(int32_t state, r3d_ne_observation_t *out);
 r3d_ne_state_t r3d_ne_classify_state(const r3d_ne_observation_t *obs);
 r3d_ne_plan_t r3d_ne_apply_plan(const r3d_ne_observation_t *obs, int enable);
 

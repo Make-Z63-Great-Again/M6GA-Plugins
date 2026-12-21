@@ -73,6 +73,8 @@ static uint64_t ready_probe_retry_at;
 static uint32_t have_status;
 static uint32_t status_revision;
 static uint32_t status_mode;
+static int32_t status_state = R3D_NE_STATE_FOREIGN;
+static uint32_t status_flags;
 static uint32_t current_enabled;
 static uint32_t status_refresh;
 static uint32_t status_job;
@@ -212,14 +214,28 @@ static int submit_action_request(const FxServiceModule *api, uint32_t operation)
 
 static int submit_action(const FxServiceModule *api)
 {
-    r3d_ne_action_t action;
+    r3d_ne_action_t action = R3D_NE_ACTION_NONE;
     if (!have_status) {
         action_pending = 0u;
         status_refresh = 1u;
         return 0;
     }
-    action = r3d_ne_plan_action(action_target != 0u, status_revision,
-                                status_mode, &action_set);
+    r3d_ne_observation_t observed = {0};
+    r3d_ne_observe_status(status_state, &observed);
+    r3d_ne_plan_t plan = action_target && status_state == R3D_NE_STATE_ARMED
+        ? R3D_NE_PLAN_ENABLE
+        : r3d_ne_apply_plan(&observed, action_target ? 1 : 0);
+    if (plan == R3D_NE_PLAN_REFUSE) {
+        action_pending = 0u;
+        set_text("设备状态不适合此操作");
+        status_refresh = 1u;
+        return 0;
+    }
+    if (!action_target) {
+        action = R3D_NE_ACTION_CLEAR;
+    } else if (plan == R3D_NE_PLAN_ENABLE || plan == R3D_NE_PLAN_NOOP) {
+        action = r3d_ne_plan_action(1, status_revision, status_mode, &action_set);
+    }
     if (action == R3D_NE_ACTION_CLEAR) {
         action_pending = 0u;
         busy_attempts = 0u;
@@ -228,7 +244,8 @@ static int submit_action(const FxServiceModule *api)
     }
     if (action == R3D_NE_ACTION_SET) {
         r3d_ne_result_t checked = r3d_ne_set_check(
-            &action_set, (uint32_t)sizeof(action_set), status_revision, 0, 1);
+            &action_set, (uint32_t)sizeof(action_set), status_revision,
+            (status_flags & R3D_NE_FLAG_BUSY) != 0u, 1);
         if (checked != R3D_NE_RESULT_OK) {
             action_pending = 0u;
             set_text("模式或状态不可用");
@@ -441,13 +458,19 @@ static FxResult handle_status_reply(const FxServiceReply *reply)
     if (reply->result == FX_OK &&
         reply->bytes >= (uint32_t)sizeof(r3d_ne_status_t)) {
         decode_status(reply, &status);
-        status_revision = status.revision;
+        status_revision = status_revision ? status_revision : 1u;
         status_mode = status.mode_id;
+        status_state = (int32_t)status.state;
+        status_flags = status.flags;
         current_enabled = status.enabled ? 1u : 0u;
         have_status = 1u;
         if (job == STATUS_JOB_VERIFY) {
             busy_attempts = 0u;
-            if (r3d_ne_apply_verified(status.enabled, action_target)) {
+            int verified = r3d_ne_apply_verified(status.enabled, action_target);
+            if (action_target && status_state != R3D_NE_STATE_ARMED)
+                verified = 0;
+            if (verified) {
+                if (status_revision < UINT32_MAX) ++status_revision;
                 if (action_restore) {
                     set_text(action_target ? "已恢复 R3D NE" : "已恢复原厂");
                     action_restore = 0u;

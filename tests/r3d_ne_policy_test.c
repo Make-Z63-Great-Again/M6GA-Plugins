@@ -140,6 +140,18 @@ int main(void)
               (uint32_t)R3D_NE_STATE_FOREIGN);
     check_u32("classify null is foreign", (uint32_t)r3d_ne_classify_state(NULL),
               (uint32_t)R3D_NE_STATE_FOREIGN);
+    r3d_ne_observe_status(R3D_NE_STATE_STOCK, &o);
+    check_u32("status stock observation", (uint32_t)r3d_ne_classify_state(&o),
+              (uint32_t)R3D_NE_STATE_STOCK);
+    r3d_ne_observe_status(R3D_NE_STATE_CAVE, &o);
+    check_u32("status cave observation", (uint32_t)r3d_ne_classify_state(&o),
+              (uint32_t)R3D_NE_STATE_CAVE);
+    r3d_ne_observe_status(R3D_NE_STATE_ARMED, &o);
+    check_u32("status armed observation", (uint32_t)r3d_ne_classify_state(&o),
+              (uint32_t)R3D_NE_STATE_ARMED);
+    r3d_ne_observe_status(R3D_NE_STATE_FOREIGN, &o);
+    check_u32("status foreign observation", (uint32_t)r3d_ne_classify_state(&o),
+              (uint32_t)R3D_NE_STATE_FOREIGN);
 
     o = obs(1, 0, 1, 0);
     check_u32("plan enable stock+zero", r3d_ne_apply_plan(&o, 1), R3D_NE_PLAN_ENABLE);

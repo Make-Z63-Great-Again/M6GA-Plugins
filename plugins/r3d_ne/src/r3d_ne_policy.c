@@ -1,7 +1,5 @@
 #include "r3d_ne_policy.h"
 
-#include <string.h>
-
 _Static_assert(sizeof(r3d_ne_set_t) == 16u, "camera.video.r3d_ne SET ABI");
 _Static_assert(sizeof(r3d_ne_status_t) == 24u, "camera.video.r3d_ne STATUS ABI");
 
@@ -68,15 +66,19 @@ int r3d_ne_select_nr3d_template(uint32_t mode)
 r3d_ne_fourcc_t r3d_ne_fourcc_kind(const uint8_t tag[4])
 {
     if (!tag) return R3D_NE_FOURCC_OTHER;
-    if (memcmp(tag, "NRAW", 4u) == 0) return R3D_NE_FOURCC_NRAW;
-    if (memcmp(tag, "NR3D", 4u) == 0) return R3D_NE_FOURCC_NR3D;
+    if (tag[0] == 'N' && tag[1] == 'R' && tag[2] == 'A' && tag[3] == 'W')
+        return R3D_NE_FOURCC_NRAW;
+    if (tag[0] == 'N' && tag[1] == 'R' && tag[2] == '3' && tag[3] == 'D')
+        return R3D_NE_FOURCC_NR3D;
     return R3D_NE_FOURCC_OTHER;
 }
 
 int r3d_ne_rewrite_template_magic(uint8_t *template_bytes, size_t bytes)
 {
     if (!template_bytes || bytes < 8u) return -1;
-    if (memcmp(template_bytes + 4u, "NRAW", 4u) != 0) return -1;
+    const uint8_t *magic = template_bytes + 4u;
+    if (magic[0] != 'N' || magic[1] != 'R' ||
+        magic[2] != 'A' || magic[3] != 'W') return -1;
     template_bytes[6] = (uint8_t)'3';
     template_bytes[7] = (uint8_t)'D';
     return 0;
@@ -90,6 +92,21 @@ r3d_ne_state_t r3d_ne_classify_state(const r3d_ne_observation_t *obs)
     if (obs->sites_all_stock)
         return obs->cave_all_zero ? R3D_NE_STATE_STOCK : R3D_NE_STATE_CAVE;
     return obs->cave_all_expected ? R3D_NE_STATE_ARMED : R3D_NE_STATE_FOREIGN;
+}
+
+void r3d_ne_observe_status(int32_t state, r3d_ne_observation_t *out)
+{
+    if (!out) return;
+    *out = (r3d_ne_observation_t){0};
+    if (state == R3D_NE_STATE_STOCK) {
+        out->sites_all_stock = 1;
+        out->cave_all_zero = 1;
+    } else if (state == R3D_NE_STATE_CAVE) {
+        out->sites_all_stock = 1;
+    } else if (state == R3D_NE_STATE_ARMED) {
+        out->sites_all_target = 1;
+        out->cave_all_expected = 1;
+    }
 }
 
 r3d_ne_plan_t r3d_ne_apply_plan(const r3d_ne_observation_t *obs, int enable)
