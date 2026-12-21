@@ -24,7 +24,7 @@
   "switch": {
     "id": "raw_precapture",
     "name_zh": "高速连拍 RAW",
-    "description": "C15/C30/C60/C120 预拍 RAW 策略与 8 槽保活账本（纯业务模块，功能默认关闭）",
+    "description": "C15/C30/C60/C120 预拍 RAW 策略与 8 槽保活账本（portable WLM 运行时接线，功能默认关闭）",
     "default": false,
     "group": "capture"
   }
