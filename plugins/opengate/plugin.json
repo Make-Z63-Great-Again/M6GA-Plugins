@@ -6,7 +6,8 @@
   "target": "portable",
   "entry": "src/module.c",
   "sources": [
-    "src/opengate_policy.c"
+    "src/opengate_policy.c",
+    "src/prores_opengate_policy.c"
   ],
   "includes": [
     "include"
@@ -23,8 +24,8 @@
   "conflicts": [],
   "switch": {
     "id": "opengate",
-    "name_zh": "N-RAW/H.265 开放式画幅",
-    "description": "N-RAW 4K/6K 与 H.265 3:2 Open Gate 几何、plan 与 AF 联动策略（默认关闭）",
+    "name_zh": "N-RAW/H.265/ProRes 开放式画幅",
+    "description": "N-RAW 4K/6K、H.265 3:2 与 ProRes 422/RAW Open Gate 几何、plan、码率与 AF 联动策略（默认关闭）",
     "default": false,
     "group": "video"
   }

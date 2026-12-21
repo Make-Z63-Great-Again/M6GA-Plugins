@@ -147,28 +147,25 @@ def find_c_compiler() -> str | None:
     return None
 
 
-def test_opengate_policy() -> None:
+def _run_policy_test(name: str, sources: list[str], test_file: str) -> None:
     compiler = find_c_compiler()
-    check("opengate: C compiler available", compiler is not None)
+    check(f"{name}: C compiler available", compiler is not None)
     if compiler is None:
         return
     plugin = ROOT / "plugins" / "opengate"
     with tempfile.TemporaryDirectory(prefix="m6ga-opengate-") as temporary:
-        binary = Path(temporary) / (
-            "opengate_policy_test.exe" if os.name == "nt"
-            else "opengate_policy_test"
-        )
+        binary = Path(temporary) / f"{name}_test{'.exe' if os.name == 'nt' else ''}"
         command = [
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-Wconversion", "-Wshadow",
             "-I", str(plugin / "include"),
-            str(plugin / "src" / "opengate_policy.c"),
-            str(ROOT / "tests" / "opengate_policy_test.c"),
+            *[str(plugin / "src" / src) for src in sources],
+            str(ROOT / "tests" / test_file),
             "-o", str(binary),
         ]
         built = subprocess.run(command, cwd=ROOT, capture_output=True,
                                text=True, timeout=120)
-        check("opengate: policy test builds", built.returncode == 0,
+        check(f"{name}: policy test builds", built.returncode == 0,
               (built.stdout + built.stderr).strip())
         if built.returncode != 0:
             return
@@ -176,7 +173,17 @@ def test_opengate_policy() -> None:
                                 text=True, timeout=30)
         output = (result.stdout + result.stderr).strip()
         summary = output.splitlines()[-1] if output else ""
-        check("opengate: policy unit test", result.returncode == 0, summary)
+        check(f"{name}: policy unit test", result.returncode == 0, summary)
+
+
+def test_opengate_policy() -> None:
+    _run_policy_test("opengate", ["opengate_policy.c"], "opengate_policy_test.c")
+
+
+def test_prores_opengate_policy() -> None:
+    _run_policy_test("prores_opengate",
+                     ["opengate_policy.c", "prores_opengate_policy.c"],
+                     "prores_opengate_policy_test.c")
 
 
 def test_public_export_gate() -> None:
@@ -194,6 +201,7 @@ def main() -> int:
     test_no_bare_addresses()
     test_no_route_assembler()
     test_opengate_policy()
+    test_prores_opengate_policy()
     test_public_export_gate()
     print()
     if failures:

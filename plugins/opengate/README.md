@@ -1,8 +1,29 @@
 # opengate
 
-N-RAW 4K/6K 与 H.265 3:2 Open Gate 的纯业务策略切片。插件默认关闭
+N-RAW 4K/6K、H.265 3:2 与 ProRes 422/RAW Open Gate 的纯业务策略切片。插件默认关闭
 （`switch.default=false`），只迁移主机可独立验证的几何、plan 与 AF 决策；
 不做任何运行时写入，不持有固件地址或路由汇编。
+
+## ProRes 策略（`prores_opengate_policy.h`）
+
+ProRes 422（HQ/422/LT/Proxy 共用 422 编码器）与 ProRes RAW 没有自己的尺寸/速率槽，
+原厂类型前端只按两个起始请求字准入，剩余时间与样本描述写入器读的是 24 字节码率行
+与录制对象的宽高。本切片提供：
+
+- **准入**：原厂前端对 ProRes 422 要求两字都在 1..3，对 ProRes RAW 都在 3..5；
+  latch 只跟随原厂自己会接受的起始请求。
+- **速率策略**：三种文件类型共用传感器行率上限（仅 30/25/24p）；ProRes RAW 6K 在
+  30p 关闭——全高 6060x4040 帧按原厂每像素码率需约 5.9 Gbit/s，高于原厂给该编码器
+  分配过的最大码率（6K 30p 行 4.998 Gbit/s）；25p/24p 开放。ProRes 422 6K 30p 约
+  2.38 Gbit/s，在原厂包络内，开放。
+- **行几何**：ProRes 422 把同一全高读出按 422 帧宽等比缩放，6K 5376x3024→3584、
+  4K 3840x2160→2560；ProRes RAW 保持 plan 自身高度，6K 6060x3410→4040、
+  4K 4040x2276→2692。宽高与原厂行完全相等才改写，已改写行、异尺寸行、stale latch
+  一律不动。
+- **码率缩放**：剩余时间行的 bps 按开放高度/原厂高度缩放，拆分相乘避免 64 位溢出。
+- **样本描述高度**：与行几何同一张表，供容器写入器在调用期间临时改用全高。
+- **原厂码率数据**：ProRes 422/RAW 各码率行的原厂码率作为预算证据（Mbit/s），
+  供速率策略与单测核对。
 
 ## 纯策略
 
@@ -38,7 +59,7 @@ Port 继续独占：固定固件地址读写原语（封装为 `z63.opengate` �
 
 ## 清单与入口
 
-- 插件 ID：`opengate`；发布版本：`0.1.0`。
+- 插件 ID：`opengate`；发布版本：`0.1.0`（ProRes 策略切片不改变发布版本）。
 - 所需服务：`z63.opengate`、`z63.menu`、`z63.gate`；开关默认关闭。
 - 入口：`src/module.c`，当前为无写入骨架；策略源码已列入 `sources`。
 - 目标范围：Nikon Z6III C2.01，策略来源固定在 M6GA-Fenestra `d75d925`（PR #31）。
@@ -61,7 +82,13 @@ Port 继续独占：固定固件地址读写原语（封装为 `z63.opengate` �
 ## 验证
 
 `python -B tests/run_tests.py` 编译并执行 `tests/opengate_policy_test.c`
+与 `tests/prores_opengate_policy_test.c`
 （`-std=c11 -Wall -Wextra -Werror -Wconversion -Wshadow`），同时检查清单、
 默认关闭、发布/清单一致性、无裸地址、无路由汇编，并运行
 `tools/check_public_export.py`。本切片只完成主机策略验证：未接入 SDK 编译、
 未生成 WLM、未跑 QEMU，也未上真机。
+
+ProRes 切片的策略来源是 M6GA-Fenestra 的 ProRes Open Gate Port 实现（分支
+`opengate-prores-20261221`，基线 `9085628`）；原厂码率行与请求字范围来自私有固件
+解析文档的已核实条目，本仓库只保留数值，不含地址与文档原文。真机上 ProRes Open Gate
+的样本描述高度、剩余时间、码率与长录表现均未验证。
