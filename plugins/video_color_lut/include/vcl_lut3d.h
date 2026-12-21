@@ -63,17 +63,18 @@ enum {
 /* Returns bytes read, 0 at EOF, or a negative error. */
 typedef int (*vcl_lut3d_read_fn)(void *ctx, uint8_t *dst, uint32_t cap);
 
-#define VCL_LUT3D_MAX_SIZE 33u
+#define VCL_LUT3D_MAX_SIZE 17u
 #define VCL_LUT3D_MAX_ENTRIES (VCL_LUT3D_MAX_SIZE * VCL_LUT3D_MAX_SIZE * VCL_LUT3D_MAX_SIZE)
 #define VCL_LUT3D_INACTIVE UINT32_MAX
 #define VCL_LUT3D_LINE_MAX 256u
 
-/* Double-buffered LUT state. The host/port owns one instance and serialises
- * parse against reads; the plugin never allocates or touches device memory. */
+/* Single-buffered 17^3 LUT state (~28.8 KiB instead of 421 KiB double-buffered
+ * 33^3 so the plugin fits well inside the Z6III worker heap budget). 33- and
+ * 65-point .cube files are uniformly downsampled to 17^3 while parsing. */
 typedef struct {
-    uint16_t table[2][VCL_LUT3D_MAX_ENTRIES * 3u];
-    uint32_t active; /* active buffer index, or VCL_LUT3D_INACTIVE */
-    uint32_t size;   /* 17 or 33 */
+    uint16_t table[1][VCL_LUT3D_MAX_ENTRIES * 3u];
+    uint32_t active; /* 0 when valid, or VCL_LUT3D_INACTIVE */
+    uint32_t size;   /* 17 */
     uint64_t generation;
 } vcl_lut3d_state;
 
