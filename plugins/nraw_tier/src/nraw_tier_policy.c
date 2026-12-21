@@ -208,6 +208,44 @@ uint64_t nraw_tier_row_bps(const nraw_tier_row_input_t *input)
                                    input->norm_bps, factor);
 }
 
+int nraw_tier_policy_config(nraw_tier_policy_config_t *out)
+{
+    if (!out)
+        return 0;
+    nraw_tier_policy_config_t config = {0};
+    config.type = NRAW_TIER_TYPE_NRAW;
+    config.index_count = NRAW_TIER_MAP_INDICES;
+    config.factor_den = NRAW_TIER_FACTOR_DEN;
+    config.bytes_align = NRAW_TIER_BYTES_ALIGN;
+    config.open_rows = NRAW_TIER_6K_ROWS;
+    config.open_width_min = NRAW_TIER_6K_WIDTH_MIN;
+    config.open_width_max = NRAW_TIER_6K_WIDTH_MAX;
+    config.open_usable_bytes = NRAW_TIER_OPEN_USABLE;
+    config.cap_index = NRAW_TIER_FINE;
+    config.row_count = NRAW_TIER_ROW_COUNT;
+    config.row_pair = NRAW_TIER_ROW_PAIR;
+    config.row_high_index = 2u;
+    config.row_norm_index = 7u;
+    config.row_bias = 15u;
+    config.row_den = 15u;
+    for (uint32_t i = 0u; i < NRAW_TIER_MAP_INDICES; ++i)
+        config.factor10[i] = nraw_tier_factors[i];
+    for (uint32_t tier = 0u; tier < NRAW_TIER_TIER_COUNT; ++tier) {
+        for (uint32_t i = 0u; i < NRAW_TIER_MAP_INDICES; ++i) {
+            config.lease_map[tier][i] = i;
+            config.open_lease_map[tier][i] = i;
+        }
+    }
+    config.lease_map[NRAW_TIER_BASIC][7] = 0u;
+    config.open_lease_map[NRAW_TIER_BASIC][7] = 0u;
+    config.lease_map[NRAW_TIER_FINE][2] = 1u;
+    config.open_lease_map[NRAW_TIER_FINE][2] = 1u;
+    config.lease_map[NRAW_TIER_HIGH][2] = 2u;
+    config.open_lease_map[NRAW_TIER_HIGH][2] = 8u;
+    *out = config;
+    return 1;
+}
+
 uint32_t nraw_tier_ui_option(uint32_t observed_tier)
 {
     return observed_tier < NRAW_TIER_TIER_COUNT ? observed_tier : 0u;

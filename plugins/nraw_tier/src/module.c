@@ -4,12 +4,6 @@
 #include "nraw_tier_policy.h"
 
 enum {
-    CTRL_NONE = 0,
-    CTRL_MODERN,
-    CTRL_TIER,
-    CTRL_CODEC,
-};
-enum {
     RESTORE_DISABLE = 0,
     RESTORE_STOP = 1,
 };
@@ -42,10 +36,9 @@ enum {
 
 static FxSdkClient client;
 static int step = STEP_BOOT;
-static int ctrl_kind = CTRL_NONE;
 static int restore_reason = RESTORE_DISABLE;
-static uint32_t ctrl_candidate;
 static uint32_t busy_retries;
+static uint32_t observed_revision;
 static uint32_t observed_tier = NRAW_TIER_NONE;
 static uint32_t pending_tier;
 static uint32_t saved_tier = NRAW_TIER_NONE;
@@ -114,15 +107,9 @@ static void copy_bytes(void *dst, const void *src, uint32_t bytes)
 
 static int submit_open(const FxServiceModule *api)
 {
-    static const char *const names[] = {
-        "z63.nraw",
-        NRAW_TIER_BINDING,
-        "camera.video.codec_nraw",
-    };
-    if (ctrl_candidate > 2u)
-        return -1;
     step = STEP_OPEN_CTRL_WAIT;
-    return fx_sdk_open(&client, api, names[ctrl_candidate], 1u) == FX_OK ? 0 : -1;
+    return fx_sdk_open(&client, api, FX_Z63_NRAW_BINDING,
+                       FX_Z63_NRAW_VERSION) == FX_OK ? 0 : -1;
 }
 
 static int submit_window_open(const FxServiceModule *api)
@@ -134,8 +121,7 @@ static int submit_window_open(const FxServiceModule *api)
 static int submit_codec_status(const FxServiceModule *api)
 {
     step = STEP_CODEC_STATUS_WAIT;
-    return fx_sdk_platform(&client, api, FX_BIND_CALL, ctrl_binding,
-                           (uint64_t)NRAW_TIER_OP_STATUS, 0u, 0, 0u) == FX_OK ? 0 : -1;
+    return fx_sdk_z63_nraw_status(&client, api, ctrl_binding) == FX_OK ? 0 : -1;
 }
 
 static int submit_window_status(const FxServiceModule *api)
@@ -234,20 +220,42 @@ static int submit_set(const FxServiceModule *api, uint32_t tier)
 {
     pending_tier = tier;
     step = STEP_SET_WAIT;
-    if (ctrl_kind == CTRL_MODERN)
-        return fx_sdk_z63_nraw_tier(&client, api, ctrl_binding, tier) == FX_OK ? 0 : -1;
-    return fx_sdk_platform(&client, api, FX_BIND_CALL, ctrl_binding,
-                           (uint64_t)NRAW_TIER_OP_SET, (uint64_t)tier,
-                           0, 0u) == FX_OK ? 0 : -1;
+    nraw_tier_policy_config_t config;
+    if (!nraw_tier_policy_config(&config))
+        return -1;
+    FxZ63NrawPolicySet set = {0};
+    set.expected_revision = observed_revision;
+    set.tier = tier;
+    set.type = config.type;
+    set.index_count = config.index_count;
+    set.factor_den = config.factor_den;
+    set.bytes_align = config.bytes_align;
+    set.open_rows = config.open_rows;
+    set.open_width_min = config.open_width_min;
+    set.open_width_max = config.open_width_max;
+    set.open_usable_bytes = config.open_usable_bytes;
+    set.cap_index = config.cap_index;
+    set.row_count = config.row_count;
+    set.row_pair = config.row_pair;
+    set.row_high_index = config.row_high_index;
+    set.row_norm_index = config.row_norm_index;
+    set.row_bias = config.row_bias;
+    set.row_den = config.row_den;
+    for (uint32_t i = 0u; i < NRAW_TIER_MAP_INDICES; ++i)
+        set.factor10[i] = config.factor10[i];
+    for (uint32_t t = 0u; t < NRAW_TIER_TIER_COUNT; ++t) {
+        for (uint32_t i = 0u; i < NRAW_TIER_MAP_INDICES; ++i) {
+            set.lease_map[t][i] = config.lease_map[t][i];
+            set.open_lease_map[t][i] = config.open_lease_map[t][i];
+        }
+    }
+    return fx_sdk_z63_nraw_set(&client, api, ctrl_binding, &set) == FX_OK ? 0 : -1;
 }
 
 static int submit_restore(const FxServiceModule *api)
 {
     step = STEP_RESTORE_WAIT;
-    if (ctrl_kind == CTRL_MODERN)
-        return fx_sdk_z63_nraw_restore(&client, api, ctrl_binding) == FX_OK ? 0 : -1;
-    return fx_sdk_platform(&client, api, FX_BIND_CALL, ctrl_binding,
-                           (uint64_t)NRAW_TIER_OP_CLEAR, 0u, 0, 0u) == FX_OK ? 0 : -1;
+    return fx_sdk_z63_nraw_restore(&client, api, ctrl_binding) == FX_OK ? 0 : -1;
 }
 
 static int submit_card_open(const FxServiceModule *api)
@@ -387,29 +395,6 @@ static int start_config_restore(const FxServiceModule *api)
     return submit_result(api, card_binding ? submit_file_open(api) : submit_card_open(api));
 }
 
-static void parse_legacy_status(const FxServiceReply *reply, int *need_restore)
-{
-    uint32_t phase = read_le32(reply->data + 0u);
-    uint32_t tier = read_le32(reply->data + 4u);
-    uint32_t bound = read_le32(reply->data + 16u);
-    *need_restore = 0;
-    if (phase == NRAW_TIER_PHASE_ACTIVE && bound) {
-        writable = 1u;
-        if (tier < NRAW_TIER_TIER_COUNT) {
-            observed_tier = tier;
-            applied = 1;
-        } else {
-            observed_tier = NRAW_TIER_NONE;
-            applied = 0;
-        }
-    } else {
-        observed_tier = NRAW_TIER_NONE;
-        writable = 0u;
-        applied = 0;
-        *need_restore = 1;
-    }
-}
-
 static int handle_open_ctrl_reply(const FxServiceModule *api,
                                   const FxServiceReply *reply)
 {
@@ -417,24 +402,14 @@ static int handle_open_ctrl_reply(const FxServiceModule *api,
         return 0;
     if (reply->result == (uint32_t)FX_OK && reply->value[0]) {
         ctrl_binding = reply->value[0];
-        ctrl_kind = ctrl_candidate == 0u ? CTRL_MODERN :
-                    ctrl_candidate == 1u ? CTRL_TIER : CTRL_CODEC;
         busy_retries = 0u;
-        if (ctrl_kind == CTRL_MODERN) {
-            observed_tier = NRAW_TIER_NONE;
-            writable = 1u;
-            applied = 0;
-            return submit_result(api, submit_window_open(api));
-        }
+        observed_revision = 0u;
+        observed_tier = NRAW_TIER_NONE;
+        writable = 0u;
+        applied = 0;
         return submit_result(api, submit_codec_status(api));
     }
-    if (ctrl_candidate < 2u) {
-        ++ctrl_candidate;
-        busy_retries = 0u;
-        return submit_result(api, submit_open(api));
-    }
     ctrl_binding = 0u;
-    ctrl_kind = CTRL_NONE;
     observed_tier = NRAW_TIER_NONE;
     writable = 0u;
     applied = 0;
@@ -452,16 +427,16 @@ static int handle_codec_status_reply(const FxServiceModule *api,
         nraw_tier_codec_status_t status;
         if (nraw_tier_parse_codec_status(reply->data, reply->bytes, &status) &&
             status.readable && status.observed_tier < NRAW_TIER_TIER_COUNT) {
+            observed_revision = status.revision;
             observed_tier = status.observed_tier;
             writable = status.writable ? 1u : 0u;
             applied = 1;
         } else {
+            observed_revision = status.revision;
             observed_tier = NRAW_TIER_NONE;
-            writable = 0u;
+            writable = status.writable ? 1u : 0u;
             applied = 0;
         }
-    } else if (reply->result == (uint32_t)FX_OK && reply->bytes >= 48u) {
-        parse_legacy_status(reply, &need_restore);
     } else if (reply->result == (uint32_t)FX_CAPABILITY ||
                reply->result == (uint32_t)FX_STALE) {
         need_restore = 1;
@@ -567,13 +542,18 @@ static int handle_set_reply(const FxServiceModule *api,
     }
     if (reply->result == (uint32_t)FX_OK) {
         observed_tier = pending_tier;
+        if (observed_revision && observed_revision < UINT32_MAX)
+            ++observed_revision;
         writable = 1u;
         applied = 1;
         set_status("Tier applied");
         return begin_ui(api);
     }
-    if (reply->result == (uint32_t)FX_CAPABILITY ||
-        reply->result == (uint32_t)FX_STALE) {
+    if (reply->result == (uint32_t)FX_STALE) {
+        busy_retries = 0u;
+        return submit_result(api, submit_codec_status(api));
+    }
+    if (reply->result == (uint32_t)FX_CAPABILITY) {
         set_status("Disabled - restoring stock");
         return begin_restore(api, RESTORE_DISABLE);
     }
@@ -598,6 +578,9 @@ static int handle_restore_reply(const FxServiceModule *api,
         reply->result == (uint32_t)FX_CAPABILITY ||
         reply->result == (uint32_t)FX_STALE) {
         observed_tier = NRAW_TIER_NONE;
+        if (reply->result == (uint32_t)FX_OK &&
+            observed_revision && observed_revision < UINT32_MAX)
+            ++observed_revision;
         applied = 0;
     } else if (restore_reason == RESTORE_DISABLE) {
         set_status("Restore failed - retrying");
@@ -609,7 +592,6 @@ static int handle_restore_reply(const FxServiceModule *api,
         return 0;
     }
     ctrl_binding = 0u;
-    ctrl_kind = CTRL_NONE;
     observed_tier = NRAW_TIER_NONE;
     writable = 0u;
     applied = 0;
@@ -769,8 +751,6 @@ static int handle_stop_reply(const FxServiceModule *api,
     } else if (step == STEP_OPEN_CTRL_WAIT &&
                reply->result == (uint32_t)FX_OK && reply->value[0]) {
         ctrl_binding = reply->value[0];
-        ctrl_kind = ctrl_candidate == 0u ? CTRL_MODERN :
-                    ctrl_candidate == 1u ? CTRL_TIER : CTRL_CODEC;
     } else if (step == STEP_RESTORE_WAIT) {
         if (reply->result == (uint32_t)FX_BUSY && retry_busy(api))
             return 0;
@@ -788,9 +768,7 @@ static int drive(const FxServiceModule *api)
     case STEP_BOOT:
         if (api->time_ms < next_open_ms)
             return 0;
-        ctrl_candidate = 0u;
         ctrl_binding = 0u;
-        ctrl_kind = CTRL_NONE;
         busy_retries = 0u;
         return submit_result(api, submit_open(api));
     case STEP_IDLE:
@@ -799,7 +777,6 @@ static int drive(const FxServiceModule *api)
             return begin_restore(api, RESTORE_DISABLE);
         }
         if (!ctrl_binding && api->time_ms >= next_open_ms) {
-            ctrl_candidate = 0u;
             busy_retries = 0u;
             return submit_result(api, submit_open(api));
         }

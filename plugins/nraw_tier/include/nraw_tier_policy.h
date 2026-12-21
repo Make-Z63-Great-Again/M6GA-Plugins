@@ -14,8 +14,8 @@
 extern "C" {
 #endif
 
-#define NRAW_TIER_BINDING              "z63.nraw.tier"
-#define NRAW_TIER_BINDING_VERSION      1u
+#define NRAW_TIER_BINDING              "camera.video.codec_nraw"
+#define NRAW_TIER_BINDING_VERSION      2u
 #define NRAW_TIER_MENU_TITLE           "N-RAW"
 #define NRAW_TIER_CONFIG_PATH          "A:/DCIM/100NCZ63/b_nraw.cfg"
 #define NRAW_TIER_CONFIG_MAGIC         UINT32_C(0x4e523236)
@@ -40,6 +40,7 @@ extern "C" {
 #define NRAW_TIER_MOVIE_FILE_TYPE      6u
 #define NRAW_TIER_CODEC_STATUS_BYTES   72u
 #define NRAW_TIER_WINDOW_STATUS_BYTES  28u
+#define NRAW_TIER_MAP_INDICES          9u
 
 enum {
     NRAW_TIER_BASIC = 0u,
@@ -169,6 +170,22 @@ typedef struct {
  * master off or disabled feature passes stock_bps through unchanged.
  */
 uint64_t nraw_tier_row_bps(const nraw_tier_row_input_t *input);
+
+/* Complete pointer-free policy for camera.video.codec_nraw/v2. The module
+ * maps this pure C layout into the SDK wire struct; no policy number needs
+ * to be duplicated in Port. */
+typedef struct {
+    uint32_t type, index_count, factor_den, bytes_align;
+    uint32_t open_rows, open_width_min, open_width_max;
+    uint32_t open_usable_bytes, cap_index;
+    uint32_t row_count, row_pair, row_high_index, row_norm_index;
+    uint32_t row_bias, row_den;
+    uint32_t factor10[NRAW_TIER_MAP_INDICES];
+    uint32_t lease_map[NRAW_TIER_TIER_COUNT][NRAW_TIER_MAP_INDICES];
+    uint32_t open_lease_map[NRAW_TIER_TIER_COUNT][NRAW_TIER_MAP_INDICES];
+} nraw_tier_policy_config_t;
+
+int nraw_tier_policy_config(nraw_tier_policy_config_t *out);
 
 /* WLM menu and card-config rules. */
 uint32_t nraw_tier_ui_option(uint32_t observed_tier);
