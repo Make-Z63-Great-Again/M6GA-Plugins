@@ -119,7 +119,7 @@ static uint32_t process(const Desc *d, Shot *s)
                 flush(im.y + (uint64_t)i * im.y_stride, w);
                 flush(im.c + (uint64_t)i * im.c_stride, w);
             }
-            if ((r & 127u) == 96u) fxh_sleep(1u);            /* let the other tasks of this core run */
+            if ((r & 127u) == 96u && !fxh_stopping()) fxh_sleep(1u);            /* let the other tasks of this core run */
         }
         barrier();
         s->ms = (uint32_t)((ticks() - t0) * 1000u / rate());
@@ -331,7 +331,7 @@ static void body(void)
     /* sites first, then wait for pictures already inside */
     if (installed) (void)fxh_patch_release();
     atomic_store(&gate.mark, 0u);
-    for (uint32_t i = 0; i < 400u && atomic_load(&active); ++i) fxh_sleep(10u);
+    do fxh_sleep(20u); while (atomic_load(&active));
 }
 
 int fenestra_native_entry(const FxNativeBootstrap *api, FxNativeExports *exports)
