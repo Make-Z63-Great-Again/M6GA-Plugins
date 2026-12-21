@@ -161,13 +161,13 @@ static int queue_reg_menu(const FxServiceModule *api, uint32_t idx) {
     row.visible = 1u;
     row.enabled = 1u;
     if (idx == 0u) {
-        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
         row.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_parent_zh);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_parent_en);
     } else {
         row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
-        row.control = FX_Z63_MENU2_CONTROL_CHOICE;
+        row.control = FX_Z63_MENU2_CONTROL_RADIO;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_tier_titles[idx - 1u]);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_tier_titles[idx - 1u]);
         fill_options(row.options);

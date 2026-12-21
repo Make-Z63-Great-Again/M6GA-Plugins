@@ -230,18 +230,20 @@ int nraw_tier_policy_config(nraw_tier_policy_config_t *out)
     config.row_den = 15u;
     for (uint32_t i = 0u; i < NRAW_TIER_MAP_INDICES; ++i)
         config.factor10[i] = nraw_tier_factors[i];
+    static const uint32_t target_index[NRAW_TIER_TIER_COUNT] = {
+        0u, /* BASIC  -> factor 10 */
+        1u, /* FINE   -> factor 20 */
+        7u, /* NORMAL -> factor 15 */
+        2u, /* HIGH   -> factor 30 (stock High on non-open-gate 6K) */
+    };
     for (uint32_t tier = 0u; tier < NRAW_TIER_TIER_COUNT; ++tier) {
         for (uint32_t i = 0u; i < NRAW_TIER_MAP_INDICES; ++i) {
-            config.lease_map[tier][i] = i;
-            config.open_lease_map[tier][i] = i;
+            uint32_t next = target_index[tier];
+            uint32_t open_next = (tier == NRAW_TIER_HIGH) ? 8u : next;
+            config.lease_map[tier][i] = next;
+            config.open_lease_map[tier][i] = open_next;
         }
     }
-    config.lease_map[NRAW_TIER_BASIC][7] = 0u;
-    config.open_lease_map[NRAW_TIER_BASIC][7] = 0u;
-    config.lease_map[NRAW_TIER_FINE][2] = 1u;
-    config.open_lease_map[NRAW_TIER_FINE][2] = 1u;
-    config.lease_map[NRAW_TIER_HIGH][2] = 2u;
-    config.open_lease_map[NRAW_TIER_HIGH][2] = 8u;
     *out = config;
     return 1;
 }
