@@ -1,0 +1,31 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "af_overlay",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [
+    "src/af_codec_gate_core.c",
+    "src/af_overlay_policy.c",
+    "src/af_overlay_menu.c",
+    "src/af_text.c"
+  ],
+  "includes": ["include"],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "af_subject_overlay",
+  "requires": [
+    "z63.menu",
+    "camera.af.subject_overlay"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "af_subject_overlay",
+    "name_zh": "单点 AF 主体叠加",
+    "description": "单点 AF 时叠加主体识别框，证据未知或不安全时默认关闭",
+    "default": false,
+    "group": "af"
+  }
+}
