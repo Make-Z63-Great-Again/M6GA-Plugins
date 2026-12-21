@@ -16,7 +16,8 @@
   "feature_id": "org.m6ga.pixel_shift",
   "requires": [
     "camera.photo.pixel_shift",
-    "z63.gate"
+    "z63.gate",
+    "z63.menu"
   ],
   "provides": [],
   "conflicts": [],

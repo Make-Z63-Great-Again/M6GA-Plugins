@@ -37,6 +37,7 @@ BARE_ADDR_RE = re.compile(
     r"\b0x[aA][0-9a-fA-F]{8,}\b"
 )
 EXPECTED_SERVICES = {
+    "pixel_shift": {"camera.photo.pixel_shift", "z63.gate", "z63.menu"},
     "photo_tools": {"z63.photo.tools", "z63.menu", "z63.gate"},
     "cfgmenu": {"z63.gate", "z63.menu"},
     "dehaze": {"z63.dehaze", "z63.gate", "z63.menu"},
@@ -376,6 +377,51 @@ def test_public_export_gate() -> None:
           if (result.stdout + result.stderr).strip() else "")
 
 
+def test_pixel_shift_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    check("pixel_shift: module contract compiler and SDK available",
+          compiler is not None and (include / "fenestra_sdk.h").is_file())
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    plugin = ROOT / "plugins" / "pixel_shift"
+    with tempfile.TemporaryDirectory(prefix="pixel-shift-module-") as temporary:
+        exe = Path(temporary) / (
+            "pixel_shift_module_contract_test.exe" if os.name == "nt"
+            else "pixel_shift_module_contract_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "pixel_shift_policy.c"),
+            str(ROOT / "tests" / "pixel_shift_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("pixel_shift: module contract builds", built.returncode == 0,
+              detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=120, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        check("pixel_shift: module service contract",
+              result.returncode == 0 and passed > 0 and not failed,
+              f"{passed}/{passed + len(failed)} cases")
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
@@ -383,6 +429,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_pixel_shift_module_contract()
     test_public_export_gate()
     print()
     if failures:
