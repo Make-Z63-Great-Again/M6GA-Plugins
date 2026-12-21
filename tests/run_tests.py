@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Host-side checks for the M6GA-Plugins scaffold.
+"""Host-side checks for the M6GA-Plugins repository.
 
 Validates release.json against plugins/*/plugin.json, scans plugin sources
-for bare firmware addresses, and runs the public-export gate. Pure stdlib,
-no third-party deps.
+for bare firmware addresses and route assembly, compiles and runs the pure C
+photo_enhance policy tests, and runs the public-export gate. Pure stdlib, no
+third-party deps.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,13 +35,18 @@ VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
 
 failures: list[str] = []
+passed_checks = 0
+photo_enhance_cases = 0
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
+    global passed_checks
     status = "PASS" if ok else "FAIL"
     print(f"[{status}] {name}" + (f" - {detail}" if detail else ""))
     if not ok:
         failures.append(name)
+    else:
+        passed_checks += 1
 
 
 def load_json(path: Path) -> dict | None:
@@ -114,6 +123,91 @@ def test_no_bare_addresses() -> None:
           "; ".join(offenders[:5]))
 
 
+def test_no_route_assembly() -> None:
+    routes = sorted(ROOT.glob("plugins/**/*_routes.S"))
+    check("no *_routes.S in plugin tree", not routes,
+          "; ".join(str(path.relative_to(ROOT)) for path in routes))
+
+
+def find_c_compiler() -> str | None:
+    candidates = [os.environ.get("CC", "").strip(), "gcc", "clang", "cc"]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        found = shutil.which(candidate)
+        if found:
+            return found
+    if os.name == "nt":
+        drive = Path(os.environ.get("SystemDrive", "C:") + os.sep)
+        program_files = Path(
+            os.environ.get("ProgramFiles", drive / "Program Files"))
+        roots = (
+            drive / "msys64" / "mingw64" / "bin",
+            drive / "msys64" / "ucrt64" / "bin",
+            drive / "msys64" / "clang64" / "bin",
+            program_files / "LLVM" / "bin",
+        )
+        for root in roots:
+            for exe in ("gcc.exe", "clang.exe"):
+                candidate = root / exe
+                if candidate.is_file():
+                    return str(candidate)
+    return None
+
+
+def test_photo_enhance_policy_host() -> None:
+    global photo_enhance_cases
+    compiler = find_c_compiler()
+    check("photo_enhance: host C compiler available",
+          compiler is not None,
+          "" if compiler else "set CC or install gcc/clang")
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "photo_enhance"
+    harness = ROOT / "tests" / "photo_enhance_policy_test.c"
+    env = os.environ.copy()
+    compiler_dir = str(Path(compiler).resolve().parent)
+    env["PATH"] = compiler_dir + os.pathsep + env.get("PATH", "")
+    with tempfile.TemporaryDirectory(prefix="m6ga-photo-enhance-") as temporary:
+        binary = Path(temporary) / (
+            "photo_enhance_policy_test.exe"
+            if os.name == "nt" else "photo_enhance_policy_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "photo_enhance_policy.c"),
+            str(harness),
+            "-o", str(binary),
+        ]
+        build = subprocess.run(
+            command, cwd=ROOT, env=env, capture_output=True, text=True,
+            timeout=120)
+        if build.returncode != 0:
+            lines = (build.stdout + build.stderr).strip().splitlines()
+            check("photo_enhance: policy host tests compile", False,
+                  lines[-1] if lines else f"exit {build.returncode}")
+            return
+        check("photo_enhance: policy host tests compile", True)
+        result = subprocess.run(
+            [str(binary)], cwd=ROOT, env=env, capture_output=True, text=True,
+            timeout=30)
+        lines = result.stdout.splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed_lines = [line for line in lines if line.startswith("FAIL ")]
+        photo_enhance_cases = passed
+        ok = result.returncode == 0 and passed > 0 and not failed_lines
+        detail = f"{passed}/{passed + len(failed_lines)} cases"
+        if not ok:
+            first = (
+                failed_lines[0] if failed_lines
+                else (result.stderr.strip() or f"exit {result.returncode}")
+            )
+            detail += f"; {first}"
+        check("photo_enhance: policy host tests", ok, detail)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -127,12 +221,17 @@ def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
     test_no_bare_addresses()
+    test_no_route_assembly()
+    test_photo_enhance_policy_host()
     test_public_export_gate()
     print()
     if failures:
         print(f"{len(failures)} check(s) failed: {failures}")
         return 1
-    print("all scaffold checks passed")
+    print(
+        f"all host checks passed ({passed_checks} checks, "
+        f"{photo_enhance_cases} photo_enhance host cases)"
+    )
     return 0
 
 
