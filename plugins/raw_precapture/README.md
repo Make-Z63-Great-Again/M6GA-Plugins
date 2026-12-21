@@ -1,7 +1,7 @@
 # raw_precapture
 
-Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE★ RAW 预拍的纯业务模块
-（阶段 3 迁移；WLM 适配入口仍为占位）。
+Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE★ RAW 预拍 portable WLM 模块
+（默认关闭；策略留驻 `.wlm`，运行时经 `z63.gate` / `z63.raw.precapture` 接线）。
 
 ## 来源与边界
 
@@ -85,18 +85,20 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE★ RAW 预拍的纯业务模块
 
 ## 入口与构建
 
-- 入口：`src/module.c` 导出 `fenestra_module_entry`，当前无写入占位。
-- 构建：`scripts/build_plugin.py raw_precapture --compile`，需要
-  `FENESTRA_SDK_DIR` 指向导出的 SDK 头目录。
+- 入口：`src/module.c` 导出 `fenestra_module_entry`，经 `FxModuleServices`
+  打开 `z63.gate` / `z63.raw.precapture` 并调用策略层；默认关闭，卸载时清 gate
+  并在就绪后持久化。
+- 构建：使用 `FENESTRA_SDK_DIR/host/build_sdk_module.py` 的 `--portable` 模式，
+  传入本插件两个策略源文件，并由 LLVM bin 提供 `clang` / `ld.lld`。
 - Host 测试：`python -B tests/run_tests.py`，自动编译并运行
   `tests/raw_pc_policy_test.c`（临时目录产物，不写入仓库）；同时校验清单、
   默认关闭、无裸地址、无 `*_routes.S`，并执行
-  `tools/check_public_export.py`。
+  `tools/check_public_export.py`；设置 `FENESTRA_SDK_DIR` 后另跑模块服务契约测试。
 
 ## 验收边界
 
-- 主机侧通过：`tests/run_tests.py` 33 项检查全部通过，其中 `raw_precapture`
-  纯策略 host 用例 385/385；`tools/check_public_export.py` 0 违规。
-- 未做：SDK/WLM 编译与模块接线（`src/module.c` 为占位）、QEMU、真机
+- 主机侧通过：`tests/run_tests.py` 全部通过，其中 `raw_precapture`
+  纯策略 host 用例 385/385、模块服务契约 41/41；`tools/check_public_export.py` 0 违规。
+- 未做：QEMU、真机
   C15/C30/C60/C120 预拍、HE★ 实际码流、写卡兼容性、热/带宽与原厂性能验收。
   本仓库只读源码与主机策略验证，不写卡、不写 Flash/NVM、不刷机。

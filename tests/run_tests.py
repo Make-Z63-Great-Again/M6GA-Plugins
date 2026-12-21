@@ -367,6 +367,50 @@ def test_policy_hosts() -> None:
             check(f"{plugin}: policy host tests", ok, detail)
 
 
+def test_raw_precapture_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    check("raw_precapture: module contract compiler available",
+          compiler is not None and (include / "fenestra_sdk.h").is_file())
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    plugin = ROOT / "plugins" / "raw_precapture"
+    with tempfile.TemporaryDirectory(prefix="raw-precapture-module-") as temporary:
+        exe = Path(temporary) / (
+            "raw_precapture_module_contract_test.exe" if os.name == "nt"
+            else "raw_precapture_module_contract_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "raw_pc_ring.c"),
+            str(plugin / "src" / "raw_pc_policy.c"),
+            str(ROOT / "tests" / "raw_precapture_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("raw_precapture: module contract test builds",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                timeout=30)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed_lines = [line for line in lines if line.startswith("FAIL ")]
+        summary = f"{passed}/{passed + len(failed_lines)} cases"
+        check("raw_precapture: module service contract",
+              result.returncode == 0 and passed > 0 and not failed_lines,
+              summary)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -383,6 +427,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_raw_precapture_module_contract()
     test_public_export_gate()
     print()
     if failures:
