@@ -718,6 +718,7 @@ def test_desqueeze_policy_host() -> None:
         check("desqueeze: policy host tests", ok, summary)
 
 
+<<<<<<< HEAD
 def test_service_contracts() -> None:
     for plugin, expected in EXPECTED_SERVICES.items():
         plugin_dir = ROOT / "plugins" / plugin
@@ -1049,23 +1050,49 @@ def test_fn3_policy_host() -> None:
     with tempfile.TemporaryDirectory(prefix="m6ga-fn3-") as temporary:
         exe = Path(temporary) / ("fn3_policy_test.exe" if os.name == "nt"
                                  else "fn3_policy_test")
+=======
+def test_ai_model_switch_policy_host() -> None:
+    compiler = find_c_compiler()
+    check("ai_model_switch: host C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "ai_model_switch"
+    with tempfile.TemporaryDirectory(prefix="m6ga-ai-model-") as temporary:
+        exe = Path(temporary) / ("ai_models_policy_test.exe" if os.name == "nt"
+                                 else "ai_models_policy_test")
+>>>>>>> 9dc3308 (feat(ai_model_switch): own model policy and menu)
         command = [
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-Wconversion", "-Wshadow",
             "-I", str(plugin / "include"),
+<<<<<<< HEAD
             str(plugin / "src" / "fn3_policy.c"),
             str(ROOT / "tests" / "fn3_policy_test.c"),
+=======
+            "-I", str(ROOT / "tests" / "fixtures"),
+            str(plugin / "src" / "ai_models_policy.c"),
+            str(ROOT / "tests" / "ai_models_policy_test.c"),
+>>>>>>> 9dc3308 (feat(ai_model_switch): own model policy and menu)
             "-o", str(exe),
         ]
         built = subprocess.run(command, cwd=ROOT, capture_output=True,
                                text=True, timeout=120)
+<<<<<<< HEAD
         check("fn3: policy test builds", built.returncode == 0,
+=======
+        check("ai_model_switch: policy test builds", built.returncode == 0,
+>>>>>>> 9dc3308 (feat(ai_model_switch): own model policy and menu)
               (built.stdout + built.stderr).strip()[:400])
         if built.returncode != 0:
             return
         result = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
                                 text=True, timeout=30)
+<<<<<<< HEAD
         check("fn3: policy test", result.returncode == 0 and "PASS " in result.stdout,
+=======
+        check("ai_model_switch: policy test",
+              result.returncode == 0 and "PASS " in result.stdout,
+>>>>>>> 9dc3308 (feat(ai_model_switch): own model policy and menu)
               (result.stdout + result.stderr).strip())
 
 
@@ -1093,12 +1120,16 @@ def main() -> int:
     test_nraw_tier_module_host()
     test_opengate_policy()
     test_desqueeze_policy_host()
+<<<<<<< HEAD
     test_service_contracts()
     test_policy_hosts()
     test_raw_precapture_module_contract()
     test_menu_v2_contracts()
     test_menu_module_contracts()
     test_fn3_policy_host()
+=======
+    test_ai_model_switch_policy_host()
+>>>>>>> 9dc3308 (feat(ai_model_switch): own model policy and menu)
     test_public_export_gate()
     print()
     if failures:

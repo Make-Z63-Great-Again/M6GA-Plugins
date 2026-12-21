@@ -80,6 +80,7 @@
       "source_dir": "plugins/desqueeze"
     },
     {
+<<<<<<< HEAD
       "id": "pixel_shift",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -189,6 +190,16 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/fn3"
+    },
+    {
+      "id": "ai_model_switch",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.ai.model",
+        "camera.plugin.callback"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/ai_model_switch"
     }
   ]
 }
