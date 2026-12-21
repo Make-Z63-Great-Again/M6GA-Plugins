@@ -1,0 +1,1 @@
+for f in src/engine/*.c src/cam_*.c; do clang --target=aarch64-none-elf -O2 -ffreestanding -fno-builtin -mgeneral-regs-only -mstrict-align -fpie -ffunction-sections -fdata-sections -std=c11 -Wall -Wextra -Werror -Wconversion -Wshadow -Iinclude -Iinclude/libc -Iinclude/common -Isrc/engine -c $f -o /tmp/dmchk.o 2>&1 | grep -E "error|warning" | head -4; done
