@@ -105,7 +105,8 @@ HOST_TESTS = {
         "flags": ("-Wconversion", "-Wshadow"),
     },
     "cfgmenu": {
-        "sources": ("src/switch_policy.c", "src/fxmc_config.c"),
+        "sources": ("src/switch_policy.c", "src/fxmc_config.c",
+                    "src/gate_record.c"),
         "harness": "cfgmenu_policy_test.c",
         "flags": ("-Wpedantic",),
     },

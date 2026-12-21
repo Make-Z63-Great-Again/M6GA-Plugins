@@ -419,3 +419,80 @@ int cfgmenu_gate_feature_allowed(const cfgmenu_gate_t *gate, const char *id)
     return (gate->enabled_mask & bit) != 0u &&
            (gate->armed_mask & bit) != 0u;
 }
+
+cfgmenu_config_source_t cfgmenu_gate_config_source(int gate_present,
+                                                   int gate_valid,
+                                                   int modules_present)
+{
+    if (gate_present) {
+        return gate_valid ? CFGMENU_CONFIG_GATE : CFGMENU_CONFIG_INVALID;
+    }
+    return modules_present ? CFGMENU_CONFIG_MODULES_FALLBACK
+                           : CFGMENU_CONFIG_NONE;
+}
+
+uint64_t cfgmenu_gate_developer_mode_mask(uint64_t enabled_mask, int legacy)
+{
+    const uint64_t debug_bit =
+        cfgmenu_feature_bit(CFGMENU_GATE_DEBUG_BRIDGE_SLOT);
+    const uint64_t write_bit =
+        cfgmenu_feature_bit(CFGMENU_GATE_CARD_WRITE_SLOT);
+    if (legacy || (enabled_mask & debug_bit) == 0u ||
+        (enabled_mask & write_bit) == 0u) {
+        return enabled_mask & ~(debug_bit | write_bit);
+    }
+    return enabled_mask;
+}
+
+int cfgmenu_gate_restore_defaults(const cfgmenu_gate_t *gate,
+                                  cfgmenu_restore_plan_t *out)
+{
+    if (!gate_valid(gate) || !out) {
+        return CFGMENU_GATE_ERR_INVALID;
+    }
+    out->master_on = 0u;
+    out->enabled_mask = cfgmenu_gate_default_mask(gate);
+    out->rollback_all = 1u;
+    out->reset_all = 1u;
+    return CFGMENU_GATE_OK;
+}
+
+int cfgmenu_gate_feature_reset_rule(const cfgmenu_gate_t *gate,
+                                    uint32_t id_code,
+                                    cfgmenu_feature_reset_rule_t *out)
+{
+    uint32_t slot;
+    if (!gate_valid(gate) || !out) {
+        return CFGMENU_GATE_ERR_INVALID;
+    }
+    slot = cfgmenu_gate_find_code(gate, id_code);
+    if (slot == CFGMENU_GATE_NO_SLOT) {
+        return CFGMENU_GATE_ERR_NOT_FOUND;
+    }
+    out->rollback = 1u;
+    out->reset = 1u;
+    out->default_enabled =
+        (uint8_t)(cfgmenu_feature_default_on(&gate->features[slot]) ? 1u : 0u);
+    return CFGMENU_GATE_OK;
+}
+
+int cfgmenu_gate_master_linkage(int on, cfgmenu_master_linkage_t *out)
+{
+    if (!out) {
+        return CFGMENU_GATE_ERR_INVALID;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!on) {
+        out->rollback_all = 1u;
+        out->hide_rows = 1u;
+        out->clear_lut_runtime = 1u;
+        out->clear_debug_runtime = 1u;
+    }
+    return CFGMENU_GATE_OK;
+}
+
+int cfgmenu_gate_lut_restore_ready(int master_on, int lut_enabled,
+                                    int already_restored)
+{
+    return master_on && lut_enabled && !already_restored ? 1 : 0;
+}

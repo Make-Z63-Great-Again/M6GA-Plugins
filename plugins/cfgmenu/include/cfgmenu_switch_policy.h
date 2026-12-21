@@ -10,6 +10,20 @@ extern "C" {
 #define CFGMENU_GATE_MAX_FEATURES 33u
 #define CFGMENU_GATE_NO_SLOT UINT32_MAX
 
+/*
+ * Catalog registration slots used by the legacy GATE.CFG linkage rules.
+ * Both bits may only be persisted together; legacy records always strip them.
+ */
+#define CFGMENU_GATE_DEBUG_BRIDGE_SLOT 21u
+#define CFGMENU_GATE_CARD_WRITE_SLOT 30u
+
+typedef enum {
+    CFGMENU_CONFIG_NONE = 0,
+    CFGMENU_CONFIG_GATE = 1,
+    CFGMENU_CONFIG_MODULES_FALLBACK = 2,
+    CFGMENU_CONFIG_INVALID = 3,
+} cfgmenu_config_source_t;
+
 #define CFGMENU_FEATURE_MENU_ROW (UINT32_C(1) << 0)
 #define CFGMENU_FEATURE_DEFAULT_ON (UINT32_C(1) << 1)
 #define CFGMENU_FEATURE_HIDDEN (UINT32_C(1) << 2)
@@ -67,6 +81,26 @@ typedef struct {
     int last_result;
 } cfgmenu_gate_t;
 
+typedef struct {
+    uint64_t enabled_mask;
+    uint8_t master_on;
+    uint8_t rollback_all;
+    uint8_t reset_all;
+} cfgmenu_restore_plan_t;
+
+typedef struct {
+    uint8_t rollback;
+    uint8_t reset;
+    uint8_t default_enabled;
+} cfgmenu_feature_reset_rule_t;
+
+typedef struct {
+    uint8_t rollback_all;
+    uint8_t hide_rows;
+    uint8_t clear_lut_runtime;
+    uint8_t clear_debug_runtime;
+} cfgmenu_master_linkage_t;
+
 uint64_t cfgmenu_feature_bit(uint32_t slot);
 int cfgmenu_feature_default_on(const cfgmenu_feature_t *feature);
 
@@ -101,6 +135,34 @@ int cfgmenu_gate_dispatch_allowed(const cfgmenu_gate_t *gate, uint32_t slot,
                                   int row_bound, int row_visible);
 int cfgmenu_gate_feature_enabled(const cfgmenu_gate_t *gate, uint32_t id_code);
 int cfgmenu_gate_feature_allowed(const cfgmenu_gate_t *gate, const char *id);
+
+/*
+ * Remaining gate policy migrated from the Port:
+ * - GATE.CFG is authoritative; MODULES.CFG is read only when GATE.CFG is
+ *   absent. An unreadable or invalid GATE.CFG fails closed instead of
+ *   falling back to MODULES.CFG.
+ */
+cfgmenu_config_source_t cfgmenu_gate_config_source(int gate_present,
+                                                   int gate_valid,
+                                                   int modules_present);
+
+/* FXGT4 keeps the debug/write pair only when both bits are set; every legacy
+ * record format (FXGT3/FXGT2/FXGT1) strips both bits on load. */
+uint64_t cfgmenu_gate_developer_mode_mask(uint64_t enabled_mask, int legacy);
+
+/* Restore-default plan: master off, default mask, rollback and reset all. */
+int cfgmenu_gate_restore_defaults(const cfgmenu_gate_t *gate,
+                                  cfgmenu_restore_plan_t *out);
+int cfgmenu_gate_feature_reset_rule(const cfgmenu_gate_t *gate,
+                                    uint32_t id_code,
+                                    cfgmenu_feature_reset_rule_t *out);
+
+/* Master-off linkage requirements reported to the Port runtime. */
+int cfgmenu_gate_master_linkage(int on, cfgmenu_master_linkage_t *out);
+
+/* LUT config restore gate: only master-on, LUT-enabled, not yet restored. */
+int cfgmenu_gate_lut_restore_ready(int master_on, int lut_enabled,
+                                    int already_restored);
 
 #ifdef __cplusplus
 }

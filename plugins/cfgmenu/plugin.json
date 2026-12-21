@@ -8,6 +8,7 @@
   "sources": [
     "src/switch_policy.c",
     "src/fxmc_config.c",
+    "src/gate_record.c",
     "src/menu.c"
   ],
   "includes": [

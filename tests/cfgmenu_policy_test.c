@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "cfgmenu_fxmc.h"
+#include "cfgmenu_gate_record.h"
 #include "cfgmenu_switch_policy.h"
 
 static unsigned passed_cases;
@@ -562,6 +563,169 @@ static void test_fxmc_gate_roundtrip(void)
           "fxmc gate roundtrip is byte stable");
 }
 
+static void test_gate_policy_and_records(void)
+{
+    cfgmenu_gate_t gate;
+    cfgmenu_restore_plan_t plan;
+    cfgmenu_feature_reset_rule_t rule;
+    cfgmenu_master_linkage_t linkage;
+    cfgmenu_fxmc_config_t config;
+    cfgmenu_fxmc_config_t sentinel;
+    uint8_t record[CFGMENU_GATE_RECORD_BYTES];
+    uint8_t bad[CFGMENU_GATE_RECORD_BYTES];
+    const uint64_t debug_bit = UINT64_C(1) << CFGMENU_GATE_DEBUG_BRIDGE_SLOT;
+    const uint64_t write_bit = UINT64_C(1) << CFGMENU_GATE_CARD_WRITE_SLOT;
+    const uint64_t pair = debug_bit | write_bit;
+    const cfgmenu_catalog_slot_t slots[] = {
+        {"battery_guard", 0u},
+        {"gyro_gcsv", 4u},
+        {"cfgmenu", 1u},
+    };
+
+    check(cfgmenu_gate_config_source(1, 1, 1) == CFGMENU_CONFIG_GATE &&
+              cfgmenu_gate_config_source(1, 0, 1) == CFGMENU_CONFIG_INVALID &&
+              cfgmenu_gate_config_source(0, 0, 1) ==
+                  CFGMENU_CONFIG_MODULES_FALLBACK &&
+              cfgmenu_gate_config_source(0, 0, 0) == CFGMENU_CONFIG_NONE,
+          "gate config source precedence and fail-closed linkage");
+    check(cfgmenu_gate_developer_mode_mask(pair | UINT64_C(1), 0) ==
+              (pair | UINT64_C(1)) &&
+              cfgmenu_gate_developer_mode_mask(pair | UINT64_C(1), 1) ==
+                  UINT64_C(1) &&
+              cfgmenu_gate_developer_mode_mask(debug_bit | UINT64_C(1), 0) ==
+                  UINT64_C(1) &&
+              cfgmenu_gate_developer_mode_mask(write_bit | UINT64_C(1), 0) ==
+                  UINT64_C(1),
+          "gate developer mode pair linkage");
+
+    check(setup_standard(&gate, 1) &&
+              cfgmenu_gate_restore_defaults(&gate, &plan) == CFGMENU_GATE_OK &&
+              plan.master_on == 0u && plan.enabled_mask == UINT64_C(0x4) &&
+              plan.rollback_all == 1u && plan.reset_all == 1u,
+          "gate restore defaults plan");
+    check(cfgmenu_gate_restore_defaults(NULL, &plan) ==
+              CFGMENU_GATE_ERR_INVALID &&
+              cfgmenu_gate_restore_defaults(&gate, NULL) ==
+                  CFGMENU_GATE_ERR_INVALID,
+          "gate restore defaults validation");
+    check(cfgmenu_gate_feature_reset_rule(&gate, 3u, &rule) ==
+              CFGMENU_GATE_OK &&
+              rule.rollback == 1u && rule.reset == 1u &&
+              rule.default_enabled == 1u &&
+              cfgmenu_gate_feature_reset_rule(&gate, 1u, &rule) ==
+                  CFGMENU_GATE_OK &&
+              rule.default_enabled == 0u &&
+              cfgmenu_gate_feature_reset_rule(&gate, 4u, &rule) ==
+                  CFGMENU_GATE_OK &&
+              rule.default_enabled == 0u &&
+              cfgmenu_gate_feature_reset_rule(&gate, 99u, &rule) ==
+                  CFGMENU_GATE_ERR_NOT_FOUND &&
+              cfgmenu_gate_feature_reset_rule(NULL, 3u, &rule) ==
+                  CFGMENU_GATE_ERR_INVALID,
+          "gate feature reset rule");
+
+    check(cfgmenu_gate_master_linkage(1, &linkage) == CFGMENU_GATE_OK &&
+              linkage.rollback_all == 0u && linkage.hide_rows == 0u &&
+              linkage.clear_lut_runtime == 0u &&
+              linkage.clear_debug_runtime == 0u &&
+              cfgmenu_gate_master_linkage(0, &linkage) == CFGMENU_GATE_OK &&
+              linkage.rollback_all == 1u && linkage.hide_rows == 1u &&
+              linkage.clear_lut_runtime == 1u &&
+              linkage.clear_debug_runtime == 1u &&
+              cfgmenu_gate_master_linkage(0, NULL) ==
+                  CFGMENU_GATE_ERR_INVALID,
+          "gate master linkage rules");
+    check(cfgmenu_gate_lut_restore_ready(1, 1, 0) == 1 &&
+              cfgmenu_gate_lut_restore_ready(0, 1, 0) == 0 &&
+              cfgmenu_gate_lut_restore_ready(1, 0, 0) == 0 &&
+              cfgmenu_gate_lut_restore_ready(1, 1, 1) == 0,
+          "gate LUT config restore linkage");
+
+    check(cfgmenu_gate_record_encode(record, 1, pair | UINT64_C(3)) == 0 &&
+              memcmp(record, "FXGT4\0\0", 8u) == 0 &&
+              read_le32(record + 8u) == 1u &&
+              read_le64(record + 12u) == (pair | UINT64_C(3)) &&
+              read_le32(record + 20u) == cfgmenu_crc32(record, 20u),
+          "gate record FXGT4 encode");
+    sentinel.master_on = 7u;
+    sentinel.enabled_mask = UINT64_C(0xdeadbeef);
+    check(cfgmenu_gate_record_decode(record, sizeof(record), &config) == 0 &&
+              config.master_on == 1u &&
+              config.enabled_mask == (pair | UINT64_C(3)),
+          "gate record FXGT4 decode keeps developer pair");
+    memcpy(bad, record, sizeof(bad));
+    bad[4] = (uint8_t)'3';
+    refresh_crc(bad);
+    check(cfgmenu_gate_record_decode(bad, sizeof(bad), &config) == 0 &&
+              config.master_on == 1u &&
+              config.enabled_mask == UINT64_C(3),
+          "gate record FXGT3 decode strips developer pair");
+    check(cfgmenu_gate_record_encode(record, 1, debug_bit | UINT64_C(3)) == 0 &&
+              cfgmenu_gate_record_decode(record, sizeof(record), &config) == 0 &&
+              config.enabled_mask == UINT64_C(3),
+          "gate record FXGT4 strips lone developer bit");
+
+    memset(bad, 0, sizeof(bad));
+    memcpy(bad, "FXGT2\0\0", 8u);
+    uint32_t master = 1u;
+    uint32_t mask32 = (uint32_t)(pair | UINT64_C(3));
+    memcpy(bad + 8u, &master, 4u);
+    memcpy(bad + 12u, &mask32, 4u);
+    write_le32(bad + 16u, cfgmenu_crc32(bad, 16u));
+    check(cfgmenu_gate_record_decode(bad, CFGMENU_GATE_RECORD_V2_BYTES,
+                                     &config) == 0 &&
+              config.master_on == 1u && config.enabled_mask == UINT64_C(3),
+          "gate record FXGT2 decode migrates mask");
+
+    memset(bad, 0, sizeof(bad));
+    memcpy(bad, "FXGT1\0\0", 8u);
+    memcpy(bad + 8u, &master, 4u);
+    write_le32(bad + 12u, cfgmenu_crc32(bad, 12u));
+    check(cfgmenu_gate_record_decode(bad, CFGMENU_GATE_RECORD_V1_BYTES,
+                                     &config) == 0 &&
+              config.master_on == 1u &&
+              config.enabled_mask == cfgmenu_gate_developer_mode_mask(
+                  CFGMENU_GATE_LEGACY_DEFAULT_MASK, 1),
+          "gate record FXGT1 decode uses fixed legacy mask");
+
+    memcpy(bad, record, sizeof(bad));
+    bad[12] ^= 0x01u;
+    check(cfgmenu_gate_record_decode(bad, sizeof(bad), &sentinel) == -1 &&
+              sentinel.master_on == 7u &&
+              sentinel.enabled_mask == UINT64_C(0xdeadbeef),
+          "gate record decode failure preserves output");
+    check(cfgmenu_gate_record_encode(NULL, 1, 0u) == -1 &&
+              cfgmenu_gate_record_decode(NULL, sizeof(record), &config) == -1 &&
+              cfgmenu_gate_record_decode(record, 23u, &config) == -1 &&
+              cfgmenu_gate_record_decode(record, sizeof(record), NULL) == -1,
+          "gate record codec validation");
+
+    {
+        const char text[] =
+            "master=0\ngyro_gcsv=1\nunknown=1\nbattery_guard=0\ncfgmenu=1";
+        check(cfgmenu_modules_cfg_parse(text, sizeof(text) - 1u, slots,
+                                        sizeof(slots) / sizeof(slots[0]),
+                                        &config) == 0 &&
+                  config.master_on == 0u &&
+                  config.enabled_mask ==
+                      ((UINT64_C(1) << 4) | (UINT64_C(1) << 1)),
+              "modules cfg fallback parses master and ids");
+    }
+    {
+        const char text[] = "gyro_gcsv=1\n";
+        check(cfgmenu_modules_cfg_parse(text, sizeof(text) - 1u, slots,
+                                        sizeof(slots) / sizeof(slots[0]),
+                                        &config) == 0 &&
+                  config.master_on == 1u &&
+                  config.enabled_mask == (UINT64_C(1) << 4),
+              "modules cfg fallback defaults master on");
+    }
+    check(cfgmenu_modules_cfg_parse(NULL, 0u, slots, 1u, &config) == -1 &&
+              cfgmenu_modules_cfg_parse("", 0u, NULL, 1u, &config) == -1 &&
+              cfgmenu_modules_cfg_parse("", 0u, slots, 0u, NULL) == -1,
+          "modules cfg fallback validation");
+}
+
 int main(void)
 {
     test_fxmc();
@@ -571,6 +735,7 @@ int main(void)
     test_feature_changes();
     test_factory_dispatch_permissions();
     test_fxmc_gate_roundtrip();
+    test_gate_policy_and_records();
     printf("SUMMARY %u PASS %u FAIL\n", passed_cases, failed_cases);
     return failed_cases == 0u ? 0 : 1;
 }
