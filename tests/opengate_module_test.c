@@ -28,9 +28,8 @@ static uint32_t sim_revision;
 static uint32_t open_fail_left;
 static uint32_t status_busy_left;
 static uint32_t stale_policy_left;
-static uint32_t open_calls, close_calls, status_calls, policy_calls, af_calls;
+static uint32_t open_calls, close_calls, status_calls, policy_calls;
 static FxZ63OpenGatePolicySet last_policy;
-static FxZ63OpenGateAfPolicySet last_af;
 
 int fenestra_module_entry(const FxModuleServices *base);
 
@@ -106,16 +105,6 @@ static void dispatch(const FxServiceRequest *request, FxServiceReply *reply) {
         reply->value[0] = sim_revision;
         return;
     }
-    if (op == FX_Z63_OPENGATE_AF_POLICY) {
-        CHECK(request->bytes == (uint32_t)sizeof(FxZ63OpenGateAfPolicySet));
-        ++af_calls;
-        memcpy(&last_af, request->data, sizeof(last_af));
-        CHECK(last_af.expected_revision == sim_revision);
-        ++sim_revision;
-        reply_begin(reply, request, FX_OK);
-        reply->value[0] = sim_revision;
-        return;
-    }
     reply_begin(reply, request, FX_ARGUMENT);
 }
 
@@ -163,24 +152,22 @@ int main(void) {
     stale_policy_left = 1u;
 
     /* Boot retries, BUSY status and a STALE policy each recover. */
-    for (uint32_t i = 0u; i < 120u && af_calls == 0u; ++i)
+    for (uint32_t i = 0u; i < 120u; ++i)
         invoke(FX_EVENT_TICK);
     CHECK(open_calls == 2u);
     CHECK(status_calls >= 3u);
     CHECK(policy_calls == 2u);
-    CHECK(af_calls == 1u);
-    CHECK(sim_revision == 8u);
+    CHECK(sim_revision == 7u);
 
     og_policy_config_t config;
     CHECK(og_policy_config(&config));
     CHECK(memcmp((const uint8_t *)&last_policy + sizeof(uint32_t), &config,
                  sizeof(config)) == 0);
-    og_af_policy_config_t af_config;
-    CHECK(og_af_policy_config(&af_config));
-    CHECK(memcmp((const uint8_t *)&last_af + sizeof(uint32_t), &af_config,
-                 sizeof(af_config)) == 0);
     CHECK(last_policy.expected_revision == 6u);
-    CHECK(last_af.expected_revision == 7u);
+
+    /* Ready after the single policy publication. */
+    tick(5u);
+    CHECK(status_calls >= 3u && policy_calls == 2u);
 
     /* Ready is quiet: no further calls until stop. */
     const uint32_t status_before = status_calls;
@@ -194,7 +181,7 @@ int main(void) {
     invoke(FX_EVENT_TICK);
     CHECK(close_calls == 1u);
     tick(5u);
-    CHECK(close_calls == 1u && policy_calls == 2u && af_calls == 1u);
+    CHECK(close_calls == 1u && policy_calls == 2u);
 
     printf("PASS opengate_module: %d checks passed\n", checks_run);
     return 0;

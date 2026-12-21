@@ -38,13 +38,6 @@ static inline FxResult fx_sdk_z63_opengate_policy(FxSdkClient *c,
                            FX_Z63_OPENGATE_POLICY, 0u, policy,
                            (uint32_t)sizeof(*policy));
 }
-static inline FxResult fx_sdk_z63_opengate_af_policy(FxSdkClient *c,
-    const FxServiceModule *a, uint64_t binding, const FxZ63OpenGateAfPolicySet *policy) {
-    if (!policy) return FX_ARGUMENT;
-    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
-                           FX_Z63_OPENGATE_AF_POLICY, 0u, policy,
-                           (uint32_t)sizeof(*policy));
-}
 #endif
 #define FX_Z63_MENU2_VERSION 2u
 #define FX_Z63_MENU2_TEXT_UTF16 24u

@@ -1,13 +1,13 @@
 /* Open Gate policy plugin for C2.01.
  *
- * The plugin owns the format/tier policy tables, geometry rules and state
- * machine (opengate_policy.c, opengate_config.c). At runtime it opens
- * z63.opengate/v2, reads the Port's policy revision, publishes the core and
- * AF policy sets once, and takes the revision returned by each reply. On stop
- * it closes the binding, which makes the Port detach the policy and restore
- * the stock geometry. The Port keeps only fixed firmware addresses, hooks,
- * buffer occupancy/release and restore primitives; no pointer or firmware
- * address crosses this ABI. */
+ * The plugin owns the format/tier policy and state machine (opengate_policy.c,
+ * opengate_config.c). At runtime it opens z63.opengate/v2, reads the Port's
+ * policy revision, publishes the compact policy set once, and takes the
+ * revision returned by the reply. On stop it closes the binding, which makes
+ * the Port detach the policy and restore the stock geometry. The Port keeps
+ * the native geometry/AF tables, fixed firmware addresses, hooks, buffer
+ * occupancy/release and restore primitives; no pointer or firmware address
+ * crosses this ABI. */
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "opengate_config.h"
@@ -17,8 +17,6 @@
 
 _Static_assert(sizeof(og_policy_config_t) + sizeof(uint32_t) ==
                sizeof(FxZ63OpenGatePolicySet), "Open Gate policy wire layout");
-_Static_assert(sizeof(og_af_policy_config_t) + sizeof(uint32_t) ==
-               sizeof(FxZ63OpenGateAfPolicySet), "Open Gate AF policy wire layout");
 
 static const char *const opengate_services[] = {
     "z63.opengate",
@@ -31,7 +29,6 @@ enum {
     PH_OPEN_WAIT,
     PH_STATUS_WAIT,
     PH_POLICY_WAIT,
-    PH_AF_POLICY_WAIT,
     PH_READY,
     PH_RETRY_STATUS,
     PH_CLOSE_ERROR_WAIT,
@@ -88,20 +85,6 @@ static int submit_policy(const FxServiceModule *api) {
     if (fx_sdk_z63_opengate_policy(&client, api, binding, &set) != FX_OK)
         return 0;
     phase = PH_POLICY_WAIT;
-    return 1;
-}
-
-static int submit_af_policy(const FxServiceModule *api) {
-    og_af_policy_config_t config;
-    if (!og_af_policy_config(&config))
-        return 0;
-    FxZ63OpenGateAfPolicySet set = {0};
-    set.expected_revision = revision;
-    copy_bytes((uint8_t *)&set + sizeof(set.expected_revision),
-               (const uint8_t *)&config, (uint32_t)sizeof(config));
-    if (fx_sdk_z63_opengate_af_policy(&client, api, binding, &set) != FX_OK)
-        return 0;
-    phase = PH_AF_POLICY_WAIT;
     return 1;
 }
 
@@ -169,24 +152,10 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         break;
     case PH_POLICY_WAIT:
         if (reply->result == (uint32_t)FX_OK) {
-            if (!take_revision(reply) || !submit_af_policy(api))
+            if (!take_revision(reply))
                 (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
-        } else if (reply->result == (uint32_t)FX_STALE) {
-            if (!submit_status(api))
-                (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
-        } else if (reply->result == (uint32_t)FX_BUSY) {
-            schedule_retry_status(api, 100u);
-        } else {
-            (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
-        }
-        break;
-    case PH_AF_POLICY_WAIT:
-        if (reply->result == (uint32_t)FX_OK) {
-            if (!take_revision(reply)) {
-                (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
-                break;
-            }
-            phase = PH_READY;
+            else
+                phase = PH_READY;
         } else if (reply->result == (uint32_t)FX_STALE) {
             if (!submit_status(api))
                 (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
