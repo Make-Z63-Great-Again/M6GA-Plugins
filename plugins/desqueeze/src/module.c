@@ -464,9 +464,10 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
         desq.op = DS_OP_ACTIVE;
         break;
     case DS_OP_M2_POLL:
-        if (reply->result == FX_OK && reply->bytes >= 8u) {
-            uint32_t ev = read_u32(reply->data);
-            uint32_t val = read_u32(reply->data + 4u);
+        if (reply->result == FX_OK && reply->bytes >= 12u) {
+            /* FxZ63Menu2Event wire layout: {handle, event, value, reserved}. */
+            uint32_t ev = read_u32(reply->data + 4u);
+            uint32_t val = read_u32(reply->data + 8u);
             if (ev == FX_Z63_MENU2_CONTROL_CHOICE && val < FX_Z63_MENU2_OPTIONS) {
                 desq.m2_shown_valid = 0u; /* beat optimistic slot->value update */
                 desq.m2_dirty = 1u;
