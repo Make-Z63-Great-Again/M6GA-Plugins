@@ -1,0 +1,30 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "pixel_shift",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [
+    "src/pixel_shift_policy.c"
+  ],
+  "includes": [
+    "include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.pixel_shift",
+  "requires": [
+    "camera.photo.pixel_shift",
+    "z63.gate"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "pixel_shift",
+    "name_zh": "像素变化合成",
+    "description": "像素位移帧组选择、NEFX 元数据与合成事务策略（默认关闭）",
+    "default": false,
+    "group": "photo"
+  }
+}

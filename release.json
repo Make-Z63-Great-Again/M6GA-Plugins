@@ -14,6 +14,61 @@
       "source_dir": "plugins/video_color_lut"
     },
     {
+      "id": "pixel_shift",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.photo.pixel_shift",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/pixel_shift"
+    },
+    {
+      "id": "photo_tools",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.photo.tools",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_tools"
+    },
+    {
+      "id": "photo_enhance",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.photo.color",
+        "camera.photo.enhance",
+        "card.files",
+        "z63.gate",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_enhance"
+    },
+    {
+      "id": "cfgmenu",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.gate",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/cfgmenu"
+    },
+    {
+      "id": "dehaze",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.dehaze",
+        "z63.gate",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/dehaze"
+    },
+    {
       "id": "nlog_nr",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -25,6 +80,39 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/nlog_nr"
+    },
+    {
+      "id": "blacklevel",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.sensor.black_level",
+        "z63.gate",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/blacklevel"
+    },
+    {
+      "id": "raw_precapture",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.raw.precapture",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/raw_precapture"
+    },
+    {
+      "id": "gyro_sidecar",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.motion.gyro",
+        "card.files",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/gyro_sidecar"
     }
   ]
 }
