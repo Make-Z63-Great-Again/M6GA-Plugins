@@ -2,6 +2,7 @@
 #include "fenestra_services.h"
 #include "fenestra_z63_sdk.h"
 #include "prc_policy.h"
+#include "prc_record_policy.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include <string.h>
 
 #define TOKEN_PRO_RES UINT64_C(0x55)
+#define TOKEN_RECORD UINT64_C(0x56)
 
 enum {
     EV_OPEN = 1,
@@ -17,6 +19,10 @@ enum {
     EV_POLICY,
     EV_APPLY,
     EV_RESTORE,
+    EV_REC_OPEN,
+    EV_REC_CLOSE,
+    EV_REC_STATUS,
+    EV_REC_POLICY,
     EV_UI_QUERY,
     EV_UI_PAGE,
     EV_UI_CHOICE,
@@ -42,9 +48,12 @@ static uint32_t log_events[256];
 static uint32_t log_count;
 
 static FxZ63ProResStatus sim;
+static FxZ63RecordStatus rec_sim;
 static uint32_t open_fail_left;
 static uint32_t status_busy_left;
 static uint32_t policy_stale_left;
+static uint32_t rec_status_busy_left;
+static uint32_t rec_policy_stale_left;
 static uint32_t close_busy_left;
 static int apply_readback_mismatch;
 static int apply_override_result;
@@ -57,9 +66,13 @@ int fenestra_module_entry(const FxModuleServices *base);
 static uint32_t open_attempts, open_success;
 static uint32_t close_calls, close_ok;
 static uint32_t status_calls, policy_calls, apply_calls, restore_calls;
+static uint32_t rec_open_attempts, rec_open_success;
+static uint32_t rec_status_calls, rec_policy_calls, rec_close_calls;
+static uint32_t rec_begin_calls, rec_stop_calls;
 static uint32_t ui_query_calls, ui_page_calls, ui_choice_calls;
 static uint32_t ui_poll_calls;
 static FxZ63ProResPolicySet last_policy;
+static FxZ63RecordPolicySet last_record_policy;
 static FxZ63ProResApply last_apply;
 static FxZ63ProResRestore last_restore;
 static FxUiControl last_page;
@@ -77,6 +90,13 @@ static uint32_t count_event(uint32_t event)
     for (uint32_t i = 0u; i < log_count; ++i)
         if (log_events[i] == event) ++count;
     return count;
+}
+
+static uint32_t first_event(uint32_t event)
+{
+    for (uint32_t i = 0u; i < log_count; ++i)
+        if (log_events[i] == event) return i;
+    return UINT32_MAX;
 }
 
 static void reset_log(void)
@@ -99,9 +119,18 @@ static void reset_sim(void)
     sim.generation = 3u;
     sim.bound = 1u;
     sim.active = 0u;
+    memset(&rec_sim, 0, sizeof(rec_sim));
+    rec_sim.revision = 1u;
+    rec_sim.phase = FX_Z63_RECORD_IDLE;
+    rec_sim.slot = 0x009f3400u;
+    rec_sim.count = 5u;
+    rec_sim.bound = 1u;
+    rec_sim.active = 0u;
     open_fail_left = 0u;
     status_busy_left = 0u;
     policy_stale_left = 0u;
+    rec_status_busy_left = 0u;
+    rec_policy_stale_left = 0u;
     close_busy_left = 0u;
     apply_readback_mismatch = 0;
     apply_override_result = FX_OK;
@@ -110,9 +139,13 @@ static void reset_sim(void)
     memset(&pending_ui_event, 0, sizeof(pending_ui_event));
     open_attempts = open_success = close_calls = close_ok = 0u;
     status_calls = policy_calls = apply_calls = restore_calls = 0u;
+    rec_open_attempts = rec_open_success = 0u;
+    rec_status_calls = rec_policy_calls = rec_close_calls = 0u;
+    rec_begin_calls = rec_stop_calls = 0u;
     ui_query_calls = ui_page_calls = ui_choice_calls = 0u;
     ui_poll_calls = 0u;
     memset(&last_policy, 0, sizeof(last_policy));
+    memset(&last_record_policy, 0, sizeof(last_record_policy));
     memset(&last_apply, 0, sizeof(last_apply));
     memset(&last_restore, 0, sizeof(last_restore));
     memset(&last_page, 0, sizeof(last_page));
@@ -132,24 +165,40 @@ static void dispatch_open(const FxServiceRequest *request, FxServiceReply *reply
 {
     char name[65];
     CHECK(request->bytes == 64u);
-    CHECK(request->arg[1] == FX_Z63_PRO_RES_VERSION);
     CHECK(request->arg[2] == 0u && request->arg[3] == 0u);
     memcpy(name, request->data, 64u);
     name[64] = 0;
-    CHECK(strcmp(name, FX_Z63_PRO_RES_BINDING) == 0);
-    ++open_attempts;
-    log_event(EV_OPEN);
-    if (open_fail_left > 0u) {
-        --open_fail_left;
-        reply_begin(reply, request, FX_INTERRUPTED);
+    if (strcmp(name, FX_Z63_PRO_RES_BINDING) == 0) {
+        CHECK(request->arg[1] == FX_Z63_PRO_RES_VERSION);
+        ++open_attempts;
+        log_event(EV_OPEN);
+        if (open_fail_left > 0u) {
+            --open_fail_left;
+            reply_begin(reply, request, FX_INTERRUPTED);
+            return;
+        }
+        ++open_success;
+        sim.bound = 1u;
+        reply_begin(reply, request, FX_OK);
+        reply->value[0] = TOKEN_PRO_RES;
+        reply->value[1] = (uint64_t)FX_BIND_DEVICE;
+        reply->value[2] = (uint64_t)FX_CALL_DEVICE;
         return;
     }
-    ++open_success;
-    sim.bound = 1u;
-    reply_begin(reply, request, FX_OK);
-    reply->value[0] = TOKEN_PRO_RES;
-    reply->value[1] = (uint64_t)FX_BIND_DEVICE;
-    reply->value[2] = (uint64_t)FX_CALL_DEVICE;
+    if (strcmp(name, FX_Z63_RECORD_BINDING) == 0) {
+        CHECK(request->arg[1] == FX_Z63_RECORD_VERSION);
+        ++rec_open_attempts;
+        log_event(EV_REC_OPEN);
+        ++rec_open_success;
+        rec_sim.bound = 1u;
+        reply_begin(reply, request, FX_OK);
+        reply->value[0] = TOKEN_RECORD;
+        reply->value[1] = (uint64_t)FX_BIND_DEVICE;
+        reply->value[2] = (uint64_t)FX_CALL_DEVICE;
+        return;
+    }
+    CHECK(0 && "unknown service binding");
+    reply_begin(reply, request, FX_CAPABILITY);
 }
 
 static void dispatch_status(const FxServiceRequest *request,
@@ -292,11 +341,88 @@ static void dispatch_restore(const FxServiceRequest *request,
     reply->value[0] = sim.revision;
 }
 
+static void dispatch_record_call(const FxServiceRequest *request,
+                                 FxServiceReply *reply)
+{
+    if (request->arg[2] == FX_Z63_RECORD_STATUS) {
+        CHECK(request->bytes == 0u);
+        ++rec_status_calls;
+        log_event(EV_REC_STATUS);
+        if (rec_status_busy_left > 0u) {
+            --rec_status_busy_left;
+            reply_begin(reply, request, FX_BUSY);
+            return;
+        }
+        rec_sim.bound = 1u;
+        reply_begin(reply, request, FX_OK);
+        memcpy(reply->data, &rec_sim, sizeof(rec_sim));
+        reply->bytes = (uint32_t)sizeof(rec_sim);
+        return;
+    }
+    if (request->arg[2] == FX_Z63_RECORD_POLICY) {
+        FxZ63RecordPolicySet policy;
+        CHECK(request->bytes == (uint32_t)sizeof(policy));
+        memcpy(&policy, request->data, sizeof(policy));
+        ++rec_policy_calls;
+        log_event(EV_REC_POLICY);
+        if (rec_policy_stale_left > 0u) {
+            --rec_policy_stale_left;
+            ++rec_sim.revision;
+            reply_begin(reply, request, FX_STALE);
+            return;
+        }
+        CHECK(policy.expected_revision == rec_sim.revision);
+        CHECK(policy.stock_slot == 0x009f3400u);
+        CHECK(policy.open_slot == 0x00bb5600u);
+        CHECK(policy.stock_count == 5u && policy.open_count == 4u);
+        CHECK(policy.stock_header == 0x20000u);
+        CHECK(policy.handle_tag == 0x50u && policy.handle_index_max == 10u);
+        CHECK(policy.file_type_h265 == 2u && policy.file_type_h26510 == 3u);
+        CHECK(policy.uhd_size == 2u && policy.rate_first == 6u &&
+              policy.rate_last == 8u && policy.mode_explicit == 2u);
+        CHECK(policy.auto_enabled == 1u && policy.stage_reject == 5u);
+        CHECK(policy.kind_h265 == FX_Z63_RECORD_KIND_H265);
+        CHECK(policy.pair_key == 2u && policy.pair_open[0] == 0x0f00u &&
+              policy.pair_open[1] == 0x0a00u);
+        CHECK(policy.reg_out_size[0] == 0x960000u &&
+              policy.reg_out_half[1] == 0x640000u);
+        CHECK(policy.bld_rows_out == 0xa00u &&
+              policy.bld_rows_out_low == 0x500u &&
+              policy.bld_extra_out == 0x400500u);
+        CHECK(policy.stop_open_arg == 3u && policy.stop_stock_arg == 2u);
+        CHECK(policy.geom_width == 6064u && policy.geom_height_in == 3432u &&
+              policy.geom_height_out == 4040u);
+        CHECK(policy.rate_out_rows == 0xa00u);
+        CHECK(policy.nctg_in == 0x08700f00u &&
+              policy.nctg_out == 0x0a000f00u);
+        CHECK(policy.reserved[0] == 0u && policy.reserved[1] == 0u &&
+              policy.reserved[2] == 0u && policy.reserved[3] == 0u);
+        last_record_policy = policy;
+        ++rec_sim.revision;
+        reply_begin(reply, request, FX_OK);
+        reply->value[0] = rec_sim.revision;
+        return;
+    }
+    if (request->arg[2] == FX_Z63_RECORD_BEGIN) {
+        ++rec_begin_calls;
+        CHECK(0 && "plugin must not auto-BEGIN the record session");
+    } else if (request->arg[2] == FX_Z63_RECORD_STOP) {
+        ++rec_stop_calls;
+        CHECK(0 && "plugin must not drive record STOP before teardown");
+    }
+    CHECK(0 && "unexpected record_session operation");
+    reply_begin(reply, request, FX_ARGUMENT);
+}
+
 static void dispatch_call(const FxServiceRequest *request,
                           FxServiceReply *reply)
 {
-    CHECK(request->arg[1] == TOKEN_PRO_RES);
     CHECK(request->arg[3] == 0u);
+    if (request->arg[1] == TOKEN_RECORD) {
+        dispatch_record_call(request, reply);
+        return;
+    }
+    CHECK(request->arg[1] == TOKEN_PRO_RES);
     if (request->arg[2] == FX_Z63_PRO_RES_STATUS) {
         dispatch_status(request, reply);
         return;
@@ -329,6 +455,14 @@ static void dispatch_platform(const FxServiceRequest *request,
         return;
     }
     if (request->arg[0] == FX_BIND_CLOSE) {
+        if (request->arg[1] == TOKEN_RECORD) {
+            CHECK(request->bytes == 0u);
+            ++rec_close_calls;
+            log_event(EV_REC_CLOSE);
+            rec_sim.bound = 0u;
+            reply_begin(reply, request, FX_OK);
+            return;
+        }
         CHECK(request->arg[1] == TOKEN_PRO_RES);
         CHECK(request->bytes == 0u);
         ++close_calls;
@@ -487,14 +621,20 @@ int main(void)
     open_fail_left = 2u;
     status_busy_left = 1u;
     policy_stale_left = 1u;
+    rec_status_busy_left = 1u;
+    rec_policy_stale_left = 1u;
 
     /* Boot retries and transient BUSY/STALE never publish an APPLY. */
-    for (uint32_t i = 0u; i < 300u && ui_choice_calls == 0u; ++i)
+    for (uint32_t i = 0u; i < 400u && ui_choice_calls == 0u; ++i)
         invoke(FX_EVENT_TICK, 0u);
     CHECK(open_attempts == 3u);
     CHECK(open_success == 1u);
     CHECK(status_calls >= 3u);
     CHECK(policy_calls == 2u);
+    CHECK(rec_open_attempts == 1u && rec_open_success == 1u);
+    CHECK(rec_status_calls == 3u && rec_policy_calls == 2u);
+    CHECK(rec_begin_calls == 0u && rec_stop_calls == 0u);
+    CHECK(rec_close_calls == 0u);
     CHECK(ui_query_calls == 1u);
     CHECK(ui_page_calls == 1u);
     CHECK(ui_choice_calls == 1u);
@@ -502,6 +642,20 @@ int main(void)
     CHECK(sim.file_type == 2u && sim.tone == 0u && sim.grade == 0u);
     CHECK(sim.captured == 0u && sim.writer_active == 0u);
     CHECK(last_policy.expected_revision == sim.revision);
+    CHECK(last_record_policy.expected_revision == 2u);
+    CHECK(last_record_policy.auto_enabled == 1u);
+    CHECK(last_record_policy.stock_slot == 0x009f3400u);
+    CHECK(last_record_policy.open_slot == 0x00bb5600u);
+    CHECK(last_record_policy.geom_height_out == 4040u);
+    const uint32_t e_prores_policy = first_event(EV_POLICY);
+    const uint32_t e_rec_open = first_event(EV_REC_OPEN);
+    const uint32_t e_rec_status = first_event(EV_REC_STATUS);
+    const uint32_t e_rec_policy = first_event(EV_REC_POLICY);
+    const uint32_t e_ui_query = first_event(EV_UI_QUERY);
+    CHECK(e_prores_policy < e_rec_open);
+    CHECK(e_rec_open < e_rec_status);
+    CHECK(e_rec_status < e_rec_policy);
+    CHECK(e_rec_policy < e_ui_query);
     CHECK(last_page.id == 1u && last_page.parent == 0u);
     CHECK(last_page.kind == FX_UI_PAGE);
     CHECK((last_page.flags & (FX_UI_VISIBLE | FX_UI_ENABLED | FX_UI_ROOT)) ==
@@ -611,18 +765,24 @@ int main(void)
     reset_log();
     close_busy_left = 1u;
     invoke(FX_EVENT_STOP, 0u);
-    for (uint32_t i = 0u; i < 60u && close_ok == 0u; ++i)
+    for (uint32_t i = 0u; i < 80u && rec_close_calls == 0u; ++i)
         invoke(FX_EVENT_TICK, 0u);
+    tick(3u);
     CHECK(restore_calls == 2u);
     CHECK(close_calls == 2u && close_ok == 1u);
+    CHECK(rec_close_calls == 1u);
+    CHECK(rec_begin_calls == 0u && rec_stop_calls == 0u);
     CHECK(count_event(EV_RESTORE) == 1u);
     CHECK(count_event(EV_CLOSE) == 2u);
-    uint32_t rest = UINT32_MAX, close = UINT32_MAX;
+    CHECK(count_event(EV_REC_CLOSE) == 1u);
+    uint32_t rest = UINT32_MAX, close = UINT32_MAX, rec_close = UINT32_MAX;
     for (uint32_t i = 0u; i < log_count; ++i) {
         if (log_events[i] == EV_RESTORE && rest == UINT32_MAX) rest = i;
         if (log_events[i] == EV_CLOSE && close == UINT32_MAX) close = i;
+        if (log_events[i] == EV_REC_CLOSE && rec_close == UINT32_MAX) rec_close = i;
     }
     CHECK(rest < close);
+    CHECK(close < rec_close);
     CHECK(sim.file_type == 2u && sim.tone == 0u && sim.captured == 0u);
     CHECK(sim.grade == FX_Z63_PRO_RES_GRADE_HQ);
     CHECK(sim.writer_active == 0u &&

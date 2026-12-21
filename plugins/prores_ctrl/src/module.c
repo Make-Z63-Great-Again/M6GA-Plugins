@@ -7,15 +7,22 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "prc_policy.h"
+#include "prc_record_policy.h"
 
 _Static_assert(sizeof(prc_policy_config_t) + sizeof(uint32_t) ==
                sizeof(FxZ63ProResPolicySet), "ProRes policy wire layout");
+_Static_assert(sizeof(prc_record_policy_config_t) + sizeof(uint32_t) ==
+               sizeof(FxZ63RecordPolicySet), "record policy wire layout");
 
 enum {
     PH_BOOT = 0,
     PH_OPEN_WAIT,
     PH_OPEN_STATUS_WAIT,
     PH_POLICY_WAIT,
+    PH_RECORD_OPEN_WAIT,
+    PH_RECORD_OPEN_RETRY,
+    PH_RECORD_STATUS_WAIT,
+    PH_RECORD_POLICY_WAIT,
     PH_UI_QUERY_WAIT,
     PH_UI_PAGE_WAIT,
     PH_UI_CHOICE_WAIT,
@@ -27,8 +34,10 @@ enum {
     PH_POST_VERIFY_WAIT,
     PH_RESTORE_WAIT,
     PH_CLOSE_AFTER_ERROR_WAIT,
+    PH_CLOSE_RECORD_AFTER_ERROR_WAIT,
     PH_STOP_RESTORE_WAIT,
     PH_STOP_CLOSE_WAIT,
+    PH_STOP_RECORD_CLOSE_WAIT,
     PH_STOPPED,
 };
 
@@ -40,8 +49,10 @@ enum { DESIRED_NONE = UINT32_MAX };
 
 static FxSdkClient client;
 static uint64_t binding;
+static uint64_t record_binding;
 static uint32_t phase;
 static uint32_t revision;
+static uint32_t record_revision;
 static uint32_t ui_caps;
 static uint32_t ui_choice_ready;
 static uint32_t shown_value;
@@ -54,6 +65,7 @@ static uint64_t next_status_ms;
 static uint32_t stop_requested;
 static prc_state policy;
 static FxZ63ProResStatus status;
+static FxZ63RecordStatus record_status;
 
 static const char *const grade_labels[PRC_GRADE_COUNT] = {
     "422 HQ", "422", "422 LT", "422 Proxy",
@@ -141,6 +153,53 @@ static int submit_policy(const FxServiceModule *api) {
     return 1;
 }
 
+static int parse_record_status(const FxServiceReply *reply) {
+    if (reply->result != (uint32_t)FX_OK ||
+        reply->bytes != (uint32_t)sizeof(record_status))
+        return 0;
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(record_status); ++i)
+        ((uint8_t *)&record_status)[i] = reply->data[i];
+    record_revision = record_status.revision;
+    return 1;
+}
+
+static int submit_record_open(const FxServiceModule *api) {
+    if (fx_sdk_open(&client, api, FX_Z63_RECORD_BINDING,
+                    FX_Z63_RECORD_VERSION) != FX_OK)
+        return 0;
+    phase = PH_RECORD_OPEN_WAIT;
+    return 1;
+}
+
+static void schedule_record_open(const FxServiceModule *api, uint32_t delay) {
+    record_binding = 0u;
+    phase = PH_RECORD_OPEN_RETRY;
+    next_retry_ms = api->time_ms + delay;
+}
+
+static int submit_record_status(const FxServiceModule *api, uint32_t next_phase) {
+    if (fx_sdk_z63_record_status(&client, api, record_binding) != FX_OK)
+        return 0;
+    phase = next_phase;
+    return 1;
+}
+
+static int submit_record_policy(const FxServiceModule *api) {
+    prc_record_policy_config_t config;
+    if (!prc_record_policy_config(&config))
+        return 0;
+    FxZ63RecordPolicySet set = {0};
+    set.expected_revision = record_revision;
+    const uint8_t *src = (const uint8_t *)&config;
+    uint8_t *dst = (uint8_t *)&set + sizeof(set.expected_revision);
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(config); ++i)
+        dst[i] = src[i];
+    if (fx_sdk_z63_record_policy(&client, api, record_binding, &set) != FX_OK)
+        return 0;
+    phase = PH_RECORD_POLICY_WAIT;
+    return 1;
+}
+
 static int queue_choice(const FxServiceModule *api, uint32_t value,
                         uint32_t enabled) {
     if (value >= PRC_GRADE_COUNT)
@@ -207,6 +266,15 @@ static void schedule_boot(const FxServiceModule *api, uint32_t delay) {
 
 static int begin_close(const FxServiceModule *api, uint32_t wait_phase) {
     if (!binding) {
+        if (record_binding) {
+            if (fx_sdk_platform(&client, api, FX_BIND_CLOSE, record_binding,
+                                0u, 0u, 0, 0u) != FX_OK)
+                return 0;
+            phase = wait_phase == PH_STOP_CLOSE_WAIT
+                        ? PH_STOP_RECORD_CLOSE_WAIT
+                        : PH_CLOSE_RECORD_AFTER_ERROR_WAIT;
+            return 1;
+        }
         phase = wait_phase == PH_STOP_CLOSE_WAIT ? PH_STOPPED : PH_BOOT;
         next_retry_ms = api->time_ms + 500u;
         return 0;
@@ -278,7 +346,7 @@ static int handle_event(const FxServiceModule *api, const FxUiEvent *event) {
 
 static int begin_stop(const FxServiceModule *api) {
     if (!binding) {
-        phase = PH_STOPPED;
+        (void)begin_close(api, PH_STOP_CLOSE_WAIT);
         return 0;
     }
     if (policy.captured || policy.pending) {
@@ -292,9 +360,14 @@ static int begin_stop(const FxServiceModule *api) {
 }
 
 static int finish_stop_close(const FxServiceModule *api) {
-    (void)api;
     binding = 0u;
     desired_grade = DESIRED_NONE;
+    if (record_binding) {
+        if (fx_sdk_platform(&client, api, FX_BIND_CLOSE, record_binding,
+                            0u, 0u, 0, 0u) == FX_OK)
+            phase = PH_STOP_RECORD_CLOSE_WAIT;
+        return 0;
+    }
     phase = PH_STOPPED;
     return 0;
 }
@@ -316,6 +389,13 @@ static int handle_stop_reply(const FxServiceModule *api,
         (reply->result == (uint32_t)FX_OK ||
          reply->result == (uint32_t)FX_STATE))
         return finish_stop_close(api);
+    if (phase == PH_STOP_RECORD_CLOSE_WAIT &&
+        (reply->result == (uint32_t)FX_OK ||
+         reply->result == (uint32_t)FX_STATE)) {
+        record_binding = 0u;
+        desired_grade = DESIRED_NONE;
+        phase = PH_STOPPED;
+    }
     return 0;
 }
 
@@ -343,13 +423,47 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         break;
     case PH_POLICY_WAIT:
         if (reply->result == (uint32_t)FX_OK) {
-            if (fx_sdk_ui_query(&client, api, 0u) != FX_OK)
-                schedule_boot(api, 100u);
-            else
-                phase = PH_UI_QUERY_WAIT;
+            if (!submit_record_open(api))
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
         } else if (reply->result == (uint32_t)FX_STALE) {
             if (!submit_status(api, PH_OPEN_STATUS_WAIT))
-                schedule_boot(api, 100u);
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        } else {
+            (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        }
+        break;
+    case PH_RECORD_OPEN_WAIT:
+        if (reply->result == (uint32_t)FX_OK && reply->value[0]) {
+            record_binding = reply->value[0];
+            if (!submit_record_status(api, PH_RECORD_STATUS_WAIT))
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        } else if (reply->result == (uint32_t)FX_BUSY) {
+            schedule_record_open(api, 100u);
+        } else {
+            schedule_record_open(api, 500u);
+        }
+        break;
+    case PH_RECORD_STATUS_WAIT:
+        if (parse_record_status(reply)) {
+            if (!submit_record_policy(api))
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        } else if (reply->result == (uint32_t)FX_BUSY) {
+            if (!submit_record_status(api, PH_RECORD_STATUS_WAIT))
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        } else {
+            (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+        }
+        break;
+    case PH_RECORD_POLICY_WAIT:
+        if (reply->result == (uint32_t)FX_OK) {
+            if (fx_sdk_ui_query(&client, api, 0u) != FX_OK)
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
+            else
+                phase = PH_UI_QUERY_WAIT;
+        } else if (reply->result == (uint32_t)FX_STALE ||
+                   reply->result == (uint32_t)FX_BUSY) {
+            if (!submit_record_status(api, PH_RECORD_STATUS_WAIT))
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
         } else {
             (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
         }
@@ -363,7 +477,7 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
                 (void)refresh_choice(api, 1);
         } else if (reply->result == (uint32_t)FX_BUSY) {
             if (fx_sdk_ui_query(&client, api, 0u) != FX_OK)
-                schedule_boot(api, 100u);
+                (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
         } else {
             (void)queue_page(api);
         }
@@ -482,14 +596,28 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         break;
     case PH_CLOSE_AFTER_ERROR_WAIT:
         binding = 0u;
+        if (record_binding) {
+            if (fx_sdk_platform(&client, api, FX_BIND_CLOSE, record_binding,
+                                0u, 0u, 0, 0u) == FX_OK) {
+                phase = PH_CLOSE_RECORD_AFTER_ERROR_WAIT;
+                break;
+            }
+        }
+        record_binding = 0u;
+        phase = PH_BOOT;
+        next_retry_ms = api->time_ms + 500u;
+        break;
+    case PH_CLOSE_RECORD_AFTER_ERROR_WAIT:
+        record_binding = 0u;
         phase = PH_BOOT;
         next_retry_ms = api->time_ms + 500u;
         break;
     case PH_STOP_RESTORE_WAIT:
     case PH_STOP_CLOSE_WAIT:
+    case PH_STOP_RECORD_CLOSE_WAIT:
         return handle_stop_reply(api, reply);
     default:
-        schedule_boot(api, 100u);
+        (void)begin_close(api, PH_CLOSE_AFTER_ERROR_WAIT);
         break;
     }
     return 0;
@@ -502,6 +630,10 @@ static int drive(const FxServiceModule *api) {
     case PH_BOOT:
         if (api->time_ms >= next_retry_ms)
             (void)submit_open(api);
+        break;
+    case PH_RECORD_OPEN_RETRY:
+        if (api->time_ms >= next_retry_ms)
+            (void)submit_record_open(api);
         break;
     case PH_EVENTS_SUBMIT:
         if (api->time_ms >= next_status_ms) {
@@ -542,7 +674,8 @@ int fenestra_module_entry(const FxModuleServices *base) {
         if (taken != FX_OK)
             return (int)taken;
         if (stop_requested && (phase == PH_STOP_RESTORE_WAIT ||
-                               phase == PH_STOP_CLOSE_WAIT))
+                               phase == PH_STOP_CLOSE_WAIT ||
+                               phase == PH_STOP_RECORD_CLOSE_WAIT))
             return handle_stop_reply(api, &reply);
         (void)handle_reply(api, &reply);
     }

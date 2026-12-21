@@ -320,13 +320,46 @@ def test_prores_policy_host() -> None:
               output.splitlines()[-1] if output else "")
 
 
+def test_prores_record_policy_host() -> None:
+    compiler = find_c_compiler()
+    check("prores_ctrl: record policy compiler available", compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    plugin_dir = ROOT / "plugins" / "prores_ctrl"
+    with tempfile.TemporaryDirectory(prefix="m6ga-prores-record-") as temporary:
+        binary = Path(temporary) / (
+            "prc_record_policy_test.exe" if os.name == "nt"
+            else "prc_record_policy_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "prc_record_policy.c"),
+            str(ROOT / "tests" / "prc_record_policy_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("prores_ctrl: record policy test builds", built.returncode == 0,
+              detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], capture_output=True, text=True,
+                                env=env)
+        output = (result.stdout + result.stderr).strip()
+        check("prores_ctrl: record policy tests pass", result.returncode == 0,
+              output.splitlines()[-1] if output else "")
+
+
 def test_prores_module_contract() -> None:
     plugin_dir = ROOT / "plugins" / "prores_ctrl"
     manifest = load_json(plugin_dir / "plugin.json")
     if manifest is None:
         return
-    expected_services = {"z63.prores"}
-    check("prores_ctrl: requires only z63.prores",
+    expected_services = {"z63.prores", "camera.video.record_session"}
+    check("prores_ctrl: requires prores and record_session",
           set(manifest.get("requires", [])) == expected_services,
           f"requires={manifest.get('requires')}")
     module = plugin_dir / "src" / "module.c"
@@ -335,6 +368,9 @@ def test_prores_module_contract() -> None:
         "FX_Z63_PRO_RES_BINDING", "FX_Z63_PRO_RES_VERSION",
         "fx_sdk_z63_prores_status", "fx_sdk_z63_prores_policy",
         "fx_sdk_z63_prores_apply", "fx_sdk_z63_prores_restore",
+        "FX_Z63_RECORD_BINDING", "FX_Z63_RECORD_VERSION",
+        "fx_sdk_z63_record_status", "fx_sdk_z63_record_policy",
+        "prc_record_policy_config",
         "fx_sdk_ui", "fx_sdk_ui_query", "fx_sdk_events",
         "prc_policy_config",
         "prc_menu_select", "prc_plan_apply",
@@ -381,6 +417,7 @@ def test_prores_module_contract() -> None:
             "-I", str(plugin_dir / "include"),
             str(plugin_dir / "src" / "module.c"),
             str(plugin_dir / "src" / "prc_policy.c"),
+            str(plugin_dir / "src" / "prc_record_policy.c"),
             str(ROOT / "tests" / "prores_ctrl_module_test.c"),
             "-o", str(exe),
         ]
@@ -577,6 +614,7 @@ def main() -> int:
     test_video_color_lut_host()
     test_h265_quality_policy()
     test_prores_policy_host()
+    test_prores_record_policy_host()
     test_prores_module_contract()
     test_r3d_ne_policy_host()
     test_nraw_tier_policy_host()
