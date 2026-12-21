@@ -7,6 +7,7 @@
   "entry": "src/module.c",
   "sources": [
     "src/lut3d.c",
+    "src/lut_config.c",
     "src/log_curves.c",
     "src/log_interlock.c",
     "src/view_assist_policy.c",
@@ -23,6 +24,7 @@
     "camera.video.tone",
     "camera.video.photo_log",
     "camera.video.log_display",
+    "camera.card.config",
     "z63.file",
     "z63.menu",
     "z63.gate"

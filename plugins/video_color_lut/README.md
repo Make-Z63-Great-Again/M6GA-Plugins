@@ -16,7 +16,10 @@
 - `camera.video.tone` v1：白名单 DSID 键的读写与 generation 校验。
 - `camera.video.photo_log` v1：清理照片 Log 缓存。
 - `camera.video.log_display` v1：清理 Log 显示缓存。
-- `z63.file`：只读流式打开/读取/关闭 `LUT.CFG` 与 `LUTS\...\*.cube`。
+- `camera.card.config` v1：把读到的旧版 FXLUT1/FXLUT2 配置经校验后迁移写回
+  `LUT.CFG`（仅 `camera.card.config` 写路径，APP_READY 后才绑定）。
+- `z63.file`：只读流式打开/读取/关闭 `LUT.CFG` 与 `LUTS\...\*.cube`；
+  目录列表仅用于插件侧 LUTS 文件夹扫描（相对路径、APP_READY 门控）。
 - `z63.menu` / `z63.gate`：自声明菜单 v2 行，读写并持久化旧功能码 14。
 
 ## 模块划分
@@ -24,6 +27,10 @@
 - `src/lut3d.c` / `include/vcl_lut3d.h`：`.cube` 流式解析（17/33/65 点，65 点
   原地降采样到 33 点）、tetrahedral 采样、强度混合、229 点中性轴重采样、
   LUTS 目录常量与路径校验。
+- `src/lut_config.c` / `include/vcl_lut_config.h`：LUT.CFG 严格编解码（FXLUT3
+  248 B，兼容迁移 FXLUT1/FXLUT2，CRC32/SHA-256、文件名白名单）、FXLUT3
+  记录构建，以及 LUTS 目录扫描的文件名解码/过滤/按名排序策略；纯策略层不
+  直接读写卡，卡 I/O 由 `camera.card.config` 与 `z63.file` 承担。
 - `src/log_curves.c` / `include/vcl_log_curves.h`：Log3G10 / S-Log3 229 点 Q15
   曲线数据、曲线选择与 16 字节名称块、33 点 View Assist 显示曲线推导。
 - `src/log_interlock.c` / `include/vcl_log_interlock.h`：tone×file 互锁矩阵、
@@ -47,8 +54,8 @@
 - 无 `FENESTRA_SDK_DIR` 时仅做 schema / 文件存在性校验，不产生二进制。
 - 仍需 `export_sdk` 产出的符号：`FxModuleServices` / `FxServiceModule` 绑定、
   `fx_sdk_open` 与请求派发（`camera.video.color`、`camera.video.tone`、
-  `camera.video.photo_log`、`camera.video.log_display`、`z63.file`、
-  `z63.menu`、`z63.gate`）、`FX_SDK_QUERY | FX_SDK_BINDING | FX_SDK_FILES`
+  `camera.video.photo_log`、`camera.video.log_display`、
+  `camera.card.config`、`z63.file`、`z63.menu`、`z63.gate`）、`FX_SDK_QUERY | FX_SDK_BINDING | FX_SDK_FILES`
   能力位；不需要任何裸地址、指针或内存映射能力。
 
 ## 验收边界
@@ -60,10 +67,11 @@ tone×file 互锁、View Assist 选择策略与 280 字节记录生成）、针�
 ## Runtime wiring
 
 - `module.c` opens `camera.video.color`, `camera.video.tone`,
-  `camera.video.photo_log`, `camera.video.log_display`, then `z63.file`
-  through `FxModuleServices`, and queries `camera.video.color` status once for
-  the initial generation. The file binding is last, and `LUT.CFG`/`.cube`
-  reads happen only after its APP_READY-gated attach succeeds.
+  `camera.video.photo_log`, `camera.video.log_display`,
+  `camera.card.config`, then `z63.file` through `FxModuleServices`, and
+  queries `camera.video.color` status once for the initial generation. The
+  file binding is last, and `LUT.CFG`/`.cube` reads happen only after its
+  APP_READY-gated attach succeeds.
 - After APP_READY, the module opens `z63.gate`/`z63.menu` v1 and declares one
   `z63.menu v2` choice row (`video_color_lut.log`) under 扩展功能 › 视频功能,
   order 40: title `Log 格式` / `Log format`, help `选择视频录制的 Log 曲线` /
@@ -78,7 +86,9 @@ tone×file 互锁、View Assist 选择策略与 280 字节记录生成）、针�
   commits curve+tone with the observed generation and refreshes status.
 - `LUT.CFG` is read through relative `z63.file` names, selects the current
   Log's validated `.cube`, and falls back to the built-in 229-point curve when
-  no LUT is present. Disable and `FX_EVENT_STOP` close open files, restore the
+  no LUT is present. A legacy FXLUT1/FXLUT2 config is decoded and, only after
+  `camera.card.config` is bound, rewritten once as a validated FXLUT3 record
+  preserving route, strength and the current Log name before the LUT opens. Disable and `FX_EVENT_STOP` close open files, restore the
   color transaction (refreshing the generation from the restore reply), clear
   the photo Log and Log display caches, and restore tone 2.
 - The `.wlm` retains the LUT, curve, interlock, and View Assist policy code.

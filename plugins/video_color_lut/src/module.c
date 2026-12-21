@@ -3,6 +3,7 @@
 #include "vcl_log_curves.h"
 #include "vcl_log_interlock.h"
 #include "vcl_lut3d.h"
+#include "vcl_lut_config.h"
 #include "vcl_menu.h"
 #include "vcl_log_png.h"
 #include "vcl_view_assist.h"
@@ -23,9 +24,6 @@
  * write bindings are not used.
  */
 
-#define VCL_CFG_BYTES 248u
-#define VCL_CFG_NAME_MAX 64u
-#define VCL_CFG_MAGIC "FXLUT3"
 #define VCL_LUT_READ_CHUNK \
     (FX_SERVICE_BYTES - (uint32_t)sizeof(FxFileRequest))
 #define VCL_MENU_RETRY_MS 1000u
@@ -65,6 +63,7 @@ enum {
     VCL_STEP_OPEN_TONE,
     VCL_STEP_OPEN_PHOTO,
     VCL_STEP_OPEN_DISPLAY,
+    VCL_STEP_OPEN_CONFIG,
     VCL_STEP_OPEN_FILE,
     VCL_STEP_COLOR_STATUS,
     VCL_STEP_GET_FILE_TYPE,
@@ -73,6 +72,7 @@ enum {
     VCL_STEP_CFG_OPEN,
     VCL_STEP_CFG_READ,
     VCL_STEP_CFG_CLOSE,
+    VCL_STEP_CFG_MIGRATE,
     VCL_STEP_LUT_OPEN,
     VCL_STEP_LUT_READ,
     VCL_STEP_LUT_CLOSE,
@@ -141,6 +141,9 @@ typedef struct {
     uint32_t va_query_role;
     uint32_t va_active;
     uint32_t cfg_valid;
+    uint32_t cfg_legacy;
+    uint32_t cfg_migrate;
+    vcl_lut_cfg cfg_state;
     uint32_t dirty_tone;
     uint32_t dirty_curve;
     uint32_t dirty_va;
@@ -157,10 +160,10 @@ typedef struct {
     uint64_t tone_binding;
     uint64_t photo_binding;
     uint64_t display_binding;
+    uint64_t config_binding;
     uint64_t file_binding;
     uint64_t file_handle;
     uint8_t file_name[64];
-    uint8_t cfg[VCL_CFG_BYTES];
     uint8_t cache_invalid;
     uint8_t va_record[VCL_VA_RECORD_BYTES];
     char curve_name[FX_Z63_VIDEO_COLOR_NAME_BYTES];
@@ -211,22 +214,7 @@ static uint32_t text_length(const char *text)
     return n;
 }
 
-static int text_equal(const char *left, const char *right)
-{
-    if (!left || !right)
-        return 0;
-    while (*left && *left == *right) {
-        ++left;
-        ++right;
-    }
-    return *left == *right;
-}
 
-static uint32_t read_le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 static int is_cleanup_step(uint32_t step)
 {
@@ -303,7 +291,7 @@ static vcl_va_state va_snapshot(void)
     state.lut3d_active = vcl.lut_ready ? 1u : 0u;
     state.lut3d_route = VCL_VA_MODE_BOTH;
     state.lut3d_strength = vcl.cfg_valid ?
-        read_le32(vcl.cfg + 8u) : VCL_LUT3D_STRENGTH_DEFAULT;
+        vcl.cfg_state.strength : VCL_LUT3D_STRENGTH_DEFAULT;
     state.native_va = vcl.va_mode;
     state.native_va_ok = vcl.va_read_ok ? 1 : 0;
     state.va_index = 0u;
@@ -320,28 +308,12 @@ static int cfg_name_for_type(char name[VCL_CFG_NAME_MAX])
     if (!vcl.cfg_valid || vcl.requested_type == VCL_LOG_NLOG ||
         vcl.requested_type >= VCL_LOG_COUNT)
         return 0;
-    const uint8_t *raw = vcl.cfg + 20u +
-        vcl.requested_type * VCL_CFG_NAME_MAX;
-    uint32_t n = 0u;
-    while (n < VCL_CFG_NAME_MAX && raw[n])
-        ++n;
-    if (n < 4u || n >= VCL_CFG_NAME_MAX)
+    const char *raw = vcl.cfg_state.names[vcl.requested_type];
+    uint32_t n = text_length(raw);
+    if (!n || n >= VCL_CFG_NAME_MAX)
         return 0;
-    for (uint32_t i = n; i < VCL_CFG_NAME_MAX; ++i)
-        if (raw[i])
-            return 0;
-    if (!text_equal((const char *)raw + n - 5u, ".cube") &&
-        !text_equal((const char *)raw + n - 4u, ".cub"))
-        return 0;
-    for (uint32_t i = 0u; i < n; ++i) {
-        uint8_t ch = raw[i];
-        if (ch < 0x21u || ch > 0x7eu || ch == '\\' || ch == '/' ||
-            ch == ':' || (ch >= 'A' && ch <= 'Z'))
-            return 0;
-    }
     copy_bytes(name, raw, n + 1u);
-    name[n] = '\0';
-    return 1;
+    return vcl_lut_cfg_name_valid(name, VCL_CFG_NAME_MAX);
 }
 
 static const char *relative_lut_prefix(uint32_t type)
@@ -546,6 +518,30 @@ static FxResult submit_display_asset(const FxServiceModule *api)
                                               vcl.display_binding, &asset);
 }
 
+/* Migrate legacy LUT.CFG through camera.card.config WRITE once. */
+static FxResult submit_cfg_migrate(const FxServiceModule *api)
+{
+    FxZ63CardConfigRecord record;
+    zero_bytes(&record, (uint32_t)sizeof(record));
+    record.path = FX_Z63_CARD_CONFIG_PATH_LUT_CFG;
+    record.bytes = FX_Z63_CARD_CONFIG_RECORD_BYTES;
+    if (vcl_lut_cfg_build(record.record, &vcl.cfg_state) != 0)
+        return FX_ARGUMENT;
+    return fx_sdk_z63_card_config_write(&vcl.client, api,
+                                        vcl.config_binding, &record);
+}
+
+static void begin_lut_or_compile(void)
+{
+    char name[VCL_CFG_NAME_MAX];
+    if (cfg_name_for_type(name) && build_lut_path(name)) {
+        vcl.lut_failed = 0u;
+        vcl.step = VCL_STEP_LUT_OPEN;
+    } else {
+        vcl.step = VCL_STEP_COMPILE;
+    }
+}
+
 static FxResult submit_step(const FxServiceModule *api, uint32_t step)
 {
     switch (step) {
@@ -561,6 +557,9 @@ static FxResult submit_step(const FxServiceModule *api, uint32_t step)
     case VCL_STEP_OPEN_DISPLAY:
         return fx_sdk_open(&vcl.client, api, FX_Z63_VIDEO_LOG_DISPLAY_BINDING,
                            FX_Z63_VIDEO_LOG_DISPLAY_VERSION);
+    case VCL_STEP_OPEN_CONFIG:
+        return fx_sdk_open(&vcl.client, api, FX_Z63_CARD_CONFIG_BINDING,
+                           FX_Z63_CARD_CONFIG_VERSION);
     case VCL_STEP_OPEN_FILE:
         return fx_sdk_open(&vcl.client, api, FX_Z63_FILE_BINDING,
                            FX_Z63_FILE_VERSION);
@@ -596,6 +595,8 @@ static FxResult submit_step(const FxServiceModule *api, uint32_t step)
     case VCL_STEP_LUT_CLOSE:
     case VCL_STEP_CLEAN_FILE:
         return submit_file_call(api, FX_FILE_CLOSE);
+    case VCL_STEP_CFG_MIGRATE:
+        return submit_cfg_migrate(api);
     case VCL_STEP_LUT_OPEN:
         return fx_sdk_z63_file_open(&vcl.client, api, vcl.file_binding,
                                     (const char *)vcl.file_name);
@@ -674,6 +675,8 @@ static int accept_log_choice(uint32_t wanted)
     if (vcl.armed) {
         vcl.lut_ready = 0u;
         vcl.cfg_valid = 0u;
+        vcl.cfg_legacy = 0u;
+        vcl.cfg_migrate = 0u;
         vcl.lut_failed = 0u;
         vcl_lut3d_clear(&vcl.lut);
     }
@@ -967,6 +970,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     case VCL_STEP_OPEN_DISPLAY:
         if (result == FX_OK && reply->value[0]) {
             vcl.display_binding = reply->value[0];
+            vcl.step = VCL_STEP_OPEN_CONFIG;
+        }
+        break;
+    case VCL_STEP_OPEN_CONFIG:
+        if (result == FX_OK && reply->value[0]) {
+            vcl.config_binding = reply->value[0];
             vcl.step = VCL_STEP_OPEN_FILE;
         }
         break;
@@ -1037,29 +1046,35 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.step = VCL_STEP_COMPILE;
         }
         break;
-    case VCL_STEP_CFG_READ:
-        if (result == FX_OK && reply->bytes == VCL_CFG_BYTES) {
-            copy_bytes(vcl.cfg, reply->data, VCL_CFG_BYTES);
-            vcl.cfg_valid =
-                text_equal((const char *)vcl.cfg, VCL_CFG_MAGIC) &&
-                vcl.cfg[6] == 0u && vcl.cfg[7] == 0u ? 1u : 0u;
+    case VCL_STEP_CFG_READ: {
+        vcl.cfg_valid = 0u;
+        int legacy = 0;
+        if (result == FX_OK && reply->bytes &&
+            vcl_lut_cfg_decode(reply->data, reply->bytes,
+                               vcl.requested_type, &vcl.cfg_state,
+                               &legacy) == 1) {
+            vcl.cfg_valid = 1u;
+            vcl.cfg_legacy = legacy ? (uint32_t)legacy : 0u;
+            vcl.cfg_migrate = legacy && vcl.config_binding ? 1u : 0u;
         } else {
-            vcl.cfg_valid = 0u;
+            vcl.cfg_legacy = 0u;
+            vcl.cfg_migrate = 0u;
         }
         vcl.step = vcl.file_handle ? VCL_STEP_CFG_CLOSE : VCL_STEP_COMPILE;
         break;
+    }
     case VCL_STEP_CFG_CLOSE:
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;
-        {
-            char name[VCL_CFG_NAME_MAX];
-            if (cfg_name_for_type(name) && build_lut_path(name)) {
-                vcl.lut_failed = 0u;
-                vcl.step = VCL_STEP_LUT_OPEN;
-            } else {
-                vcl.step = VCL_STEP_COMPILE;
-            }
+        if (vcl.cfg_migrate) {
+            vcl.step = VCL_STEP_CFG_MIGRATE;
+        } else {
+            begin_lut_or_compile();
         }
+        break;
+    case VCL_STEP_CFG_MIGRATE:
+        vcl.cfg_migrate = 0u;
+        begin_lut_or_compile();
         break;
     case VCL_STEP_LUT_OPEN:
         if (result == FX_OK && reply->value[0]) {
@@ -1261,6 +1276,8 @@ static int run_cleanup(const FxServiceModule *api)
         vcl.applied_type = VCL_LOG_NLOG;
         vcl.lut_ready = 0u;
         vcl.cfg_valid = 0u;
+        vcl.cfg_legacy = 0u;
+        vcl.cfg_migrate = 0u;
         vcl_lut3d_clear(&vcl.lut);
         if (vcl.stopping) {
             vcl.stopped = 1u;

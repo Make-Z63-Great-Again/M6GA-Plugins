@@ -3,6 +3,7 @@
 #include "vcl_log_curves.h"
 #include "vcl_log_interlock.h"
 #include "vcl_lut3d.h"
+#include "vcl_lut_config.h"
 #include "vcl_view_assist.h"
 
 #include <stdio.h>
@@ -12,6 +13,7 @@
 #define TONE_TOKEN    UINT64_C(0x2222)
 #define PHOTO_TOKEN   UINT64_C(0x3333)
 #define DISPLAY_TOKEN UINT64_C(0x4444)
+#define CONFIG_TOKEN  UINT64_C(0x4545)
 #define FILE_TOKEN    UINT64_C(0x5555)
 #define GATE_TOKEN    UINT64_C(0x6666)
 #define MENU_TOKEN    UINT64_C(0x7777)
@@ -34,6 +36,7 @@ static uint32_t color_generation = 1u;
 static uint32_t tone_generation = 1u;
 static uint32_t color_committed;
 static uint32_t cfg_present;
+static uint32_t cfg_legacy_v1;
 static uint32_t lut_present;
 static uint32_t cfg_type;
 static uint8_t lut_data[30000];
@@ -41,6 +44,8 @@ static uint32_t lut_data_len;
 static uint32_t lut_pos;
 static char cfg_name[64];
 static char opened_file[64];
+static uint32_t config_write_calls;
+static FxZ63CardConfigRecord last_config_record;
 static uint32_t file_open_calls;
 static uint32_t file_read_calls;
 static uint32_t file_close_calls;
@@ -101,13 +106,6 @@ static uint32_t read_u32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static void write_u32(uint8_t *p, uint32_t value)
-{
-    p[0] = (uint8_t)value;
-    p[1] = (uint8_t)(value >> 8);
-    p[2] = (uint8_t)(value >> 16);
-    p[3] = (uint8_t)(value >> 24);
-}
 
 static void reset_module(void)
 {
@@ -129,12 +127,15 @@ static void reset_module(void)
     tone_generation = 1u;
     color_committed = 0u;
     cfg_present = 0u;
+    cfg_legacy_v1 = 0u;
     lut_present = 0u;
     cfg_type = VCL_LOG_SLOG3;
     lut_data_len = 0u;
     lut_pos = 0u;
     memset(cfg_name, 0, sizeof(cfg_name));
     memset(opened_file, 0, sizeof(opened_file));
+    config_write_calls = 0u;
+    memset(&last_config_record, 0, sizeof(last_config_record));
     file_open_calls = 0u;
     file_read_calls = 0u;
     file_close_calls = 0u;
@@ -182,16 +183,46 @@ static void make_zero_cube(void)
 
 static void fill_cfg_for(uint32_t type, const char *name)
 {
-    memset(exchange.reply.data, 0, sizeof(exchange.reply.data));
-    memcpy(exchange.reply.data, "FXLUT3", 6u);
-    write_u32(exchange.reply.data + 8u, VCL_LUT3D_STRENGTH_DEFAULT);
+    vcl_lut_cfg cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.strength = VCL_LUT3D_STRENGTH_DEFAULT;
+    cfg.route = VCL_VA_MODE_BOTH;
     if (type < 3u && name) {
         uint32_t n = (uint32_t)strlen(name);
-        if (n >= 64u)
-            n = 63u;
-        memcpy(exchange.reply.data + 20u + type * 64u, name, n);
+        if (n >= VCL_CFG_NAME_MAX)
+            n = VCL_CFG_NAME_MAX - 1u;
+        memcpy(cfg.names[type], name, n);
     }
-    exchange.reply.bytes = 248u;
+    memset(exchange.reply.data, 0, sizeof(exchange.reply.data));
+    if (cfg_legacy_v1) {
+        uint8_t *raw = exchange.reply.data;
+        uint32_t len = 0u;
+        memcpy(raw + 0u, "FXLUT1", 6u);
+        raw[6] = 0u; raw[7] = 0u;
+        raw[8] = (uint8_t)cfg.strength; raw[9] = 0u; raw[10] = 0u; raw[11] = 0u;
+        raw[12] = cfg.route == VCL_VA_MODE_BOTH ? 1u : 0u;
+        raw[13] = 0u; raw[14] = 0u; raw[15] = 0u;
+        raw[16] = 0u; raw[17] = 0u; raw[18] = 0u; raw[19] = 0u;
+        if (name) {
+            uint32_t n = (uint32_t)strlen(name);
+            if (n >= 32u) n = 31u;
+            memcpy(raw + 20u, name, n);
+        }
+        vcl_lut_cfg_sha256(raw + 20u, (uint32_t)strlen(name),
+                           raw + 52u);
+        {
+            uint32_t crc = vcl_lut_cfg_crc32(raw, 84u);
+            raw[84] = (uint8_t)crc;
+            raw[85] = (uint8_t)(crc >> 8);
+            raw[86] = (uint8_t)(crc >> 16);
+            raw[87] = (uint8_t)(crc >> 24);
+        }
+        len = 88u;
+        exchange.reply.bytes = len;
+    } else {
+        (void)vcl_lut_cfg_build(exchange.reply.data, &cfg);
+        exchange.reply.bytes = VCL_CFG_BYTES;
+    }
 }
 
 static void reply_tone_state(FxServiceReply *reply, uint32_t value)
@@ -240,6 +271,11 @@ static void respond(const FxServiceRequest *request)
         } else if (text_eq(name, FX_Z63_VIDEO_LOG_DISPLAY_BINDING)) {
             reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
             reply.value[0] = app_ready ? DISPLAY_TOKEN : 0u;
+            reply.value[1] = FX_BIND_DEVICE;
+            reply.value[2] = FX_CALL_DEVICE;
+        } else if (text_eq(name, FX_Z63_CARD_CONFIG_BINDING)) {
+            reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
+            reply.value[0] = app_ready ? CONFIG_TOKEN : 0u;
             reply.value[1] = FX_BIND_DEVICE;
             reply.value[2] = FX_CALL_DEVICE;
         } else if (text_eq(name, FX_Z63_FILE_BINDING)) {
@@ -488,6 +524,25 @@ static void respond(const FxServiceRequest *request)
     }
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_CALL &&
+        request->arg[1] == CONFIG_TOKEN) {
+        if (request->arg[2] == FX_Z63_CARD_CONFIG_WRITE &&
+            request->bytes == sizeof(FxZ63CardConfigRecord)) {
+            FxZ63CardConfigRecord rec;
+            memcpy(&rec, request->data, sizeof(rec));
+            ++config_write_calls;
+            memcpy(&last_config_record, &rec, sizeof(rec));
+            reply.result = (rec.path == FX_Z63_CARD_CONFIG_PATH_LUT_CFG &&
+                            rec.bytes == FX_Z63_CARD_CONFIG_RECORD_BYTES &&
+                            rec.step == 0u && rec.rc == 0u)
+                ? FX_OK : FX_ARGUMENT;
+        } else {
+            reply.result = FX_ARGUMENT;
+        }
+        exchange.reply = reply;
+        return;
+    }
+    if (request->operation == FX_S_PLATFORM &&
+        request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == FILE_TOKEN) {
         uint32_t op = (uint32_t)request->arg[2];
         FxFileRequest file;
@@ -513,8 +568,9 @@ static void respond(const FxServiceRequest *request)
             ++file_read_calls;
             if (file.handle == CFG_HANDLE) {
                 fill_cfg_for(cfg_type, cfg_name);
-                memcpy(reply.data, exchange.reply.data, 248u);
-                reply.bytes = 248u;
+                memcpy(reply.data, exchange.reply.data,
+                       exchange.reply.bytes);
+                reply.bytes = exchange.reply.bytes;
                 reply.result = FX_OK;
             } else if (file.handle == LUT_HANDLE) {
                 uint32_t left = lut_data_len - lut_pos;
@@ -666,6 +722,9 @@ int main(void)
           is_open(&request, FX_Z63_VIDEO_LOG_DISPLAY_BINDING),
           "opens camera.video.log_display fourth");
     check(take_request(FX_EVENT_TICK, 0u, &request) &&
+          is_open(&request, FX_Z63_CARD_CONFIG_BINDING),
+          "opens camera.card.config before z63.file");
+    check(take_request(FX_EVENT_TICK, 0u, &request) &&
           is_open(&request, FX_Z63_FILE_BINDING),
           "opens read-only z63.file last after APP_READY");
     check(take_request(FX_EVENT_TICK, 0u, &request) &&
@@ -788,6 +847,7 @@ int main(void)
           "S-Log3 without a LUT stages no VA record and sends no tone 3");
 
     cfg_present = 1u;
+    cfg_legacy_v1 = 1u;
     lut_present = 1u;
     cfg_type = VCL_LOG_LOG3G10;
     make_zero_cube();
@@ -802,6 +862,22 @@ int main(void)
           "streams every selected cube chunk plus EOF through z63.file");
     check(file_close_calls == 2u,
           "closes LUT.CFG and the cube after streaming");
+    check(config_write_calls == 1u &&
+          last_config_record.path == FX_Z63_CARD_CONFIG_PATH_LUT_CFG &&
+          last_config_record.bytes == FX_Z63_CARD_CONFIG_RECORD_BYTES,
+          "migrates a legacy FXLUT1 config through camera.card.config");
+    {
+        vcl_lut_cfg migrated;
+        int legacy = 0;
+        check(vcl_lut_cfg_decode(last_config_record.record,
+                                 FX_Z63_CARD_CONFIG_RECORD_BYTES,
+                                 VCL_LOG_LOG3G10, &migrated,
+                                 &legacy) == 1 &&
+              legacy == 0u &&
+              migrated.route == VCL_VA_MODE_BOTH &&
+              text_eq(migrated.names[VCL_LOG_LOG3G10], "red.cube"),
+              "writes migrated data as valid FXLUT3 preserving route and name");
+    }
     check(curve_stage_calls == 2u && last_curve.type == VCL_LOG_LOG3G10 &&
           last_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT &&
           text_eq(last_curve.name, "3D LUT") &&
@@ -846,6 +922,7 @@ int main(void)
           "disable clears all caches, restores, and never writes tone 3");
 
     cfg_present = 0u;
+    cfg_legacy_v1 = 0u;
     lut_present = 0u;
     check(take_request(FX_EVENT_ACTION, VCL_LOG_SLOG3, &request) != 0,
           "re-enable starts another S-Log3 cycle");

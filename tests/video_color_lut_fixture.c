@@ -9,6 +9,7 @@
 #include "vcl_log_curves.h"
 #include "vcl_log_interlock.h"
 #include "vcl_lut3d.h"
+#include "vcl_lut_config.h"
 #include "vcl_view_assist.h"
 
 static int g_checks;
@@ -1039,6 +1040,144 @@ static void test_va_record_builder(void)
     CHECK(cases == 144u);
 }
 
+
+static void put_le32_fixture(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static void test_lut_config(void)
+{
+    CHECK(vcl_lut_cfg_crc32("123456789", 9u) == UINT32_C(0xcbf43926));
+    const uint8_t abc_digest[32] = {
+        0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,
+        0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
+        0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,
+        0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad,
+    };
+    uint8_t digest[32];
+    vcl_lut_cfg_sha256("abc", 3u, digest);
+    CHECK(memcmp(digest, abc_digest, 32u) == 0);
+    /* A two-block message exercises the 128-byte padding path. */
+    uint8_t blocky[70];
+    for (uint32_t i = 0u; i < sizeof(blocky); ++i)
+        blocky[i] = (uint8_t)('a' + i % 26u);
+    vcl_lut_cfg_sha256(blocky, (uint32_t)sizeof(blocky), digest);
+    CHECK(digest[0] == 0xb2u && digest[31] == 0x37u);
+
+    CHECK(vcl_lut_cfg_name_valid("", 64u));
+    CHECK(vcl_lut_cfg_name_valid("a.cube", 64u));
+    CHECK(vcl_lut_cfg_name_valid("a.cub", 64u));
+    CHECK(!vcl_lut_cfg_name_valid("a.cu", 64u));
+    CHECK(!vcl_lut_cfg_name_valid("A.cube", 64u));
+    CHECK(!vcl_lut_cfg_name_valid("a/b.cube", 64u));
+    CHECK(vcl_lut_cfg_name_valid(".cube", 64u));
+    CHECK(vcl_lut_cfg_name_valid("a.cube ", 64u) == 0);
+
+    vcl_lut_cfg cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.strength = VCL_LUT3D_STRENGTH_75;
+    cfg.route = VCL_VA_MODE_MONITOR;
+    cfg.flags = 9u;
+    memcpy(cfg.names[0], "red.cube", 9u);
+    memcpy(cfg.names[1], "sony_slog3.cube", 16u);
+    uint8_t raw[VCL_CFG_BYTES];
+    CHECK(vcl_lut_cfg_build(raw, &cfg) == 0);
+    vcl_lut_cfg decoded;
+    int legacy = 7;
+    CHECK(vcl_lut_cfg_decode(raw, sizeof(raw), VCL_LOG_SLOG3,
+                             &decoded, &legacy) == 1);
+    CHECK(legacy == 0 && decoded.strength == VCL_LUT3D_STRENGTH_75 &&
+          decoded.route == VCL_VA_MODE_MONITOR && decoded.flags == 9u &&
+          !strcmp(decoded.names[0], "red.cube") &&
+          !strcmp(decoded.names[1], "sony_slog3.cube") &&
+          decoded.names[2][0] == '\0');
+
+    /* Reject corrupted CRC, name SHA, length, magic, flags and route. */
+    uint8_t bad[VCL_CFG_BYTES];
+    memcpy(bad, raw, sizeof(bad));
+    bad[244] ^= 1u;
+    CHECK(vcl_lut_cfg_decode(bad, sizeof(bad), 0u, &decoded, &legacy) == -1);
+    memcpy(bad, raw, sizeof(bad));
+    bad[20] = 'b';
+    put_le32_fixture(bad + 244u, vcl_lut_cfg_crc32(bad, 244u));
+    CHECK(vcl_lut_cfg_decode(bad, sizeof(bad), 0u, &decoded, &legacy) == -1);
+    memcpy(bad, raw, sizeof(bad));
+    put_le32_fixture(bad + 12u, VCL_VA_MODE_COUNT);
+    put_le32_fixture(bad + 244u, vcl_lut_cfg_crc32(bad, 244u));
+    CHECK(vcl_lut_cfg_decode(bad, sizeof(bad), 0u, &decoded, &legacy) == -1);
+    memcpy(bad, raw, sizeof(bad));
+    put_le32_fixture(bad + 16u, 0x10u);
+    put_le32_fixture(bad + 244u, vcl_lut_cfg_crc32(bad, 244u));
+    CHECK(vcl_lut_cfg_decode(bad, sizeof(bad), 0u, &decoded, &legacy) == -1);
+    CHECK(vcl_lut_cfg_decode(raw, sizeof(raw) - 1u, 0u,
+                             &decoded, &legacy) == -1);
+    cfg.route = VCL_VA_MODE_COUNT;
+    CHECK(vcl_lut_cfg_build(bad, &cfg) == -1);
+    cfg.route = VCL_VA_MODE_BOTH;
+
+    /* FXLUT1 single-name record migrates onto the selected current Log. */
+    uint8_t v1[VCL_CFG_V1_BYTES];
+    memset(v1, 0, sizeof(v1));
+    memcpy(v1, "FXLUT1\0\0", 8u);
+    put_le32_fixture(v1 + 8u, VCL_LUT3D_STRENGTH_50);
+    put_le32_fixture(v1 + 12u, 0u);
+    memcpy(v1 + 20u, "old.cube", 9u);
+    vcl_lut_cfg_sha256(v1 + 20u, 8u, v1 + 52u);
+    put_le32_fixture(v1 + 84u, vcl_lut_cfg_crc32(v1, 84u));
+    CHECK(vcl_lut_cfg_decode(v1, sizeof(v1), VCL_LOG_LOG3G10,
+                             &decoded, &legacy) == 1);
+    CHECK(legacy == 1 && decoded.route == VCL_VA_MODE_MONITOR &&
+          !strcmp(decoded.names[VCL_LOG_LOG3G10], "old.cube") &&
+          decoded.names[0][0] == '\0');
+
+    /* FXLUT2 migrates all three 32-byte names and the photo flag. */
+    uint8_t v2[VCL_CFG_V2_BYTES];
+    memset(v2, 0, sizeof(v2));
+    memcpy(v2, "FXLUT2\0\0", 8u);
+    put_le32_fixture(v2 + 8u, VCL_LUT3D_STRENGTH_25);
+    put_le32_fixture(v2 + 12u, VCL_VA_MODE_BURN);
+    put_le32_fixture(v2 + 16u, 0x5u);
+    memcpy(v2 + 20u, "a.cube", 7u);
+    memcpy(v2 + 20u + 32u, "b.cube", 7u);
+    memcpy(v2 + 20u + 64u, "c.cube", 7u);
+    vcl_lut_cfg_sha256(v2 + 20u, 96u, v2 + 116u);
+    put_le32_fixture(v2 + 148u, vcl_lut_cfg_crc32(v2, 148u));
+    CHECK(vcl_lut_cfg_decode(v2, sizeof(v2), 0u, &decoded, &legacy) == 1);
+    CHECK(legacy == 2 && decoded.strength == VCL_LUT3D_STRENGTH_25 &&
+          decoded.route == VCL_VA_MODE_BURN && decoded.flags == 5u &&
+          !strcmp(decoded.names[0], "a.cube") &&
+          !strcmp(decoded.names[1], "b.cube") &&
+          !strcmp(decoded.names[2], "c.cube"));
+    v2[152 - 1] ^= 1u;
+    CHECK(vcl_lut_cfg_decode(v2, sizeof(v2), 0u, &decoded, &legacy) == -1);
+
+    /* Directory name decoding and stable insertion order. */
+    char name[VCL_LUT3D_FILE_NAME_MAX];
+    const uint16_t upper[] = {'R','e','d','.','C','U','B','E',0};
+    CHECK(vcl_lut_cfg_scan_name(upper, 256u, 0x20u, name) == 1 &&
+          !strcmp(name, "red.cube"));
+    const uint16_t dir_entry[] = {'F','o','l','d','e','r',0};
+    CHECK(vcl_lut_cfg_scan_name(dir_entry, 256u, 0x10u, name) == 0);
+    const uint16_t slash_entry[] = {'a','/','b','.','c','u','b','e',0};
+    CHECK(vcl_lut_cfg_scan_name(slash_entry, 256u, 0u, name) == 0);
+    const uint16_t long_entry[] = {'a','.','c','u','b','e',0};
+    CHECK(vcl_lut_cfg_scan_name(long_entry, 3u, 0u, name) == 0);
+
+    vcl_lut_scan scan;
+    vcl_lut_scan_reset(&scan);
+    CHECK(vcl_lut_scan_insert(&scan, "b.cube", 0u) == 1);
+    CHECK(vcl_lut_scan_insert(&scan, "a.cube", 0u) == 1);
+    CHECK(vcl_lut_scan_insert(&scan, "c.cube", 0u) == 1);
+    CHECK(scan.count == 3u && !strcmp(scan.names[0], "a.cube") &&
+          !strcmp(scan.names[1], "b.cube") &&
+          !strcmp(scan.names[2], "c.cube"));
+    CHECK(vcl_lut_scan_insert(&scan, "Bad.cube", 0u) == 0);
+}
+
 int main(void)
 {
     test_cube_parse_and_sample();
@@ -1051,6 +1190,7 @@ int main(void)
     test_interlock();
     test_va_policy();
     test_va_record_builder();
+    test_lut_config();
     printf("video_color_lut host tests: %d/%d passed\n",
            g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;

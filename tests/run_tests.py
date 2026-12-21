@@ -61,7 +61,8 @@ EXPECTED_SERVICES = {
     },
     "video_color_lut": {
         "camera.video.color", "camera.video.tone", "camera.video.photo_log",
-        "camera.video.log_display", "z63.file", "z63.menu", "z63.gate",
+        "camera.video.log_display", "camera.card.config", "z63.file",
+        "z63.menu", "z63.gate",
     },
 }
 FORBIDDEN_TOKENS = {
@@ -161,8 +162,8 @@ HOST_TESTS = {
     },
     "video_color_lut": {
         "sources": (
-            "src/lut3d.c", "src/log_curves.c", "src/log_interlock.c",
-            "src/view_assist_policy.c",
+            "src/lut3d.c", "src/lut_config.c", "src/log_curves.c",
+            "src/log_interlock.c", "src/view_assist_policy.c",
         ),
         "harness": "video_color_lut_fixture.c",
         "flags": ("-Wconversion", "-Wshadow"),
@@ -1129,6 +1130,7 @@ def test_menu_module_contracts() -> None:
             str(plugin / "src" / "module.c"),
             str(plugin / "src" / "menu.c"),
             str(plugin / "src" / "lut3d.c"),
+            str(plugin / "src" / "lut_config.c"),
             str(plugin / "src" / "log_curves.c"),
             str(plugin / "src" / "log_interlock.c"),
             str(plugin / "src" / "view_assist_policy.c"),

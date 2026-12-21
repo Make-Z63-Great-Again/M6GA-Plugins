@@ -194,6 +194,7 @@
         "camera.video.tone",
         "camera.video.photo_log",
         "camera.video.log_display",
+        "camera.card.config",
         "z63.file",
         "z63.menu",
         "z63.gate"
