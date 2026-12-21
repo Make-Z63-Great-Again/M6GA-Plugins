@@ -66,17 +66,37 @@ little-endian 记录：
 `cfgmenu_gate_persist_mask()` 返回已登记、非隐藏、已启用的可持久化
 掩码；Port 负责文件读写、APP_READY 时序与写后回读校验。
 
+## 运行时接线
+
+`src/module.c` 的 `fenestra_module_entry` 通过 `FxModuleServices` 先打开
+`z63.menu` v1，再打开 `z63.gate` v1，随后 `gate GET(2)` 才视为 APP_READY：
+
+- 默认关闭：`gate GET(2)==0` 或能力门控未开放时，策略通过 FXMC 编解码
+  初始化/回退到 stock（`master_on=0`、`enabled_mask=0`），不注册菜单、
+  不写门控、不触发 `PERSIST`。
+- 启用：`gate GET(2)==1` 时从 24 字节 FXMC 快照 `boot` 策略、置总开关，
+  注册并显示 catalog id `2` 的行；`z63.menu SHOW` 成功后才
+  `record_arm()` 确认 arm，策略 `dispatch_allowed()` 通过后才向行派发
+  当前状态，并通过 `gate SET(2, on)` 确认 arm/rollback 结果。
+- 停用/卸载：先经策略 `restore_factory()` 回退 stock 并刷新 FXMC 快照，
+  卸载时清除 `gate SET(2,0)`；只有在已成功 `GET` 确认 APP_READY 后才
+  调用 `gate PERSIST`；随后向菜单行派发 stock 状态、隐藏并注销该行。
+- 持久化只经 `z63.gate PERSIST` 触发，卡 I/O、APP_READY 时序与写后回读
+  校验留在 Port/card 服务侧；本插件不包含文件服务调用或裸固件地址。
+
 ## 构建与测试
 
-- 入口：`src/module.c` 的 `fenestra_module_entry` 为占位入口，只声明
-  `z63.gate` / `z63.menu` 绑定；真实服务接线待 SDK 导出对应绑定后完成。
-- 主机测试：`python3 -B tests/run_tests.py` 自动编译
-  `tests/cfgmenu_policy_test.c`、`switch_policy.c`、`fxmc_config.c`，
-  在临时目录运行，不在仓库留下构建产物。
+- 入口：`src/module.c` 的 `fenestra_module_entry`；端口构建使用 SDK
+  `build_module.py --portable`（ABI-1、能力 `0x310000`、`-Werror`）。
+- 主机测试：`python3 -B tests/run_tests.py` 自动编译并运行
+  `tests/cfgmenu_policy_test.c`、`switch_policy.c`、`fxmc_config.c`；
+  设置 `FENESTRA_SDK_DIR` 时还会编译运行
+  `tests/cfgmenu_module_contract_test.c`，校验真实服务请求/回复、默认
+  关闭、arm 后派发、停用/卸载恢复 stock 及 APP_READY 前不持久化。
 - 脱敏检查：`python3 -B tools/check_public_export.py` 必须 0 违规。
 
 ## 验收边界
 
-当前仅通过主机单测、清单/服务校验与公开导出检查；未编译 WLM，未跑
-QEMU，未上真机，未验证真实卡上的 FXMC 持久化、菜单事件或恢复路径。
-本仓库不写卡、不写 Flash/NVM。
+当前通过主机单测、模块服务契约、portable ABI-1 `.wlm` 编译、清单/服务
+校验与公开导出检查；未跑 QEMU，未上真机，未验证真实卡上的 FXMC 持久化、
+菜单事件或恢复路径。本仓库不写卡、不写 Flash/NVM。

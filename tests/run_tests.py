@@ -367,6 +367,60 @@ def test_policy_hosts() -> None:
             check(f"{plugin}: policy host tests", ok, detail)
 
 
+def test_cfgmenu_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    sdk_root = Path(sdk)
+    include = sdk_root / "include"
+    if not (include / "fenestra_sdk.h").is_file():
+        include = sdk_root
+    if not (include / "fenestra_sdk.h").is_file():
+        check("cfgmenu: SDK headers available for module contract",
+              False, str(include))
+        return
+    compiler = find_c_compiler()
+    check("cfgmenu: module contract compiler available",
+          compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    plugin = ROOT / "plugins" / "cfgmenu"
+    with tempfile.TemporaryDirectory(prefix="m6ga-cfgmenu-module-") as temporary:
+        exe = Path(temporary) / (
+            "cfgmenu_module_contract_test.exe" if os.name == "nt"
+            else "cfgmenu_module_contract_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "switch_policy.c"),
+            str(plugin / "src" / "fxmc_config.c"),
+            str(ROOT / "tests" / "cfgmenu_module_contract_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, env=env, timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("cfgmenu: module contract test compiles",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
+                                text=True, env=env, timeout=60)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        summary = f"{passed}/{passed + len(failed)} cases"
+        if failed:
+            summary += f"; {failed[0]}"
+        check("cfgmenu: module service contract",
+              result.returncode == 0 and passed > 0 and not failed, summary)
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -383,6 +437,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_cfgmenu_module_contract()
     test_public_export_gate()
     print()
     if failures:
