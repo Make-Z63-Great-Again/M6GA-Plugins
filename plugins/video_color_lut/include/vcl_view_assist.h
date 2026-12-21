@@ -87,3 +87,12 @@ uint8_t vcl_va_cache_invalidate_value(void);
 int vcl_va_table_cache_valid(uint8_t cache_byte, uint8_t va_index);
 
 #endif
+
+#define VCL_VA_RECORD_BYTES 280u
+
+/* Build the immutable 280-byte View Assist custom record from the active LUT,
+ * strength, Log type and kind. Pure policy: no Port table addresses, cave
+ * layout or device writes. Returns 1 when a record was produced. */
+int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
+                        uint32_t log_type, uint32_t kind,
+                        uint8_t out[VCL_VA_RECORD_BYTES]);

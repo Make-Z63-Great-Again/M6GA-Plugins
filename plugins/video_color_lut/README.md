@@ -11,10 +11,13 @@
 
 本插件通过服务句柄调用，不持有任何固件地址：
 
-- `z63.log_curve`：Log 曲线写入与恢复（DETECT / APPLY / RESTORE）。
-- `z63.view_assist`：监看矩阵与曲线表查询 / 设置。
-- `z63.tone`：白名单 DSID 键的读写。
-- `z63.file`：`A:\FENESTRA\LUTS\{NLOG,SLOG3,LOG3G10}` 目录与 `.cube` 流式读取。
+- `camera.video.color` v2：Log 曲线暂存、View Assist 280 字节记录暂存、带
+  generation 的原子提交、恢复与状态查询；不跨 ABI 传地址或回调。
+- `camera.video.tone` v1：白名单 DSID 键的读写与 generation 校验。
+- `camera.video.photo_log` v1：清理照片 Log 缓存。
+- `camera.video.log_display` v1：清理 Log 显示缓存。
+- `z63.file`：只读流式打开/读取/关闭 `LUT.CFG` 与 `LUTS\...\*.cube`。
+- `z63.menu` / `z63.gate`：自声明菜单 v2 行，读写并持久化旧功能码 14。
 
 ## 模块划分
 
@@ -27,7 +30,8 @@
   期望 tone、选中 Log 类型与图标/标签选择。
 - `src/view_assist_policy.c` / `include/vcl_view_assist.h`：View Assist 激活条件、
   自定义 LUT 是否允许、强度/类型默认值、矩阵/curveA/curveB 表选择、cache
-  失效字节策略。
+  失效字节策略，以及固定 280 字节 View Assist 记录生成（矩阵、curve A 解码、
+  curve B 中性轴、C2 表）。
 
 迁移来源：M6GA-Fenestra `src/platform/z63_c201/` 的 `lut3d.c`、
 `assets/log_preload.c`（仅曲线数据与查表）、`view_assist_runtime.c`（仅选择
@@ -42,34 +46,41 @@
   `fenestra_sdk.h` 与 `fenestra.py`）。
 - 无 `FENESTRA_SDK_DIR` 时仅做 schema / 文件存在性校验，不产生二进制。
 - 仍需 `export_sdk` 产出的符号：`FxModuleServices` / `FxServiceModule` 绑定、
-  `fx_sdk_open` 与请求派发（`z63.log_curve`、`z63.view_assist`、`z63.tone`、
-  `z63.file`、`z63.menu`、`z63.gate`）、`FX_SDK_QUERY | FX_SDK_BINDING |
-  FX_SDK_FILES | FX_SDK_MENU` 能力位；不需要任何裸地址或内存映射能力。
+  `fx_sdk_open` 与请求派发（`camera.video.color`、`camera.video.tone`、
+  `camera.video.photo_log`、`camera.video.log_display`、`z63.file`、
+  `z63.menu`、`z63.gate`）、`FX_SDK_QUERY | FX_SDK_BINDING | FX_SDK_FILES`
+  能力位；不需要任何裸地址、指针或内存映射能力。
 
 ## 验收边界
 
 已通过 host 侧 C 单元测试（`.cube` 解析/采样/229 点重采样、曲线选择、
-tone×file 互锁、View Assist 选择策略）与 schema / 脱敏校验；未针对 SDK 编译、
-未跑 QEMU、未上真机。
+tone×file 互锁、View Assist 选择策略与 280 字节记录生成）、针对 C1 SDK 头文件
+的定向编译、canonical 服务契约夹具与 schema / 脱敏校验；未跑 QEMU、未上真机。
 
 ## Runtime wiring
 
-- `module.c` opens `z63.log_curve`, `z63.view_assist`, `z63.tone`, then
-  `z63.file` through `FxModuleServices`. The file binding is last, and
-  `LUT.CFG`/`.cube` reads happen only after its APP_READY-gated attach succeeds.
+- `module.c` opens `camera.video.color`, `camera.video.tone`,
+  `camera.video.photo_log`, `camera.video.log_display`, then `z63.file`
+  through `FxModuleServices`, and queries `camera.video.color` status once for
+  the initial generation. The file binding is last, and `LUT.CFG`/`.cube`
+  reads happen only after its APP_READY-gated attach succeeds.
 - After APP_READY, the module opens `z63.gate`/`z63.menu` v1 and declares one
   `z63.menu v2` choice row (`video_color_lut.log`) under 扩展功能 › 视频功能,
   order 40: title `Log 格式` / `Log format`, help `选择视频录制的 Log 曲线` /
   `Select the video Log curve`, options `N-Log / S-Log3 / Log3G10`, default N-Log. Old feature code 14 is
   looked up by name, read for the initial state, and updated only after a
   successful menu selection; persistence stays on `z63.gate PERSIST`.
-- The module is dormant by default. `FX_EVENT_ACTION` value `0` restores stock
-  N-Log, `1` selects S-Log3, `2` selects Log3G10, and other values restore
-  stock. Custom Logs always use the tone 2 N-Log carrier; tone 3 is never sent.
+- The module is dormant by default; `FX_EVENT_ACTION` only applies while old
+  feature code 14 is on. Value `0` restores stock N-Log, `1` selects S-Log3,
+  `2` selects Log3G10, and other values restore stock. Custom Logs always use
+  the tone 2 N-Log carrier; tone 3 is never sent. Apply stages the 229-point
+  curve and (when derived from a LUT) the 280-byte View Assist record, then
+  commits curve+tone with the observed generation and refreshes status.
 - `LUT.CFG` is read through relative `z63.file` names, selects the current
   Log's validated `.cube`, and falls back to the built-in 229-point curve when
-  no LUT is present. Disable and `FX_EVENT_STOP` close open files and restore
-  the stock curve, View Assist state/cache, and tone 2.
+  no LUT is present. Disable and `FX_EVENT_STOP` close open files, restore the
+  color transaction (refreshing the generation from the restore reply), clear
+  the photo Log and Log display caches, and restore tone 2.
 - The `.wlm` retains the LUT, curve, interlock, and View Assist policy code.
   Gamut multiplication matrices remain out of scope.
 

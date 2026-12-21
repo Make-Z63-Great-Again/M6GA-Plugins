@@ -844,6 +844,201 @@ static void test_va_policy(void)
     CHECK(!vcl_va_table_cache_valid(2u, 2u));
 }
 
+
+static uint16_t rec_get16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static int load_cube_into(vcl_lut3d_state *st, uint32_t size, int mode)
+{
+    size_t len = 0u;
+    char *buf = build_cube(size, mode, &len);
+    if (!buf)
+        return -999;
+    MemReader r;
+    memset(&r, 0, sizeof(r));
+    r.data = buf;
+    r.len = len;
+    uint32_t out_size = 0u;
+    int rc = vcl_lut3d_parse_stream(st, mem_read, &r, &out_size);
+    free(buf);
+    return rc;
+}
+
+static void build_expected_matrix(const vcl_lut3d_state *st, uint32_t strength,
+                                  int16_t mat[9])
+{
+    uint16_t pr[3] = {0u, 0u, 0u};
+    uint16_t pg[3] = {0u, 0u, 0u};
+    uint16_t pb[3] = {0u, 0u, 0u};
+    int sampled = st && vcl_lut3d_active(st) &&
+        vcl_lut3d_sample_q16(st, 16384u, 0u, 0u, pr) &&
+        vcl_lut3d_sample_q16(st, 0u, 16384u, 0u, pg) &&
+        vcl_lut3d_sample_q16(st, 0u, 0u, 16384u, pb);
+    if (strength > 100u)
+        strength = 100u;
+    uint32_t w = (strength * 32768u + 50u) / 100u;
+    uint32_t inv = 32768u - w;
+    for (uint32_t o = 0u; o < 3u; ++o) {
+        int64_t raw[3] = {0, 0, 0};
+        if (sampled) {
+            raw[0] = ((int64_t)pr[o] * 1024 + 8192) / 16384;
+            raw[1] = ((int64_t)pg[o] * 1024 + 8192) / 16384;
+            raw[2] = ((int64_t)pb[o] * 1024 + 8192) / 16384;
+        }
+        int64_t sum = raw[0] + raw[1] + raw[2];
+        int64_t coeff[3] = {0, 0, 0};
+        if (!sampled || sum <= 0) {
+            coeff[o] = 1024;
+        } else {
+            for (uint32_t c = 0u; c < 3u; ++c) {
+                int64_t n = raw[c];
+                if (n < 0)
+                    coeff[c] = -((-n * 1024 + sum / 2) / sum);
+                else
+                    coeff[c] = (n * 1024 + sum / 2) / sum;
+            }
+            coeff[2] = 1024 - coeff[0] - coeff[1];
+        }
+        for (uint32_t c = 0u; c < 3u; ++c) {
+            int64_t ident = o == c ? 1024 : 0;
+            int64_t num = coeff[c] * (int64_t)w + ident * (int64_t)inv;
+            int64_t v = num >= 0 ? (num + 16384) / 32768
+                                 : -((-num + 16384) / 32768);
+            if (v < -2047)
+                v = -2047;
+            if (v > 2047)
+                v = 2047;
+            mat[o * 3u + c] = (int16_t)v;
+        }
+    }
+}
+
+static void test_va_record_builder(void)
+{
+    static const uint32_t strengths[] = {0u, 25u, 50u, 75u, 100u, 150u};
+    static const uint32_t logs[] = {VCL_LOG_NLOG, VCL_LOG_SLOG3,
+                                    VCL_LOG_LOG3G10};
+    static const uint32_t kinds[] = {VCL_LUT3D_KIND_CREATIVE,
+                                     VCL_LUT3D_KIND_PASSTHROUGH};
+    vcl_lut3d_state st;
+    uint16_t base_a[31];
+    uint16_t base_b[31];
+    int have_base = 0;
+    uint32_t cases = 0u;
+
+    for (int mode = CUBE_IDENTITY; mode <= CUBE_LINEAR_R; ++mode) {
+        vcl_lut3d_init(&st);
+        CHECK(load_cube_into(&st, 17u, mode) == 0);
+        for (size_t si = 0u; si < sizeof(strengths) / sizeof(strengths[0]);
+             ++si) {
+            for (size_t li = 0u; li < sizeof(logs) / sizeof(logs[0]); ++li) {
+                for (size_t ki = 0u; ki < sizeof(kinds) / sizeof(kinds[0]);
+                     ++ki) {
+                    uint8_t rec[VCL_VA_RECORD_BYTES + 8u];
+                    memset(rec, 0xAA, sizeof(rec));
+                    int rc = vcl_va_build_record(&st, strengths[si],
+                                                 logs[li], kinds[ki], rec);
+                    CHECK(rc == 1);
+                    CHECK(rec[VCL_VA_RECORD_BYTES] == 0xAA &&
+                          rec[VCL_VA_RECORD_BYTES + 7u] == 0xAA);
+                    CHECK(rec[0] == 1u && rec[1] == 1u);
+                    CHECK(rec[20] == 1u && rec[21] == 0u &&
+                          rec[22] == 0u && rec[23] == 0u);
+
+                    int16_t want_mat[9];
+                    build_expected_matrix(&st, strengths[si], want_mat);
+                    for (uint32_t m = 0u; m < 9u; ++m) {
+                        int16_t got = (int16_t)rec_get16(rec + 2u + 2u * m);
+                        CHECK(got == want_mat[m]);
+                    }
+
+                    uint16_t decode[33];
+                    if (kinds[ki] == VCL_LUT3D_KIND_PASSTHROUGH) {
+                        for (uint32_t i = 0u; i < 33u; ++i)
+                            decode[i] = (uint16_t)(i * 0x100u);
+                    } else {
+                        CHECK(vcl_log_decode_curve33(logs[li], decode) == 1);
+                    }
+                    for (uint32_t i = 0u; i < 33u; ++i) {
+                        CHECK(rec_get16(rec + 0x18u + 2u * i) == decode[i]);
+                    }
+
+                    uint32_t capped = strengths[si] > 100u ? 100u :
+                                      strengths[si];
+                    uint32_t w = (capped * 32768u + 50u) / 100u;
+                    uint32_t inv = 32768u - w;
+                    for (uint32_t i = 0u; i < 33u; ++i) {
+                        uint32_t u = (i * 65535u + 16u) / 32u;
+                        uint16_t rgb[3] = {0u, 0u, 0u};
+                        uint16_t want = 0u;
+                        if (vcl_lut3d_active(&st) &&
+                            vcl_lut3d_sample_q16(&st, (uint16_t)u,
+                                                 (uint16_t)u, (uint16_t)u,
+                                                 rgb)) {
+                            uint64_t avg = ((uint64_t)rgb[0] + rgb[1] +
+                                            rgb[2] + 1u) / 3u;
+                            uint64_t v = (avg * 8192u + 32767u) / 65535u;
+                            if (v > 0x2000u)
+                                v = 0x2000u;
+                            uint64_t ident = (uint64_t)i * 0x100u;
+                            uint64_t mixed =
+                                (v * w + ident * inv + 16384u) >> 15;
+                            if (mixed > 0x2000u)
+                                mixed = 0x2000u;
+                            want = (uint16_t)mixed;
+                        }
+                        CHECK(rec_get16(rec + 0x98u + 2u * i) == want);
+                    }
+
+                    if (!have_base) {
+                        for (uint32_t i = 0u; i < 31u; ++i) {
+                            base_a[i] = rec_get16(rec + 0x5Au + 2u * i);
+                            base_b[i] = rec_get16(rec + 0xDAu + 2u * i);
+                        }
+                        have_base = 1;
+                    }
+                    for (uint32_t i = 0u; i < 31u; ++i) {
+                        CHECK(rec_get16(rec + 0x5Au + 2u * i) == base_a[i]);
+                        CHECK(rec_get16(rec + 0xDAu + 2u * i) == base_b[i]);
+                    }
+                    ++cases;
+                }
+            }
+        }
+        /* Strength clamps above 100 and below wins over out-of-range input. */
+        uint8_t hi[VCL_VA_RECORD_BYTES];
+        uint8_t clamp[VCL_VA_RECORD_BYTES];
+        CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_SLOG3,
+                                  VCL_LUT3D_KIND_CREATIVE, hi) == 1);
+        CHECK(vcl_va_build_record(&st, 101u, VCL_LOG_SLOG3,
+                                  VCL_LUT3D_KIND_CREATIVE, clamp) == 1);
+        CHECK(memcmp(hi, clamp, sizeof(hi)) == 0);
+        CHECK(vcl_va_build_record(&st, UINT32_MAX, VCL_LOG_SLOG3,
+                                  VCL_LUT3D_KIND_CREATIVE, clamp) == 1);
+        CHECK(memcmp(hi, clamp, sizeof(hi)) == 0);
+        /* Invalid arguments refuse without writing. */
+        memset(clamp, 0x5A, sizeof(clamp));
+        CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_COUNT,
+                                  VCL_LUT3D_KIND_CREATIVE, clamp) == 0);
+        CHECK(clamp[0] == 0x5Au);
+        CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_SLOG3,
+                                  VCL_LUT3D_KIND_CREATIVE, NULL) == 0);
+        /* Null LUT behaves like an inactive cube: identity matrix, zero B. */
+        uint8_t empty[VCL_VA_RECORD_BYTES];
+        CHECK(vcl_va_build_record(NULL, 50u, VCL_LOG_NLOG,
+                                  VCL_LUT3D_KIND_CREATIVE, empty) == 1);
+        CHECK(rec_get16(empty + 2u) == 1024u &&
+              rec_get16(empty + 4u) == 0u &&
+              rec_get16(empty + 2u + 2u * 4u) == 1024u &&
+              rec_get16(empty + 2u + 2u * 8u) == 1024u);
+        for (uint32_t i = 0u; i < 33u; ++i)
+            CHECK(rec_get16(empty + 0x98u + 2u * i) == 0u);
+    }
+    CHECK(cases == 144u);
+}
+
 int main(void)
 {
     test_cube_parse_and_sample();
@@ -855,6 +1050,7 @@ int main(void)
     test_curve_decode33();
     test_interlock();
     test_va_policy();
+    test_va_record_builder();
     printf("video_color_lut host tests: %d/%d passed\n",
            g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;

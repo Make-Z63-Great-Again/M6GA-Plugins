@@ -60,8 +60,8 @@ EXPECTED_SERVICES = {
         "camera.motion.gyro", "card.files", "z63.menu", "z63.gate",
     },
     "video_color_lut": {
-        "z63.log_curve", "z63.view_assist", "z63.tone", "z63.file",
-        "z63.menu", "z63.gate",
+        "camera.video.color", "camera.video.tone", "camera.video.photo_log",
+        "camera.video.log_display", "z63.file", "z63.menu", "z63.gate",
     },
 }
 FORBIDDEN_TOKENS = {

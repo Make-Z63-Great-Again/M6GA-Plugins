@@ -190,9 +190,10 @@
       "id": "video_color_lut",
       "version": "0.1.0",
       "required_sdk_services": [
-        "z63.log_curve",
-        "z63.view_assist",
-        "z63.tone",
+        "camera.video.color",
+        "camera.video.tone",
+        "camera.video.photo_log",
+        "camera.video.log_display",
         "z63.file",
         "z63.menu",
         "z63.gate"

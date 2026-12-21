@@ -13,11 +13,13 @@
  * and consume its reply on a later entry. Services are opened in a fixed
  * order, with z63.file last. Its attach is refused before APP_READY, so every
  * card call and every policy mutation stays gated by a successful attach.
- * With no ACTION event the module is dormant (default off): it opens/checks
- * bindings but does not write tone, curves, or card files.
+ * With no ACTION event or with the feature gate off, the module is dormant:
+ * it opens/checks bindings but never stages or commits curve/tone/VA writes.
  *
- * Service bindings: z63.log_curve, z63.view_assist, z63.tone, z63.file,
- * z63.menu, z63.gate.
+ * Canonical bindings: camera.video.color (v2 transaction), camera.video.tone,
+ * camera.video.photo_log, camera.video.log_display, z63.file (read-only LUT),
+ * z63.menu and z63.gate. Legacy z63.log_curve/z63.view_assist/z63.tone
+ * write bindings are not used.
  */
 
 #define VCL_CFG_BYTES 248u
@@ -41,17 +43,24 @@ _Static_assert(FX_Z63_LOG_CURVE_NLOG == VCL_LOG_NLOG &&
                FX_Z63_LOG_CURVE_LOG3G10 == VCL_LOG_LOG3G10,
                "z63.log_curve type ids");
 _Static_assert(FX_Z63_LOG_CURVE_POINTS == 229u, "log curve points");
-_Static_assert(FX_Z63_VIEW_ASSIST_TABLE_MATRIX == 0u &&
-               FX_Z63_VIEW_ASSIST_TABLE_CURVE_A == 1u &&
-               FX_Z63_VIEW_ASSIST_TABLE_CURVE_B == 2u,
-               "z63.view_assist table ids");
+_Static_assert(FX_Z63_VIDEO_COLOR_POINTS == 229u &&
+               FX_Z63_VIDEO_COLOR_VA_BYTES == 280u &&
+               FX_Z63_VIDEO_COLOR_CURVE_CUSTOM == 0u &&
+               FX_Z63_VIDEO_COLOR_NAME_LUT == 0u,
+               "camera.video.color fixed payloads");
+_Static_assert(FX_Z63_VIDEO_COLOR_TONE_LOG == VCL_LOG_TONE_NLOG,
+               "camera.video.color tone 2 carrier");
+_Static_assert(VCL_VA_RECORD_BYTES == FX_Z63_VIDEO_COLOR_VA_BYTES,
+               "View Assist record length");
 
 enum {
     VCL_STEP_IDLE = 0,
-    VCL_STEP_OPEN_LOG,
-    VCL_STEP_OPEN_VA,
+    VCL_STEP_OPEN_COLOR,
     VCL_STEP_OPEN_TONE,
+    VCL_STEP_OPEN_PHOTO,
+    VCL_STEP_OPEN_DISPLAY,
     VCL_STEP_OPEN_FILE,
+    VCL_STEP_COLOR_STATUS,
     VCL_STEP_GET_FILE_TYPE,
     VCL_STEP_GET_TONE,
     VCL_STEP_GET_VA,
@@ -62,14 +71,14 @@ enum {
     VCL_STEP_LUT_READ,
     VCL_STEP_LUT_CLOSE,
     VCL_STEP_COMPILE,
-    VCL_STEP_SET_TONE,
-    VCL_STEP_APPLY_CURVE,
-    VCL_STEP_VA_SYNC,
-    VCL_STEP_VA_QUERY,
+    VCL_STEP_STAGE_CURVE,
+    VCL_STEP_STAGE_VA,
+    VCL_STEP_COMMIT,
+    VCL_STEP_STATUS_AFTER,
     VCL_STEP_CLEAN_FILE,
-    VCL_STEP_CLEAN_CURVE,
-    VCL_STEP_CLEAN_VA_RESTORE,
-    VCL_STEP_CLEAN_VA_INVALIDATE,
+    VCL_STEP_CLEAN_RESTORE,
+    VCL_STEP_CLEAN_PHOTO,
+    VCL_STEP_CLEAN_DISPLAY,
     VCL_STEP_CLEAN_TONE,
     VCL_STEP_CLEAN_DONE,
     VCL_STEP_STOPPED,
@@ -87,7 +96,6 @@ enum {
     VCL_MENU_GATE_OPEN,
     VCL_MENU_LOOKUP,
     VCL_MENU_GET,
-    VCL_MENU_DETECT,
     VCL_MENU_OPEN,
     VCL_MENU_REGISTER,
     VCL_MENU_EVENT,
@@ -131,14 +139,21 @@ typedef struct {
     uint32_t curve_attempted;
     uint32_t va_attempted;
     uint32_t applied_type;
-    uint64_t log_binding;
-    uint64_t va_binding;
+    uint32_t color_generation;
+    uint32_t tone_generation;
+    uint32_t va_stage;
+    uint32_t curve_from_lut;
+    uint64_t color_binding;
     uint64_t tone_binding;
+    uint64_t photo_binding;
+    uint64_t display_binding;
     uint64_t file_binding;
     uint64_t file_handle;
     uint8_t file_name[64];
     uint8_t cfg[VCL_CFG_BYTES];
     uint8_t cache_invalid;
+    uint8_t va_record[VCL_VA_RECORD_BYTES];
+    char curve_name[FX_Z63_VIDEO_COLOR_NAME_BYTES];
     const uint16_t *curve;
     vcl_lut3d_parser parser;
     vcl_lut3d_state lut;
@@ -214,7 +229,7 @@ static void reset_runtime(const FxServiceModule *api)
     vcl.owner = api->owner;
     vcl.generation = api->generation;
     vcl.requested_type = VCL_LOG_NLOG;
-    vcl.step = VCL_STEP_OPEN_LOG;
+    vcl.step = VCL_STEP_OPEN_COLOR;
     vcl_lut3d_init(&vcl.lut);
 }
 
@@ -223,7 +238,9 @@ static void request_cleanup(int from_action)
     vcl.armed = 0u;
     vcl.cycle_requested = 1u;
     vcl.cleanup_needed = 1u;
-    if (from_action)
+    if (from_action &&
+        (vcl.legacy_gate_on || vcl.dirty_curve || vcl.dirty_tone ||
+         vcl.dirty_va))
         vcl.force_restore = 1u;
 }
 
@@ -256,11 +273,10 @@ static void start_cleanup(void)
     vcl.cleaning = 1u;
     vcl.cleanup_needed = 0u;
     vcl.cleanup_retry = 0u;
-    vcl.va_query_role = 3u;
     if (vcl.file_handle)
         vcl.step = VCL_STEP_CLEAN_FILE;
     else
-        vcl.step = VCL_STEP_CLEAN_CURVE;
+        vcl.step = VCL_STEP_CLEAN_RESTORE;
 }
 
 static vcl_va_state va_snapshot(void)
@@ -394,7 +410,25 @@ static int compile_curve_plan(void)
     vcl.tone_key = key;
     vcl.expected_tone = expected;
     vcl.curve = choice.curve;
+    vcl.curve_from_lut = (uint32_t)derived;
+    zero_bytes(vcl.curve_name, (uint32_t)sizeof(vcl.curve_name));
+    if (derived) {
+        copy_bytes(vcl.curve_name, "3D LUT", 7u);
+    } else if (choice.name) {
+        uint32_t n = text_length(choice.name);
+        if (n >= (uint32_t)sizeof(vcl.curve_name))
+            n = (uint32_t)sizeof(vcl.curve_name) - 1u;
+        copy_bytes(vcl.curve_name, choice.name, n);
+    }
     vcl.va_active = vcl_va_active(&vcl.va) ? 1u : 0u;
+    vcl.va_stage = 0u;
+    if (vcl.va_active && derived) {
+        uint32_t kind = vcl_va_effective_kind(&vcl.va, vcl.requested_type);
+        if (!vcl_va_build_record(&vcl.lut, strength, vcl.requested_type,
+                                 kind, vcl.va_record))
+            return 0;
+        vcl.va_stage = 1u;
+    }
     return 1;
 }
 
@@ -412,54 +446,78 @@ static FxResult submit_file_call(const FxServiceModule *api, uint32_t op)
                            (uint32_t)sizeof(request));
 }
 
-static int submit_va_query(const FxServiceModule *api)
+static FxResult submit_stage_curve(const FxServiceModule *api)
 {
-    static const uint32_t roles[3] = {
-        VCL_VA_TABLE_MATRIX, VCL_VA_TABLE_CURVE_B, VCL_VA_TABLE_CURVE_A,
-    };
-    while (vcl.va_query_role < 3u) {
-        uint32_t role = roles[vcl.va_query_role++];
-        vcl_va_table_selection selection;
-        if (!vcl_va_select_table(&vcl.va, role, &selection) ||
-            selection.source == VCL_VA_SOURCE_NONE)
-            continue;
-        uint32_t table = role == VCL_VA_TABLE_MATRIX ?
-            FX_Z63_VIEW_ASSIST_TABLE_MATRIX :
-            role == VCL_VA_TABLE_CURVE_B ?
-                FX_Z63_VIEW_ASSIST_TABLE_CURVE_B :
-                FX_Z63_VIEW_ASSIST_TABLE_CURVE_A;
-        return fx_sdk_z63_view_assist_query(
-                   &vcl.client, api, vcl.va_binding, table) == FX_OK;
-    }
-    return 0;
+    FxZ63VideoColorCurve curve;
+    zero_bytes(&curve, (uint32_t)sizeof(curve));
+    curve.type = vcl.requested_type;
+    curve.curve_kind = FX_Z63_VIDEO_COLOR_CURVE_CUSTOM;
+    curve.name_kind = vcl.curve_from_lut ? FX_Z63_VIDEO_COLOR_NAME_LUT :
+                                           FX_Z63_VIDEO_COLOR_NAME_STOCK;
+    for (uint32_t i = 0u; i < FX_Z63_VIDEO_COLOR_POINTS; ++i)
+        curve.curve[i] = vcl.curve ? vcl.curve[i] : 0u;
+    for (uint32_t i = 0u; i < FX_Z63_VIDEO_COLOR_NAME_BYTES; ++i)
+        curve.name[i] = vcl.curve_name[i];
+    return fx_sdk_z63_video_color_stage_curve(&vcl.client, api,
+                                              vcl.color_binding, &curve);
+}
+
+static FxResult submit_stage_va(const FxServiceModule *api)
+{
+    FxZ63VideoColorViewAssist record;
+    zero_bytes(&record, (uint32_t)sizeof(record));
+    record.log_type = vcl.requested_type;
+    copy_bytes(record.record, vcl.va_record, VCL_VA_RECORD_BYTES);
+    return fx_sdk_z63_video_color_stage_view_assist(&vcl.client, api,
+                                                    vcl.color_binding,
+                                                    &record);
+}
+
+static FxResult submit_commit(const FxServiceModule *api)
+{
+    FxZ63VideoColorCommit commit;
+    zero_bytes(&commit, (uint32_t)sizeof(commit));
+    commit.file_type = vcl.file_type;
+    commit.log_type = vcl.requested_type;
+    commit.tone = FX_Z63_VIDEO_COLOR_TONE_LOG;
+    commit.expected_generation = vcl.color_generation;
+    return fx_sdk_z63_video_color_commit(&vcl.client, api,
+                                         vcl.color_binding, &commit);
 }
 
 static FxResult submit_step(const FxServiceModule *api, uint32_t step)
 {
     switch (step) {
-    case VCL_STEP_OPEN_LOG:
-        return fx_sdk_open(&vcl.client, api, FX_Z63_LOG_CURVE_BINDING,
-                           FX_Z63_LOG_CURVE_VERSION);
-    case VCL_STEP_OPEN_VA:
-        return fx_sdk_open(&vcl.client, api, FX_Z63_VIEW_ASSIST_BINDING,
-                           FX_Z63_VIEW_ASSIST_VERSION);
+    case VCL_STEP_OPEN_COLOR:
+        return fx_sdk_open(&vcl.client, api, FX_Z63_VIDEO_COLOR_BINDING,
+                           FX_Z63_VIDEO_COLOR_VERSION);
     case VCL_STEP_OPEN_TONE:
-        return fx_sdk_open(&vcl.client, api, FX_Z63_TONE_BINDING,
-                           FX_Z63_TONE_VERSION);
+        return fx_sdk_open(&vcl.client, api, FX_Z63_VIDEO_TONE_BINDING,
+                           FX_Z63_VIDEO_TONE_VERSION);
+    case VCL_STEP_OPEN_PHOTO:
+        return fx_sdk_open(&vcl.client, api, FX_Z63_VIDEO_PHOTO_LOG_BINDING,
+                           FX_Z63_VIDEO_PHOTO_LOG_VERSION);
+    case VCL_STEP_OPEN_DISPLAY:
+        return fx_sdk_open(&vcl.client, api, FX_Z63_VIDEO_LOG_DISPLAY_BINDING,
+                           FX_Z63_VIDEO_LOG_DISPLAY_VERSION);
     case VCL_STEP_OPEN_FILE:
         return fx_sdk_open(&vcl.client, api, FX_Z63_FILE_BINDING,
                            FX_Z63_FILE_VERSION);
+    case VCL_STEP_COLOR_STATUS:
+    case VCL_STEP_STATUS_AFTER:
+        return fx_sdk_z63_video_color_status(&vcl.client, api,
+                                             vcl.color_binding);
     case VCL_STEP_GET_FILE_TYPE:
-        return fx_sdk_z63_tone(&vcl.client, api, vcl.tone_binding,
-                               FX_Z63_TONE_GET, FX_Z63_TONE_KEY_FILE_TYPE,
-                               0u);
+        return fx_sdk_z63_video_tone_get(&vcl.client, api,
+                                         vcl.tone_binding,
+                                         FX_Z63_TONE_KEY_FILE_TYPE);
     case VCL_STEP_GET_TONE:
-        return fx_sdk_z63_tone(&vcl.client, api, vcl.tone_binding,
-                               FX_Z63_TONE_GET, vcl.tone_key, 0u);
+        return fx_sdk_z63_video_tone_get(&vcl.client, api,
+                                         vcl.tone_binding, vcl.tone_key);
     case VCL_STEP_GET_VA:
-        return fx_sdk_z63_tone(&vcl.client, api, vcl.tone_binding,
-                               FX_Z63_TONE_GET, FX_Z63_TONE_KEY_VIEW_ASSIST,
-                               0u);
+        return fx_sdk_z63_video_tone_get(&vcl.client, api,
+                                         vcl.tone_binding,
+                                         FX_Z63_TONE_KEY_VIEW_ASSIST);
     case VCL_STEP_CFG_OPEN:
         return fx_sdk_z63_file_open(&vcl.client, api, vcl.file_binding,
                                     "LUT.CFG");
@@ -473,29 +531,24 @@ static FxResult submit_step(const FxServiceModule *api, uint32_t step)
     case VCL_STEP_LUT_OPEN:
         return fx_sdk_z63_file_open(&vcl.client, api, vcl.file_binding,
                                     (const char *)vcl.file_name);
-    case VCL_STEP_SET_TONE:
+    case VCL_STEP_STAGE_CURVE:
+        return submit_stage_curve(api);
+    case VCL_STEP_STAGE_VA:
+        return submit_stage_va(api);
+    case VCL_STEP_COMMIT:
+        return submit_commit(api);
+    case VCL_STEP_CLEAN_RESTORE:
+        return fx_sdk_z63_video_color_restore(&vcl.client, api,
+                                              vcl.color_binding);
+    case VCL_STEP_CLEAN_PHOTO:
+        return fx_sdk_z63_video_photo_log_clear(&vcl.client, api,
+                                                vcl.photo_binding);
+    case VCL_STEP_CLEAN_DISPLAY:
+        return fx_sdk_z63_video_log_display_clear(&vcl.client, api,
+                                                  vcl.display_binding);
     case VCL_STEP_CLEAN_TONE:
-        return fx_sdk_z63_tone(&vcl.client, api, vcl.tone_binding,
-                               FX_Z63_TONE_SET, vcl.tone_key,
-                               step == VCL_STEP_SET_TONE ?
-                                   vcl.expected_tone : VCL_LOG_TONE_NLOG);
-    case VCL_STEP_APPLY_CURVE:
-        return fx_sdk_z63_log_curve_custom(&vcl.client, api,
-                                           vcl.log_binding,
-                                           vcl.requested_type, vcl.curve);
-    case VCL_STEP_VA_SYNC:
-        return fx_sdk_z63_view_assist_sync(&vcl.client, api,
-                                           vcl.va_binding,
-                                           vcl.requested_type);
-    case VCL_STEP_CLEAN_CURVE:
-        return fx_sdk_z63_log_curve_restore(&vcl.client, api,
-                                            vcl.log_binding, VCL_LOG_NLOG);
-    case VCL_STEP_CLEAN_VA_RESTORE:
-        return fx_sdk_z63_view_assist_restore(&vcl.client, api,
-                                               vcl.va_binding);
-    case VCL_STEP_CLEAN_VA_INVALIDATE:
-        return fx_sdk_z63_view_assist_invalidate(&vcl.client, api,
-                                                  vcl.va_binding);
+        return fx_sdk_z63_video_tone_set(&vcl.client, api, vcl.tone_binding,
+                                         vcl.tone_key, VCL_LOG_TONE_NLOG);
     default:
         return FX_STATE;
     }
@@ -615,31 +668,16 @@ static void handle_menu_reply(const FxServiceModule *api,
         if (result == FX_OK && reply->value[0] <= 1u) {
             vcl.legacy_gate_on = (uint32_t)reply->value[0];
             vcl.gate_value_ready = 1u;
+            vcl.menu_value = vcl.legacy_gate_on &&
+                             vcl.requested_type < VCL_LOG_COUNT
+                ? vcl.requested_type : VCL_LOG_NLOG;
+            vcl.menu_detect_done = 1u;
             vcl.menu_phase = VCL_MENU_IDLE;
             vcl.step = VCL_STEP_IDLE;
         } else {
             menu_retry(api, VCL_MENU_RETRY_MS);
         }
         break;
-    case VCL_MENU_DETECT: {
-        if (result == FX_BUSY || result == FX_INTERRUPTED) {
-            menu_retry(api, VCL_MENU_RETRY_MS);
-            break;
-        }
-        uint32_t detected = VCL_LOG_NLOG;
-        if (result == FX_OK && reply->value[0] < VCL_LOG_COUNT)
-            detected = (uint32_t)reply->value[0];
-        vcl.menu_value = vcl.legacy_gate_on ? detected : VCL_LOG_NLOG;
-        vcl.menu_detect_done = 1u;
-        if (vcl.legacy_gate_on && detected != VCL_LOG_NLOG) {
-            vcl.requested_type = detected;
-            vcl.armed = 1u;
-            vcl.applied_type = detected;
-        }
-        vcl.menu_phase = VCL_MENU_IDLE;
-        vcl.step = VCL_STEP_IDLE;
-        break;
-    }
     case VCL_MENU_OPEN:
         if (menu_open_ok(reply)) {
             vcl.menu_binding = reply->value[0];
@@ -790,16 +828,6 @@ static void run_menu_tail(const FxServiceModule *api)
         }
         return;
     }
-    if (!vcl.menu_detect_done) {
-        if (fx_sdk_z63_log_curve_detect(&vcl.client, api,
-                                        vcl.log_binding) == FX_OK) {
-            vcl.menu_phase = VCL_MENU_DETECT;
-            vcl.step = VCL_STEP_MENU_WAIT;
-        } else {
-            vcl.menu_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
-        }
-        return;
-    }
     if (!vcl.menu_binding) {
         if (fx_sdk_open(&vcl.client, api, FX_Z63_MENU_BINDING,
                         FX_Z63_MENU_VERSION) == FX_OK) {
@@ -850,21 +878,27 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         return;
     }
     switch (vcl.step) {
-    case VCL_STEP_OPEN_LOG:
+    case VCL_STEP_OPEN_COLOR:
         if (result == FX_OK && reply->value[0]) {
-            vcl.log_binding = reply->value[0];
-            vcl.step = VCL_STEP_OPEN_VA;
-        }
-        break;
-    case VCL_STEP_OPEN_VA:
-        if (result == FX_OK && reply->value[0]) {
-            vcl.va_binding = reply->value[0];
+            vcl.color_binding = reply->value[0];
             vcl.step = VCL_STEP_OPEN_TONE;
         }
         break;
     case VCL_STEP_OPEN_TONE:
         if (result == FX_OK && reply->value[0]) {
             vcl.tone_binding = reply->value[0];
+            vcl.step = VCL_STEP_OPEN_PHOTO;
+        }
+        break;
+    case VCL_STEP_OPEN_PHOTO:
+        if (result == FX_OK && reply->value[0]) {
+            vcl.photo_binding = reply->value[0];
+            vcl.step = VCL_STEP_OPEN_DISPLAY;
+        }
+        break;
+    case VCL_STEP_OPEN_DISPLAY:
+        if (result == FX_OK && reply->value[0]) {
+            vcl.display_binding = reply->value[0];
             vcl.step = VCL_STEP_OPEN_FILE;
         }
         break;
@@ -872,36 +906,50 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         if (result == FX_OK && reply->value[0]) {
             vcl.file_binding = reply->value[0];
             vcl.ready = 1u;
-            vcl.step = VCL_STEP_IDLE;
+            vcl.step = VCL_STEP_COLOR_STATUS;
         }
         break;
-    case VCL_STEP_GET_FILE_TYPE:
-        if (result != FX_OK || reply->bytes != 4u) {
+    case VCL_STEP_COLOR_STATUS: {
+        FxZ63VideoColorStatus status;
+        if (fx_sdk_z63_video_color_take_status(reply, &status) == FX_OK) {
+            vcl.color_generation = status.generation;
+        } else {
+            vcl.color_generation = 0u;
+        }
+        vcl.step = VCL_STEP_IDLE;
+        break;
+    }
+    case VCL_STEP_GET_FILE_TYPE: {
+        FxZ63VideoToneState state;
+        if (fx_sdk_z63_video_tone_take_state(reply, &state) != FX_OK) {
             request_cleanup(0);
-            vcl.force_restore = 1u;
             break;
         }
-        vcl.file_type = read_le32(reply->data);
+        vcl.file_type = state.value;
+        vcl.tone_generation = state.generation;
         vcl.tone_key = vcl_log_tone_key(vcl.file_type);
         if (!vcl.tone_key) {
             request_cleanup(0);
-            vcl.force_restore = 1u;
             break;
         }
         vcl.step = VCL_STEP_GET_TONE;
         break;
-    case VCL_STEP_GET_TONE:
-        if (result != FX_OK || reply->bytes != 4u) {
+    }
+    case VCL_STEP_GET_TONE: {
+        FxZ63VideoToneState state;
+        if (fx_sdk_z63_video_tone_take_state(reply, &state) != FX_OK) {
             request_cleanup(0);
-            vcl.force_restore = 1u;
             break;
         }
-        vcl.tone = read_le32(reply->data);
+        vcl.tone = state.value;
+        vcl.tone_generation = state.generation;
         vcl.step = VCL_STEP_GET_VA;
         break;
-    case VCL_STEP_GET_VA:
-        if (result == FX_OK && reply->bytes == 4u) {
-            vcl.va_mode = read_le32(reply->data);
+    }
+    case VCL_STEP_GET_VA: {
+        FxZ63VideoToneState state;
+        if (fx_sdk_z63_video_tone_take_state(reply, &state) == FX_OK) {
+            vcl.va_mode = state.value;
             vcl.va_read_ok = 1u;
         } else {
             vcl.va_mode = VCL_VA_OFF;
@@ -910,6 +958,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         vcl.step = vcl.armed && vcl.requested_type != VCL_LOG_NLOG ?
             VCL_STEP_CFG_OPEN : VCL_STEP_COMPILE;
         break;
+    }
     case VCL_STEP_CFG_OPEN:
         if (result == FX_OK && reply->value[0]) {
             vcl.file_handle = reply->value[0];
@@ -990,85 +1039,71 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         }
         vcl.step = VCL_STEP_COMPILE;
         break;
-    case VCL_STEP_SET_TONE:
+    case VCL_STEP_STAGE_CURVE:
         if (result == FX_OK) {
-            vcl.tone = vcl.expected_tone;
+            vcl.step = vcl.va_stage ? VCL_STEP_STAGE_VA : VCL_STEP_COMMIT;
+        } else {
+            vcl.curve_attempted = 1u;
+            request_cleanup(0);
+        }
+        break;
+    case VCL_STEP_STAGE_VA:
+        if (result == FX_OK) {
+            vcl.step = VCL_STEP_COMMIT;
+        } else {
+            vcl.va_attempted = 1u;
+            request_cleanup(0);
+        }
+        break;
+    case VCL_STEP_COMMIT:
+        if (result == FX_OK) {
+            vcl.dirty_curve = 1u;
             vcl.dirty_tone = 1u;
-            vcl.step = VCL_STEP_APPLY_CURVE;
+            if (vcl.va_stage)
+                vcl.dirty_va = 1u;
+            if (reply->value[0] != 0u && reply->value[0] != UINT32_MAX)
+                vcl.color_generation = (uint32_t)reply->value[0];
+            vcl.step = VCL_STEP_STATUS_AFTER;
         } else {
-            vcl.tone_attempted = 1u;
+            vcl.curve_attempted = 1u;
             request_cleanup(0);
-            vcl.force_restore = 1u;
         }
         break;
-    case VCL_STEP_APPLY_CURVE:
-        vcl.curve_attempted = 1u;
-        if (result == FX_OK) {
-            vcl.dirty_curve = 1u;
-            if (vcl.va_active) {
-                vcl.step = VCL_STEP_VA_SYNC;
-            } else {
-                finish_apply();
-            }
-        } else {
-            vcl.dirty_curve = 1u;
-            request_cleanup(0);
-            vcl.force_restore = 1u;
-        }
+    case VCL_STEP_STATUS_AFTER: {
+        FxZ63VideoColorStatus status;
+        if (fx_sdk_z63_video_color_take_status(reply, &status) == FX_OK)
+            vcl.color_generation = status.generation;
+        finish_apply();
         break;
-    case VCL_STEP_VA_SYNC:
-        vcl.va_attempted = 1u;
-        if (result == FX_OK) {
-            vcl.dirty_va = 1u;
-            vcl.va_query_role = 0u;
-            vcl.step = VCL_STEP_VA_QUERY;
-        } else {
-            vcl.dirty_va = 1u;
-            request_cleanup(0);
-            vcl.force_restore = 1u;
-        }
-        break;
-    case VCL_STEP_VA_QUERY:
-        vcl.step = VCL_STEP_VA_QUERY;
-        break;
+    }
     case VCL_STEP_CLEAN_FILE:
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;
-        vcl.step = VCL_STEP_CLEAN_CURVE;
+        vcl.step = VCL_STEP_CLEAN_RESTORE;
         break;
-    case VCL_STEP_CLEAN_CURVE:
-        if (!vcl.dirty_curve && !vcl.curve_attempted &&
-            !vcl.force_restore) {
-            vcl.step = VCL_STEP_CLEAN_VA_RESTORE;
-            break;
-        }
+    case VCL_STEP_CLEAN_RESTORE:
         if (cleanup_should_retry(result))
             break;
+        if (result == FX_OK && reply->value[0] != 0u &&
+            reply->value[0] != UINT32_MAX)
+            vcl.color_generation = (uint32_t)reply->value[0];
         vcl.dirty_curve = 0u;
         vcl.curve_attempted = 0u;
-        vcl.step = VCL_STEP_CLEAN_VA_RESTORE;
-        break;
-    case VCL_STEP_CLEAN_VA_RESTORE:
-        if (!vcl.dirty_va && !vcl.va_attempted && !vcl.force_restore) {
-            vcl.step = VCL_STEP_CLEAN_VA_INVALIDATE;
-            break;
-        }
-        if (cleanup_should_retry(result))
-            break;
         vcl.dirty_va = 0u;
         vcl.va_attempted = 0u;
-        vcl.step = VCL_STEP_CLEAN_VA_INVALIDATE;
+        vcl.step = VCL_STEP_CLEAN_PHOTO;
         break;
-    case VCL_STEP_CLEAN_VA_INVALIDATE:
+    case VCL_STEP_CLEAN_PHOTO:
+        if (cleanup_should_retry(result))
+            break;
+        vcl.step = VCL_STEP_CLEAN_DISPLAY;
+        break;
+    case VCL_STEP_CLEAN_DISPLAY:
         if (cleanup_should_retry(result))
             break;
         vcl.step = VCL_STEP_CLEAN_TONE;
         break;
     case VCL_STEP_CLEAN_TONE:
-        if (!vcl.dirty_tone && !vcl.tone_attempted && !vcl.force_restore) {
-            vcl.step = VCL_STEP_CLEAN_DONE;
-            break;
-        }
         if (cleanup_should_retry(result))
             break;
         vcl.dirty_tone = 0u;
@@ -1080,54 +1115,29 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     }
 }
 
-static int needs_tone_restore(void)
-{
-    return vcl.dirty_tone || vcl.tone_attempted || vcl.force_restore;
-}
-
 static int submit_cleanup_requests(const FxServiceModule *api)
 {
     for (uint32_t guard = 0u; guard < 8u; ++guard) {
         switch (vcl.step) {
         case VCL_STEP_CLEAN_FILE:
             if (!vcl.file_handle) {
-                vcl.step = VCL_STEP_CLEAN_CURVE;
-                continue;
-            }
-            return submit_step(api, vcl.step) == FX_OK;
-        case VCL_STEP_CLEAN_CURVE:
-            if (!vcl.dirty_curve && !vcl.curve_attempted &&
-                !vcl.force_restore) {
-                vcl.step = VCL_STEP_CLEAN_VA_RESTORE;
+                vcl.step = VCL_STEP_CLEAN_RESTORE;
                 continue;
             }
             vcl.cleanup_retry = 0u;
             return submit_step(api, vcl.step) == FX_OK;
-        case VCL_STEP_CLEAN_VA_RESTORE:
-            if (!vcl.dirty_va && !vcl.va_attempted && !vcl.force_restore) {
-                vcl.step = VCL_STEP_CLEAN_VA_INVALIDATE;
-                continue;
-            }
+        case VCL_STEP_CLEAN_RESTORE:
             vcl.cleanup_retry = 0u;
             return submit_step(api, vcl.step) == FX_OK;
-        case VCL_STEP_CLEAN_VA_INVALIDATE:
-            vcl.cache_invalid = vcl_va_cache_invalidate_value();
-            if (vcl_va_table_cache_valid(vcl.cache_invalid, 0u) ||
-                vcl_va_table_cache_valid(vcl.cache_invalid, 1u)) {
-                vcl.step = VCL_STEP_CLEAN_TONE;
-                continue;
-            }
+        case VCL_STEP_CLEAN_PHOTO:
+            vcl.cleanup_retry = 0u;
+            return submit_step(api, vcl.step) == FX_OK;
+        case VCL_STEP_CLEAN_DISPLAY:
             vcl.cleanup_retry = 0u;
             return submit_step(api, vcl.step) == FX_OK;
         case VCL_STEP_CLEAN_TONE: {
-            if (!needs_tone_restore()) {
-                vcl.step = VCL_STEP_CLEAN_DONE;
-                continue;
-            }
             uint32_t key = vcl_log_tone_key(vcl.file_type);
-            uint32_t expected = vcl_log_expected_tone(vcl.file_type,
-                                                       VCL_LOG_NLOG);
-            if (!key || expected == UINT32_MAX) {
+            if (!key) {
                 vcl.step = VCL_STEP_CLEAN_DONE;
                 continue;
             }
@@ -1165,10 +1175,10 @@ static int run_cleanup(const FxServiceModule *api)
         }
         if (vcl.armed && vcl.cycle_requested) {
             vcl.step = vcl.ready ? VCL_STEP_GET_FILE_TYPE :
-                                   VCL_STEP_OPEN_LOG;
+                                   VCL_STEP_OPEN_COLOR;
         } else {
             vcl.cycle_requested = 0u;
-            vcl.step = vcl.ready ? VCL_STEP_IDLE : VCL_STEP_OPEN_LOG;
+            vcl.step = vcl.ready ? VCL_STEP_IDLE : VCL_STEP_OPEN_COLOR;
         }
         return 0;
     }
@@ -1178,7 +1188,7 @@ static int run_cleanup(const FxServiceModule *api)
 static int run_setup(const FxServiceModule *api)
 {
     if (vcl.step == VCL_STEP_IDLE)
-        vcl.step = VCL_STEP_OPEN_LOG;
+        vcl.step = VCL_STEP_OPEN_COLOR;
     return submit_step(api, vcl.step) == FX_OK;
 }
 
@@ -1192,19 +1202,10 @@ static int run_apply(const FxServiceModule *api)
         case VCL_STEP_COMPILE:
             if (!compile_curve_plan()) {
                 request_cleanup(0);
-                vcl.force_restore = 1u;
                 return 0;
             }
-            vcl.step = vcl.tone == vcl.expected_tone ?
-                VCL_STEP_APPLY_CURVE : VCL_STEP_SET_TONE;
+            vcl.step = VCL_STEP_STAGE_CURVE;
             continue;
-        case VCL_STEP_VA_QUERY:
-            if (submit_va_query(api)) {
-                vcl.dirty_va = 1u;
-                return 1;
-            }
-            finish_apply();
-            return 0;
         default:
             return submit_step(api, vcl.step) == FX_OK;
         }
@@ -1272,6 +1273,14 @@ int fenestra_module_entry(const FxModuleServices *base)
         (void)run_setup(api);
         return 0;
     }
+    if (vcl.step == VCL_STEP_COLOR_STATUS) {
+        (void)submit_step(api, VCL_STEP_COLOR_STATUS);
+        return 0;
+    }
+    if (!vcl.gate_value_ready) {
+        run_menu_tail(api);
+        return 0;
+    }
     if (!vcl.client.pending &&
         (vcl.menu_update_pending || vcl.menu_persist_pending)) {
         run_menu_tail(api);
@@ -1279,7 +1288,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (vcl.client.pending)
         return 0;
-    if (vcl.armed && vcl.cycle_requested) {
+    if (vcl.armed && vcl.cycle_requested && vcl.legacy_gate_on) {
         (void)run_apply(api);
         return 0;
     }
