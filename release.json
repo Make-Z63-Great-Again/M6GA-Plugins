@@ -3,116 +3,25 @@
   "generated_by": "M6GA-Plugins scaffold",
   "plugins": [
     {
-      "id": "video_color_lut",
+      "id": "ai_model_switch",
       "version": "0.1.0",
       "required_sdk_services": [
-        "z63.log_curve",
-        "z63.view_assist",
-        "z63.tone",
-        "z63.file",
-        "z63.menu",
-        "z63.gate"
+        "camera.ai.model",
+        "camera.plugin.callback"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/video_color_lut"
+      "source_dir": "plugins/ai_model_switch"
     },
     {
-      "id": "h265_quality",
+      "id": "blacklevel",
       "version": "0.1.0",
       "required_sdk_services": [
-        "camera.video.quality",
-        "z63.menu"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/h265_quality"
-    },
-    {
-      "id": "prores_ctrl",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "z63.prores",
-        "z63.menu",
-        "z63.gate"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/prores_ctrl"
-    },
-    {
-      "id": "r3d_ne",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "camera.video.r3d_ne",
-        "card.files"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/r3d_ne"
-    },
-    {
-      "id": "nraw_tier",
-      "version": "0.2.0",
-      "required_sdk_services": [
-        "camera.video.codec_nraw",
-        "camera.sensor.window",
-        "card.files"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/nraw_tier"
-    },
-    {
-      "id": "opengate",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "z63.opengate",
-        "z63.menu",
-        "z63.gate"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/opengate"
-    },
-    {
-      "id": "desqueeze",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "z63.menu",
-        "z63.gate"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/desqueeze"
-    },
-    {
-<<<<<<< HEAD
-      "id": "pixel_shift",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "camera.photo.pixel_shift",
-        "z63.gate"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/pixel_shift"
-    },
-    {
-      "id": "photo_tools",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "camera.photo.tools",
-        "z63.menu",
-        "z63.gate"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/photo_tools"
-    },
-    {
-      "id": "photo_enhance",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "camera.photo.color",
-        "camera.photo.enhance",
-        "card.files",
+        "camera.sensor.black_level",
         "z63.gate",
         "z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/photo_enhance"
+      "source_dir": "plugins/blacklevel"
     },
     {
       "id": "cfgmenu",
@@ -136,38 +45,24 @@
       "source_dir": "plugins/dehaze"
     },
     {
-      "id": "nlog_nr",
+      "id": "desqueeze",
       "version": "0.1.0",
       "required_sdk_services": [
-        "z63.tone",
-        "z63.log_curve",
         "z63.menu",
-        "z63.gate",
-        "z63.nlog_nr"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/nlog_nr"
-    },
-    {
-      "id": "blacklevel",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "camera.sensor.black_level",
-        "z63.gate",
-        "z63.menu"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/blacklevel"
-    },
-    {
-      "id": "raw_precapture",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "z63.raw.precapture",
         "z63.gate"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/raw_precapture"
+      "source_dir": "plugins/desqueeze"
+    },
+    {
+      "id": "fn3",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.plugin.callback",
+        "camera.controls.fn3"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/fn3"
     },
     {
       "id": "gyro_sidecar",
@@ -182,24 +77,139 @@
       "source_dir": "plugins/gyro_sidecar"
     },
     {
-      "id": "fn3",
-      "version": "0.1.0",
+      "id": "h265_quality",
+      "version": "0.2.0",
       "required_sdk_services": [
-        "camera.plugin.callback",
-        "camera.controls.fn3"
+        "camera.video.quality",
+        "z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/fn3"
+      "source_dir": "plugins/h265_quality"
     },
     {
-      "id": "ai_model_switch",
+      "id": "nlog_nr",
       "version": "0.1.0",
       "required_sdk_services": [
-        "camera.ai.model",
+        "z63.tone",
+        "z63.log_curve",
+        "z63.menu",
+        "z63.gate",
+        "z63.nlog_nr"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/nlog_nr"
+    },
+    {
+      "id": "nraw_tier",
+      "version": "0.3.0",
+      "required_sdk_services": [
+        "camera.video.codec_nraw",
+        "camera.sensor.window",
+        "card.files",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/nraw_tier"
+    },
+    {
+      "id": "opengate",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.opengate",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/opengate"
+    },
+    {
+      "id": "photo_enhance",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.photo.color",
+        "camera.photo.enhance",
+        "card.files",
+        "z63.gate",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_enhance"
+    },
+    {
+      "id": "photo_tools",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.photo.tools",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_tools"
+    },
+    {
+      "id": "pixel_shift",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.photo.pixel_shift",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/pixel_shift"
+    },
+    {
+      "id": "prores_ctrl",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.prores",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/prores_ctrl"
+    },
+    {
+      "id": "r3d_ne",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.video.r3d_ne",
+        "card.files"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/r3d_ne"
+    },
+    {
+      "id": "raw_precapture",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.raw.precapture",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/raw_precapture"
+    },
+    {
+      "id": "video_color_lut",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.log_curve",
+        "z63.view_assist",
+        "z63.tone",
+        "z63.file",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "zh_font",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.assets.font",
         "camera.plugin.callback"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/ai_model_switch"
+      "source_dir": "plugins/zh_font"
     }
   ]
 }
