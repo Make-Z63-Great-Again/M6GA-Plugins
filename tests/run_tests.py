@@ -37,6 +37,7 @@ BARE_ADDR_RE = re.compile(
     r"\b0x[aA][0-9a-fA-F]{8,}\b"
 )
 EXPECTED_SERVICES = {
+    "photo_enhance": {"camera.photo.enhance", "z63.menu", "z63.gate"},
     "photo_tools": {"z63.photo.tools", "z63.menu", "z63.gate"},
     "cfgmenu": {"z63.gate", "z63.menu"},
     "dehaze": {"z63.dehaze", "z63.gate", "z63.menu"},
@@ -48,6 +49,16 @@ EXPECTED_SERVICES = {
     },
 }
 FORBIDDEN_TOKENS = {
+    "photo_enhance": (
+        ("route_asm", re.compile(r"_routes\.S\b")),
+        ("direct_card_io", re.compile(
+            r"\bfx_card_boot_(?:open|read_native|write|close)\b")),
+        ("direct_firmware_setting", re.compile(
+            r"\bfx_z63_photo_setting_(?:get|set)\b")),
+        ("direct_firmware_route", re.compile(
+            r"\bfx_z63_photo_(?:exposure_filter|lenr_should_run)\b")),
+        ("direct_journal_io", re.compile(r"\bfx_z63_journal_native_\w+")),
+    ),
     "photo_tools": (
         ("route_asm", re.compile(r"_routes\.S\b")),
         ("firmware_symbol", re.compile(r"\bfx_z63_")),
@@ -367,6 +378,93 @@ def test_policy_hosts() -> None:
             check(f"{plugin}: policy host tests", ok, detail)
 
 
+def test_photo_enhance_module_contract() -> None:
+    plugin_dir = ROOT / "plugins" / "photo_enhance"
+    manifest = load_json(plugin_dir / "plugin.json")
+    if manifest is None:
+        return
+    module = plugin_dir / "src" / "module.c"
+    module_text = module.read_text(encoding="utf-8")
+    required_tokens = (
+        "FX_Z63_PHOTO_ENHANCE_BINDING", "FX_Z63_PHOTO_ENHANCE_STATUS",
+        "FX_Z63_PHOTO_ENHANCE_SELECT_FLICKER",
+        "FX_Z63_PHOTO_ENHANCE_SELECT_DARK_CURRENT",
+        "FX_Z63_PHOTO_ENHANCE_RESTORE", "FX_Z63_MENU_BINDING",
+        "FX_Z63_GATE_BINDING", "fx_sdk_z63_photo_enhance_status",
+        "fx_sdk_z63_photo_enhance_select_flicker",
+        "fx_sdk_z63_photo_enhance_select_dark_current",
+        "fx_sdk_z63_photo_enhance_restore", "fx_sdk_z63_menu_register",
+        "fx_sdk_z63_menu_show", "fx_sdk_z63_menu_dispatch",
+        "fx_sdk_z63_menu_unregister", "fx_sdk_z63_gate_get",
+        "policy_self_check", "pe_enhance_select_allowed",
+        "pe_enhance_flicker_stock_value", "pe_enhance_selected",
+        "pe_roi_copy_plane", "pe_nef_write_info0b", "FX_EVENT_STOP",
+    )
+    missing = [token for token in required_tokens
+               if token not in module_text]
+    check("photo_enhance: module wires services and policy",
+          not missing, f"missing={missing}")
+    check("photo_enhance: module does not write or persist the gate",
+          "fx_sdk_z63_gate_set" not in module_text and
+          "fx_sdk_z63_gate_persist" not in module_text)
+    check("photo_enhance: module avoids color/file service bypasses",
+          "camera.photo.color" not in module_text and
+          "fx_sdk_z63_file" not in module_text and
+          "fx_card_boot_" not in module_text)
+
+    sdk_value = os.environ.get("FENESTRA_SDK_DIR") or os.environ.get(
+        "FENESTRA_SDK")
+    if not sdk_value:
+        print("[SKIP] photo_enhance: module contract test "
+              "(set FENESTRA_SDK_DIR to an exported c4619d6 SDK)")
+        return
+    sdk = Path(sdk_value)
+    compiler = find_c_compiler()
+    include = sdk / "include"
+    check("photo_enhance: SDK headers available",
+          (include / "fenestra_sdk.h").is_file() and
+          (include / "fenestra_z63_sdk.h").is_file(), str(sdk))
+    check("photo_enhance: module test compiler available",
+          compiler is not None)
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    if "FX_Z63_PHOTO_ENHANCE_BINDING" not in (
+            include / "fenestra_z63_sdk.h").read_text(encoding="utf-8"):
+        check("photo_enhance: SDK exports camera.photo.enhance", False,
+              "use the c4619d6 SDK export")
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    with tempfile.TemporaryDirectory(
+            prefix="m6ga-photo-enhance-module-") as temporary:
+        binary = Path(temporary) / (
+            "photo_enhance_module_test.exe" if os.name == "nt"
+            else "photo_enhance_module_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin_dir / "include"),
+            str(module), str(plugin_dir / "src" / "photo_enhance_policy.c"),
+            str(ROOT / "tests" / "photo_enhance_module_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("photo_enhance: module test builds",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=30, env=env)
+        output = (result.stdout + result.stderr).strip()
+        check("photo_enhance: module service contract passes",
+              result.returncode == 0 and
+              "photo_enhance module contract:" in output,
+              output.splitlines()[-1] if output else "")
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -383,6 +481,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_photo_enhance_module_contract()
     test_public_export_gate()
     print()
     if failures:
