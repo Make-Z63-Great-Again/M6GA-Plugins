@@ -20,10 +20,7 @@
   "feature_id": "org.m6ga.gyro_sidecar",
   "requires": [
     "camera.video.movie_trace",
-    "camera.motion.gyro",
-    "card.files",
-    "z63.menu",
-    "z63.gate"
+    "camera.motion.gyro"
   ],
   "provides": [],
   "conflicts": [],

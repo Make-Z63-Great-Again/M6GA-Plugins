@@ -18,10 +18,7 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.video.movie_trace",
-        "camera.motion.gyro",
-        "card.files",
-        "z63.menu",
-        "z63.gate"
+        "camera.motion.gyro"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/gyro_sidecar"

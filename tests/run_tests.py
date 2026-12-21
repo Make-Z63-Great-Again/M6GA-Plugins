@@ -35,9 +35,6 @@ BARE_ADDR_RE = re.compile(r"\b0x(?:00|01|10|ff)[0-9a-fA-F]{6}\b")
 EXPECTED_GYRO_SIDECAR_SERVICES = (
     "camera.video.movie_trace",
     "camera.motion.gyro",
-    "card.files",
-    "z63.menu",
-    "z63.gate",
 )
 FORBIDDEN_GYRO_TOKENS = (
     ("route_asm", re.compile(r"_routes\.S\b")),
