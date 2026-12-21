@@ -511,6 +511,124 @@ def test_prores_policy_host() -> None:
               output.splitlines()[-1] if output else "")
 
 
+def test_prores_record_policy_host() -> None:
+    compiler = find_c_compiler()
+    check("prores_ctrl: record policy compiler available", compiler is not None)
+    if compiler is None:
+        return
+    env = os.environ.copy()
+    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
+    plugin_dir = ROOT / "plugins" / "prores_ctrl"
+    with tempfile.TemporaryDirectory(prefix="m6ga-prores-record-") as temporary:
+        binary = Path(temporary) / (
+            "prc_record_policy_test.exe" if os.name == "nt"
+            else "prc_record_policy_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "prc_record_policy.c"),
+            str(ROOT / "tests" / "prc_record_policy_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("prores_ctrl: record policy test builds", built.returncode == 0,
+              detail[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], capture_output=True, text=True,
+                                env=env)
+        output = (result.stdout + result.stderr).strip()
+        check("prores_ctrl: record policy tests pass", result.returncode == 0,
+              output.splitlines()[-1] if output else "")
+
+
+def test_prores_module_contract() -> None:
+    plugin_dir = ROOT / "plugins" / "prores_ctrl"
+    manifest = load_json(plugin_dir / "plugin.json")
+    if manifest is None:
+        return
+    expected_services = {"z63.prores", "camera.video.record_session"}
+    check("prores_ctrl: requires prores and record_session",
+          set(manifest.get("requires", [])) == expected_services,
+          f"requires={manifest.get('requires')}")
+    module = plugin_dir / "src" / "module.c"
+    module_text = module.read_text(encoding="utf-8") if module.is_file() else ""
+    required_tokens = (
+        "FX_Z63_PRO_RES_BINDING", "FX_Z63_PRO_RES_VERSION",
+        "fx_sdk_z63_prores_status", "fx_sdk_z63_prores_policy",
+        "fx_sdk_z63_prores_apply", "fx_sdk_z63_prores_restore",
+        "FX_Z63_RECORD_BINDING", "FX_Z63_RECORD_VERSION",
+        "fx_sdk_z63_record_status", "fx_sdk_z63_record_policy",
+        "prc_record_policy_config",
+        "fx_sdk_ui", "fx_sdk_ui_query", "fx_sdk_events",
+        "prc_policy_config",
+        "prc_menu_select", "prc_plan_apply",
+        "prc_plan_restore", "prc_read_row", "prc_commit_apply",
+        "prc_fail_apply", "prc_commit_restore", "FX_EVENT_STOP",
+    )
+    missing = [token for token in required_tokens if token not in module_text]
+    check("prores_ctrl: module wires v2 service, UI and policy",
+          not missing, f"missing={missing}")
+    stale = [token for token in (
+        "FX_Z63_MENU_BINDING", "FX_Z63_GATE_BINDING",
+        "fx_sdk_z63_menu", "fx_sdk_z63_gate", "fx_sdk_z63_gate_set",
+    ) if token in module_text]
+    check("prores_ctrl: module uses direct UI without menu/gate",
+          not stale, f"stale={stale}")
+    check("prores_ctrl: module does not force the feature on",
+          "gate_set" not in module_text)
+    check("prores_ctrl: module performs no direct card I/O",
+          not any(token in module_text for token in
+                  ("card.files", "fx_sdk_z63_file", "fx_card_boot_")))
+
+    sdk_value = os.environ.get("FENESTRA_SDK_DIR") or os.environ.get(
+        "FENESTRA_SDK")
+    if not sdk_value:
+        return
+    sdk = Path(sdk_value)
+    compiler = find_c_compiler()
+    check("prores_ctrl: SDK headers available",
+          (sdk / "include" / "fenestra_sdk.h").is_file(), str(sdk))
+    check("prores_ctrl: host module fixture compiler available",
+          compiler is not None)
+    if compiler is None or not (sdk / "include" / "fenestra_sdk.h").is_file():
+        return
+    build = ROOT / "build" / "host-tests"
+    build.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="prc-module-", dir=build) as tmp:
+        exe = Path(tmp) / (
+            "prores_ctrl_module_test.exe" if os.name == "nt"
+            else "prores_ctrl_module_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(sdk / "include"),
+            "-I", str(plugin_dir / "include"),
+            str(plugin_dir / "src" / "module.c"),
+            str(plugin_dir / "src" / "prc_policy.c"),
+            str(plugin_dir / "src" / "prc_record_policy.c"),
+            str(ROOT / "tests" / "prores_ctrl_module_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("prores_ctrl: module fixture builds", built.returncode == 0,
+              detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                timeout=30)
+        output = (result.stdout + result.stderr).strip()
+        passed = re.search(r"prores_ctrl module contract: (\d+) checks passed",
+                           output)
+        check("prores_ctrl: module service contract passes",
+              result.returncode == 0 and passed is not None,
+              output.splitlines()[-1] if output else "")
+
+
 def test_r3d_ne_policy_host() -> None:
     compiler = find_c_compiler()
     check("r3d_ne: host C compiler available", compiler is not None)
@@ -1149,6 +1267,8 @@ def main() -> int:
     test_h265_quality_policy()
     test_h265_quality_module()
     test_prores_policy_host()
+    test_prores_record_policy_host()
+    test_prores_module_contract()
     test_r3d_ne_policy_host()
     test_nraw_tier_policy_host()
     test_nraw_tier_module_host()
