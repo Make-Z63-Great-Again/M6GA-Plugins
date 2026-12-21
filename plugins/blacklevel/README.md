@@ -1,6 +1,6 @@
 # blacklevel
 
-Z6III C2.01 黑电平快慢稳定序列的纯 C 业务策略（阶段 3 拆出，WLM 入口仍为占位）。
+Z6III C2.01 黑电平快慢稳定序列的纯 C 业务策略与 WLM 运行期接线。
 
 - 插件 ID：`blacklevel`，产物 `blacklevel.wlm` / `blacklevel.manifest.json`。
 - 默认状态：**关闭**（`switch.default=false`）。关闭时所有 hook 均不发送稳定包。
@@ -11,13 +11,14 @@ Z6III C2.01 黑电平快慢稳定序列的纯 C 业务策略（阶段 3 拆出�
 提取自 M6GA-Fenestra 提交 `9085628` 的
 `src/platform/z63_c201/blacklevel.c` 与 `blacklevel.h`。
 
-`include/blacklevel_policy.h` + `src/blacklevel_policy.c` 只接收已读取的状态值，返回是否发送快包或慢包；不持有设备指针、不直接访问传感器上下文。`src/module.c` 只声明服务绑定，实际调用顺序、字段读取、原厂调用和包发送留在 Port 实现。
+`include/blacklevel_policy.h` + `src/blacklevel_policy.c` 只接收已读取的状态值，返回是否发送快包或慢包；不持有设备指针、不直接访问传感器上下文。`src/module.c` 通过 `FxModuleServices` 打开并管理 `z63.gate`、`z63.menu`、`camera.sensor.black_level`：默认关闭时不附加传感器绑定；启用后查询成功门控才附加传感器绑定、注册 feature 28 菜单并由策略决定 Stills 状态派发；禁用或卸载时派发 stock Off、关闭传感器绑定、隐藏并注销菜单。卸载清门控后仅在成功 `GET` 已建立 APP_READY 的前提下调用 `PERSIST`。
 
 ## 依赖的 SDK 服务
 
-- `camera.sensor.black_level`：传感器 hook 与快/慢稳定包发送。
+- `camera.sensor.black_level`：只在门控启用且打开成功时持有 v1 设备绑定租约，禁用或卸载时关闭；真实传感器 hook、原厂调用和快/慢稳定包发送仍由 Port 负责。
 - `z63.gate`：Fenestra master 与 `black_level` 独立 feature 门控。
-- `z63.menu`：Stills black level 显式 Off/On 选择及其状态读取。
+- `z63.menu`：注册 feature 28，并由 `blacklevel_capture_action` 等策略结果派发 `FX_INPUT_CHANGE` 的 Stills Off/On 状态。
+- `FX_EVENT_ACTION`：`0/1` 设置 Stills opt-in，`8..16` 同时设置策略模式并开启 Stills；初始 opt-in 为关闭。
 
 最低 BOOT/Port 组合与真实服务版本待 Port 服务冻结。
 
@@ -34,13 +35,13 @@ Z6III C2.01 黑电平快慢稳定序列的纯 C 业务策略（阶段 3 拆出�
 
 ## 构建与测试
 
-- 入口：`src/module.c` 导出 `fenestra_module_entry`；使用
-  `scripts/build_plugin.py blacklevel --compile`，需 `FENESTRA_SDK_DIR`
-  指向导出的 SDK 头目录。
+- 入口：`src/module.c` 导出 `fenestra_module_entry`；使用导出 SDK 的
+  `build_module.py`（或提供 `fenestra.py` 的完整 SDK）编译为 portable ABI-1
+  `blacklevel.wlm`。
 - Host 测试：`python -B tests/run_tests.py`，会在临时目录编译并运行
   `tests/blacklevel_policy_test.c`，不在仓库内留下构建产物。
 - 公开导出检查：`python -B tools/check_public_export.py`。
 
 ## 验收边界与停用
 
-当前仅完成 host 单元测试、清单校验和公开导出检查；未进行 SDK 编译、QEMU 或真机暗场/菜单验收。停用可保持开关关闭，或按框架约定将 `blacklevel.wlm` 重命名为 `blacklevel.wlm.disabled`。
+已检查 host 策略测试、模块服务契约测试、清单校验、公开导出检查及 SDK portable ABI-1 链接；未进行 QEMU 或真机暗场/菜单验收。停用可保持开关关闭，或按框架约定将 `blacklevel.wlm` 重命名为 `blacklevel.wlm.disabled`。

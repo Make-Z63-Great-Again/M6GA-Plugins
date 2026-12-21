@@ -367,6 +367,52 @@ def test_policy_hosts() -> None:
             check(f"{plugin}: policy host tests", ok, detail)
 
 
+def test_blacklevel_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    available = compiler is not None and (include / "fenestra_sdk.h").is_file()
+    check("blacklevel: module contract SDK/compiler available", available)
+    if not available:
+        return
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    plugin = ROOT / "plugins" / "blacklevel"
+    with tempfile.TemporaryDirectory(prefix="blacklevel-module-") as temporary:
+        binary = Path(temporary) / (
+            "blacklevel_module_contract_test.exe" if os.name == "nt"
+            else "blacklevel_module_contract_test"
+        )
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "blacklevel_policy.c"),
+            str(ROOT / "tests" / "blacklevel_module_contract_test.c"),
+            "-o", str(binary),
+        ]
+        built = subprocess.run(command, capture_output=True, text=True,
+                               timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("blacklevel: module contract test builds",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], capture_output=True, text=True,
+                                timeout=30, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        passed = sum(1 for line in lines if line.startswith("PASS "))
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        total = passed + len(failed)
+        check("blacklevel: module service contract",
+              result.returncode == 0 and passed > 0 and not failed,
+              f"{passed}/{total} cases")
+
+
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -383,6 +429,7 @@ def main() -> int:
     test_no_route_assembly()
     test_service_contracts()
     test_policy_hosts()
+    test_blacklevel_module_contract()
     test_public_export_gate()
     print()
     if failures:
