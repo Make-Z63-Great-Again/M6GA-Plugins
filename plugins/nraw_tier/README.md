@@ -1,6 +1,6 @@
 # nraw_tier
 
-N-RAW 档位、码率预算与剩余时长行策略插件（阶段 3 迁移；WLM 入口仍为占位）。
+N-RAW 档位、码率预算与剩余时长行策略插件（阶段 3 迁移；WLM 入口已接入运行时服务与 UI 状态机）。
 
 ## 来源与边界
 
@@ -13,10 +13,11 @@ N-RAW 档位、码率预算与剩余时长行策略插件（阶段 3 迁移；WL
 - 机型/固件：Nikon Z6III C2.01。SDK 提交对应 M6GA-Fenestra `9085628`（ABI 1）。
 - 容器：沿用阶段 1 脚手架，`kind=portable`、`required=0x310000`（QUERY | FILES | MENU | BINDING）；最低 BOOT/Port 组合待 Port 服务冻结。
 - 默认状态：**关闭**（`switch.default=false`）。
-- 服务：`z63.nraw.tier` v1（STATUS/SET/CLEAR），`camera.video.codec_nraw`（档位状态与设置），`camera.sensor.window`（传感器窗口状态），`card.files`（配置读写）。
-- 配置：`A:/DCIM/100NCZ63/b_nraw.cfg`，20 字节记录，magic `0x4e523236`，`value0` 为档位（仅接受 0..3）。
+- 服务：优先打开 `z63.nraw` v1（SET/RESTORE），不可用时依次回退到 `z63.nraw.tier` v1 与 `camera.video.codec_nraw` v1（STATUS/SET/CLEAR）；三者共享同一 N-RAW lease，每次只打开一个。`camera.sensor.window`（传感器窗口状态）按可用性打开，`card.files`（只读配置恢复）按用户动作延迟打开。
+- 配置：`A:/DCIM/100NCZ63/b_nraw.cfg`，20 字节记录，magic `0x4e523236`，`value0` 为档位（仅接受 0..3）。菜单安装发生在 APP_READY 之后，因此 `card.files` 只在菜单动作触发后打开和读取，启动阶段不做卡 I/O。
 - 冲突：未声明服务冲突；实际站点占用与 cave 冲突由 Port 服务拒绝。
 - 开关：`switch.id=nraw_tier`，`feature_id=org.m6ga.nraw_tier`，分组 `video`。
+- 默认关闭：模块启动只附着服务并读取状态，不自动 SET；用户从 UI 选定档位后才下发 SET。停用/卸载时显式 RESTORE/CLEAR，同时依赖 Port 的 feature rollback 与绑定 detach 恢复 stock。
 
 ## 策略模块
 
@@ -34,6 +35,7 @@ N-RAW 档位、码率预算与剩余时长行策略插件（阶段 3 迁移；WL
 ## 验收与停用
 
 - 主机测试：`python3 -B tests/run_tests.py`（编译并运行 `tests/nraw_tier_policy_test.c`）与 `python3 -B tools/check_public_export.py`。
-- 已通过：主机侧 33 项检查全部通过，其中 `nraw_tier` 策略用例 176/176；`plugin.json` 默认关闭、无裸地址、无 `*_routes.S`；`check_public_export.py` 0 违规。
-- 未做：WLM 编译与真实模块接线（`src/module.c` 为占位）、QEMU、真机菜单/N-RAW 录制与回放验收；本仓库不写卡、不写 Flash/NVM。
-- 停用：保持开关关闭，或将 `nraw_tier.wlm` 按框架约定重命名为 `.wlm.disabled`。
+- 已通过：主机侧策略与模块状态机 fixture（legacy 回退、现代 `z63.nraw`、codec 回退、busy 重试、延迟配置恢复、disable 与 stop 恢复）；`plugin.json` 默认关闭、无裸地址、无 `*_routes.S`；`check_public_export.py` 0 违规。
+- WLM：portable ABI 1，主机 LLVM `-Werror` 构建，保留 `nraw_tier` 策略符号且镜像大小大于 893 B 占位壳；构建产物不进入公开源码树。
+- 未做：QEMU、真机菜单/N-RAW 录制与回放验收；本仓库不写卡、不写 Flash/NVM。
+- 停用：保持开关关闭，或将 `nraw_tier.wlm` 按框架约定重命名为 `.wlm.disabled`。运行时 stop 事件、disable 回滚和绑定 detach 都会恢复 stock pass-through。

@@ -402,6 +402,55 @@ def test_nraw_tier_policy_host() -> None:
         check("nraw_tier: policy host tests", ok, detail)
 
 
+def find_nraw_sdk() -> Path | None:
+    raw = os.environ.get("FENESTRA_SDK_DIR")
+    if not raw:
+        return None
+    sdk = Path(raw)
+    return sdk if (sdk / "include" / "fenestra_sdk.h").is_file() else None
+
+
+def test_nraw_tier_module_host() -> None:
+    sdk = find_nraw_sdk()
+    if sdk is None:
+        print("[SKIP] nraw_tier: module fixture (FENESTRA_SDK_DIR not set)")
+        return
+    compiler = find_c_compiler()
+    check("nraw_tier: module compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "nraw_tier"
+    with tempfile.TemporaryDirectory(prefix="m6ga-nraw-module-") as temporary:
+        exe = Path(temporary) / (
+            "nraw_tier_module_test.exe" if os.name == "nt"
+            else "nraw_tier_module_test"
+        )
+        cmd = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(sdk / "include"),
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "nraw_tier_policy.c"),
+            str(ROOT / "tests" / "nraw_tier_module_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                               timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("nraw_tier: module fixture builds", built.returncode == 0,
+              detail.splitlines()[-1] if detail else "")
+        if built.returncode != 0:
+            return
+        for mode in ("legacy", "modern", "codec", "disable"):
+            run = subprocess.run([str(exe), mode], cwd=ROOT,
+                                 capture_output=True, text=True, timeout=60)
+            output = (run.stdout + run.stderr).strip()
+            check(f"nraw_tier: module fixture {mode}",
+                  run.returncode == 0 and f"PASS module-{mode}:" in output,
+                  output.splitlines()[-1] if output else "")
+
+
 def test_opengate_policy() -> None:
     compiler = find_c_compiler()
     check("opengate: C compiler available", compiler is not None)
@@ -498,6 +547,7 @@ def main() -> int:
     test_prores_policy_host()
     test_r3d_ne_policy_host()
     test_nraw_tier_policy_host()
+    test_nraw_tier_module_host()
     test_opengate_policy()
     test_desqueeze_policy_host()
     test_public_export_gate()
