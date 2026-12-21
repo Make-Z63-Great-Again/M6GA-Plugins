@@ -34,7 +34,7 @@ works when the Port's local menu arm has enabled the feature.
 
 ## Build
 
-From this repository, with `FENESTRA_SDK` pointing at the matching
+From `plugins/debug_bridge/` in this repository, with `FENESTRA_SDK` pointing at the matching
 M6GA-Fenestra source tree (contains `camera.debug.control` v1):
 
 ```sh
