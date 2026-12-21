@@ -95,6 +95,12 @@ HOST_TESTS = {
             r"photo_tools policy: (?P<passed>\d+) checks passed"),
         "minimum": 140,
     },
+    "photo_tools_xmp": {
+        "plugin": "photo_tools",
+        "sources": ("src/xmp_meta_core.c",),
+        "harness": "xmp_meta_core_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+    },
     "photo_enhance": {
         "sources": ("src/photo_enhance_policy.c",),
         "harness": "photo_enhance_policy_test.c",
@@ -312,7 +318,7 @@ def test_policy_hosts() -> None:
     env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
                    env.get("PATH", ""))
     for plugin, spec in HOST_TESTS.items():
-        plugin_dir = ROOT / "plugins" / plugin
+        plugin_dir = ROOT / "plugins" / spec.get("plugin", plugin)
         sources = [plugin_dir / rel for rel in spec["sources"]]
         harness = ROOT / "tests" / spec["harness"]
         with tempfile.TemporaryDirectory(
@@ -398,6 +404,7 @@ def test_photo_tools_module_contract() -> None:
             "-I", str(include), "-I", str(plugin / "include"),
             str(plugin / "src" / "module.c"),
             str(plugin / "src" / "photo_tools_policy.c"),
+            str(plugin / "src" / "xmp_meta_core.c"),
             str(ROOT / "tests" / "photo_tools_module_contract_test.c"),
             "-o", str(exe),
         ]
