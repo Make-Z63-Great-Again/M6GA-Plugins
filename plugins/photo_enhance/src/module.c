@@ -1072,6 +1072,8 @@ int fenestra_module_entry(const FxModuleServices *base)
         }
         return 0;
     }
+    if (mm2_waiting(&m2, api))
+        return 0;
     if (rt.stopping) {
         if (rt.client.pending) {
             FxServiceReply reply;
@@ -1108,7 +1110,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         handle_normal_reply(api, &reply);
         return 0;
     }
-    if (mm2_step(&m2, api, &k_m2_spec))
+    if (mm2_step(&m2, &rt.client, api, &k_m2_spec))
         return 0;
     return step_normal(api);
 }

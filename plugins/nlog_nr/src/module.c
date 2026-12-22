@@ -1129,6 +1129,8 @@ int fenestra_module_entry(const FxModuleServices *base)
         (void)select_tier(api->event_value);
     }
 
+    if (mm2_waiting(&m2, api))
+        return 0;
     if (runtime.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&runtime.client, api, &reply);
@@ -1149,7 +1151,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         step_stop(api);
         return 0;
     }
-    if (mm2_step(&m2, api, &k_m2_spec))
+    if (mm2_step(&m2, &runtime.client, api, &k_m2_spec))
         return 0;
     step_normal(api);
     return 0;

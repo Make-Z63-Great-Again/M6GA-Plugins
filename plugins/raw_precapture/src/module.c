@@ -59,6 +59,7 @@ typedef struct {
     uint32_t needs_persist;
     uint32_t stopping;
     uint32_t stopped;
+    uint32_t first_pass_done;
     uint64_t gate_binding;
     uint64_t raw_binding;
 } RawPcRuntime;
@@ -377,6 +378,8 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (pc.stopped)
         return 0;
 
+    if (mm2_waiting(&m2, api))
+        return 0;
     if (pc.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&pc.client, api, &reply);
@@ -386,7 +389,10 @@ int fenestra_module_entry(const FxModuleServices *base)
             pc.client.pending = 0u;
             return 0;
         }
+        const uint32_t finished = pc.op;
         finish_reply(&reply);
+        if (finished != PC_OP_OPEN_GATE && pc.op == PC_OP_GATE_GET)
+            pc.first_pass_done = 1u;
         if (pc.op == PC_OP_STOPPED)
             pc.stopped = 1u;
         if (pc.stopping && !is_stop_op(pc.op))
@@ -405,6 +411,12 @@ int fenestra_module_entry(const FxModuleServices *base)
                           FX_Z63_GATE_VERSION);
         break;
     case PC_OP_GATE_GET:
+        /* The menu row waits for the first complete pass, so pre-capture comes
+         * up first on boot. It must also run while the feature is off:
+         * otherwise the row could never switch it back on. */
+        if (pc.first_pass_done &&
+            mm2_step(&m2, &pc.client, api, &k_m2_spec))
+            return 0;
         (void)fx_sdk_z63_gate_get(&pc.client, api, pc.gate_binding,
                                   FX_Z63_RAW_PRECAPTURE_ID);
         break;
@@ -421,10 +433,6 @@ int fenestra_module_entry(const FxModuleServices *base)
             &pc.client, api, pc.raw_binding, &pc.plan);
         break;
     case PC_OP_RAW_STATUS:
-        /* Register/poll menu only after RAW pre-capture is already configured
-         * so pre-capture comes up first on boot. */
-        if (mm2_step(&m2, api, &k_m2_spec))
-            return 0;
         (void)fx_sdk_z63_raw_precapture_status(
             &pc.client, api, pc.raw_binding);
         break;

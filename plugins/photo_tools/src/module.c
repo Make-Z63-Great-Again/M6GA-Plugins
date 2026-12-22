@@ -1753,6 +1753,8 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (photo.stopped)
         return 0;
 
+    if (mm2_waiting(&m2, api))
+        return 0;
     if (photo.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&photo.client, api, &reply);
@@ -1776,7 +1778,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (photo.stopping)
         return stop_step(api);
-    if (mm2_step(&m2, api, &k_m2_spec))
+    if (mm2_step(&m2, &photo.client, api, &k_m2_spec))
         return 0;
     return normal_step(api);
 }

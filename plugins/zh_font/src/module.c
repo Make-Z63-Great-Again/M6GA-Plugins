@@ -302,6 +302,6 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange) return 2;
     if ((api->capabilities & FX_SDK_BINDING) != FX_SDK_BINDING) return 3;
     if (g.request_sequence) return work_step(api);
-    if (!g.client.pending && mm2_step(&m2, api, &k_m2_spec)) return 0;
+    if (mm2_step(&m2, &g.client, api, &k_m2_spec)) return 0;
     return main_step(api);
 }

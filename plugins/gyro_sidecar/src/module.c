@@ -844,6 +844,8 @@ int fenestra_module_entry(const FxModuleServices *sdk)
         }
     }
 
+    if (mm2_waiting(&m2, api))
+        return 0;
     if (gyro.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&gyro.client, api, &reply);
@@ -865,7 +867,7 @@ int fenestra_module_entry(const FxModuleServices *sdk)
         return 0;
     }
 
-    if (mm2_step(&m2, api, &k_m2_spec))
+    if (mm2_step(&m2, &gyro.client, api, &k_m2_spec))
         return 0;
 
     if (gyro.op == GY_OP_WAIT) {

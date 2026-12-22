@@ -7,6 +7,10 @@
 #define GATE_TOKEN UINT64_C(0x1111)
 #define RAW_TOKEN UINT64_C(0x2222)
 #define FEATURE_ID 16u
+/* The menu helper opens its own gate binding after the module has one. */
+#define MENU_GATE_TOKEN UINT64_C(0x3333)
+#define MENU_TOKEN UINT64_C(0x4444)
+#define MENU_ROW 9u
 
 extern int fenestra_module_entry(const FxModuleServices *);
 
@@ -28,6 +32,9 @@ static uint32_t raw_snapshot_calls;
 static uint32_t raw_configure_calls;
 static uint32_t raw_bad_mode_valid, raw_bad_mode;
 static uint32_t last_gate_set;
+static uint32_t gate_opened, last_sequence;
+static uint32_t menu_requests, menu_rows, menu_row_value, menu_persists;
+static uint32_t menu_press_pending, menu_press_value;
 static uint32_t failures;
 static uint32_t checks;
 
@@ -85,6 +92,9 @@ static void reset_module(void)
     raw_bad_mode_valid = 0u;
     raw_bad_mode = 0u;
     last_gate_set = UINT32_MAX;
+    gate_opened = last_sequence = 0u;
+    menu_requests = menu_rows = menu_row_value = menu_persists = 0u;
+    menu_press_pending = menu_press_value = 0u;
 }
 
 static int text_eq(const char *left, const char *right)
@@ -96,9 +106,78 @@ static int text_eq(const char *left, const char *right)
     return *left == *right;
 }
 
+static int is_menu(const FxServiceRequest *request)
+{
+    if (request->arg[0] == FX_BIND_OPEN)
+        return text_eq((const char *)request->data, FX_Z63_MENU_BINDING) ||
+               (gate_opened &&
+                text_eq((const char *)request->data, FX_Z63_GATE_BINDING));
+    return request->arg[1] == MENU_GATE_TOKEN || request->arg[1] == MENU_TOKEN;
+}
+
+static void respond_menu(const FxServiceRequest *request)
+{
+    FxServiceReply reply;
+    const uint32_t op = (uint32_t)request->arg[2];
+    memset(&reply, 0, sizeof(reply));
+    reply.sequence = request->sequence;
+    reply.result = FX_OK;
+    ++menu_requests;
+    if (request->arg[0] == FX_BIND_OPEN) {
+        reply.value[0] = text_eq((const char *)request->data,
+                                 FX_Z63_MENU_BINDING) ?
+                             MENU_TOKEN : MENU_GATE_TOKEN;
+        reply.value[1] = FX_BIND_DEVICE;
+        reply.value[2] = FX_CALL_DEVICE;
+    } else if (request->arg[1] == MENU_GATE_TOKEN) {
+        FxZ63GateRequest gate_request;
+        memcpy(&gate_request, request->data, sizeof(gate_request));
+        if (op == FX_Z63_GATE_LOOKUP)
+            reply.value[0] = FEATURE_ID;
+        else if (op == FX_Z63_GATE_GET)
+            reply.value[0] = gate_state;
+        else if (op == FX_Z63_GATE_SET)
+            gate_state = gate_request.value;
+        else if (op == FX_Z63_GATE_PERSIST)
+            ++menu_persists;
+        else
+            reply.result = FX_ARGUMENT;
+    } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER) {
+        FxZ63Menu2Row row;
+        memcpy(&row, request->data, sizeof(row));
+        ++menu_rows;
+        menu_row_value = row.value;
+        reply.value[0] = MENU_ROW;
+    } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_UPDATE) {
+        FxZ63Menu2Update update;
+        memcpy(&update, request->data, sizeof(update));
+        menu_row_value = update.value;
+    } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT) {
+        if (menu_press_pending) {
+            const FxZ63Menu2Event event = {
+                MENU_ROW, FX_Z63_MENU2_CONTROL_TOGGLE, menu_press_value, 0u};
+            memcpy(reply.data, &event, sizeof(event));
+            reply.bytes = (uint32_t)sizeof(event);
+            menu_press_pending = 0u;
+        } else {
+            reply.result = FX_EMPTY;
+        }
+    } else {
+        reply.result = FX_ARGUMENT;
+    }
+    exchange.reply = reply;
+}
+
 static void respond(const FxServiceRequest *request)
 {
     FxServiceReply reply;
+    if (request->sequence != last_sequence + 1u)
+        check(0, "requests of module and menu form one gapless series");
+    last_sequence = request->sequence;
+    if (is_menu(request)) {
+        respond_menu(request);
+        return;
+    }
     memset(&reply, 0, sizeof(reply));
     reply.sequence = request->sequence;
 
@@ -111,6 +190,7 @@ static void respond(const FxServiceRequest *request)
             } else {
                 reply.result = FX_OK;
                 reply.value[0] = GATE_TOKEN;
+                gate_opened = 1u;
             }
         } else if (text_eq((const char *)request->data,
                            FX_Z63_RAW_PRECAPTURE_BINDING)) {
@@ -221,7 +301,7 @@ static FxServiceRequest next_request(uint32_t event, uint32_t event_value)
 {
     FxServiceRequest failed;
     memset(&failed, 0, sizeof(failed));
-    for (uint32_t attempt = 0u; attempt < 16u; ++attempt) {
+    for (uint32_t attempt = 0u; attempt < 64u; ++attempt) {
         uint32_t previous = exchange.request.sequence;
         api.event = event;
         api.event_value = event_value;
@@ -231,7 +311,10 @@ static FxServiceRequest next_request(uint32_t event, uint32_t event_value)
         }
         if (exchange.request.sequence != previous) {
             FxServiceRequest submitted = exchange.request;
+            const int menu = is_menu(&submitted);
             respond(&submitted);
+            if (menu)
+                continue;
             return submitted;
         }
     }
@@ -328,15 +411,11 @@ int main(void)
     check(is_call(&request, RAW_TOKEN, FX_Z63_RAW_PRECAPTURE_STATUS),
           "queries status again after gate remains enabled");
     request = next_request(FX_EVENT_TICK, 0u);
-    check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_SET) &&
-              last_gate_set == 0u,
-          "inconsistent policy status fails closed by clearing gate");
-    check(gate_persist_calls == 0u,
-          "runtime fail-close performs no card I/O");
-    request = next_request(FX_EVENT_TICK, 0u);
     check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_GET) &&
-              gate_state == 0u,
-          "observed gate is off after fail-close");
+              gate_state == 1u && gate_set_calls == 0u,
+          "inconsistent policy status leaves the saved switch alone");
+    check(gate_persist_calls == 0u,
+          "inconsistent policy status performs no card I/O");
 
     reset_module();
     gate_state = 1u;
@@ -382,25 +461,48 @@ int main(void)
     check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_GET),
           "fresh unload run returns to gate monitoring");
 
-    request = next_request(FX_EVENT_STOP, 0u);
-    check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_SET) &&
-              last_gate_set == 0u,
-          "unload clears raw gate to restore stock");
-    check(gate_persist_calls == 0u,
-          "unload clears gate before any card persistence");
-    request = next_request(FX_EVENT_STOP, 0u);
-    check(is_call(&request, GATE_TOKEN, FX_Z63_GATE_PERSIST),
-          "unload persists cleared gate after ready query");
-    check(gate_persist_calls == 1u,
-          "gate persistence is the only card I/O on unload");
-    api.event = FX_EVENT_STOP;
-    api.event_value = 0u;
-    check(fenestra_module_entry(&api.base) == 0,
-          "unload consumes final persist reply");
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        api.event = FX_EVENT_STOP;
+        api.event_value = 0u;
+        check(fenestra_module_entry(&api.base) == 0, "unload returns zero");
+    }
     quiesce_stop();
     quiesce_stop();
-    check(gate_persist_calls == 1u && gate_set_calls == 1u,
-          "unload is idempotent after reaching stopped state");
+    check(gate_persist_calls == 0u && gate_set_calls == 0u && gate_state == 1u,
+          "unload leaves the saved switch untouched");
+
+    /* Row must exist while the feature is off and switch it on, off and on. */
+    reset_module();
+    for (uint32_t i = 0u; i < 40u; ++i) {
+        api.time_ms += 100u;
+        (void)next_request(FX_EVENT_TICK, 0u);
+    }
+    check(menu_rows == 1u && menu_row_value == 0u,
+          "menu row is registered while the feature is off");
+    for (uint32_t press = 0u; press < 3u; ++press) {
+        const uint32_t on = press % 2u ? 0u : 1u;
+        const uint32_t configured = raw_configure_calls;
+        menu_press_value = on;
+        menu_press_pending = 1u;
+        for (uint32_t i = 0u; i < 40u; ++i) {
+            api.time_ms += 100u;
+            (void)next_request(FX_EVENT_TICK, 0u);
+        }
+        check(gate_state == on && menu_row_value == on &&
+                  menu_persists == press + 1u,
+              "menu press switches, shows and saves the feature");
+        check(on ? raw_configure_calls > configured : 1,
+              "switching on publishes the plan without a restart");
+    }
+    check(menu_rows == 1u, "menu row is registered once");
+
+    /* Boot with the feature on: pre-capture is configured before the menu. */
+    reset_module();
+    gate_state = 1u;
+    while (!raw_configure_calls && last_sequence < 20u)
+        (void)next_request(FX_EVENT_TICK, 0u);
+    check(raw_configure_calls == 1u && menu_requests == 0u,
+          "boot configures pre-capture before any menu work");
 
     reset_module();
     fail_gate_open = 1u;

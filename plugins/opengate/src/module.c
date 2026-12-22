@@ -252,6 +252,8 @@ int fenestra_module_entry(const FxModuleServices *base) {
         stop_requested = 1u;
     if (phase == PH_STOPPED)
         return 0;
+    if (mm2_waiting(&m2, api))
+        return 0;
     if (client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&client, api, &reply);
@@ -267,7 +269,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
     if (stop_requested)
         return begin_stop(api);
-    if (!client.pending && mm2_step(&m2, api, &k_m2_spec))
+    if (mm2_step(&m2, &client, api, &k_m2_spec))
         return 0;
     return drive(api);
 }

@@ -1147,6 +1147,8 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (px.stopped)
         return 0;
+    if (mm2_waiting(&m2, api))
+        return 0;
     if (px.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&px.client, api, &reply);
@@ -1161,7 +1163,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (px.stopping)
         return stop_step(api);
-    if (mm2_step(&m2, api, &k_m2_spec))
+    if (mm2_step(&m2, &px.client, api, &k_m2_spec))
         return 0;
     switch (px.op) {
     case PX_OP_OPEN_GATE:

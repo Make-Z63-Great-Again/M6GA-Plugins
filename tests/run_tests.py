@@ -737,6 +737,34 @@ def test_nraw_tier_module_host() -> None:
                   output.splitlines()[-1] if output else "")
 
 
+def test_menu2_toggle_sequence() -> None:
+    sdk = find_nraw_sdk()
+    if sdk is None:
+        print("[SKIP] menu2 toggle: sequence test (FENESTRA_SDK_DIR not set)")
+        return
+    compiler = find_c_compiler()
+    check("menu2 toggle: C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    with tempfile.TemporaryDirectory(prefix="m6ga-menu2-sequence-") as tmp:
+        exe = Path(tmp) / ("test.exe" if os.name == "nt" else "test")
+        built = subprocess.run(
+            [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+             "-I", str(sdk / "include"), "-I", str(ROOT / "include"),
+             str(ROOT / "tests" / "menu2_toggle_sequence_test.c"),
+             "-o", str(exe)],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check("menu2 toggle: sequence test builds", built.returncode == 0,
+              detail.splitlines()[-1] if detail else "")
+        if built.returncode != 0:
+            return
+        run = subprocess.run([str(exe)], capture_output=True, text=True,
+                             timeout=60)
+        check("menu2 toggle: menu and module share one request numbering",
+              run.returncode == 0, run.stdout.strip())
+
+
 def test_opengate_policy() -> None:
     compiler = find_c_compiler()
     check("opengate: C compiler available", compiler is not None)
@@ -958,6 +986,7 @@ def test_raw_precapture_module_contract() -> None:
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-Wconversion", "-Wshadow",
             "-I", str(include), "-I", str(plugin / "include"),
+            "-I", str(ROOT / "include"),
             str(plugin / "src" / "module.c"),
             str(plugin / "src" / "raw_pc_ring.c"),
             str(plugin / "src" / "raw_pc_policy.c"),
@@ -1270,6 +1299,7 @@ def main() -> int:
     test_r3d_ne_policy_host()
     test_nraw_tier_policy_host()
     test_nraw_tier_module_host()
+    test_menu2_toggle_sequence()
     test_opengate_policy()
     test_desqueeze_policy_host()
     test_service_contracts()
