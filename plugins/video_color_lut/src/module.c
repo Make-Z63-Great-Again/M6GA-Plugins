@@ -260,7 +260,7 @@ typedef struct {
     uint32_t lut_list_dirty;
     uint32_t lut_list_offset;
     uint32_t lut_list_log;
-    uint32_t ui_dir_handle;
+    uint64_t ui_dir_handle;
     uint32_t ui_dir_entries;
     uint32_t ui_publish_retry;
     uint64_t ui_save_retry_at;
@@ -2311,9 +2311,8 @@ static void handle_ui_reply(const FxServiceModule *api,
         vcl.ui_dirty = 1u;
         break;
     case VCL_UI_PHASE_DIR_OPEN:
-        if (result == FX_OK && reply->value[0] != 0u &&
-            reply->value[0] <= UINT32_MAX) {
-            vcl.ui_dir_handle = (uint32_t)reply->value[0];
+        if (result == FX_OK && reply->value[0] != 0u) {
+            vcl.ui_dir_handle = reply->value[0];
             vcl.step = VCL_STEP_DIR_NEXT;
         } else {
             note_diag(VCL_STEP_DIR_OPEN, (int32_t)result, 0);

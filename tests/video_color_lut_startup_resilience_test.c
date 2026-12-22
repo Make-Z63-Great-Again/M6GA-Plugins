@@ -357,9 +357,11 @@ static void pump_exchange(void) {
                 out.result = (uint32_t)FX_OK;
             } else if (subop == FX_FILE_DIRECTORY_OPEN) {
                 g_sim.dir_next_idx = 0u;
-                out.value[0] = 502u;
+                /* Match real fx_slot_pool_take(): 64-bit generation|index token! */
+                out.value[0] = (UINT64_C(1) << 32) | 502u;
                 out.result = (uint32_t)FX_OK;
             } else if (subop == FX_FILE_DIRECTORY_NEXT) {
+                assert(req->arg[3] == ((UINT64_C(1) << 32) | 502u));
                 if (g_sim.lut_list_sim_enabled && g_sim.dir_next_idx < 10u) {
                     FxFileDirectoryEntry ent;
                     memset(&ent, 0, sizeof(ent));
@@ -375,6 +377,7 @@ static void pump_exchange(void) {
                     out.result = (uint32_t)FX_EMPTY;
                 }
             } else if (subop == FX_FILE_DIRECTORY_CLOSE) {
+                assert(req->arg[3] == ((UINT64_C(1) << 32) | 502u));
                 out.result = (uint32_t)FX_OK;
             } else {
                 out.result = (uint32_t)FX_CAPABILITY;
