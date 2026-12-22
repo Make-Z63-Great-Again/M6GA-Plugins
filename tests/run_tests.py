@@ -1369,6 +1369,7 @@ def main() -> int:
     test_desqueeze_policy_host()
     run_module_host_test("desqueeze", "desqueeze_module_contract_test.c")
     run_module_host_test("wav_shutter", "wav_shutter_module_test.c")
+    run_module_host_test("battery_guard", "battery_guard_module_test.c")
     test_service_contracts()
     test_policy_hosts()
     test_raw_precapture_module_contract()

@@ -78,6 +78,8 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
                 row->value = change.value;
                 row->visible = change.visible;
                 row->enabled = change.enabled;
+                for (uint32_t i = 0u; i < row->option_count; ++i)
+                    memcpy(row->options[i], change.options[i], sizeof(row->options[i]));
                 ++menu->updates;
                 reply->result = (uint32_t)FX_OK;
             }
