@@ -728,7 +728,7 @@ def test_nraw_tier_module_host() -> None:
               detail.splitlines()[-1] if detail else "")
         if built.returncode != 0:
             return
-        for mode in ("legacy", "modern", "codec", "disable"):
+        for mode in ("select", "refused", "status", "disable"):
             run = subprocess.run([str(exe), mode], cwd=ROOT,
                                  capture_output=True, text=True, timeout=60)
             output = (run.stdout + run.stderr).strip()
