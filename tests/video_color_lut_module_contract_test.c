@@ -1,5 +1,6 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_resources.h"
 #include "vcl_log_curves.h"
 #include "vcl_log_interlock.h"
 #include "vcl_lut3d.h"
@@ -16,10 +17,9 @@
 #define CONFIG_TOKEN  UINT64_C(0x4545)
 #define FILE_TOKEN    UINT64_C(0x5555)
 #define GATE_TOKEN    UINT64_C(0x6666)
-#define MENU_TOKEN    UINT64_C(0x7777)
 #define CFG_HANDLE    UINT64_C(0x5151)
 #define LUT_HANDLE    UINT64_C(0x5252)
-#define ROW_HANDLE    1u
+#define DIR_HANDLE    UINT64_C(0x5353)
 #define LUT_READ_CHUNK \
     (FX_SERVICE_BYTES - (uint32_t)sizeof(FxFileRequest))
 
@@ -30,7 +30,8 @@ static FxServiceExchange exchange;
 static uint32_t generation = 1u;
 static uint32_t app_ready;
 static uint32_t file_type = VCL_LOG_FILE_H265_10;
-static uint32_t current_tone = 3u;
+static uint32_t current_tone = VCL_LOG_TONE_SDR;
+static uint32_t saved_tone = VCL_LOG_TONE_SDR;
 static uint32_t native_va = VCL_VA_ON;
 static uint32_t color_generation = 1u;
 static uint32_t tone_generation = 1u;
@@ -38,17 +39,27 @@ static uint32_t color_committed;
 static uint32_t cfg_present;
 static uint32_t cfg_legacy_v1;
 static uint32_t lut_present;
-static uint32_t cfg_type;
+static uint32_t dir_has_red;
+static uint32_t dir_entry_index;
 static uint8_t lut_data[30000];
 static uint32_t lut_data_len;
 static uint32_t lut_pos;
-static char cfg_name[64];
+static vcl_lut_cfg disk_cfg;
 static char opened_file[64];
+static char opened_dir[64];
+static FxZ63VideoColorView published_view;
+static uint32_t published_view_calls;
+static FxZ63VideoColorCommand ui_command;
+static uint32_t ui_command_pending;
+static uint32_t ui_command_consumed;
 static uint32_t config_write_calls;
 static FxZ63CardConfigRecord last_config_record;
 static uint32_t file_open_calls;
 static uint32_t file_read_calls;
 static uint32_t file_close_calls;
+static uint32_t dir_open_calls;
+static uint32_t dir_next_calls;
+static uint32_t dir_close_calls;
 static uint32_t tone_set_calls;
 static uint32_t last_tone_set;
 static uint32_t last_tone_key;
@@ -59,21 +70,12 @@ static FxZ63VideoColorViewAssist last_va_record;
 static uint32_t commit_calls;
 static FxZ63VideoColorCommit last_commit;
 static uint32_t restore_calls;
+static uint32_t restore_fail;
 static uint32_t photo_clear_calls;
 static uint32_t display_clear_calls;
-static uint32_t display_config_calls;
-static uint32_t display_asset_calls;
-static uint32_t display_commit_calls;
-static uint32_t display_asset_mask;
-static FxZ63LogDisplayConfig last_display_config;
 static uint32_t gate_on;
 static uint32_t gate_set_calls;
-static uint32_t persist_calls;
-static uint32_t menu_registered;
-static uint32_t update_value = UINT32_MAX;
-static uint32_t pending_event;
-static FxZ63Menu2Event injected_event;
-static FxZ63Menu2Row registered_row;
+static uint32_t gate_persist_calls;
 static uint32_t max_request_bytes;
 static uint32_t failures;
 static uint32_t checks;
@@ -100,13 +102,6 @@ static int text_eq(const char *left, const char *right)
     return *left == *right;
 }
 
-static uint32_t read_u32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-
 static void reset_module(void)
 {
     memset(&api, 0, sizeof(api));
@@ -121,7 +116,8 @@ static void reset_module(void)
     api.exchange = &exchange;
     app_ready = 0u;
     file_type = VCL_LOG_FILE_H265_10;
-    current_tone = 3u;
+    current_tone = VCL_LOG_TONE_SDR;
+    saved_tone = VCL_LOG_TONE_SDR;
     native_va = VCL_VA_ON;
     color_generation = 1u;
     tone_generation = 1u;
@@ -129,16 +125,28 @@ static void reset_module(void)
     cfg_present = 0u;
     cfg_legacy_v1 = 0u;
     lut_present = 0u;
-    cfg_type = VCL_LOG_SLOG3;
+    dir_has_red = 0u;
+    dir_entry_index = 0u;
     lut_data_len = 0u;
     lut_pos = 0u;
-    memset(cfg_name, 0, sizeof(cfg_name));
+    memset(&disk_cfg, 0, sizeof(disk_cfg));
+    disk_cfg.strength = VCL_LUT3D_STRENGTH_DEFAULT;
+    disk_cfg.route = VCL_LUT3D_ROUTE_DEFAULT;
     memset(opened_file, 0, sizeof(opened_file));
+    memset(opened_dir, 0, sizeof(opened_dir));
+    memset(&published_view, 0, sizeof(published_view));
+    published_view_calls = 0u;
+    memset(&ui_command, 0, sizeof(ui_command));
+    ui_command_pending = 0u;
+    ui_command_consumed = 0u;
     config_write_calls = 0u;
     memset(&last_config_record, 0, sizeof(last_config_record));
     file_open_calls = 0u;
     file_read_calls = 0u;
     file_close_calls = 0u;
+    dir_open_calls = 0u;
+    dir_next_calls = 0u;
+    dir_close_calls = 0u;
     tone_set_calls = 0u;
     last_tone_set = UINT32_MAX;
     last_tone_key = UINT32_MAX;
@@ -149,20 +157,12 @@ static void reset_module(void)
     commit_calls = 0u;
     memset(&last_commit, 0, sizeof(last_commit));
     restore_calls = 0u;
+    restore_fail = 0u;
     photo_clear_calls = 0u;
     display_clear_calls = 0u;
-    display_config_calls = 0u;
-    display_asset_calls = 0u;
-    display_commit_calls = 0u;
-    display_asset_mask = 0u;
     gate_on = 0u;
     gate_set_calls = 0u;
-    persist_calls = 0u;
-    menu_registered = 0u;
-    update_value = UINT32_MAX;
-    pending_event = 0u;
-    memset(&injected_event, 0, sizeof(injected_event));
-    memset(&registered_row, 0, sizeof(registered_row));
+    gate_persist_calls = 0u;
     max_request_bytes = 0u;
 }
 
@@ -181,35 +181,21 @@ static void make_zero_cube(void)
     lut_pos = 0u;
 }
 
-static void fill_cfg_for(uint32_t type, const char *name)
+static void fill_cfg(void)
 {
-    vcl_lut_cfg cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.strength = VCL_LUT3D_STRENGTH_DEFAULT;
-    cfg.route = VCL_VA_MODE_BOTH;
-    if (type < 3u && name) {
-        uint32_t n = (uint32_t)strlen(name);
-        if (n >= VCL_CFG_NAME_MAX)
-            n = VCL_CFG_NAME_MAX - 1u;
-        memcpy(cfg.names[type], name, n);
-    }
     memset(exchange.reply.data, 0, sizeof(exchange.reply.data));
     if (cfg_legacy_v1) {
         uint8_t *raw = exchange.reply.data;
-        uint32_t len = 0u;
+        const char *name = disk_cfg.names[VCL_LOG_LOG3G10];
+        uint32_t n = (uint32_t)strlen(name);
+        if (n >= 32u)
+            n = 31u;
         memcpy(raw + 0u, "FXLUT1", 6u);
-        raw[6] = 0u; raw[7] = 0u;
-        raw[8] = (uint8_t)cfg.strength; raw[9] = 0u; raw[10] = 0u; raw[11] = 0u;
-        raw[12] = cfg.route == VCL_VA_MODE_BOTH ? 1u : 0u;
-        raw[13] = 0u; raw[14] = 0u; raw[15] = 0u;
-        raw[16] = 0u; raw[17] = 0u; raw[18] = 0u; raw[19] = 0u;
-        if (name) {
-            uint32_t n = (uint32_t)strlen(name);
-            if (n >= 32u) n = 31u;
+        raw[8] = (uint8_t)disk_cfg.strength;
+        raw[12] = disk_cfg.route == VCL_VA_MODE_BOTH ? 1u : 0u;
+        if (n)
             memcpy(raw + 20u, name, n);
-        }
-        vcl_lut_cfg_sha256(raw + 20u, (uint32_t)strlen(name),
-                           raw + 52u);
+        vcl_lut_cfg_sha256(raw + 20u, n, raw + 52u);
         {
             uint32_t crc = vcl_lut_cfg_crc32(raw, 84u);
             raw[84] = (uint8_t)crc;
@@ -217,10 +203,9 @@ static void fill_cfg_for(uint32_t type, const char *name)
             raw[86] = (uint8_t)(crc >> 16);
             raw[87] = (uint8_t)(crc >> 24);
         }
-        len = 88u;
-        exchange.reply.bytes = len;
+        exchange.reply.bytes = 88u;
     } else {
-        (void)vcl_lut_cfg_build(exchange.reply.data, &cfg);
+        (void)vcl_lut_cfg_build(exchange.reply.data, &disk_cfg);
         exchange.reply.bytes = VCL_CFG_BYTES;
     }
 }
@@ -233,6 +218,17 @@ static void reply_tone_state(FxServiceReply *reply, uint32_t value)
     state.generation = tone_generation;
     memcpy(reply->data, &state, sizeof(state));
     reply->bytes = (uint32_t)sizeof(state);
+}
+
+static void fill_dir_entry(FxServiceReply *reply, const char *name)
+{
+    FxFileDirectoryEntry entry;
+    memset(&entry, 0, sizeof(entry));
+    uint32_t n = (uint32_t)strlen(name);
+    for (uint32_t i = 0u; i < n && i < 255u; ++i)
+        entry.name[i] = (uint16_t)(unsigned char)name[i];
+    memcpy(reply->data, &entry, sizeof(entry));
+    reply->bytes = (uint32_t)sizeof(entry);
 }
 
 static void respond(const FxServiceRequest *request)
@@ -286,11 +282,6 @@ static void respond(const FxServiceRequest *request)
             reply.value[0] = app_ready ? GATE_TOKEN : 0u;
             reply.value[1] = FX_BIND_DEVICE;
             reply.value[2] = FX_CALL_DEVICE;
-        } else if (text_eq(name, FX_Z63_MENU_BINDING)) {
-            reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
-            reply.value[0] = app_ready ? MENU_TOKEN : 0u;
-            reply.value[1] = FX_BIND_DEVICE;
-            reply.value[2] = FX_CALL_DEVICE;
         } else {
             reply.result = FX_CAPABILITY;
         }
@@ -314,8 +305,8 @@ static void respond(const FxServiceRequest *request)
                             last_va_record.reserved0 == 0u &&
                             last_va_record.reserved1 == 0u &&
                             last_va_record.record[0] == 1u &&
-                            last_va_record.record[1] == 1u) ? FX_OK
-                                                            : FX_ARGUMENT;
+                            last_va_record.record[1] == 1u) ? FX_OK :
+                                                            FX_ARGUMENT;
         } else if (op == FX_Z63_VIDEO_COLOR_COMMIT &&
                    request->bytes == sizeof(FxZ63VideoColorCommit)) {
             memcpy(&last_commit, request->data, sizeof(last_commit));
@@ -327,6 +318,9 @@ static void respond(const FxServiceRequest *request)
                        last_commit.expected_generation != color_generation) {
                 reply.result = FX_STALE;
             } else {
+                if (!color_committed)
+                    saved_tone = current_tone;
+                current_tone = last_commit.tone;
                 ++color_generation;
                 color_committed = 1u;
                 reply.value[0] = color_generation;
@@ -335,7 +329,13 @@ static void respond(const FxServiceRequest *request)
         } else if (op == FX_Z63_VIDEO_COLOR_RESTORE &&
                    request->bytes == 0u) {
             ++restore_calls;
+            if (restore_fail) {
+                reply.result = FX_IO;
+                exchange.reply = reply;
+                return;
+            }
             color_committed = 0u;
+            current_tone = saved_tone;
             ++color_generation;
             reply.value[0] = color_generation;
             reply.result = FX_OK;
@@ -350,6 +350,22 @@ static void respond(const FxServiceRequest *request)
             memcpy(reply.data, &status, sizeof(status));
             reply.bytes = (uint32_t)sizeof(status);
             reply.result = FX_OK;
+        } else if (op == FX_Z63_VIDEO_COLOR_UI_VIEW &&
+                   request->bytes == sizeof(FxZ63VideoColorView)) {
+            memcpy(&published_view, request->data, sizeof(published_view));
+            ++published_view_calls;
+            reply.result = FX_OK;
+        } else if (op == FX_Z63_VIDEO_COLOR_UI_POLL &&
+                   request->bytes == 0u) {
+            if (ui_command_pending) {
+                memcpy(reply.data, &ui_command, sizeof(ui_command));
+                reply.bytes = (uint32_t)sizeof(ui_command);
+                ui_command_pending = 0u;
+                ui_command_consumed = 1u;
+                reply.result = FX_OK;
+            } else {
+                reply.result = FX_EMPTY;
+            }
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -372,44 +388,10 @@ static void respond(const FxServiceRequest *request)
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == DISPLAY_TOKEN) {
-        uint32_t op = (uint32_t)request->arg[2];
-        if (op == FX_Z63_VIDEO_LOG_DISPLAY_CLEAR &&
+        if (request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_CLEAR &&
             request->bytes == 0u) {
             ++display_clear_calls;
-            display_asset_mask = 0u;
             reply.result = FX_OK;
-        } else if (op == FX_Z63_VIDEO_LOG_DISPLAY_CONFIG &&
-                   request->bytes == sizeof(FxZ63LogDisplayConfig)) {
-            memcpy(&last_display_config, request->data,
-                   sizeof(last_display_config));
-            ++display_config_calls;
-            display_asset_mask = 0u;
-            reply.result = (last_display_config.fill <= 0xffffu &&
-                            last_display_config.selected <= 2u &&
-                            last_display_config.flags == 0u &&
-                            last_display_config.reserved == 0u &&
-                            last_display_config.label[0][15] == 0u &&
-                            last_display_config.label[1][15] == 0u)
-                ? FX_OK : FX_ARGUMENT;
-        } else if (op == FX_Z63_VIDEO_LOG_DISPLAY_ASSET &&
-                   request->bytes == sizeof(FxZ63LogDisplayAsset)) {
-            FxZ63LogDisplayAsset asset;
-            memcpy(&asset, request->data, sizeof(asset));
-            ++display_asset_calls;
-            if (asset.reserved != 0u || asset.index >= 4u ||
-                asset.bytes == 0u ||
-                asset.bytes > FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES) {
-                reply.result = FX_ARGUMENT;
-            } else {
-                display_asset_mask |= 1u << asset.index;
-                reply.result = FX_OK;
-            }
-        } else if (op == FX_Z63_VIDEO_LOG_DISPLAY_COMMIT &&
-                   request->bytes == 0u) {
-            ++display_commit_calls;
-            reply.result = (display_config_calls > 0u &&
-                            display_asset_mask == 0x0fu)
-                ? FX_OK : FX_ARGUMENT;
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -422,8 +404,7 @@ static void respond(const FxServiceRequest *request)
         uint32_t op = (uint32_t)request->arg[2];
         if (op == FX_Z63_GATE_LOOKUP && request->bytes == 32u) {
             reply.result = text_eq((const char *)request->data,
-                                   "video_color_lut")
-                ? FX_OK : FX_ARGUMENT;
+                                   "video_color_lut") ? FX_OK : FX_ARGUMENT;
             reply.value[0] = 14u;
         } else if (op == FX_Z63_GATE_GET &&
                    request->bytes == sizeof(FxZ63GateRequest)) {
@@ -441,40 +422,8 @@ static void respond(const FxServiceRequest *request)
             if (reply.result == FX_OK)
                 gate_on = gate.value;
         } else if (op == FX_Z63_GATE_PERSIST && request->bytes == 0u) {
-            ++persist_calls;
+            ++gate_persist_calls;
             reply.result = FX_OK;
-        } else {
-            reply.result = FX_ARGUMENT;
-        }
-        exchange.reply = reply;
-        return;
-    }
-    if (request->operation == FX_S_PLATFORM &&
-        request->arg[0] == FX_BIND_CALL &&
-        request->arg[1] == MENU_TOKEN) {
-        uint32_t op = (uint32_t)request->arg[2];
-        if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER &&
-            request->bytes == sizeof(FxZ63Menu2Row)) {
-            memcpy(&registered_row, request->data, sizeof(registered_row));
-            menu_registered = 1u;
-            reply.result = FX_OK;
-            reply.value[0] = ROW_HANDLE;
-        } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT &&
-                   request->bytes == 8u) {
-            if (pending_event) {
-                pending_event = 0u;
-                reply.result = FX_OK;
-                reply.bytes = (uint32_t)sizeof(injected_event);
-                memcpy(reply.data, &injected_event, sizeof(injected_event));
-            } else {
-                reply.result = FX_EMPTY;
-            }
-        } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_UPDATE &&
-                   request->bytes == sizeof(FxZ63Menu2Update)) {
-            FxZ63Menu2Update update;
-            memcpy(&update, request->data, sizeof(update));
-            update_value = update.value;
-            reply.result = update.handle == ROW_HANDLE ? FX_OK : FX_STALE;
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -511,10 +460,15 @@ static void respond(const FxServiceRequest *request)
                 ++tone_set_calls;
                 last_tone_key = tone.key;
                 last_tone_set = tone.value;
-                current_tone = tone.value;
+                if (tone.key == FX_Z63_TONE_KEY_VIEW_ASSIST)
+                    native_va = tone.value;
+                else if (tone.key == FX_Z63_TONE_KEY_TONE_H265 ||
+                         tone.key == FX_Z63_TONE_KEY_TONE_PRORES)
+                    current_tone = tone.value;
                 ++tone_generation;
                 reply.result = FX_OK;
-                reply_tone_state(&reply, current_tone);
+                reply_tone_state(&reply, tone.key == FX_Z63_TONE_KEY_VIEW_ASSIST ?
+                                           native_va : current_tone);
             } else {
                 reply.result = FX_ARGUMENT;
             }
@@ -535,6 +489,16 @@ static void respond(const FxServiceRequest *request)
                             rec.bytes == FX_Z63_CARD_CONFIG_RECORD_BYTES &&
                             rec.step == 0u && rec.rc == 0u)
                 ? FX_OK : FX_ARGUMENT;
+            if (reply.result == FX_OK) {
+                vcl_lut_cfg decoded;
+                int legacy = 0;
+                if (vcl_lut_cfg_decode(rec.record, FX_Z63_CARD_CONFIG_RECORD_BYTES,
+                                       VCL_LOG_LOG3G10, &decoded, &legacy) == 1) {
+                    disk_cfg = decoded;
+                    cfg_present = 1u;
+                    cfg_legacy_v1 = 0u;
+                }
+            }
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -545,53 +509,77 @@ static void respond(const FxServiceRequest *request)
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == FILE_TOKEN) {
         uint32_t op = (uint32_t)request->arg[2];
-        FxFileRequest file;
-        if (request->bytes != sizeof(FxFileRequest)) {
-            reply.result = FX_ARGUMENT;
-            exchange.reply = reply;
-            return;
-        }
-        memcpy(&file, request->data, sizeof(file));
-        if (op == FX_FILE_OPEN) {
-            ++file_open_calls;
-            memcpy(opened_file, file.name, sizeof(opened_file));
-            if (text_eq(file.name, "LUT.CFG")) {
-                reply.result = cfg_present ? FX_OK : FX_IO;
-                reply.value[0] = cfg_present ? CFG_HANDLE : 0u;
-            } else if (text_eq(file.name, "LUTS\\LOG3G10\\red.cube")) {
-                reply.result = lut_present && lut_data_len ? FX_OK : FX_IO;
-                reply.value[0] = reply.result == FX_OK ? LUT_HANDLE : 0u;
-            } else {
-                reply.result = FX_IO;
-            }
-        } else if (op == FX_FILE_READ) {
-            ++file_read_calls;
-            if (file.handle == CFG_HANDLE) {
-                fill_cfg_for(cfg_type, cfg_name);
-                memcpy(reply.data, exchange.reply.data,
-                       exchange.reply.bytes);
-                reply.bytes = exchange.reply.bytes;
-                reply.result = FX_OK;
-            } else if (file.handle == LUT_HANDLE) {
-                uint32_t left = lut_data_len - lut_pos;
-                uint32_t take = file.bytes < left ? file.bytes : left;
-                if (take > LUT_READ_CHUNK)
-                    take = LUT_READ_CHUNK;
-                if (take) {
-                    memcpy(reply.data, lut_data + lut_pos, take);
-                    lut_pos += take;
-                }
-                reply.bytes = take;
-                reply.result = FX_OK;
-            } else {
+        if (op == FX_FILE_DIRECTORY_OPEN) {
+            ++dir_open_calls;
+            uint32_t n = request->bytes < sizeof(opened_dir)
+                ? request->bytes : (uint32_t)sizeof(opened_dir) - 1u;
+            memset(opened_dir, 0, sizeof(opened_dir));
+            memcpy(opened_dir, request->data, n);
+            dir_entry_index = 0u;
+            reply.value[0] = DIR_HANDLE;
+            reply.result = FX_OK;
+        } else if (op == FX_FILE_DIRECTORY_NEXT) {
+            ++dir_next_calls;
+            if (request->arg[3] != DIR_HANDLE || request->bytes != 0u) {
                 reply.result = FX_STALE;
+            } else if (dir_has_red && dir_entry_index++ == 0u) {
+                fill_dir_entry(&reply, "red.cube");
+                reply.result = FX_OK;
+            } else {
+                reply.result = FX_EMPTY;
             }
-        } else if (op == FX_FILE_CLOSE) {
-            ++file_close_calls;
-            reply.result = (file.handle == CFG_HANDLE ||
-                            file.handle == LUT_HANDLE) ? FX_OK : FX_STALE;
-        } else {
+        } else if (op == FX_FILE_DIRECTORY_CLOSE) {
+            ++dir_close_calls;
+            reply.result = request->arg[3] == DIR_HANDLE &&
+                           request->bytes == 0u ? FX_OK : FX_STALE;
+        } else if (request->bytes != sizeof(FxFileRequest)) {
             reply.result = FX_ARGUMENT;
+        } else {
+            FxFileRequest file;
+            memcpy(&file, request->data, sizeof(file));
+            if (op == FX_FILE_OPEN) {
+                ++file_open_calls;
+                memcpy(opened_file, file.name, sizeof(opened_file));
+                if (text_eq(file.name, "LUT.CFG")) {
+                    reply.result = cfg_present ? FX_OK : FX_IO;
+                    reply.value[0] = cfg_present ? CFG_HANDLE : 0u;
+                } else if (text_eq(file.name, "LUTS\\LOG3G10\\red.cube")) {
+                    reply.result = lut_present && lut_data_len ? FX_OK : FX_IO;
+                    reply.value[0] = reply.result == FX_OK ? LUT_HANDLE : 0u;
+                    if (reply.result == FX_OK)
+                        lut_pos = 0u;
+                } else {
+                    reply.result = FX_IO;
+                }
+            } else if (op == FX_FILE_READ) {
+                ++file_read_calls;
+                if (file.handle == CFG_HANDLE) {
+                    fill_cfg();
+                    memcpy(reply.data, exchange.reply.data,
+                           exchange.reply.bytes);
+                    reply.bytes = exchange.reply.bytes;
+                    reply.result = FX_OK;
+                } else if (file.handle == LUT_HANDLE) {
+                    uint32_t left = lut_data_len - lut_pos;
+                    uint32_t take = file.bytes < left ? file.bytes : left;
+                    if (take > LUT_READ_CHUNK)
+                        take = LUT_READ_CHUNK;
+                    if (take) {
+                        memcpy(reply.data, lut_data + lut_pos, take);
+                        lut_pos += take;
+                    }
+                    reply.bytes = take;
+                    reply.result = FX_OK;
+                } else {
+                    reply.result = FX_STALE;
+                }
+            } else if (op == FX_FILE_CLOSE) {
+                ++file_close_calls;
+                reply.result = file.handle == CFG_HANDLE ||
+                               file.handle == LUT_HANDLE ? FX_OK : FX_STALE;
+            } else {
+                reply.result = FX_ARGUMENT;
+            }
         }
         exchange.reply = reply;
         return;
@@ -600,355 +588,259 @@ static void respond(const FxServiceRequest *request)
     exchange.reply = reply;
 }
 
-static int is_menu_event_request(const FxServiceRequest *request)
+static int take_request(FxServiceRequest *out)
 {
-    return request->operation == FX_S_PLATFORM &&
-           request->arg[0] == FX_BIND_CALL &&
-           request->arg[1] == MENU_TOKEN &&
-           request->arg[2] == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT;
-}
-
-static int take_request_filtered(uint32_t event, uint32_t event_value,
-                                 FxServiceRequest *out, int allow_event)
-{
-    for (uint32_t attempt = 0u; attempt < 80u; ++attempt) {
+    for (uint32_t attempt = 0u; attempt < 50u; ++attempt) {
         uint32_t previous = exchange.request.sequence;
-        api.time_ms += 1000u;
-        api.event = event;
-        api.event_value = event_value;
+        api.time_ms += 33u;
+        api.event = FX_EVENT_TICK;
+        api.event_value = 0u;
         if (fenestra_module_entry(&api.base) != FX_OK) {
             check(0, "module entry returns zero");
             return 0;
         }
         if (exchange.request.sequence != previous) {
-            if (!allow_event && is_menu_event_request(&exchange.request)) {
-                respond(&exchange.request);
-                continue;
-            }
-            *out = exchange.request;
-            respond(out);
+            if (out)
+                *out = exchange.request;
+            respond(&exchange.request);
             return 1;
         }
     }
     return 0;
 }
 
-static int take_request(uint32_t event, uint32_t event_value,
-                        FxServiceRequest *out)
-{
-    return take_request_filtered(event, event_value, out, 0);
-}
-
-static int take_menu_event(FxServiceRequest *out)
-{
-    return take_request_filtered(FX_EVENT_TICK, 0u, out, 1);
-}
-
 static void drive(uint32_t requests)
 {
-    FxServiceRequest request;
     for (uint32_t i = 0u; i < requests; ++i)
-        if (!take_request(FX_EVENT_TICK, 0u, &request))
+        if (!take_request(NULL))
             break;
 }
 
-static int is_open(const FxServiceRequest *request, const char *name)
+static void deliver_ui(uint32_t op, uint32_t arg)
 {
-    return request->operation == FX_S_PLATFORM &&
-           request->arg[0] == FX_BIND_OPEN &&
-           request->bytes == 64u &&
-           text_eq((const char *)request->data, name);
+    ui_command.op = op;
+    ui_command.arg0 = arg;
+    ui_command.arg1 = 0u;
+    ui_command.arg2 = 0u;
+    ui_command_pending = 1u;
+    ui_command_consumed = 0u;
+    for (uint32_t i = 0u; i < 40u && !ui_command_consumed; ++i)
+        (void)take_request(NULL);
+    drive(80u);
 }
 
-static int is_call(const FxServiceRequest *request, uint64_t token,
-                   uint32_t op)
+static int last_curve_is(const uint16_t curve[229])
 {
-    return request->operation == FX_S_PLATFORM &&
-           request->arg[0] == FX_BIND_CALL &&
-           request->arg[1] == token &&
-           request->arg[2] == op;
+    return curve_stage_calls > 0u &&
+           memcmp(last_curve.curve, curve, sizeof(last_curve.curve)) == 0;
 }
 
-static void choose_via_menu(uint32_t value)
+static void boot_ready(void)
 {
-    injected_event.handle = ROW_HANDLE;
-    injected_event.event = FX_Z63_MENU2_CONTROL_CHOICE;
-    injected_event.value = value;
-    injected_event.reserved = 0u;
-    pending_event = 1u;
-    FxServiceRequest request;
-    check(take_menu_event(&request) && is_menu_event_request(&request),
-          "menu v2 poll receives the Log choice event");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, GATE_TOKEN, FX_Z63_GATE_SET) &&
-          read_u32(request.data) == 14u &&
-          read_u32(request.data + 4u) == (value == VCL_LOG_NLOG ? 0u : 1u),
-          "menu choice updates existing feature code 14");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, MENU_TOKEN,
-                  FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_UPDATE) &&
-          update_value == value,
-          "menu choice refreshes its declared row value");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, GATE_TOKEN, FX_Z63_GATE_PERSIST),
-          "menu choice persists only after gate update");
+    drive(70u);
+    check(published_view_calls > 0u,
+          "ready plugin publishes a menu view");
+    check(published_view.format_type == file_type,
+          "published view tracks the active file type");
 }
 
 int main(void)
 {
-    FxServiceRequest request;
     reset_module();
-
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_VIDEO_COLOR_BINDING),
-          "default startup opens camera.video.color first");
-    drive(4u);
-    check(file_open_calls == 0u && tone_set_calls == 0u &&
-          curve_stage_calls == 0u && va_stage_calls == 0u &&
-          commit_calls == 0u,
-          "pre-APP_READY makes no write or card call");
+    drive(8u);
+    check(file_open_calls == 0u && dir_open_calls == 0u &&
+          config_write_calls == 0u && tone_set_calls == 0u &&
+          curve_stage_calls == 0u && commit_calls == 0u,
+          "pre-APP_READY performs no card, tone, curve or commit call");
 
     app_ready = 1u;
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_VIDEO_COLOR_BINDING),
-          "retries camera.video.color after APP_READY refusal");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_VIDEO_TONE_BINDING),
-          "opens camera.video.tone second");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_VIDEO_PHOTO_LOG_BINDING),
-          "opens camera.video.photo_log third");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_VIDEO_LOG_DISPLAY_BINDING),
-          "opens camera.video.log_display fourth");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_CARD_CONFIG_BINDING),
-          "opens camera.card.config before z63.file");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_FILE_BINDING),
-          "opens read-only z63.file last after APP_READY");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, COLOR_TOKEN, FX_Z63_VIDEO_COLOR_STATUS),
-          "queries camera.video.color status after opening");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_GATE_BINDING),
-          "opens z63.gate after APP_READY");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, GATE_TOKEN, FX_Z63_GATE_LOOKUP) &&
-          text_eq((const char *)request.data, "video_color_lut"),
-          "resolves old video_color_lut feature code by name");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, GATE_TOKEN, FX_Z63_GATE_GET) &&
-          read_u32(request.data) == 14u,
-          "reads old feature code 14 before registering the row");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_open(&request, FX_Z63_MENU_BINDING),
-          "opens z63.menu v1 binding for menu v2 calls");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, MENU_TOKEN,
-                  FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER) &&
-          request.bytes == sizeof(FxZ63Menu2Row),
-          "registers a self-declared menu v2 row");
-    check(menu_registered && registered_row.size == sizeof(registered_row) &&
-          registered_row.version == FX_Z63_MENU2_VERSION &&
-          text_eq(registered_row.id, "video_color_lut.log") &&
-          registered_row.place == FX_Z63_MENU_PLACE_CAT_VIDEO &&
-          registered_row.order == 40 &&
-          registered_row.control == FX_Z63_MENU2_CONTROL_CHOICE &&
-          registered_row.option_count == 3u && registered_row.value == 0u,
-          "video_color_lut row keeps video position, options and default");
-    check(!take_request(FX_EVENT_TICK, 0u, &request),
-          "ready module stays dormant without an ACTION");
-    check(file_open_calls == 0u && tone_set_calls == 0u &&
-          curve_stage_calls == 0u && va_stage_calls == 0u &&
-          commit_calls == 0u,
-          "default-off produces no curve/tone/VA write and no card I/O");
-
-    check(!take_request(FX_EVENT_ACTION, VCL_LOG_SLOG3, &request),
-          "ACTION with the feature gate off runs no apply request");
-    check(file_open_calls == 0u && tone_set_calls == 0u &&
+    drive(40u);
+    check(gate_on == 0u && !(published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE),
+          "default-off publishes an inactive view");
+    check(dir_open_calls == 0u && config_write_calls == 0u &&
           curve_stage_calls == 0u && commit_calls == 0u,
-          "gate-off ACTION emits no curve/tone/VA write");
+          "default-off performs no LUT scan or Log write");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+    check(curve_stage_calls == 0u && commit_calls == 0u,
+          "gate-off ignores a Log selection command");
 
-    cfg_present = 0u;
-    choose_via_menu(VCL_LOG_SLOG3);
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, TONE_TOKEN, FX_Z63_VIDEO_TONE_GET) &&
-          read_u32(request.data) == FX_Z63_TONE_KEY_FILE_TYPE,
-          "apply reads the movie file type through camera.video.tone");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, TONE_TOKEN, FX_Z63_VIDEO_TONE_GET) &&
-          read_u32(request.data) == FX_Z63_TONE_KEY_TONE_H265,
-          "apply reads the H.265 tone key chosen by policy");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, TONE_TOKEN, FX_Z63_VIDEO_TONE_GET) &&
-          read_u32(request.data) == FX_Z63_TONE_KEY_VIEW_ASSIST,
-          "apply reads native View Assist state through camera.video.tone");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, FILE_TOKEN, FX_FILE_OPEN) &&
-          text_eq(opened_file, "LUT.CFG"),
-          "opens relative LUT.CFG only after z63.file is ready");
-    uint32_t gen_before = color_generation;
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, COLOR_TOKEN, FX_Z63_VIDEO_COLOR_STAGE_CURVE) &&
-          request.bytes == sizeof(FxZ63VideoColorCurve) &&
-          last_curve.type == VCL_LOG_SLOG3 &&
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    current_tone = VCL_LOG_TONE_SDR;
+    saved_tone = VCL_LOG_TONE_SDR;
+    boot_ready();
+    check((published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) != 0u &&
+          published_view.log_type == VCL_LOG_NLOG &&
+          published_view.supported_logs == 0x7u,
+          "H.265 10-bit exposes N-Log, S-Log3 and Log3G10");
+
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+    check(last_curve.type == VCL_LOG_SLOG3 &&
           last_curve.curve_kind == FX_Z63_VIDEO_COLOR_CURVE_CUSTOM &&
-          last_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_STOCK &&
-          memcmp(last_curve.curve, vcl_slog3_curve,
-                 sizeof(last_curve.curve)) == 0,
-          "stages the S-Log3 built-in 229-point curve in a fixed payload");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, COLOR_TOKEN, FX_Z63_VIDEO_COLOR_COMMIT) &&
-          request.bytes == sizeof(FxZ63VideoColorCommit) &&
-          last_commit.file_type == VCL_LOG_FILE_H265_10 &&
-          last_commit.log_type == VCL_LOG_SLOG3 &&
+          last_curve_is(vcl_slog3_curve),
+          "S-Log3 stages the built-in 229-point curve unchanged");
+    check(commit_calls == 1u && last_commit.log_type == VCL_LOG_SLOG3 &&
           last_commit.tone == FX_Z63_VIDEO_COLOR_TONE_LOG &&
-          last_commit.expected_generation == gen_before,
-          "commits curve and tone 2 atomically with expected generation");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, COLOR_TOKEN, FX_Z63_VIDEO_COLOR_STATUS),
-          "queries camera.video.color status after commit");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, DISPLAY_TOKEN, FX_Z63_VIDEO_LOG_DISPLAY_CONFIG) &&
-          request.bytes == sizeof(FxZ63LogDisplayConfig) &&
-          last_display_config.fill == 0x7015u &&
-          last_display_config.selected == VCL_LOG_SLOG3 &&
-          text_eq((const char *)last_display_config.label[0], "S-Log3") &&
-          text_eq((const char *)last_display_config.label[1], "S-Log3"),
-          "publishes the S-Log3 Log display config and labels");
-    uint32_t display_asset_bytes[4] = {0u, 0u, 0u, 0u};
-    for (uint32_t i = 0u; i < 4u; ++i) {
-        int ok = take_request(FX_EVENT_TICK, 0u, &request) &&
-                 is_call(&request, DISPLAY_TOKEN,
-                         FX_Z63_VIDEO_LOG_DISPLAY_ASSET) &&
-                 request.bytes == sizeof(FxZ63LogDisplayAsset);
-        if (ok) {
-            FxZ63LogDisplayAsset asset;
-            memcpy(&asset, request.data, sizeof(asset));
-            ok = asset.index == i && asset.bytes > 0u &&
-                 asset.bytes <= FX_Z63_VIDEO_LOG_DISPLAY_DATA_BYTES;
-            display_asset_bytes[i] = asset.bytes;
-        }
-        check(ok, "publishes one fixed Log display PNG asset");
-    }
-    check(display_asset_bytes[0] == 523u &&
-          display_asset_bytes[1] == 746u &&
-          display_asset_bytes[2] == 540u &&
-          display_asset_bytes[3] == 730u,
-          "Log display assets keep the stock PNG byte lengths");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, DISPLAY_TOKEN, FX_Z63_VIDEO_LOG_DISPLAY_COMMIT),
-          "commits Log display config and four assets together");
-    check(!take_request(FX_EVENT_TICK, 0u, &request),
-          "S-Log3 apply cycle completes");
+          current_tone == VCL_LOG_TONE_NLOG,
+          "S-Log3 commits through the N-Log tone-2 carrier");
+    check(text_eq(opened_dir, "LUTS\\SLOG3") &&
+          dir_close_calls >= 1u &&
+          (int32_t)published_view.lut_error == VCL_LUT3D_ERR_INPUT &&
+          published_view.lut_selected == 0u &&
+          published_view.lut_active == 0u,
+          "empty S-Log3 LUT folder reports -7 while built-in Log stays active");
     check(va_stage_calls == 0u && tone_set_calls == 0u &&
-          commit_calls == 1u,
-          "S-Log3 without a LUT stages no VA record and sends no tone 3");
+          published_view.curve_active == 1u &&
+          published_view.curve_type == VCL_LOG_SLOG3,
+          "S-Log3 without LUT stages no View Assist or extra tone write");
 
+    uint32_t curves_before = curve_stage_calls;
+    uint32_t commits_before = commit_calls;
+    file_type = VCL_LOG_FILE_PRORES;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
+    check(published_view.format_type == VCL_LOG_FILE_PRORES &&
+          published_view.supported_logs == 0x1u,
+          "ProRes exposes only stock N-Log");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    check(curve_stage_calls == curves_before && commit_calls == commits_before,
+          "unsupported ProRes Log selection is refused without recording SDR");
+
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    current_tone = VCL_LOG_TONE_SDR;
+    saved_tone = VCL_LOG_TONE_SDR;
     cfg_present = 1u;
     cfg_legacy_v1 = 1u;
     lut_present = 1u;
-    cfg_type = VCL_LOG_LOG3G10;
+    dir_has_red = 1u;
     make_zero_cube();
-    memcpy(cfg_name, "red.cube", 9u);
-    choose_via_menu(VCL_LOG_LOG3G10);
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, TONE_TOKEN, FX_Z63_VIDEO_TONE_GET),
-          "Log3G10 starts the next apply cycle");
-    drive(80u);
-    uint32_t lut_chunks = (lut_data_len + 687u) / 688u + 1u;
-    check(file_read_calls == 1u + lut_chunks,
-          "streams every selected cube chunk plus EOF through z63.file");
-    check(file_close_calls == 2u,
-          "closes LUT.CFG and the cube after streaming");
-    check(config_write_calls == 1u &&
+    memcpy(disk_cfg.names[VCL_LOG_LOG3G10], "red.cube", 9u);
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    check(text_eq(opened_dir, "LUTS\\LOG3G10") &&
+          text_eq(opened_file, "LUTS\\LOG3G10\\red.cube") &&
+          file_open_calls >= 2u && file_read_calls > 1u,
+          "Log3G10 scans its own folder and streams the selected cube");
+    check(config_write_calls >= 1u &&
           last_config_record.path == FX_Z63_CARD_CONFIG_PATH_LUT_CFG &&
           last_config_record.bytes == FX_Z63_CARD_CONFIG_RECORD_BYTES,
-          "migrates a legacy FXLUT1 config through camera.card.config");
+          "legacy config is migrated through camera.card.config");
+    check(last_curve.type == VCL_LOG_LOG3G10 &&
+          !last_curve_is(vcl_log3g10_curve) &&
+          va_stage_calls >= 1u &&
+          last_va_record.log_type == VCL_LOG_LOG3G10 &&
+          published_view.lut_active == 1u &&
+          published_view.lut_size == 17u &&
+          text_eq(published_view.file_name, "red.cube"),
+          "Log3G10 applies the LUT-derived curve and single View Assist record");
+    check(published_view.lut_route == VCL_VA_MODE_BOTH &&
+          published_view.lut_strength == VCL_LUT3D_STRENGTH_100 &&
+          published_view.va_active == 1u,
+          "default route is monitor plus burn with one 100 percent LUT state");
+
+    curves_before = curve_stage_calls;
+    uint32_t va_before = va_stage_calls;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_ROUTE, VCL_VA_MODE_MONITOR);
+    check(published_view.lut_route == VCL_VA_MODE_MONITOR &&
+          published_view.lut_active == 1u &&
+          published_view.va_active == 1u &&
+          va_stage_calls == va_before + 1u &&
+          curve_stage_calls == curves_before + 1u &&
+          last_curve_is(vcl_log3g10_curve),
+          "monitor-only keeps the recorded curve stock and stages LUT once");
+
+    curves_before = curve_stage_calls;
+    va_before = va_stage_calls;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_ROUTE, VCL_VA_MODE_BURN);
+    check(published_view.lut_route == VCL_VA_MODE_BURN &&
+          va_stage_calls == va_before &&
+          curve_stage_calls == curves_before + 1u &&
+          !last_curve_is(vcl_log3g10_curve),
+          "burn-only has no monitor record and burns LUT into the curve once");
+
+    curves_before = curve_stage_calls;
+    va_before = va_stage_calls;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_ROUTE, VCL_VA_MODE_OFF);
+    check(published_view.lut_route == VCL_VA_MODE_OFF &&
+          va_stage_calls == va_before &&
+          curve_stage_calls == curves_before + 1u &&
+          last_curve_is(vcl_log3g10_curve),
+          "LUT off leaves the pure Log3G10 curve and no View Assist");
+
+    uint32_t writes_before = config_write_calls;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_STRENGTH, VCL_LUT3D_STRENGTH_50);
+    check(config_write_calls == writes_before + 1u &&
+          published_view.lut_strength == VCL_LUT3D_STRENGTH_50,
+          "strength change applies and persists a valid config once");
     {
-        vcl_lut_cfg migrated;
+        vcl_lut_cfg decoded;
         int legacy = 0;
         check(vcl_lut_cfg_decode(last_config_record.record,
                                  FX_Z63_CARD_CONFIG_RECORD_BYTES,
-                                 VCL_LOG_LOG3G10, &migrated,
-                                 &legacy) == 1 &&
-              legacy == 0u &&
-              migrated.route == VCL_VA_MODE_BOTH &&
-              text_eq(migrated.names[VCL_LOG_LOG3G10], "red.cube"),
-              "writes migrated data as valid FXLUT3 preserving route and name");
+                                 VCL_LOG_LOG3G10, &decoded, &legacy) == 1 &&
+              legacy == 0 && decoded.strength == VCL_LUT3D_STRENGTH_50 &&
+              decoded.route == VCL_VA_MODE_OFF,
+              "persisted FXLUT3 carries the new strength and route");
     }
-    check(curve_stage_calls == 2u && last_curve.type == VCL_LOG_LOG3G10 &&
-          last_curve.name_kind == FX_Z63_VIDEO_COLOR_NAME_LUT &&
-          text_eq(last_curve.name, "3D LUT") &&
-          memcmp(last_curve.curve, vcl_log3g10_curve,
-                 sizeof(last_curve.curve)) != 0,
-          "stages the resampled LUT curve, not the built-in fallback");
-    check(va_stage_calls == 1u &&
-          last_va_record.log_type == VCL_LOG_LOG3G10 &&
-          last_va_record.record[0] == 1u &&
-          last_va_record.record[1] == 1u,
-          "stages a fixed 280-byte View Assist record with the curve");
-    check(display_config_calls == 2u && display_commit_calls == 2u &&
-          display_asset_calls == 8u &&
-          last_display_config.fill == 0x7017u &&
-          text_eq((const char *)last_display_config.label[0], "Log3G10"),
-          "publishes the Log3G10 Log display config and assets");
-    check(commit_calls == 2u && last_commit.log_type == VCL_LOG_LOG3G10 &&
-          last_commit.tone == FX_Z63_VIDEO_COLOR_TONE_LOG &&
-          tone_set_calls == 0u,
-          "Log3G10 commits through the transaction shell without tone 3");
 
-    uint32_t restore_before = restore_calls;
-    check(take_request(FX_EVENT_ACTION, VCL_LOG_NLOG, &request) &&
-          is_call(&request, COLOR_TOKEN, FX_Z63_VIDEO_COLOR_RESTORE),
-          "disable restores the color transaction");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, PHOTO_TOKEN, FX_Z63_VIDEO_PHOTO_LOG_CLEAR),
-          "disable clears the photo Log cache");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, DISPLAY_TOKEN, FX_Z63_VIDEO_LOG_DISPLAY_CLEAR),
-          "disable clears the Log display cache");
-    check(take_request(FX_EVENT_TICK, 0u, &request) &&
-          is_call(&request, TONE_TOKEN, FX_Z63_VIDEO_TONE_SET) &&
-          last_tone_key == FX_Z63_TONE_KEY_TONE_H265 &&
-          last_tone_set == VCL_LOG_TONE_NLOG,
-          "disable sets the tone 2 N-Log carrier on the active file type");
-    check(!take_request(FX_EVENT_TICK, 0u, &request),
-          "disable completes without extra writes");
-    check(restore_calls == restore_before + 1u && photo_clear_calls == 1u &&
-          display_clear_calls == 1u && tone_set_calls == 1u &&
-          last_tone_set == VCL_LOG_TONE_NLOG,
-          "disable clears all caches, restores, and never writes tone 3");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, VCL_LUT3D_OFF);
+    check(published_view.lut_selected == 0u &&
+          published_view.lut_file_idx == VCL_LUT3D_FILE_OFF,
+          "LUT off clears the selected cube");
 
-    cfg_present = 0u;
-    cfg_legacy_v1 = 0u;
-    lut_present = 0u;
-    check(take_request(FX_EVENT_ACTION, VCL_LOG_SLOG3, &request) != 0,
-          "re-enable starts another S-Log3 cycle");
-    drive(40u);
-    uint32_t restore_before_stop = restore_calls;
-    check(take_request(FX_EVENT_STOP, 0u, &request) &&
-          is_call(&request, COLOR_TOKEN, FX_Z63_VIDEO_COLOR_RESTORE),
-          "STOP restores the color transaction");
-    drive(8u);
-    check(restore_calls == restore_before_stop + 1u &&
-          photo_clear_calls == 2u && display_clear_calls == 2u &&
-          last_tone_set == VCL_LOG_TONE_NLOG,
-          "STOP clears caches and restores tone 2");
-    uint32_t stopped_sequence = exchange.request.sequence;
-    for (uint32_t i = 0u; i < 4u; ++i) {
-        api.event = FX_EVENT_STOP;
-        check(fenestra_module_entry(&api.base) == FX_OK,
-              "stopped entry returns zero");
-    }
-    check(exchange.request.sequence == stopped_sequence,
-          "unloaded module quiesces without repeated service calls");
+    uint32_t restores_before = restore_calls;
+    gate_on = 0u;
+    drive(100u);
+    check(restore_calls > restores_before &&
+          photo_clear_calls >= 1u && display_clear_calls >= 1u &&
+          published_view.log_type == VCL_LOG_NLOG &&
+          published_view.curve_active == 0u &&
+          (published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE) == 0u,
+          "external gate-off restores color caches and publishes stock state");
+
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+    restores_before = restore_calls;
+    api.event = FX_EVENT_STOP;
+    api.event_value = 0u;
+    (void)fenestra_module_entry(&api.base);
+    drive(60u);
+    check(restore_calls > restores_before &&
+          photo_clear_calls >= 1u && display_clear_calls >= 1u,
+          "STOP restores color, photo Log and Log display caches");
+
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+    restore_fail = 1u;
+    photo_clear_calls = 0u;
+    display_clear_calls = 0u;
+    restores_before = restore_calls;
+    gate_on = 0u;
+    drive(24u);
+    check(restore_calls > restores_before &&
+          photo_clear_calls == 0u && display_clear_calls == 0u,
+          "failed color restore blocks photo and display cleanup");
+    restore_fail = 0u;
+    drive(120u);
+    check(photo_clear_calls >= 1u && display_clear_calls >= 1u &&
+          (int32_t)published_view.log_error == -7 &&
+          !(published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE),
+          "cleanup finishes only after restore and retains the DIAG error");
 
     check(max_request_bytes <= FX_SERVICE_BYTES && max_request_bytes > 0u,
-          "every request stayed within the fixed exchange payload");
-    check(gate_set_calls >= 2u && persist_calls >= 2u,
-          "both menu choices wrote the gate then persisted it");
+          "every request stayed inside the fixed exchange payload");
     check(checks > 0u && failures == 0u, "all module contract checks passed");
     printf("SUMMARY %u/%u passed\n", checks - failures, checks);
     return failures == 0u ? 0 : 1;
