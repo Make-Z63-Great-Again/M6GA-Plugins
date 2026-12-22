@@ -191,6 +191,9 @@ typedef struct {
     uint32_t lut_load_pending;
     uint32_t lut_bg_loading;
     uint32_t lut_load_done;
+    uint32_t lut_cached_valid;
+    uint32_t lut_cached_log;
+    char lut_cached_name[VCL_CFG_NAME_MAX];
     uint32_t file_kind;
     uint32_t cleanup_retry;
     uint64_t cleanup_retry_at;
@@ -1091,6 +1094,8 @@ static FxResult submit_cfg_migrate(const FxServiceModule *api)
                                         vcl.config_binding, &record);
 }
 
+static int ui_name_equal(const char *a, const char *b);
+
 static void begin_lut_or_compile(void)
 {
     char name[VCL_CFG_NAME_MAX];
@@ -1104,6 +1109,19 @@ static void begin_lut_or_compile(void)
         vcl_lut_scan_reset(&vcl.scan);
     }
     if (has_lut && !vcl.lut_ready && !vcl.lut_load_done) {
+        /* Reuse the already-parsed 17^3 LUT in RAM when switching back to
+         * the same Log + .cube file (0 ms, no SD card re-read/re-parse). */
+        if (vcl.lut_cached_valid &&
+            vcl.lut_cached_log == vcl.requested_type &&
+            ui_name_equal(vcl.lut_cached_name, name) &&
+            vcl_lut3d_active(&vcl.lut)) {
+            vcl.lut_ready = 1u;
+            vcl.lut_load_done = 1u;
+            vcl.lut_load_pending = 0u;
+            vcl.ui_lut_error = 0;
+            vcl.step = VCL_STEP_COMPILE;
+            return;
+        }
         uint32_t route = vcl.cfg_valid ? vcl.cfg_state.route :
                                          VCL_LUT3D_ROUTE_DEFAULT;
         int burn = (route == VCL_VA_MODE_BURN ||
@@ -1117,6 +1135,7 @@ static void begin_lut_or_compile(void)
         }
         /* Burn/Both route: bulk-read the configured .cube directly via
          * FX_FILE_READ_MODULE without waiting for the 32-file dir scan. */
+        vcl.lut_cached_valid = 0u;
         vcl.lut_failed = 0u;
         vcl.lut_bytes_read = 0u;
         vcl.lut_bulk_in_flight = 0u;
@@ -1223,6 +1242,7 @@ static void apply_lut_selection(uint32_t arg)
         vcl.lut_load_pending = 0u;
         vcl.lut_bg_loading = 0u;
         vcl.lut_load_done = 0u;
+        vcl.lut_cached_valid = 0u;
         vcl.lut_bytes_read = 0u;
         vcl.lut_bulk_in_flight = 0u;
         vcl_lut3d_clear(&vcl.lut);
@@ -1239,6 +1259,7 @@ static void apply_lut_selection(uint32_t arg)
         vcl.lut_load_pending = 0u;
         vcl.lut_bg_loading = 0u;
         vcl.lut_load_done = 0u;
+        vcl.lut_cached_valid = 0u;
         vcl.lut_bytes_read = 0u;
         vcl.lut_bulk_in_flight = 0u;
         vcl_lut3d_clear(&vcl.lut);
@@ -1449,6 +1470,8 @@ static int accept_log_choice(uint32_t wanted)
     vcl.menu_value = wanted;
     vcl.ui_dirty = 1u;
     if (switching || !wanted_armed) {
+        /* Preserve the parsed 17^3 RAM cache across Log switches so returning
+         * to the same Log + .cube skips SD card read and re-parse entirely. */
         vcl.lut_ready = 0u;
         vcl.lut_load_pending = 0u;
         vcl.lut_bg_loading = 0u;
@@ -1460,7 +1483,6 @@ static int accept_log_choice(uint32_t wanted)
         vcl.cfg_legacy = 0u;
         vcl.cfg_migrate = 0u;
         vcl.lut_failed = 0u;
-        vcl_lut3d_clear(&vcl.lut);
         vcl.ui_page = 0u;
         vcl.ui_scan_done = 0u;
         vcl.ui_scan_log = wanted;
@@ -1492,6 +1514,7 @@ static void ui_reset_all_state(void)
     vcl.lut_load_pending = 0u;
     vcl.lut_bg_loading = 0u;
     vcl.lut_load_done = 0u;
+    vcl.lut_cached_valid = 0u;
     vcl.lut_bytes_read = 0u;
     vcl.lut_bulk_in_flight = 0u;
     vcl_lut3d_clear(&vcl.lut);
@@ -2130,7 +2153,9 @@ static void finish_scan(uint32_t error)
     vcl.ui_dir_handle = 0u;
     vcl.ui_scan_done = 1u;
     vcl.ui_scan_wanted = 0u;
-    vcl.ui_lut_error = (int32_t)error;
+    /* Keep DIAG clean when the configured .cube already loaded fine. */
+    if (error == 0u || !vcl.lut_ready)
+        vcl.ui_lut_error = (int32_t)error;
     vcl.ui_page = 0u;
     ui_refresh_selection();
     vcl.ui_dirty = 1u;
@@ -2568,17 +2593,25 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             uint32_t size = 0u;
             if (vcl_lut3d_parse_finish(&vcl.parser, &size) == 0 &&
                 size != 0u) {
+                char cname[VCL_CFG_NAME_MAX];
                 vcl.lut_ready = 1u;
+                if (cfg_name_for_type(cname)) {
+                    vcl.lut_cached_valid = 1u;
+                    vcl.lut_cached_log = vcl.requested_type;
+                    text_copy(vcl.lut_cached_name, VCL_CFG_NAME_MAX, cname);
+                }
                 if (vcl.ui_lut_error == VCL_LUT3D_ERR_IO ||
                     vcl.ui_lut_error == VCL_LUT3D_ERR_FORMAT)
                     vcl.ui_lut_error = 0;
             } else {
+                vcl.lut_cached_valid = 0u;
                 vcl_lut3d_clear(&vcl.lut);
                 if (vcl.ui_lut_error == 0)
                     vcl.ui_lut_error = VCL_LUT3D_ERR_FORMAT;
                 note_diag(VCL_STEP_LUT_CLOSE, vcl.ui_lut_error, 0);
             }
         } else {
+            vcl.lut_cached_valid = 0u;
             vcl_lut3d_clear(&vcl.lut);
         }
         vcl.ui_dirty = 1u;
@@ -2887,7 +2920,11 @@ static void finish_cleanup(void)
     vcl.cfg_valid = 0u;
     vcl.cfg_legacy = 0u;
     vcl.cfg_migrate = 0u;
-    vcl_lut3d_clear(&vcl.lut);
+    if (vcl.stopping || !vcl.legacy_gate_on || !vcl.cycle_requested ||
+        vcl.gate_off_after_cleanup) {
+        vcl.lut_cached_valid = 0u;
+        vcl_lut3d_clear(&vcl.lut);
+    }
     if (vcl.stopping) {
         vcl.stopped = 1u;
         vcl.step = VCL_STEP_STOPPED;

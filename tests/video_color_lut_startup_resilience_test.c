@@ -606,6 +606,27 @@ static void run_bulk_lut_tests(uint32_t gen) {
     printf("PASS bulk_lut_monitor_nonblocking (bytes=%u bulk_reads=%u va_staged=%u)\n",
            cube_len, g_sim.lut_bulk_reads, g_sim.va_staged_count);
 
+    /* Case A2: Switch Log3G10 -> S-Log3 -> Log3G10: RAM cache must satisfy
+     * the return switch with ZERO SD card .cube reads and ZERO extra parse. */
+    uint32_t reads_before = g_sim.lut_bulk_reads;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u; /* S-Log3 */
+    step_sim(&mod, 60);
+    assert(g_sim.last_view.log_type == 1u);
+    assert(g_sim.last_view.lut_active == 0u);
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u; /* Log3G10 again */
+    step_sim(&mod, 80);
+    assert(g_sim.lut_bulk_reads == reads_before);
+    assert(g_sim.lut_chunk_reads == 0u);
+    assert(g_sim.last_view.log_type == 2u);
+    assert(g_sim.last_view.curve_active == 1u);
+    assert(g_sim.last_view.lut_active == 1u);
+    assert(g_sim.last_view.lut_error == 0u);
+    printf("PASS bulk_lut_ram_cache_hit (reused with 0 extra reads)\n");
+
     /* Case B: BOTH route (3) + FX_FILE_READ_MODULE refused -> transparent
      * fallback to FX_FILE_READ (688 B) still loads the cube cleanly. */
     memset(&g_sim, 0, sizeof(g_sim));
