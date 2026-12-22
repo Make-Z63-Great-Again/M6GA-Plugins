@@ -68,6 +68,20 @@ typedef struct {
     int saw_diag_err;
     char saw_diag_svc[16];
     uint32_t saw_diag_retry;
+    /* Bulk LUT load simulation */
+    int lut_sim_enabled;
+    uint32_t lut_sim_route;
+    int lut_refuse_bulk;
+    const uint8_t *lut_sim_data;
+    uint32_t lut_sim_len;
+    uint32_t lut_sim_pos;
+    uint32_t lut_bulk_reads;
+    uint32_t lut_chunk_reads;
+    uint32_t lut_cfg_reads;
+    uint32_t va_staged_count;
+    int curve_committed_before_lut_done;
+    int color_committed_once;
+    uint32_t sim_va_mode;
 } SimState;
 
 static SimState g_sim;
@@ -216,6 +230,14 @@ static void pump_exchange(void) {
                        subop == FX_Z63_VIDEO_COLOR_COMMIT) {
                 if (g_sim.fail_color_commit)
                     out.result = (uint32_t)FX_STATE;
+                else if (subop == FX_Z63_VIDEO_COLOR_COMMIT) {
+                    g_sim.color_committed_once = 1;
+                    if (g_sim.lut_sim_enabled &&
+                        g_sim.lut_sim_pos < g_sim.lut_sim_len)
+                        g_sim.curve_committed_before_lut_done = 1;
+                }
+            } else if (subop == FX_Z63_VIDEO_COLOR_STAGE_VIEW_ASSIST) {
+                ++g_sim.va_staged_count;
             } else if (subop == FX_Z63_VIDEO_COLOR_UI_POLL) {
                 if (g_sim.has_pending_ui_cmd) {
                     FxZ63VideoColorCommand cmd = {g_sim.pending_ui_op, g_sim.pending_ui_arg0, 0, 0};
@@ -235,15 +257,91 @@ static void pump_exchange(void) {
                 if (req_t.key == FX_Z63_TONE_KEY_TONE_H265 ||
                     req_t.key == FX_Z63_TONE_KEY_TONE_PRORES)
                     val = 2u;
-                else if (req_t.key == FX_Z63_TONE_KEY_VIEW_ASSIST)
-                    val = 0u;
+                else if (req_t.key == FX_Z63_TONE_KEY_VIEW_ASSIST) {
+                    if (subop == FX_Z63_VIDEO_TONE_SET)
+                        g_sim.sim_va_mode = req_t.value;
+                    val = g_sim.sim_va_mode;
+                }
             }
             FxZ63VideoToneState ts = {val, 1u};
             memcpy(out.data, &ts, sizeof(ts));
             out.bytes = (uint32_t)sizeof(ts);
         } else if (strcmp(b->name, FX_Z63_FILE_BINDING) == 0) {
             delay = g_sim.delay_ms;
-            out.result = (uint32_t)FX_STATE;
+            if (!g_sim.lut_sim_enabled) {
+                out.result = (uint32_t)FX_STATE;
+            } else if (subop == FX_FILE_OPEN) {
+                FxFileRequest fr;
+                memcpy(&fr, req->data, sizeof(fr));
+                if (strcmp(fr.name, "LUT.CFG") == 0) {
+                    out.value[0] = 500u;
+                } else if (strcmp(fr.name, "LUTS\\LOG3G10\\red.cube") == 0) {
+                    g_sim.lut_sim_pos = 0u;
+                    out.value[0] = 501u;
+                } else {
+                    out.result = (uint32_t)FX_IO;
+                }
+            } else if (subop == FX_FILE_READ_MODULE) {
+                if (g_sim.lut_refuse_bulk) {
+                    out.result = (uint32_t)FX_CAPABILITY;
+                } else {
+                    FxFileModuleRequest mr;
+                    memcpy(&mr, req->data, sizeof(mr));
+                    assert(mr.reserved == 0u && mr.bytes > 0u && mr.address != 0u);
+                    uint32_t rem = g_sim.lut_sim_len - g_sim.lut_sim_pos;
+                    uint32_t n = rem < mr.bytes ? rem : mr.bytes;
+                    if (n > 0u) {
+                        memcpy((void *)(uintptr_t)mr.address,
+                               g_sim.lut_sim_data + g_sim.lut_sim_pos, n);
+                        g_sim.lut_sim_pos += n;
+                    }
+                    ++g_sim.lut_bulk_reads;
+                    out.value[0] = n;
+                }
+            } else if (subop == FX_FILE_READ) {
+                FxFileRequest fr;
+                memcpy(&fr, req->data, sizeof(fr));
+                if (fr.handle == 500u) {
+                    /* Synthesize valid FXLUT3 LUT.CFG pointing to red.cube */
+                    extern int vcl_lut_cfg_build(uint8_t out[248], const void *cfg);
+                    uint8_t cfg_buf[204] = {0};
+                    uint32_t strength = 100u;
+                    uint32_t route = g_sim.lut_sim_route;
+                    uint32_t flags = 4u;
+                    memcpy(cfg_buf + 0, &strength, 4);
+                    memcpy(cfg_buf + 4, &route, 4);
+                    memcpy(cfg_buf + 8, &flags, 4);
+                    strcpy((char *)(cfg_buf + 12 + 2 * 64), "red.cube");
+                    uint8_t raw[248];
+                    assert(vcl_lut_cfg_build(raw, cfg_buf) == 0);
+                    memcpy(out.data, raw, 248);
+                    out.bytes = 248u;
+                    ++g_sim.lut_cfg_reads;
+                } else if (fr.handle == 501u) {
+                    uint32_t rem = g_sim.lut_sim_len - g_sim.lut_sim_pos;
+                    uint32_t n = rem < fr.bytes ? rem : fr.bytes;
+                    if (n > 0u) {
+                        memcpy(out.data,
+                               g_sim.lut_sim_data + g_sim.lut_sim_pos, n);
+                        g_sim.lut_sim_pos += n;
+                    }
+                    ++g_sim.lut_chunk_reads;
+                    out.bytes = n;
+                } else {
+                    out.result = (uint32_t)FX_STALE;
+                }
+            } else if (subop == FX_FILE_CLOSE) {
+                out.result = (uint32_t)FX_OK;
+            } else if (subop == FX_FILE_DIRECTORY_OPEN) {
+                out.value[0] = 502u;
+                out.result = (uint32_t)FX_OK;
+            } else if (subop == FX_FILE_DIRECTORY_NEXT) {
+                out.result = (uint32_t)FX_EMPTY;
+            } else if (subop == FX_FILE_DIRECTORY_CLOSE) {
+                out.result = (uint32_t)FX_OK;
+            } else {
+                out.result = (uint32_t)FX_CAPABILITY;
+            }
         }
     }
 
@@ -452,6 +550,89 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     printf("PASS slog3_to_log3g10_no_persist_block\n");
 }
 
+static uint8_t *build_33_cube(uint32_t *out_len) {
+    uint8_t *buf = (uint8_t *)malloc(1200000u);
+    assert(buf != NULL);
+    int pos = sprintf((char *)buf, "TITLE \"Test33\"\nLUT_3D_SIZE 33\n");
+    for (int b = 0; b < 33; ++b) {
+        for (int g = 0; g < 33; ++g) {
+            for (int r = 0; r < 33; ++r) {
+                pos += sprintf((char *)buf + pos, "%.6f %.6f %.6f\n",
+                               (double)r / 32.0, (double)g / 32.0,
+                               (double)b / 32.0);
+            }
+        }
+    }
+    *out_len = (uint32_t)pos;
+    return buf;
+}
+
+static void run_bulk_lut_tests(uint32_t gen) {
+    uint32_t cube_len = 0u;
+    uint8_t *cube = build_33_cube(&cube_len);
+    assert(cube_len > 900000u);
+
+    /* Case A: MONITOR route (1) + bulk 16 KB read -> commits curve FIRST,
+     * loads 33^3 cube in ~60 IPCs, then stages View Assist record! */
+    memset(&g_sim, 0, sizeof(g_sim));
+    g_sim.gate_on = 1u;
+    g_sim.lut_sim_enabled = 1;
+    g_sim.lut_sim_route = 1u; /* VCL_VA_MODE_MONITOR */
+    g_sim.lut_sim_data = cube;
+    g_sim.lut_sim_len = cube_len;
+    FxServiceModule mod;
+    memset(&mod, 0, sizeof(mod));
+    mod.base.abi = FX_ABI;
+    mod.base.bytes = (uint32_t)sizeof(mod);
+    mod.service_abi = FX_SERVICE_ABI;
+    mod.owner = 42u;
+    mod.generation = gen++;
+    mod.exchange = &g_sim.exchange;
+    step_sim(&mod, 80);
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u; /* Log3G10 */
+    step_sim(&mod, 200);
+    assert(g_sim.curve_committed_before_lut_done == 1);
+    assert(g_sim.lut_bulk_reads > 0u && g_sim.lut_bulk_reads <= 70u);
+    assert(g_sim.lut_chunk_reads == 0u);
+    assert(g_sim.last_view.log_type == 2u);
+    assert(g_sim.last_view.curve_active == 1u);
+    assert(g_sim.last_view.lut_active == 1u);
+    assert(g_sim.last_view.lut_size == 17u);
+    assert(g_sim.last_view.lut_error == 0u);
+    assert(g_sim.va_staged_count >= 1u);
+    assert(g_sim.sim_va_mode == 1u);
+    printf("PASS bulk_lut_monitor_nonblocking (bytes=%u bulk_reads=%u va_staged=%u)\n",
+           cube_len, g_sim.lut_bulk_reads, g_sim.va_staged_count);
+
+    /* Case B: BOTH route (3) + FX_FILE_READ_MODULE refused -> transparent
+     * fallback to FX_FILE_READ (688 B) still loads the cube cleanly. */
+    memset(&g_sim, 0, sizeof(g_sim));
+    g_sim.gate_on = 1u;
+    g_sim.lut_sim_enabled = 1;
+    g_sim.lut_sim_route = 3u; /* VCL_VA_MODE_BOTH */
+    g_sim.lut_refuse_bulk = 1;
+    g_sim.lut_sim_data = cube;
+    g_sim.lut_sim_len = cube_len;
+    mod.generation = gen++;
+    step_sim(&mod, 80);
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u;
+    step_sim(&mod, 3200);
+    assert(g_sim.lut_bulk_reads == 0u);
+    assert(g_sim.lut_chunk_reads > 1000u);
+    assert(g_sim.last_view.lut_active == 1u);
+    assert(g_sim.last_view.lut_size == 17u);
+    assert(g_sim.last_view.lut_error == 0u);
+    assert(g_sim.va_staged_count >= 1u);
+    printf("PASS bulk_lut_fallback_chunk (bytes=%u chunk_reads=%u)\n",
+           cube_len, g_sim.lut_chunk_reads);
+
+    free(cube);
+}
+
 int main(void) {
     uint32_t gen = 1u;
     for (int i = 0; i < 6; ++i) {
@@ -465,6 +646,7 @@ int main(void) {
     run_scenario(-1, 0, 250u, 1, 0u, 1, gen++);
     printf("PASS late_app_ready_ar3_auto_enable_slog3\n");
     run_log_roundtrip_and_rollback(gen++);
-    printf("ALL 10 videocol resilience scenarios passed\n");
+    run_bulk_lut_tests(gen++);
+    printf("ALL videocol resilience + bulk LUT scenarios passed\n");
     return 0;
 }

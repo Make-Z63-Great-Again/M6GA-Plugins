@@ -25,6 +25,7 @@
 
 #define VCL_LUT_READ_CHUNK \
     (FX_SERVICE_BYTES - (uint32_t)sizeof(FxFileRequest))
+#define VCL_LUT_BULK_BYTES 16384u
 #define VCL_MENU_RETRY_MS 1000u
 #define VCL_FEATURE_CODE 14u
 
@@ -184,6 +185,12 @@ typedef struct {
     uint32_t va_read_ok;
     uint32_t lut_failed;
     uint32_t lut_ready;
+    uint32_t lut_bulk_ok;
+    uint32_t lut_bulk_in_flight;
+    uint32_t lut_bytes_read;
+    uint32_t lut_load_pending;
+    uint32_t lut_bg_loading;
+    uint32_t lut_load_done;
     uint32_t file_kind;
     uint32_t cleanup_retry;
     uint64_t cleanup_retry_at;
@@ -307,6 +314,7 @@ typedef struct {
 } VclRuntime;
 
 static VclRuntime vcl;
+static uint8_t s_lut_read_buf[VCL_LUT_BULK_BYTES];
 static uint16_t vcl_resampled[229];
 static int accept_log_choice(uint32_t wanted);
 static void handle_ui_command(const FxServiceModule *api,
@@ -425,6 +433,9 @@ static const char *vcl_step_svc(uint32_t step)
     case VCL_STEP_GET_FILE_TYPE: return "fmt";
     case VCL_STEP_GET_TONE: return "tone_get";
     case VCL_STEP_GET_VA: return "va_get";
+    case VCL_STEP_LUT_OPEN: return "lut_open";
+    case VCL_STEP_LUT_READ: return "lut_read";
+    case VCL_STEP_LUT_CLOSE: return "lut_close";
     case VCL_STEP_MENU_WAIT: return "menu";
     case VCL_STEP_UI_WAIT: return "ui";
     case VCL_STEP_IDLE: return "idle";
@@ -666,6 +677,7 @@ static void reset_runtime(const FxServiceModule *api)
     vcl.pending_photo_log = UINT32_MAX;
     vcl.stock_tone_target = UINT32_MAX;
     vcl.step = VCL_STEP_OPEN_COLOR;
+    vcl.lut_bulk_ok = 1u;
     vcl_lut3d_init(&vcl.lut);
     for (uint32_t i = 0u; i < VCL_LOG_COUNT; ++i) {
         vcl.ui_file_idx[i] = VCL_LUT3D_FILE_OFF;
@@ -958,6 +970,24 @@ static FxResult submit_file_call(const FxServiceModule *api, uint32_t op)
                            (uint32_t)sizeof(request));
 }
 
+static FxResult submit_lut_read(const FxServiceModule *api)
+{
+    if (vcl.lut_bulk_ok) {
+        FxFileModuleRequest req;
+        zero_bytes(&req, (uint32_t)sizeof(req));
+        req.handle = vcl.file_handle;
+        req.address = (uint64_t)(uintptr_t)s_lut_read_buf;
+        req.bytes = (uint32_t)sizeof(s_lut_read_buf);
+        req.reserved = 0u;
+        vcl.lut_bulk_in_flight = 1u;
+        return fx_sdk_platform(&vcl.client, api, FX_BIND_CALL,
+                               vcl.file_binding, FX_FILE_READ_MODULE, 0u,
+                               &req, (uint32_t)sizeof(req));
+    }
+    vcl.lut_bulk_in_flight = 0u;
+    return submit_file_call(api, FX_FILE_READ);
+}
+
 static FxResult submit_stage_curve(const FxServiceModule *api)
 {
     FxZ63VideoColorCurve curve;
@@ -1072,21 +1102,28 @@ static void begin_lut_or_compile(void)
         vcl.ui_scan_wanted = 1u;
         vcl.ui_page = 0u;
         vcl_lut_scan_reset(&vcl.scan);
-        if (has_lut) {
-            vcl.step = VCL_STEP_IDLE;
+    }
+    if (has_lut && !vcl.lut_ready && !vcl.lut_load_done) {
+        uint32_t route = vcl.cfg_valid ? vcl.cfg_state.route :
+                                         VCL_LUT3D_ROUTE_DEFAULT;
+        int burn = (route == VCL_VA_MODE_BURN ||
+                    route == VCL_VA_MODE_BOTH);
+        if (!burn && !vcl.lut_load_pending) {
+            /* Monitor/Off route: commit the Log curve FIRST immediately, then
+             * bulk-load the .cube and refresh View Assist without stalling. */
+            vcl.lut_load_pending = 1u;
+            vcl.step = VCL_STEP_COMPILE;
             return;
         }
-        /* No LUT selected: commit the Log curve immediately instead of
-         * stalling behind a 32-file LUT directory scan. */
-        vcl.step = VCL_STEP_COMPILE;
+        /* Burn/Both route: bulk-read the configured .cube directly via
+         * FX_FILE_READ_MODULE without waiting for the 32-file dir scan. */
+        vcl.lut_failed = 0u;
+        vcl.lut_bytes_read = 0u;
+        vcl.lut_bulk_in_flight = 0u;
+        vcl.step = VCL_STEP_LUT_OPEN;
         return;
     }
-    if (has_lut) {
-        vcl.lut_failed = 0u;
-        vcl.step = VCL_STEP_LUT_OPEN;
-    } else {
-        vcl.step = VCL_STEP_COMPILE;
-    }
+    vcl.step = VCL_STEP_COMPILE;
 }
 
 static FxResult submit_dir_open(const FxServiceModule *api)
@@ -1183,6 +1220,11 @@ static void apply_lut_selection(uint32_t arg)
         vcl.ui_file_idx[vcl.requested_type] = VCL_LUT3D_FILE_OFF;
         vcl.ui_slots[vcl.requested_type] = VCL_LUT3D_OFF;
         vcl.lut_ready = 0u;
+        vcl.lut_load_pending = 0u;
+        vcl.lut_bg_loading = 0u;
+        vcl.lut_load_done = 0u;
+        vcl.lut_bytes_read = 0u;
+        vcl.lut_bulk_in_flight = 0u;
         vcl_lut3d_clear(&vcl.lut);
         vcl.ui_lut_error = 0;
     } else {
@@ -1194,6 +1236,11 @@ static void apply_lut_selection(uint32_t arg)
         vcl.ui_file_idx[vcl.requested_type] = idx;
         vcl.ui_slots[vcl.requested_type] = arg;
         vcl.lut_ready = 0u;
+        vcl.lut_load_pending = 0u;
+        vcl.lut_bg_loading = 0u;
+        vcl.lut_load_done = 0u;
+        vcl.lut_bytes_read = 0u;
+        vcl.lut_bulk_in_flight = 0u;
         vcl_lut3d_clear(&vcl.lut);
         vcl.ui_lut_error = 0;
     }
@@ -1274,8 +1321,9 @@ static FxResult submit_step(const FxServiceModule *api, uint32_t step)
         return fx_sdk_z63_file_open(&vcl.client, api, vcl.file_binding,
                                     "LUT.CFG");
     case VCL_STEP_CFG_READ:
-    case VCL_STEP_LUT_READ:
         return submit_file_call(api, FX_FILE_READ);
+    case VCL_STEP_LUT_READ:
+        return submit_lut_read(api);
     case VCL_STEP_CFG_CLOSE:
     case VCL_STEP_LUT_CLOSE:
     case VCL_STEP_CLEAN_FILE:
@@ -1350,6 +1398,20 @@ static void finish_apply(void)
 {
     vcl.applied_type = vcl.requested_type;
     vcl.cycle_requested = 0u;
+    if (vcl.lut_load_pending && !vcl.lut_ready && !vcl.lut_load_done &&
+        vcl.legacy_gate_on && vcl.requested_type < VCL_LOG_COUNT) {
+        char name[VCL_CFG_NAME_MAX];
+        vcl.lut_load_pending = 0u;
+        if (cfg_name_for_type(name) && build_lut_path(name)) {
+            vcl.lut_failed = 0u;
+            vcl.lut_bytes_read = 0u;
+            vcl.lut_bulk_in_flight = 0u;
+            vcl.lut_bg_loading = 1u;
+            vcl.step = VCL_STEP_LUT_OPEN;
+            return;
+        }
+    }
+    vcl.lut_load_pending = 0u;
     vcl.step = VCL_STEP_IDLE;
 }
 
@@ -1388,6 +1450,11 @@ static int accept_log_choice(uint32_t wanted)
     vcl.ui_dirty = 1u;
     if (switching || !wanted_armed) {
         vcl.lut_ready = 0u;
+        vcl.lut_load_pending = 0u;
+        vcl.lut_bg_loading = 0u;
+        vcl.lut_load_done = 0u;
+        vcl.lut_bytes_read = 0u;
+        vcl.lut_bulk_in_flight = 0u;
         vcl.cfg_valid = 0u;
         vcl.cfg_read = 0u;
         vcl.cfg_legacy = 0u;
@@ -1422,6 +1489,11 @@ static void ui_reset_all_state(void)
     vcl.cfg_migrate = 0u;
     vcl.lut_ready = 0u;
     vcl.lut_failed = 0u;
+    vcl.lut_load_pending = 0u;
+    vcl.lut_bg_loading = 0u;
+    vcl.lut_load_done = 0u;
+    vcl.lut_bytes_read = 0u;
+    vcl.lut_bulk_in_flight = 0u;
     vcl_lut3d_clear(&vcl.lut);
     vcl.ui_page = 0u;
     vcl.ui_scan_done = 0u;
@@ -2386,19 +2458,66 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.file_handle = reply->value[0];
             vcl.file_kind = VCL_FILE_LUT;
             vcl.lut_failed = 0u;
+            vcl.lut_bytes_read = 0u;
+            vcl.lut_bulk_in_flight = 0u;
             vcl_lut3d_parse_begin(&vcl.parser, &vcl.lut);
             vcl.step = VCL_STEP_LUT_READ;
         } else {
             vcl.lut_ready = 0u;
+            vcl.lut_load_done = 1u;
             vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
-            vcl.step = VCL_STEP_COMPILE;
+            note_diag(VCL_STEP_LUT_OPEN, (int32_t)result, 0);
+            vcl.ui_dirty = 1u;
+            if (vcl.lut_bg_loading) {
+                vcl.lut_bg_loading = 0u;
+                vcl.step = VCL_STEP_IDLE;
+            } else {
+                vcl.step = VCL_STEP_COMPILE;
+            }
         }
         break;
     case VCL_STEP_LUT_READ:
+        if (vcl.lut_bulk_in_flight) {
+            vcl.lut_bulk_in_flight = 0u;
+            if ((result == FX_CAPABILITY || result == FX_ARGUMENT) &&
+                vcl.lut_bytes_read == 0u) {
+                vcl.lut_bulk_ok = 0u;
+                vcl.step = VCL_STEP_LUT_READ;
+                break;
+            }
+            if (result == FX_OK && reply->value[0] == 0u) {
+                vcl.step = vcl.file_handle ? VCL_STEP_LUT_CLOSE :
+                                             VCL_STEP_COMPILE;
+            } else if (result == FX_OK &&
+                       reply->value[0] <= (uint64_t)sizeof(s_lut_read_buf)) {
+                uint32_t got = (uint32_t)reply->value[0];
+                vcl.lut_bytes_read += got;
+                if (vcl_lut3d_parse_feed(&vcl.parser, s_lut_read_buf,
+                                         got) == 0) {
+                    vcl.step = VCL_STEP_LUT_READ;
+                } else {
+                    vcl.lut_failed = 1u;
+                    if (vcl.ui_lut_error == 0)
+                        vcl.ui_lut_error = VCL_LUT3D_ERR_FORMAT;
+                    note_diag(VCL_STEP_LUT_READ, vcl.ui_lut_error, 0);
+                    vcl.step = vcl.file_handle ? VCL_STEP_LUT_CLOSE :
+                                                 VCL_STEP_COMPILE;
+                }
+            } else {
+                vcl.lut_failed = 1u;
+                if (vcl.ui_lut_error == 0)
+                    vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
+                note_diag(VCL_STEP_LUT_READ, (int32_t)result, 0);
+                vcl.step = vcl.file_handle ? VCL_STEP_LUT_CLOSE :
+                                             VCL_STEP_COMPILE;
+            }
+            break;
+        }
         if (result == FX_OK && reply->bytes == 0u) {
             vcl.step = vcl.file_handle ? VCL_STEP_LUT_CLOSE :
                                          VCL_STEP_COMPILE;
         } else if (result == FX_OK && reply->bytes <= VCL_LUT_READ_CHUNK) {
+            vcl.lut_bytes_read += reply->bytes;
             if (vcl_lut3d_parse_feed(&vcl.parser, reply->data,
                                      reply->bytes) == 0) {
                 vcl.step = VCL_STEP_LUT_READ;
@@ -2406,6 +2525,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 vcl.lut_failed = 1u;
                 if (vcl.ui_lut_error == 0)
                     vcl.ui_lut_error = VCL_LUT3D_ERR_FORMAT;
+                note_diag(VCL_STEP_LUT_READ, vcl.ui_lut_error, 0);
                 vcl.step = vcl.file_handle ? VCL_STEP_LUT_CLOSE :
                                              VCL_STEP_COMPILE;
             }
@@ -2413,6 +2533,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.lut_failed = 1u;
             if (vcl.ui_lut_error == 0)
                 vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
+            note_diag(VCL_STEP_LUT_READ, (int32_t)result, 0);
             vcl.step = vcl.file_handle ? VCL_STEP_LUT_CLOSE :
                                          VCL_STEP_COMPILE;
         }
@@ -2421,6 +2542,8 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;
         vcl.lut_ready = 0u;
+        vcl.lut_bulk_in_flight = 0u;
+        vcl.lut_load_done = 1u;
         if (!vcl.lut_failed) {
             uint32_t size = 0u;
             if (vcl_lut3d_parse_finish(&vcl.parser, &size) == 0 &&
@@ -2433,12 +2556,24 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 vcl_lut3d_clear(&vcl.lut);
                 if (vcl.ui_lut_error == 0)
                     vcl.ui_lut_error = VCL_LUT3D_ERR_FORMAT;
+                note_diag(VCL_STEP_LUT_CLOSE, vcl.ui_lut_error, 0);
             }
         } else {
             vcl_lut3d_clear(&vcl.lut);
         }
         vcl.ui_dirty = 1u;
-        vcl.step = VCL_STEP_COMPILE;
+        vcl.diag_dirty = 1u;
+        if (vcl.lut_bg_loading) {
+            vcl.lut_bg_loading = 0u;
+            if (vcl.lut_ready && vcl.legacy_gate_on) {
+                vcl.cycle_requested = 1u;
+                vcl.step = VCL_STEP_COMPILE;
+            } else {
+                vcl.step = VCL_STEP_IDLE;
+            }
+        } else {
+            vcl.step = VCL_STEP_COMPILE;
+        }
         break;
     case VCL_STEP_STAGE_CURVE:
         if (result == FX_OK) {
@@ -2466,8 +2601,11 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.dirty_va = 0u;
             vcl.cleanup_retry = 0u;
             vcl.curve_active = 0u;
-            vcl.step = vcl.has_curve ? VCL_STEP_STAGE_CURVE :
-                       vcl.has_va ? VCL_STEP_STAGE_VA : VCL_STEP_COMMIT;
+            if (vcl.dirty_curve || vcl.dirty_tone || vcl.dirty_va)
+                vcl.step = VCL_STEP_APPLY_RESTORE;
+            else
+                vcl.step = vcl.has_curve ? VCL_STEP_STAGE_CURVE :
+                           vcl.has_va ? VCL_STEP_STAGE_VA : VCL_STEP_COMMIT;
         } else if ((result == FX_BUSY || result == FX_INTERRUPTED) &&
                    vcl.cleanup_retry < 3u) {
             ++vcl.cleanup_retry;
@@ -2721,6 +2859,11 @@ static void finish_cleanup(void)
     vcl.va_saved_valid = 0u;
     vcl.applied_type = VCL_LOG_NLOG;
     vcl.lut_ready = 0u;
+    vcl.lut_load_pending = 0u;
+    vcl.lut_bg_loading = 0u;
+    vcl.lut_load_done = 0u;
+    vcl.lut_bytes_read = 0u;
+    vcl.lut_bulk_in_flight = 0u;
     vcl.cfg_valid = 0u;
     vcl.cfg_legacy = 0u;
     vcl.cfg_migrate = 0u;
@@ -2804,8 +2947,11 @@ static int run_apply(const FxServiceModule *api)
                 }
                 return 0;
             }
-            vcl.step = vcl.has_curve ? VCL_STEP_STAGE_CURVE :
-                       vcl.has_va ? VCL_STEP_STAGE_VA : VCL_STEP_COMMIT;
+            if (vcl.dirty_curve || vcl.dirty_tone || vcl.dirty_va)
+                vcl.step = VCL_STEP_APPLY_RESTORE;
+            else
+                vcl.step = vcl.has_curve ? VCL_STEP_STAGE_CURVE :
+                           vcl.has_va ? VCL_STEP_STAGE_VA : VCL_STEP_COMMIT;
             continue;
         default:
             return submit_step(api, vcl.step) == FX_OK;
@@ -2937,6 +3083,16 @@ int fenestra_module_entry(const FxModuleServices *base)
         !(vcl.ui_scan_wanted && vcl.step == VCL_STEP_IDLE) &&
         !(vcl.step >= VCL_STEP_DIR_OPEN && vcl.step <= VCL_STEP_DIR_CLOSE)) {
         (void)run_apply(api);
+        return 0;
+    }
+    if (vcl.lut_bg_loading &&
+        vcl.step >= VCL_STEP_LUT_OPEN && vcl.step <= VCL_STEP_LUT_CLOSE) {
+        if (submit_step(api, vcl.step) != FX_OK) {
+            vcl.lut_bg_loading = 0u;
+            vcl.lut_load_done = 1u;
+            vcl.step = VCL_STEP_IDLE;
+            vcl.ui_dirty = 1u;
+        }
         return 0;
     }
     if (vcl.ui_scan_wanted) {
