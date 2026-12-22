@@ -134,6 +134,7 @@ enum {
     VCL_UI_PHASE_QUERY_FORMAT,
     VCL_UI_PHASE_DIAG,
     VCL_UI_PHASE_LUT_LIST,
+    VCL_UI_PHASE_LIST_META,
 };
 
 enum {
@@ -260,6 +261,7 @@ typedef struct {
     uint32_t lut_list_dirty;
     uint32_t lut_list_offset;
     uint32_t lut_list_log;
+    uint32_t list_meta_sent;
     uint32_t prescan_mask;
     uint32_t scan_cache_count[VCL_LOG_COUNT];
     char scan_cache[VCL_LOG_COUNT][FX_Z63_LUT3D_LIST_MAX][64];
@@ -645,6 +647,85 @@ static FxResult submit_cfg_write(const FxServiceModule *api)
                                         vcl.config_binding, &rec);
 }
 
+static int ascii_eq_at(const char *s, uint32_t len, uint32_t pos, const char *lit)
+{
+    uint32_t i = 0u;
+    while (lit[i]) {
+        if (pos + i >= len || s[pos + i] != lit[i])
+            return 0;
+        ++i;
+    }
+    return 1;
+}
+
+static void format_lut_label(char out[64], const char *name)
+{
+    uint32_t nlen = 0u;
+    while (nlen < 63u && name[nlen])
+        ++nlen;
+    if (nlen > 5u && ascii_eq_at(name, nlen, nlen - 5u, ".cube"))
+        nlen -= 5u;
+    else if (nlen > 4u && ascii_eq_at(name, nlen, nlen - 4u, ".cub"))
+        nlen -= 4u;
+    uint32_t start = 0u;
+    if (ascii_eq_at(name, nlen, 0u, "red_") && nlen > 4u)
+        start = 4u;
+    else if (ascii_eq_at(name, nlen, 0u, "slog3sgamut3.cineto") && nlen > 19u)
+        start = 19u;
+    uint32_t end = nlen;
+    if (end - start > 31u && ascii_eq_at(name, end, end - 31u, "_rec2020_n-log_to_rec709_bt1886"))
+        end -= 31u;
+    else if (end - start > 17u && ascii_eq_at(name, end, end - 17u, "_to_rec709_bt1886"))
+        end -= 17u;
+    else if (end - start > 32u && ascii_eq_at(name, end, end - 32u, "_bt2020_to_rec709_bt1886_size_33"))
+        end -= 32u;
+    uint32_t pos = 0u;
+    for (uint32_t i = start; i < end && pos < 63u; ++i)
+        out[pos++] = name[i];
+    if (pos == 0u) {
+        for (uint32_t i = 0u; i < nlen && pos < 63u; ++i)
+            out[pos++] = name[i];
+    }
+    out[pos] = '\0';
+}
+
+static void u16_copy(uint16_t *dst, uint32_t cap, const uint16_t *src)
+{
+    uint32_t i = 0u;
+    while (src && src[i] && i + 1u < cap) {
+        dst[i] = src[i];
+        ++i;
+    }
+    if (cap)
+        dst[i] = 0u;
+}
+
+static FxResult submit_list_meta(const FxServiceModule *api, uint32_t lang)
+{
+    FxZ63VideoColorListMeta meta;
+    zero_bytes(&meta, (uint32_t)sizeof(meta));
+    meta.lang = lang;
+    meta.strength_values[0] = VCL_LUT3D_STRENGTH_100;
+    meta.strength_values[1] = VCL_LUT3D_STRENGTH_75;
+    meta.strength_values[2] = VCL_LUT3D_STRENGTH_50;
+    meta.strength_values[3] = VCL_LUT3D_STRENGTH_25;
+    u16_copy(meta.title, 16u, u"3D LUT");
+    u16_copy(meta.off_label, 8u, lang ? u"關閉" : u"关闭");
+    u16_copy(meta.settings_label, 12u, lang ? u"3D LUT 設定" : u"3D LUT 设置");
+    u16_copy(meta.settings_title, 16u, lang ? u"LUT 強度 / 類型" : u"LUT 强度 / 类型");
+    u16_copy(meta.row_prefix, 12u, u"3D LUT: ");
+    u16_copy(meta.strength_labels[0], 8u, u"100%");
+    u16_copy(meta.strength_labels[1], 8u, u"75%");
+    u16_copy(meta.strength_labels[2], 8u, u"50%");
+    u16_copy(meta.strength_labels[3], 8u, u"25%");
+    u16_copy(meta.kind_labels[0], 12u, lang ? u"創意 LUT" : u"创意 LUT");
+    u16_copy(meta.kind_labels[1], 12u, u"直通 LUT");
+    u16_copy(meta.photo_labels[0], 12u, lang ? u"照片聯動關" : u"照片联动关");
+    u16_copy(meta.photo_labels[1], 12u, lang ? u"照片聯動開" : u"照片联动开");
+    return fx_sdk_z63_video_color_ui_list_meta(&vcl.client, api,
+                                               vcl.color_binding, &meta);
+}
+
 static FxResult submit_lut_list(const FxServiceModule *api)
 {
     FxZ63VideoColorLutList list;
@@ -656,7 +737,7 @@ static FxResult submit_lut_list(const FxServiceModule *api)
     uint32_t offset = vcl.lut_list_offset <= total ? vcl.lut_list_offset : total;
     uint32_t n = 0u;
     while (n < FX_Z63_LUT3D_LIST_PAGE && offset + n < total) {
-        text_copy(list.names[n], 64u, vcl.scan_cache[lt][offset + n]);
+        format_lut_label(list.names[n], vcl.scan_cache[lt][offset + n]);
         ++n;
     }
     list.log_type = lt;
@@ -676,6 +757,8 @@ static FxResult submit_ui_phase(const FxServiceModule *api, uint32_t phase)
         return submit_ui_publish(api);
     case VCL_UI_PHASE_LUT_LIST:
         return submit_lut_list(api);
+    case VCL_UI_PHASE_LIST_META:
+        return submit_list_meta(api, (vcl.list_meta_sent & 1u) ? 1u : 0u);
     case VCL_UI_PHASE_CFG_WRITE:
         return submit_cfg_write(api);
     case VCL_UI_PHASE_DIR_OPEN:
@@ -2298,6 +2381,12 @@ static void handle_ui_reply(const FxServiceModule *api,
             vcl.ui_dirty = 1u;
         }
         break;
+    case VCL_UI_PHASE_LIST_META:
+        if (result == FX_OK)
+            vcl.list_meta_sent |= (vcl.list_meta_sent & 1u) ? 2u : 1u;
+        else
+            vcl.list_meta_sent = 3u;
+        break;
     case VCL_UI_PHASE_LUT_LIST:
         if (result == FX_OK) {
             uint32_t lt = vcl.lut_list_log < VCL_LOG_COUNT
@@ -3240,7 +3329,7 @@ int fenestra_module_entry(const FxModuleServices *base)
             !vcl.menu_update_pending && !vcl.menu_va_update_pending &&
             !vcl.menu_persist_pending && !vcl.ui_save_wanted &&
             !vcl.lut_list_dirty && !vcl.ui_dirty && !vcl.ui_poll_due &&
-            vcl.step == VCL_STEP_IDLE)
+            vcl.list_meta_sent == 3u && vcl.step == VCL_STEP_IDLE)
             return 0;
         if (!vcl.ready && api->time_ms < vcl.setup_retry_at)
             return 0;
@@ -3359,6 +3448,13 @@ int fenestra_module_entry(const FxModuleServices *base)
             vcl.step = VCL_STEP_UI_WAIT;
             return 0;
         }
+    }
+    if (vcl.list_meta_sent != 3u) {
+        if (submit_ui_phase(api, VCL_UI_PHASE_LIST_META) == FX_OK) {
+            vcl.ui_phase = VCL_UI_PHASE_LIST_META;
+            vcl.step = VCL_STEP_UI_WAIT;
+        }
+        return 0;
     }
     if (vcl.lut_list_dirty) {
         if (submit_ui_phase(api, VCL_UI_PHASE_LUT_LIST) == FX_OK) {

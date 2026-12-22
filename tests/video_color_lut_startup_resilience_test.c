@@ -89,6 +89,7 @@ typedef struct {
     uint32_t lut_list_total;
     uint32_t lut_list_log;
     char lut_list_names[32][64];
+    uint32_t list_meta_mask;
     uint32_t display_clear_count;
 } SimState;
 
@@ -238,6 +239,11 @@ static void pump_exchange(void) {
                     if (g_sim.last_diag.retry > g_sim.saw_diag_retry)
                         g_sim.saw_diag_retry = g_sim.last_diag.retry;
                 }
+            } else if (subop == FX_Z63_VIDEO_COLOR_UI_LIST_META) {
+                FxZ63VideoColorListMeta meta;
+                memcpy(&meta, req->data, sizeof(meta));
+                assert(meta.lang <= 1u);
+                g_sim.list_meta_mask |= (1u << meta.lang);
             } else if (subop == FX_Z63_VIDEO_COLOR_UI_LUT_LIST) {
                 FxZ63VideoColorLutList list;
                 memcpy(&list, req->data, sizeof(list));
@@ -731,11 +737,12 @@ static void run_lut_list_and_no_flash_test(uint32_t gen) {
     g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SCAN;
     g_sim.pending_ui_arg0 = 1u;
     step_sim(&mod, 120);
+    assert(g_sim.list_meta_mask == 3u);
     assert(g_sim.lut_list_total == 10u);
     assert(g_sim.lut_list_log == 1u);
     assert(g_sim.lut_list_packets >= 2u && (g_sim.lut_list_packets % 2u) == 0u);
-    assert(strcmp(g_sim.lut_list_names[0], "slog_00.cube") == 0);
-    assert(strcmp(g_sim.lut_list_names[9], "slog_09.cube") == 0);
+    assert(strcmp(g_sim.lut_list_names[0], "slog_00") == 0);
+    assert(strcmp(g_sim.lut_list_names[9], "slog_09") == 0);
 
     /* Direct index select (9 -> slog_09.cube, bypassing 4-slot paging). */
     g_sim.has_pending_ui_cmd = 1;
