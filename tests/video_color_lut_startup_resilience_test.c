@@ -230,10 +230,13 @@ static void pump_exchange(void) {
                 memcpy(&g_sim.last_diag, req->data, sizeof(g_sim.last_diag));
                 g_sim.diag_published = 1;
                 if (g_sim.last_diag.err != 0u) {
-                    g_sim.saw_diag_err = 1;
-                    memcpy(g_sim.saw_diag_svc, g_sim.last_diag.svc, 15);
-                    g_sim.saw_diag_svc[15] = '\0';
-                    g_sim.saw_diag_retry = g_sim.last_diag.retry;
+                    if (!g_sim.saw_diag_err) {
+                        g_sim.saw_diag_err = 1;
+                        memcpy(g_sim.saw_diag_svc, g_sim.last_diag.svc, 15);
+                        g_sim.saw_diag_svc[15] = '\0';
+                    }
+                    if (g_sim.last_diag.retry > g_sim.saw_diag_retry)
+                        g_sim.saw_diag_retry = g_sim.last_diag.retry;
                 }
             } else if (subop == FX_Z63_VIDEO_COLOR_UI_LUT_LIST) {
                 FxZ63VideoColorLutList list;

@@ -260,6 +260,9 @@ typedef struct {
     uint32_t lut_list_dirty;
     uint32_t lut_list_offset;
     uint32_t lut_list_log;
+    uint32_t prescan_mask;
+    uint32_t scan_cache_count[VCL_LOG_COUNT];
+    char scan_cache[VCL_LOG_COUNT][FX_Z63_LUT3D_LIST_MAX][64];
     uint64_t ui_dir_handle;
     uint32_t ui_dir_entries;
     uint32_t ui_publish_retry;
@@ -646,16 +649,17 @@ static FxResult submit_lut_list(const FxServiceModule *api)
 {
     FxZ63VideoColorLutList list;
     zero_bytes(&list, (uint32_t)sizeof(list));
-    uint32_t total = vcl.scan.count <= FX_Z63_LUT3D_LIST_MAX
-        ? vcl.scan.count : FX_Z63_LUT3D_LIST_MAX;
+    uint32_t lt = vcl.lut_list_log < VCL_LOG_COUNT
+        ? vcl.lut_list_log : vcl.requested_type;
+    uint32_t total = vcl.scan_cache_count[lt] <= FX_Z63_LUT3D_LIST_MAX
+        ? vcl.scan_cache_count[lt] : FX_Z63_LUT3D_LIST_MAX;
     uint32_t offset = vcl.lut_list_offset <= total ? vcl.lut_list_offset : total;
     uint32_t n = 0u;
     while (n < FX_Z63_LUT3D_LIST_PAGE && offset + n < total) {
-        text_copy(list.names[n], 64u, vcl.scan.names[offset + n]);
+        text_copy(list.names[n], 64u, vcl.scan_cache[lt][offset + n]);
         ++n;
     }
-    list.log_type = vcl.lut_list_log < VCL_LOG_COUNT
-        ? vcl.lut_list_log : vcl.requested_type;
+    list.log_type = lt;
     list.offset = offset;
     list.count = n;
     list.total = total;
@@ -707,6 +711,7 @@ static void reset_runtime(const FxServiceModule *api)
     vcl.pending_kind_log = UINT32_MAX;
     vcl.pending_photo_log = UINT32_MAX;
     vcl.stock_tone_target = UINT32_MAX;
+    vcl.prescan_mask = 0x7u;
     vcl.step = VCL_STEP_OPEN_COLOR;
     vcl.lut_bulk_ok = 1u;
     vcl_lut3d_init(&vcl.lut);
@@ -1307,6 +1312,11 @@ static void apply_lut_selection_idx(uint32_t idx)
         vcl.cfg_state.names[vcl.requested_type][0] = '\0';
         vcl.ui_file_idx[vcl.requested_type] = VCL_LUT3D_FILE_OFF;
         vcl.ui_slots[vcl.requested_type] = VCL_LUT3D_OFF;
+    } else if (idx < vcl.scan_cache_count[vcl.requested_type]) {
+        text_copy(vcl.cfg_state.names[vcl.requested_type],
+                  VCL_CFG_NAME_MAX, vcl.scan_cache[vcl.requested_type][idx]);
+        vcl.ui_file_idx[vcl.requested_type] = idx;
+        vcl.ui_slots[vcl.requested_type] = idx % VCL_LUT3D_SLOTS;
     } else if (idx < vcl.scan.count) {
         text_copy(vcl.cfg_state.names[vcl.requested_type],
                   VCL_CFG_NAME_MAX, vcl.scan.names[idx]);
@@ -2225,16 +2235,26 @@ static void run_menu_tail(const FxServiceModule *api)
 
 static void finish_scan(uint32_t error)
 {
+    uint32_t lt = vcl.ui_scan_log < VCL_LOG_COUNT
+        ? vcl.ui_scan_log : vcl.requested_type;
+    if (lt >= VCL_LOG_COUNT)
+        lt = VCL_LOG_NLOG;
     vcl.ui_dir_handle = 0u;
     vcl.ui_scan_done = 1u;
     vcl.ui_scan_wanted = 0u;
+    vcl.prescan_mask &= ~(1u << lt);
     /* Keep DIAG clean when the configured .cube already loaded fine. */
     if (error == 0u || !vcl.lut_ready)
         vcl.ui_lut_error = (int32_t)error;
     vcl.ui_page = 0u;
-    ui_refresh_selection();
-    vcl.lut_list_log = vcl.ui_scan_log < VCL_LOG_COUNT
-        ? vcl.ui_scan_log : vcl.requested_type;
+    if (lt == vcl.requested_type)
+        ui_refresh_selection();
+    uint32_t n = vcl.scan.count <= FX_Z63_LUT3D_LIST_MAX
+        ? vcl.scan.count : FX_Z63_LUT3D_LIST_MAX;
+    vcl.scan_cache_count[lt] = n;
+    for (uint32_t i = 0u; i < n; ++i)
+        text_copy(vcl.scan_cache[lt][i], 64u, vcl.scan.names[i]);
+    vcl.lut_list_log = lt;
     vcl.lut_list_offset = 0u;
     vcl.lut_list_dirty = 1u;
     vcl.ui_dirty = 1u;
@@ -2280,8 +2300,10 @@ static void handle_ui_reply(const FxServiceModule *api,
         break;
     case VCL_UI_PHASE_LUT_LIST:
         if (result == FX_OK) {
-            uint32_t total = vcl.scan.count <= FX_Z63_LUT3D_LIST_MAX
-                ? vcl.scan.count : FX_Z63_LUT3D_LIST_MAX;
+            uint32_t lt = vcl.lut_list_log < VCL_LOG_COUNT
+                ? vcl.lut_list_log : VCL_LOG_NLOG;
+            uint32_t total = vcl.scan_cache_count[lt] <= FX_Z63_LUT3D_LIST_MAX
+                ? vcl.scan_cache_count[lt] : FX_Z63_LUT3D_LIST_MAX;
             uint32_t next = vcl.lut_list_offset + FX_Z63_LUT3D_LIST_PAGE;
             if (next < total) {
                 vcl.lut_list_offset = next;
@@ -3342,6 +3364,19 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (submit_ui_phase(api, VCL_UI_PHASE_LUT_LIST) == FX_OK) {
             vcl.ui_phase = VCL_UI_PHASE_LUT_LIST;
             vcl.step = VCL_STEP_UI_WAIT;
+        }
+        return 0;
+    }
+    if (vcl.prescan_mask && vcl.ui_format_ready && !vcl.ui_dirty &&
+        vcl.step == VCL_STEP_IDLE) {
+        uint32_t lt = (vcl.prescan_mask & 4u) ? VCL_LOG_LOG3G10
+                    : (vcl.prescan_mask & 2u) ? VCL_LOG_SLOG3
+                    : VCL_LOG_NLOG;
+        vcl.ui_scan_log = lt;
+        start_scan();
+        if (submit_step(api, VCL_STEP_DIR_OPEN) != FX_OK) {
+            vcl.step = VCL_STEP_IDLE;
+            vcl.prescan_mask &= ~(1u << lt);
         }
         return 0;
     }
