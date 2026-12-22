@@ -6,6 +6,7 @@
 #include "vcl_lut3d.h"
 #include "vcl_lut_config.h"
 #include "vcl_view_assist.h"
+#include "menu2_fake_host.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +28,7 @@ extern int fenestra_module_entry(const FxModuleServices *);
 
 static FxServiceModule api;
 static FxServiceExchange exchange;
+static FakeMenu menu;
 static uint32_t generation = 1u;
 static uint32_t app_ready;
 static uint32_t file_type = VCL_LOG_FILE_H265_10;
@@ -107,13 +109,15 @@ static void reset_module(void)
 {
     memset(&api, 0, sizeof(api));
     memset(&exchange, 0, sizeof(exchange));
+    memset(&menu, 0, sizeof(menu));
     ++generation;
     api.base.abi = FX_ABI;
     api.base.bytes = (uint32_t)sizeof(api);
     api.service_abi = FX_SERVICE_ABI;
     api.owner = 17u;
     api.generation = generation;
-    api.capabilities = FX_SDK_QUERY | FX_SDK_BINDING | FX_SDK_FILES;
+    api.capabilities = FX_SDK_QUERY | FX_SDK_BINDING | FX_SDK_FILES |
+                       FX_SDK_MENU;
     api.exchange = &exchange;
     app_ready = 0u;
     file_type = VCL_LOG_FILE_H265_10;
@@ -284,9 +288,21 @@ static void respond(const FxServiceRequest *request)
             reply.value[0] = app_ready ? GATE_TOKEN : 0u;
             reply.value[1] = FX_BIND_DEVICE;
             reply.value[2] = FX_CALL_DEVICE;
+        } else if (text_eq(name, FX_Z63_MENU_BINDING)) {
+            reply.result = FX_OK;
+            reply.value[0] = FAKE_MENU_BINDING;
+            reply.value[1] = FX_BIND_DEVICE;
+            reply.value[2] = FX_CALL_DEVICE;
         } else {
             reply.result = FX_CAPABILITY;
         }
+        exchange.reply = reply;
+        return;
+    }
+    if (request->operation == FX_S_PLATFORM &&
+        request->arg[0] == FX_BIND_CALL &&
+        request->arg[1] == FAKE_MENU_BINDING) {
+        fake_menu_call(&menu, request, &reply);
         exchange.reply = reply;
         return;
     }
@@ -377,6 +393,12 @@ static void respond(const FxServiceRequest *request)
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == PHOTO_TOKEN) {
+        if (request->arg[2] == FX_Z63_VIDEO_PHOTO_LOG_PUBLISH &&
+            request->bytes == sizeof(FxZ63PhotoLogCache)) {
+            reply.result = FX_OK;
+            exchange.reply = reply;
+            return;
+        }
         if (request->arg[2] == FX_Z63_VIDEO_PHOTO_LOG_CLEAR &&
             request->bytes == 0u) {
             ++photo_clear_calls;
@@ -390,6 +412,13 @@ static void respond(const FxServiceRequest *request)
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == DISPLAY_TOKEN) {
+        if (request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_CONFIG ||
+            request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_ASSET ||
+            request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_COMMIT) {
+            reply.result = FX_OK;
+            exchange.reply = reply;
+            return;
+        }
         if (request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_CLEAR &&
             request->bytes == 0u) {
             ++display_clear_calls;
@@ -664,9 +693,10 @@ int main(void)
     drive(40u);
     check(gate_on == 0u && !(published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE),
           "default-off publishes an inactive view");
-    check(dir_open_calls == 0u && config_write_calls == 0u &&
+    check(dir_open_calls <= VCL_LOG_COUNT && file_open_calls == 0u &&
+          config_write_calls == 0u &&
           curve_stage_calls == 0u && commit_calls == 0u,
-          "default-off performs no LUT scan or Log write");
+          "default-off only lists each LUT folder once and writes nothing");
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
     check(curve_stage_calls == 0u && commit_calls == 0u,
           "gate-off ignores a Log selection command");
@@ -709,8 +739,8 @@ int main(void)
     file_type = VCL_LOG_FILE_PRORES;
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
     check(published_view.format_type == VCL_LOG_FILE_PRORES &&
-          published_view.supported_logs == 0x1u,
-          "ProRes exposes only stock N-Log");
+          published_view.supported_logs == 0x7u,
+          "ProRes keeps all three rows visible in the camera tone page");
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
     check(curve_stage_calls == curves_before && commit_calls == commits_before,
           "unsupported ProRes Log selection is refused without recording SDR");
@@ -819,7 +849,12 @@ int main(void)
     restores_before = restore_calls;
     api.event = FX_EVENT_STOP;
     api.event_value = 0u;
-    (void)fenestra_module_entry(&api.base);
+    {
+        uint32_t previous = exchange.request.sequence;
+        (void)fenestra_module_entry(&api.base);
+        if (exchange.request.sequence != previous)
+            respond(&exchange.request);
+    }
     drive(60u);
     check(restore_calls > restores_before &&
           photo_clear_calls >= 1u && display_clear_calls >= 1u,

@@ -1880,6 +1880,8 @@ static void handle_menu_reply(const FxServiceModule *api,
     case VCL_MENU_GET:
         if (result == FX_OK && reply->value[0] <= 1u) {
             uint32_t now_on = (uint32_t)reply->value[0];
+            if (!vcl.gate_value_ready || now_on != vcl.legacy_gate_on)
+                vcl.diag_dirty = 1u;
             vcl.gate_value_ready = 1u;
             vcl.menu_detect_done = 1u;
             vcl.gate_poll_at = api->time_ms + 250u;
@@ -1893,7 +1895,6 @@ static void handle_menu_reply(const FxServiceModule *api,
             } else {
                 vcl.legacy_gate_on = now_on;
             }
-            vcl.diag_dirty = 1u;
             vcl.menu_phase = VCL_MENU_IDLE;
             vcl.step = VCL_STEP_IDLE;
         } else if (result == FX_CAPABILITY) {
@@ -2359,12 +2360,21 @@ static void run_menu_tail(const FxServiceModule *api)
     }
     {
         uint32_t slot = vcl.menu_sub_poll_idx;
-        vcl.menu_sub_poll_idx = (slot + 1u) % (2u + VCL_SUB_COUNT);
+        vcl.menu_sub_poll_idx = (slot + 1u) % (3u + VCL_SUB_COUNT);
         if (slot == 1u && vcl.menu_va_handle) {
             if (fx_sdk_z63_menu2_event(&vcl.client, api, vcl.menu_binding,
                                        vcl.menu_va_handle) == FX_OK) {
                 ++vcl.diag_m2_polls;
                 vcl.menu_phase = VCL_MENU_EVENT_VA;
+                vcl.step = VCL_STEP_MENU_WAIT;
+                return;
+            }
+        } else if (slot == 2u + VCL_SUB_COUNT) {
+            /* The switch can also change outside this plugin (Fenestra menu,
+             * DevTool); read it once per round of event polls. */
+            if (fx_sdk_z63_gate_get(&vcl.client, api, vcl.gate_binding,
+                                    vcl.gate_code) == FX_OK) {
+                vcl.menu_phase = VCL_MENU_GET;
                 vcl.step = VCL_STEP_MENU_WAIT;
                 return;
             }
@@ -2723,10 +2733,11 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         break;
     case VCL_STEP_CFG_READ: {
         vcl.cfg_read = 1u;
-        if (vcl.ui_save_wanted) {
+        if (vcl.ui_save_wanted && vcl.cfg_valid) {
             /* Keep unsaved in-RAM user selection instead of overwriting it
-             * with stale LUT.CFG on disk. */
-            vcl.cfg_valid = 1u;
+             * with stale LUT.CFG on disk, then add the change that asked for
+             * the save; otherwise the old values would be written back. */
+            ui_apply_pending_cfg();
             vcl.cfg_legacy = 0u;
             vcl.cfg_migrate = 0u;
             if (vcl.file_handle) {
