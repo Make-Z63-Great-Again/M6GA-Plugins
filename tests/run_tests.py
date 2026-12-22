@@ -95,6 +95,14 @@ FORBIDDEN_TOKENS = {
     ),
 }
 HOST_TESTS = {
+    "compose": {
+        "sources": ("src/compose_policy.c",),
+        "harness": "compose_policy_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+        "summary": re.compile(
+            r"PASS compose_policy: (?P<passed>\d+)/(?P<total>\d+) "
+            r"assertions"),
+    },
     "pixel_shift": {
         "sources": ("src/pixel_shift_policy.c",),
         "harness": "pixel_shift_policy_test.c",
@@ -1367,6 +1375,7 @@ def main() -> int:
     test_menu2_toggle_sequence()
     test_opengate_policy()
     test_desqueeze_policy_host()
+    run_module_host_test("compose", "compose_module_contract_test.c")
     run_module_host_test("desqueeze", "desqueeze_module_contract_test.c")
     run_module_host_test("wav_shutter", "wav_shutter_module_test.c")
     test_service_contracts()
