@@ -3,6 +3,16 @@
   "generated_by": "M6GA-Plugins scaffold",
   "plugins": [
     {
+      "id": "af_overlay",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.menu",
+        "camera.af.subject_overlay"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/af_overlay"
+    },
+    {
       "id": "ai_model_switch",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -18,7 +28,6 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.sensor.black_level",
-        "z63.gate",
         "z63.menu"
       ],
       "default_state": "disabled",
@@ -33,6 +42,15 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/cfgmenu"
+    },
+    {
+      "id": "debug_bridge",
+      "version": "0.2.0",
+      "required_sdk_services": [
+        "service:camera.debug.control"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/debug_bridge"
     },
     {
       "id": "dehaze",
@@ -114,7 +132,7 @@
     },
     {
       "id": "opengate",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "required_sdk_services": [
         "z63.opengate",
         "z63.menu",
@@ -127,9 +145,7 @@
       "id": "photo_enhance",
       "version": "0.1.0",
       "required_sdk_services": [
-        "camera.photo.color",
         "camera.photo.enhance",
-        "card.files",
         "z63.gate",
         "z63.menu"
       ],
@@ -152,7 +168,8 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.photo.pixel_shift",
-        "z63.gate"
+        "z63.gate",
+        "z63.menu"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/pixel_shift"
@@ -205,6 +222,17 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "wav_shutter",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "z63.menu",
+        "z63.file",
+        "camera.photo.wav_shutter"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/wav_shutter"
     },
     {
       "id": "zh_font",

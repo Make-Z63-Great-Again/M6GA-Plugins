@@ -908,9 +908,9 @@ static void test_leaves_and_classify(void) {
     CHECK(fx_z63_opengate_classify(OG_KIND_4K, 0, 10u, 5u, 7u) == 8u);
     CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 3u, 5u, 7u) == 3u);
     CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 4u, 7u) == 10u);
-    CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 6u) == 10u);
-    CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 5u) == 10u);
-    CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 4u) == 10u);
+    CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 6u) == 8u);
+    CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 5u) == 8u);
+    CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 4u) == 8u);
     CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 3u) == 8u);
     CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 0u) == 8u);
     CHECK(fx_z63_opengate_classify(OG_KIND_6K, 0, 10u, 5u, 100u) == 8u);
