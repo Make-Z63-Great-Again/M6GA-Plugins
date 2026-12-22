@@ -53,10 +53,10 @@ int main(void)
         check(row.value == value, "video_color_lut choice keeps value");
     }
     vcl_menu_fill_log(&row, 0u);
-    check(strcmp(row.id, "video_color_lut.log") == 0,
+    check(strcmp(row.id, "videocol.log") == 0,
           "video_color_lut row has stable declarative id");
-    check(row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265 && row.order == 40,
-          "video_color_lut sits in the native H.265 video menu");
+    check(row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE && row.order == 40,
+          "video_color_lut sits in the native Video tone page (0x117)");
     check(row.control == FX_Z63_MENU2_CONTROL_CHOICE &&
           row.option_count == 3u && row.value == 0u &&
           row.visible == 1u && row.enabled == 1u && row.reserved == 0u,
@@ -80,12 +80,20 @@ int main(void)
 
     check(menu2_registry_add(3u, &row),
           "video_color_lut owner row installs");
+    vcl_menu_fill_va(&row, 0u);
+    check(menu2_registry_validate(&row) &&
+          strcmp(row.id, "videocol.va") == 0 &&
+          row.place == FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST &&
+          row.option_count == 4u,
+          "video_color_lut declares 4-choice View Assist on Monitor page");
+    check(menu2_registry_add(3u, &row),
+          "video_color_lut VA row installs");
     check(menu2_registry_add(8u, &row), "peer owner row installs");
-    check(menu2_registry_count() == 2u,
-          "two installed plugins own two menu rows");
+    check(menu2_registry_count() == 3u,
+          "two installed plugins own three menu rows");
     menu2_registry_release_owner(3u);
     check(menu2_registry_count() == 1u,
-          "removing video_color_lut.wlm removes only its menu row");
+          "removing videocol.wlm removes only its menu rows");
     menu2_registry_release_owner(8u);
     check(menu2_registry_count() == 0u,
           "removing the last .wlm leaves no menu rows");

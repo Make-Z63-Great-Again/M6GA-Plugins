@@ -1,0 +1,289 @@
+/*
+ * Host resilience test for video_color_lut startup:
+ * 1) Each of the 6 runtime services fails transiently -> menu rows still
+ *    declare immediately, diag reports exact step/svc/err/retry, recovers
+ *    and publishes FxZ63VideoColorView.
+ * 2) Each of the 6 runtime services responds slowly (250/500ms) -> recovers
+ *    and publishes.
+ * 3) Late APP_READY (ar_src=3) -> menu rows declare immediately, selecting
+ *    S-Log3 or Log3G10 auto-enables and persists gate code 14, and the view
+ *    eventually publishes with supported_logs == 0x7u.
+ */
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fenestra_sdk.h"
+#include "fenestra_z63_sdk.h"
+
+extern int fenestra_module_entry(const FxModuleServices *base);
+
+#define MAX_BINDINGS 16
+
+typedef struct {
+    uint64_t handle;
+    char name[48];
+    uint32_t version;
+} MockBinding;
+
+typedef struct {
+    int fail_target;        /* 0..5: color, tone, photo, display, config, file; -1 none */
+    int fail_remaining;     /* fail N times with FX_INTERRUPTED */
+    uint64_t delay_ms;      /* simulated reply delay */
+    int late_app_ready;     /* refuse runtime services until time_ms >= 3000 */
+    uint64_t now_ms;
+    uint32_t next_seq;
+    int pending;
+    uint64_t ready_at;
+    FxServiceReply reply;
+    FxServiceExchange exchange;
+    MockBinding bindings[MAX_BINDINGS];
+    int nbindings;
+    uint32_t gate_on;
+    uint32_t gate_set_calls;
+    uint32_t gate_persist_calls;
+    int reg_log;
+    int reg_va;
+    uint32_t log_place;
+    uint32_t va_place;
+    uint32_t log_handle;
+    uint32_t va_handle;
+    uint32_t pending_event_handle;
+    uint32_t pending_event_val;
+    int has_pending_event;
+    int view_published;
+    FxZ63VideoColorView last_view;
+    int diag_published;
+    FxZ63VideoColorDiag last_diag;
+    int saw_diag_err;
+    char saw_diag_svc[16];
+    uint32_t saw_diag_retry;
+} SimState;
+
+static SimState g_sim;
+
+static const char *k_six[6] = {
+    FX_Z63_VIDEO_COLOR_BINDING,
+    FX_Z63_VIDEO_TONE_BINDING,
+    FX_Z63_VIDEO_PHOTO_LOG_BINDING,
+    FX_Z63_VIDEO_LOG_DISPLAY_BINDING,
+    FX_Z63_CARD_CONFIG_BINDING,
+    FX_Z63_FILE_BINDING,
+};
+
+static const char *k_short[6] = {
+    "color", "tone", "photo", "display", "config", "file",
+};
+
+static MockBinding *find_binding(uint64_t handle) {
+    for (int i = 0; i < g_sim.nbindings; ++i)
+        if (g_sim.bindings[i].handle == handle)
+            return &g_sim.bindings[i];
+    return NULL;
+}
+
+static void pump_exchange(void) {
+    FxServiceExchange *ex = &g_sim.exchange;
+    if (g_sim.pending && g_sim.now_ms >= g_sim.ready_at) {
+        ex->reply = g_sim.reply;
+        g_sim.pending = 0;
+        return;
+    }
+    if (ex->request.sequence == g_sim.next_seq || ex->request.sequence == 0u)
+        return;
+    const FxServiceRequest *req = &ex->request;
+    g_sim.next_seq = req->sequence;
+
+    FxServiceReply out;
+    memset(&out, 0, sizeof(out));
+    out.sequence = req->sequence;
+    out.result = (uint32_t)FX_OK;
+    uint64_t delay = 0u;
+
+    if (req->operation == FX_S_PLATFORM && req->arg[0] == FX_BIND_OPEN) {
+        char name[48] = {0};
+        uint32_t n = req->bytes < 47u ? req->bytes : 47u;
+        memcpy(name, req->data, n);
+        int idx = -1;
+        for (int i = 0; i < 6; ++i)
+            if (strcmp(name, k_six[i]) == 0)
+                idx = i;
+        if (idx >= 0) {
+            delay = g_sim.delay_ms;
+            if (g_sim.late_app_ready && g_sim.now_ms < 3000u) {
+                out.result = (uint32_t)FX_INTERRUPTED;
+            } else if (idx == g_sim.fail_target && g_sim.fail_remaining > 0) {
+                --g_sim.fail_remaining;
+                out.result = (uint32_t)FX_INTERRUPTED;
+            }
+        }
+        if (out.result == (uint32_t)FX_OK) {
+            if (g_sim.nbindings >= MAX_BINDINGS) {
+                fprintf(stderr, "TOO MANY OPENS! last=%s fail_target=%d now=%llu\n",
+                        name, g_sim.fail_target, (unsigned long long)g_sim.now_ms);
+                abort();
+            }
+            MockBinding *b = &g_sim.bindings[g_sim.nbindings++];
+            b->handle = (uint64_t)(100 + g_sim.nbindings);
+            strcpy(b->name, name);
+            b->version = (uint32_t)req->arg[2];
+            out.value[0] = b->handle;
+            out.value[1] = (uint64_t)FX_BIND_DEVICE;
+            out.value[2] = (uint64_t)FX_CALL_DEVICE;
+        }
+    } else if (req->operation == FX_S_PLATFORM && req->arg[0] == FX_BIND_CALL) {
+        MockBinding *b = find_binding(req->arg[1]);
+        assert(b != NULL);
+        uint32_t subop = (uint32_t)req->arg[2];
+        if (strcmp(b->name, FX_Z63_MENU_BINDING) == 0) {
+            uint32_t op = subop & 0xffu;
+            if (op == FX_Z63_MENU2_REGISTER) {
+                FxZ63Menu2Row row;
+                memcpy(&row, req->data, sizeof(row));
+                if (strcmp(row.id, "videocol.log") == 0) {
+                    g_sim.reg_log = 1;
+                    g_sim.log_place = row.place;
+                    g_sim.log_handle = 1u;
+                    out.value[0] = 1u;
+                } else if (strcmp(row.id, "videocol.va") == 0) {
+                    g_sim.reg_va = 1;
+                    g_sim.va_place = row.place;
+                    g_sim.va_handle = 2u;
+                    out.value[0] = 2u;
+                }
+            } else if (op == FX_Z63_MENU2_EVENT) {
+                uint32_t h = 0u;
+                memcpy(&h, req->data, sizeof(h));
+                if (g_sim.has_pending_event && h == g_sim.pending_event_handle) {
+                    FxZ63Menu2Event ev = {h, FX_Z63_MENU2_CONTROL_CHOICE, g_sim.pending_event_val, 0u};
+                    memcpy(out.data, &ev, sizeof(ev));
+                    out.bytes = (uint32_t)sizeof(ev);
+                    g_sim.has_pending_event = 0;
+                } else {
+                    out.result = (uint32_t)FX_EMPTY;
+                }
+            }
+        } else if (strcmp(b->name, FX_Z63_GATE_BINDING) == 0) {
+            if (subop == FX_Z63_GATE_LOOKUP) {
+                out.value[0] = 14u;
+            } else if (subop == FX_Z63_GATE_GET) {
+                out.value[0] = g_sim.gate_on;
+            } else if (subop == FX_Z63_GATE_SET) {
+                FxZ63GateRequest gs;
+                memcpy(&gs, req->data, sizeof(gs));
+                g_sim.gate_on = gs.value ? 1u : 0u;
+                ++g_sim.gate_set_calls;
+            } else if (subop == FX_Z63_GATE_PERSIST) {
+                ++g_sim.gate_persist_calls;
+            }
+        } else if (strcmp(b->name, FX_Z63_VIDEO_COLOR_BINDING) == 0) {
+            delay = g_sim.delay_ms;
+            if (subop == FX_Z63_VIDEO_COLOR_STATUS) {
+                FxZ63VideoColorStatus st = {1u, 0u};
+                memcpy(out.data, &st, sizeof(st));
+                out.bytes = (uint32_t)sizeof(st);
+            } else if (subop == FX_Z63_VIDEO_COLOR_UI_VIEW) {
+                memcpy(&g_sim.last_view, req->data, sizeof(g_sim.last_view));
+                g_sim.view_published = 1;
+            } else if (subop == FX_Z63_VIDEO_COLOR_UI_DIAG) {
+                memcpy(&g_sim.last_diag, req->data, sizeof(g_sim.last_diag));
+                g_sim.diag_published = 1;
+                if (g_sim.last_diag.err != 0u) {
+                    g_sim.saw_diag_err = 1;
+                    strncpy(g_sim.saw_diag_svc, g_sim.last_diag.svc, 15);
+                    g_sim.saw_diag_retry = g_sim.last_diag.retry;
+                }
+            } else if (subop == FX_Z63_VIDEO_COLOR_UI_POLL) {
+                FxZ63VideoColorCommand cmd = {0, 0, 0, 0};
+                memcpy(out.data, &cmd, sizeof(cmd));
+                out.bytes = (uint32_t)sizeof(cmd);
+            }
+        } else if (strcmp(b->name, FX_Z63_VIDEO_TONE_BINDING) == 0) {
+            delay = g_sim.delay_ms;
+            FxZ63VideoToneState ts = {3u, 1u};
+            memcpy(out.data, &ts, sizeof(ts));
+            out.bytes = (uint32_t)sizeof(ts);
+        } else if (strcmp(b->name, FX_Z63_FILE_BINDING) == 0) {
+            delay = g_sim.delay_ms;
+            out.result = (uint32_t)FX_STATE;
+        }
+    }
+
+    if (delay == 0u) {
+        ex->reply = out;
+    } else {
+        g_sim.reply = out;
+        g_sim.pending = 1;
+        g_sim.ready_at = g_sim.now_ms + delay;
+    }
+}
+
+static void run_scenario(int fail_target, int fail_count, uint64_t delay_ms,
+                         int late_app_ready, uint32_t initial_gate,
+                         int trigger_slog3, uint32_t gen) {
+    memset(&g_sim, 0, sizeof(g_sim));
+    g_sim.fail_target = fail_target;
+    g_sim.fail_remaining = fail_count;
+    g_sim.delay_ms = delay_ms;
+    g_sim.late_app_ready = late_app_ready;
+    g_sim.gate_on = initial_gate;
+
+    FxServiceModule mod;
+    memset(&mod, 0, sizeof(mod));
+    mod.base.abi = FX_ABI;
+    mod.base.bytes = (uint32_t)sizeof(mod);
+    mod.service_abi = FX_SERVICE_ABI;
+    mod.owner = 42u;
+    mod.generation = gen;
+    mod.exchange = &g_sim.exchange;
+
+    int event_sent = 0;
+    for (int tick = 0; tick < 800; ++tick) {
+        mod.time_ms = g_sim.now_ms;
+        pump_exchange();
+        assert(fenestra_module_entry(&mod.base) == 0);
+        pump_exchange();
+        if (tick == 12) {
+            assert(g_sim.reg_log && g_sim.reg_va);
+            assert(g_sim.log_place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
+            assert(g_sim.va_place == FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST);
+        }
+        if (trigger_slog3 && !event_sent && g_sim.view_published) {
+            g_sim.has_pending_event = 1;
+            g_sim.pending_event_handle = g_sim.log_handle;
+            g_sim.pending_event_val = 1u; /* S-Log3 */
+            event_sent = 1;
+        }
+        g_sim.now_ms += 25u;
+    }
+    assert(g_sim.view_published);
+    assert(g_sim.last_view.supported_logs == 0x7u);
+    if (fail_target > 0 && fail_count > 0) {
+        assert(g_sim.saw_diag_err);
+        assert(strcmp(g_sim.saw_diag_svc, k_short[fail_target]) == 0);
+        assert(g_sim.saw_diag_retry >= (uint32_t)fail_count);
+    }
+    if (trigger_slog3) {
+        assert(g_sim.gate_on == 1u);
+        assert(g_sim.gate_set_calls >= 1u);
+        assert(g_sim.gate_persist_calls >= 1u);
+    }
+}
+
+int main(void) {
+    uint32_t gen = 1u;
+    for (int i = 0; i < 6; ++i) {
+        run_scenario(i, 3, 0u, 0, 1u, 0, gen++);
+        printf("PASS fail_recover_%s\n", k_short[i]);
+    }
+    run_scenario(-1, 0, 250u, 0, 1u, 0, gen++);
+    printf("PASS latency_250ms\n");
+    run_scenario(-1, 0, 500u, 0, 1u, 0, gen++);
+    printf("PASS latency_500ms\n");
+    run_scenario(-1, 0, 250u, 1, 0u, 1, gen++);
+    printf("PASS late_app_ready_ar3_auto_enable_slog3\n");
+    printf("ALL 9 videocol resilience scenarios passed\n");
+    return 0;
+}

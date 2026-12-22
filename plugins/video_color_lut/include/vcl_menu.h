@@ -6,5 +6,8 @@
 void vcl_menu_fill_log(FxZ63Menu2Row *row, uint32_t value);
 void vcl_menu_update_log(FxZ63Menu2Update *change, uint32_t handle,
                          uint32_t value);
+void vcl_menu_fill_va(FxZ63Menu2Row *row, uint32_t value);
+void vcl_menu_update_va(FxZ63Menu2Update *change, uint32_t handle,
+                        uint32_t value);
 
 #endif

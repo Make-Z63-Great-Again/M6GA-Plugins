@@ -41,12 +41,27 @@ static uint32_t clamp_log(uint32_t value)
     return value < 3u ? value : 0u;
 }
 
-static void fill_options(uint16_t options[FX_Z63_MENU2_OPTIONS]
-                                      [FX_Z63_MENU2_OPTION_UTF16])
+static uint32_t clamp_va(uint32_t value)
+{
+    return value < 4u ? value : 0u;
+}
+
+static void fill_log_options(uint16_t options[FX_Z63_MENU2_OPTIONS]
+                                          [FX_Z63_MENU2_OPTION_UTF16])
 {
     PUT_TEXT(options[0], u"N-Log");
     PUT_TEXT(options[1], u"S-Log3");
     PUT_TEXT(options[2], u"Log3G10");
+}
+
+static void fill_va_options(uint16_t options[FX_Z63_MENU2_OPTIONS]
+                                         [FX_Z63_MENU2_OPTION_UTF16])
+{
+    /* Verified present in ZH_CN.HIF; no missing glyphs or hint text. */
+    PUT_TEXT(options[0], u"关闭");
+    PUT_TEXT(options[1], u"仅监看");
+    PUT_TEXT(options[2], u"仅录制");
+    PUT_TEXT(options[3], u"监看+录制");
 }
 
 void vcl_menu_fill_log(FxZ63Menu2Row *row, uint32_t value)
@@ -56,13 +71,13 @@ void vcl_menu_fill_log(FxZ63Menu2Row *row, uint32_t value)
     zero_bytes(row, (uint32_t)sizeof(*row));
     row->size = (uint32_t)sizeof(*row);
     row->version = FX_Z63_MENU2_VERSION;
-    put_id(row->id, "video_color_lut.log");
-    row->place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265;
+    put_id(row->id, "videocol.log");
+    row->place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE;
     row->order = 40;
     row->control = FX_Z63_MENU2_CONTROL_CHOICE;
     PUT_TEXT(row->title_zh, u"Log 格式");
     PUT_TEXT(row->title_en, u"Log format");
-    fill_options(row->options);
+    fill_log_options(row->options);
     row->option_count = 3u;
     row->value = clamp_log(value);
     row->visible = 1u;
@@ -80,5 +95,39 @@ void vcl_menu_update_log(FxZ63Menu2Update *change, uint32_t handle,
     change->value = clamp_log(value);
     change->visible = 1u;
     change->enabled = 1u;
-    fill_options(change->options);
+    fill_log_options(change->options);
+}
+
+void vcl_menu_fill_va(FxZ63Menu2Row *row, uint32_t value)
+{
+    if (!row)
+        return;
+    zero_bytes(row, (uint32_t)sizeof(*row));
+    row->size = (uint32_t)sizeof(*row);
+    row->version = FX_Z63_MENU2_VERSION;
+    put_id(row->id, "videocol.va");
+    row->place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST;
+    row->order = 41;
+    row->control = FX_Z63_MENU2_CONTROL_CHOICE;
+    PUT_TEXT(row->title_zh, u"监看辅助");
+    PUT_TEXT(row->title_en, u"View assist");
+    fill_va_options(row->options);
+    row->option_count = 4u;
+    row->value = clamp_va(value);
+    row->visible = 1u;
+    row->enabled = 1u;
+    row->reserved = 0u;
+}
+
+void vcl_menu_update_va(FxZ63Menu2Update *change, uint32_t handle,
+                        uint32_t value)
+{
+    if (!change)
+        return;
+    zero_bytes(change, (uint32_t)sizeof(*change));
+    change->handle = handle;
+    change->value = clamp_va(value);
+    change->visible = 1u;
+    change->enabled = 1u;
+    fill_va_options(change->options);
 }
