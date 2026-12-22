@@ -1242,9 +1242,15 @@ static void begin_lut_or_compile(void)
                                          VCL_LUT3D_ROUTE_DEFAULT;
         int burn = (route == VCL_VA_MODE_BURN ||
                     route == VCL_VA_MODE_BOTH);
-        if (!burn && !vcl.lut_load_pending) {
-            /* Monitor/Off route: commit the Log curve FIRST immediately, then
-             * bulk-load the .cube and refresh View Assist without stalling. */
+        int same_log = (vcl.applied_type == vcl.requested_type &&
+                        vcl.applied_type != VCL_LOG_NLOG);
+        if (!burn && !same_log && !vcl.lut_load_pending) {
+            /* Monitor/Off route across a Log curve switch: commit the Log
+             * curve FIRST immediately so the badge updates without stalling,
+             * then bulk-load the .cube and refresh View Assist.
+             * When already on the target Log curve (switching .cube LUTs),
+             * load the .cube first and commit ONCE with VA staged so
+             * s_va_active never drops to VA_NONE between commits. */
             vcl.lut_load_pending = 1u;
             vcl.step = VCL_STEP_COMPILE;
             return;

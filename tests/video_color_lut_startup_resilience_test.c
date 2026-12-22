@@ -745,6 +745,10 @@ static void run_lut_list_and_no_flash_test(uint32_t gen) {
     assert(strcmp(g_sim.lut_list_names[9], "slog_09") == 0);
 
     /* Direct index select (9 -> slog_09.cube, bypassing 4-slot paging). */
+    /* Direct index select on Log3G10 -> S-Log3 switch (already on S-Log3:
+     * must load .cube BEFORE committing so VA never drops between LUTs). */
+    g_sim.lut_sim_pos = 0u;
+    g_sim.va_staged_count = 0u;
     g_sim.has_pending_ui_cmd = 1;
     g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LUT_IDX;
     g_sim.pending_ui_arg0 = 9u;
@@ -753,6 +757,7 @@ static void run_lut_list_and_no_flash_test(uint32_t gen) {
     assert(g_sim.last_view.lut_file_idx == 9u);
     assert(strcmp(g_sim.last_view.file_name, "slog_09.cube") == 0);
     assert(g_sim.last_view.lut_active == 1u);
+    assert(g_sim.va_staged_count >= 1u);
 
     /* Direct Off (UINT32_MAX). */
     g_sim.has_pending_ui_cmd = 1;
