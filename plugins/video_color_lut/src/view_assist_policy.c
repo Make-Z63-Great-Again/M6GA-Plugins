@@ -134,6 +134,17 @@ static void va_put32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
+/* Stock C2.01 curve_a table (0xa02811148): exact sRGB EOTF in Q13 (0..8192)
+ * at uniform x = 0, 1/32, ..., 32/32.  The View Assist pipeline runs:
+ *   x_in -> curve_a (33 uniform knots) -> 3x3 Q10 matrix -> curve_b (33 knots
+ *   at the log-spaced c2 x-positions below). */
+static const uint16_t vcl_va_curve_a_srgb[33] = {
+    0u, 20u, 42u, 74u, 118u, 172u, 240u, 322u,
+    416u, 526u, 652u, 792u, 950u, 1124u, 1316u, 1526u,
+    1754u, 2000u, 2266u, 2550u, 2854u, 3180u, 3526u, 3892u,
+    4280u, 4690u, 5122u, 5576u, 6052u, 6552u, 7076u, 7622u,
+    8192u,
+};
 static const uint16_t vcl_va_curve_a_c2[31] = {
     0x0020u, 0x0040u, 0x0060u, 0x0080u, 0x00a0u, 0x00c0u, 0x00e0u, 0x0100u,
     0x0120u, 0x0140u, 0x0160u, 0x0180u, 0x01a0u, 0x01c0u, 0x01e0u, 0x0200u,
@@ -146,11 +157,173 @@ static const uint16_t vcl_va_curve_b_c2[31] = {
     0x0300u, 0x0400u, 0x0600u, 0x0800u, 0x0a00u, 0x0c00u, 0x0e00u, 0x1000u,
     0x1200u, 0x1400u, 0x1600u, 0x1800u, 0x1a00u, 0x1c00u, 0x1e00u,
 };
+/* Precomputed inverse of vcl_va_curve_a_srgb at {0, c2[0..30], 0x2000}:
+ * curve_b(i) must be sampled at u = inv_ca(cb_x[i]) so neutral greys satisfy
+ * curve_b(curve_a(u)) = LUT(u, u, u) across the full non-uniform axis. */
+static const uint16_t vcl_va_cb_u_q16[33] = {
+    0u, 204u, 409u, 614u, 819u, 1228u, 1638u, 2420u,
+    3165u, 4480u, 5504u, 7168u, 8571u, 10842u, 12687u, 15686u,
+    18171u, 22176u, 25447u, 30809u, 35185u, 38979u, 42329u, 45380u,
+    48180u, 50790u, 53238u, 55536u, 57720u, 59798u, 61785u, 63696u,
+    65535u,
+};
+static const uint16_t vcl_va_cb_ident_q13[33] = {
+    0u, 26u, 51u, 77u, 102u, 154u, 205u, 303u,
+    396u, 560u, 688u, 896u, 1071u, 1355u, 1586u, 1961u,
+    2271u, 2772u, 3181u, 3851u, 4398u, 4872u, 5291u, 5673u,
+    6023u, 6349u, 6655u, 6942u, 7215u, 7475u, 7723u, 7962u,
+    8192u,
+};
+
+static uint16_t va_cb_x_q13(uint32_t i)
+{
+    if (i == 0u)
+        return 0u;
+    if (i >= 32u)
+        return 0x2000u;
+    return vcl_va_curve_b_c2[i - 1u];
+}
+
+static uint32_t va_eval_ca_q13(uint32_t u_q16)
+{
+    uint32_t pos = u_q16 * 32u;
+    uint32_t i = pos >> 16;
+    if (i >= 32u)
+        return 8192u;
+    uint32_t frac = pos & 0xffffu;
+    uint32_t a = vcl_va_curve_a_srgb[i];
+    uint32_t b = vcl_va_curve_a_srgb[i + 1u];
+    return (a * (65536u - frac) + b * frac + 32768u) >> 16;
+}
+
+static uint32_t va_inv_cb_q13(const uint16_t cb[33], uint32_t y_q13)
+{
+    if (y_q13 <= cb[0])
+        return 0u;
+    if (y_q13 >= cb[32])
+        return 8192u;
+    for (uint32_t i = 0u; i < 32u; ++i) {
+        if (cb[i + 1u] > cb[i] && y_q13 <= cb[i + 1u]) {
+            uint32_t d = (uint32_t)(cb[i + 1u] - cb[i]);
+            uint32_t t = y_q13 - (uint32_t)cb[i];
+            uint32_t x0 = va_cb_x_q13(i);
+            uint32_t x1 = va_cb_x_q13(i + 1u);
+            return x0 + (t * (x1 - x0) + d / 2u) / d;
+        }
+    }
+    return 8192u;
+}
+
+static int64_t va_iabs64(int64_t v)
+{
+    return v < 0 ? -v : v;
+}
+
+static int64_t va_div_round64(int64_t num, int64_t den)
+{
+    if (den == 0)
+        return 0;
+    if (den < 0) {
+        num = -num;
+        den = -den;
+    }
+    if (num >= 0)
+        return (num + den / 2) / den;
+    return -((-num + den / 2) / den);
+}
+
+/* Pure int64 Gauss-Jordan solver for 3x3 normal equations in Q20 -> Q10. */
+static int va_solve3x3_q10(const int64_t a_in[3][3],
+                           const int64_t b_in[3],
+                           int32_t out[3])
+{
+    int64_t max_v = 0;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        for (uint32_t j = 0u; j < 3u; ++j) {
+            int64_t av = va_iabs64(a_in[i][j]);
+            if (av > max_v)
+                max_v = av;
+        }
+        int64_t bv = va_iabs64(b_in[i]);
+        if (bv > max_v)
+            max_v = bv;
+    }
+    if (max_v <= 0)
+        return 0;
+    uint32_t sh = 0u;
+    while ((max_v >> sh) > 16384)
+        ++sh;
+    int64_t m[3][4];
+    int64_t max_diag = 0;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        for (uint32_t j = 0u; j < 3u; ++j)
+            m[i][j] = (a_in[i][j] >> sh) * 64;
+        m[i][3] = (b_in[i] >> sh) * 64;
+        if (m[i][i] > max_diag)
+            max_diag = m[i][i];
+    }
+    int64_t ridge = max_diag / 512;
+    if (ridge < 1)
+        ridge = 1;
+    for (uint32_t i = 0u; i < 3u; ++i)
+        m[i][i] += ridge;
+
+    for (uint32_t col = 0u; col < 3u; ++col) {
+        uint32_t piv_r = col;
+        int64_t piv_abs = va_iabs64(m[col][col]);
+        for (uint32_t r = col + 1u; r < 3u; ++r) {
+            int64_t ra = va_iabs64(m[r][col]);
+            if (ra > piv_abs) {
+                piv_abs = ra;
+                piv_r = r;
+            }
+        }
+        if (piv_abs < 16)
+            return 0;
+        if (piv_r != col) {
+            for (uint32_t c = col; c < 4u; ++c) {
+                int64_t tmp = m[col][c];
+                m[col][c] = m[piv_r][c];
+                m[piv_r][c] = tmp;
+            }
+        }
+        int64_t pv = m[col][col];
+        for (uint32_t c = col; c < 4u; ++c) {
+            int64_t v = m[col][c];
+            int64_t q = (v == pv) ? (INT64_C(1) << 20)
+                                  : va_div_round64(v * (INT64_C(1) << 20), pv);
+            m[col][c] = q;
+        }
+        for (uint32_t r = 0u; r < 3u; ++r) {
+            if (r == col)
+                continue;
+            int64_t f = m[r][col];
+            m[r][col] = 0;
+            for (uint32_t c = col + 1u; c < 4u; ++c) {
+                int64_t prod = f * m[col][c];
+                int64_t sub = prod >= 0 ? (prod + (INT64_C(1) << 19)) >> 20
+                                        : -((-prod + (INT64_C(1) << 19)) >> 20);
+                m[r][c] -= sub;
+            }
+        }
+    }
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        int64_t v = m[i][3] >= 0 ? (m[i][3] + 512) >> 10
+                                 : -((-m[i][3] + 512) >> 10);
+        if (v < -2047)
+            v = -2047;
+        if (v > 2047)
+            v = 2047;
+        out[i] = (int32_t)v;
+    }
+    return 1;
+}
 
 int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                         uint32_t log_type, uint32_t kind,
                         uint8_t out[VCL_VA_RECORD_BYTES])
 {
+    (void)kind;
     if (!out || log_type >= VCL_LOG_COUNT)
         return 0;
     for (uint32_t i = 0u; i < VCL_VA_RECORD_BYTES; ++i)
@@ -160,39 +333,99 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
     uint32_t w = (strength * 32768u + 50u) / 100u;
     uint32_t inv = 32768u - w;
     int active = lut && vcl_lut3d_active(lut);
-    uint16_t pr[3] = {0u, 0u, 0u};
-    uint16_t pg[3] = {0u, 0u, 0u};
-    uint16_t pb[3] = {0u, 0u, 0u};
-    int sampled = active &&
-        vcl_lut3d_sample_q16(lut, 16384u, 0u, 0u, pr) &&
-        vcl_lut3d_sample_q16(lut, 0u, 16384u, 0u, pg) &&
-        vcl_lut3d_sample_q16(lut, 0u, 0u, 16384u, pb);
+
+    uint16_t cb_lut[33];
+    for (uint32_t i = 0u; i < 33u; ++i) {
+        uint16_t q = 0u;
+        if (active) {
+            uint16_t u = vcl_va_cb_u_q16[i];
+            uint16_t rgb[3] = {0u, 0u, 0u};
+            if (vcl_lut3d_sample_q16(lut, u, u, u, rgb)) {
+                uint64_t avg = ((uint64_t)rgb[0] + rgb[1] + rgb[2] + 1u) / 3u;
+                uint64_t v = (avg * 8192u + 32767u) / 65535u;
+                if (v > 0x2000u)
+                    v = 0x2000u;
+                q = (uint16_t)v;
+            }
+        }
+        cb_lut[i] = q;
+    }
+
+    int32_t fit_mat[3][3] = {
+        {1024, 0, 0},
+        {0, 1024, 0},
+        {0, 0, 1024},
+    };
+    if (active) {
+        static const uint16_t grid[5] = {
+            13107u, 22937u, 32768u, 42598u, 52428u,
+        };
+        int64_t xtx[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+        int64_t xtz[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+        uint32_t samples = 0u;
+        for (uint32_t ri = 0u; ri < 5u; ++ri) {
+            int64_t xr = (int64_t)(va_eval_ca_q13(grid[ri]) >> 5);
+            for (uint32_t gi = 0u; gi < 5u; ++gi) {
+                int64_t xg = (int64_t)(va_eval_ca_q13(grid[gi]) >> 5);
+                for (uint32_t bi = 0u; bi < 5u; ++bi) {
+                    uint16_t rgb[3] = {0u, 0u, 0u};
+                    if (!vcl_lut3d_sample_q16(lut, grid[ri], grid[gi],
+                                              grid[bi], rgb))
+                        continue;
+                    uint32_t yq[3];
+                    int clipped = 0;
+                    for (uint32_t c = 0u; c < 3u; ++c) {
+                        yq[c] = (uint32_t)(((uint64_t)rgb[c] * 8192u +
+                                            32767u) / 65535u);
+                        if (yq[c] <= 123u || yq[c] >= 8028u) {
+                            clipped = 1;
+                            break;
+                        }
+                    }
+                    if (clipped)
+                        continue;
+                    int64_t x[3] = {
+                        xr, xg, (int64_t)(va_eval_ca_q13(grid[bi]) >> 5),
+                    };
+                    int64_t z[3] = {
+                        (int64_t)(va_inv_cb_q13(cb_lut, yq[0]) >> 5),
+                        (int64_t)(va_inv_cb_q13(cb_lut, yq[1]) >> 5),
+                        (int64_t)(va_inv_cb_q13(cb_lut, yq[2]) >> 5),
+                    };
+                    for (uint32_t i = 0u; i < 3u; ++i) {
+                        for (uint32_t j = 0u; j < 3u; ++j)
+                            xtx[i][j] += x[i] * x[j];
+                        for (uint32_t o = 0u; o < 3u; ++o)
+                            xtz[o][i] += x[i] * z[o];
+                    }
+                    ++samples;
+                }
+            }
+        }
+        if (samples >= 8u) {
+            int32_t solved[3][3];
+            int ok = 1;
+            for (uint32_t o = 0u; o < 3u; ++o) {
+                if (!va_solve3x3_q10(xtx, xtz[o], solved[o])) {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (ok) {
+                for (uint32_t o = 0u; o < 3u; ++o)
+                    for (uint32_t c = 0u; c < 3u; ++c)
+                        fit_mat[o][c] = solved[o][c];
+            }
+        }
+    }
+
     out[0] = 1u;
     out[1] = 1u;
     for (uint32_t o = 0u; o < 3u; ++o) {
-        int64_t raw[3] = {0, 0, 0};
-        if (sampled) {
-            raw[0] = ((int64_t)pr[o] * 1024 + 8192) / 16384;
-            raw[1] = ((int64_t)pg[o] * 1024 + 8192) / 16384;
-            raw[2] = ((int64_t)pb[o] * 1024 + 8192) / 16384;
-        }
-        int64_t sum = raw[0] + raw[1] + raw[2];
-        int64_t coeff[3] = {0, 0, 0};
-        if (!sampled || sum <= 0) {
-            coeff[o] = 1024;
-        } else {
-            for (uint32_t c = 0u; c < 3u; ++c) {
-                int64_t n = raw[c];
-                if (n < 0)
-                    coeff[c] = -((-n * 1024 + sum / 2) / sum);
-                else
-                    coeff[c] = (n * 1024 + sum / 2) / sum;
-            }
-            coeff[2] = 1024 - coeff[0] - coeff[1];
-        }
         for (uint32_t c = 0u; c < 3u; ++c) {
             int64_t ident = o == c ? 1024 : 0;
-            int64_t num = coeff[c] * (int64_t)w + ident * (int64_t)inv;
+            int64_t num = (int64_t)fit_mat[o][c] * (int64_t)w +
+                          ident * (int64_t)inv;
             int64_t v = num >= 0 ? (num + 16384) / 32768
                                  : -((-num + 16384) / 32768);
             if (v < -2047)
@@ -205,32 +438,18 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
     va_put32(out + 20u, 1u);
 
     uint8_t *ca = out + 0x18u;
-    uint16_t decode[33];
-    if (kind == VCL_LUT3D_KIND_PASSTHROUGH) {
-        for (uint32_t i = 0u; i < 33u; ++i)
-            decode[i] = (uint16_t)(i * 0x100u);
-    } else if (!vcl_log_decode_curve33(log_type, decode)) {
-        return 0;
-    }
     for (uint32_t i = 0u; i < 33u; ++i)
-        va_put16(ca + 2u * i, decode[i]);
+        va_put16(ca + 2u * i, vcl_va_curve_a_srgb[i]);
     for (uint32_t i = 0u; i < 31u; ++i)
         va_put16(ca + 0x42u + 2u * i, vcl_va_curve_a_c2[i]);
 
     uint8_t *cb = out + 0x98u;
     for (uint32_t i = 0u; i < 33u; ++i) {
-        uint32_t u = (i * 65535u + 16u) / 32u;
-        uint16_t rgb[3] = {0u, 0u, 0u};
         uint16_t q = 0u;
-        if (active &&
-            vcl_lut3d_sample_q16(lut, (uint16_t)u, (uint16_t)u,
-                                 (uint16_t)u, rgb)) {
-            uint64_t avg = ((uint64_t)rgb[0] + rgb[1] + rgb[2] + 1u) / 3u;
-            uint64_t v = (avg * 8192u + 32767u) / 65535u;
-            if (v > 0x2000u)
-                v = 0x2000u;
-            uint64_t ident = (uint64_t)i * 0x100u;
-            uint64_t mixed = (v * w + ident * inv + 16384u) >> 15;
+        if (active) {
+            uint64_t ident = (uint64_t)vcl_va_cb_ident_q13[i];
+            uint64_t mixed = ((uint64_t)cb_lut[i] * w + ident * inv +
+                              16384u) >> 15;
             if (mixed > 0x2000u)
                 mixed = 0x2000u;
             q = (uint16_t)mixed;
