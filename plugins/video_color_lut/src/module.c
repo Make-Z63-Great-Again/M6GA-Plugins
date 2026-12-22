@@ -1668,13 +1668,22 @@ static void handle_ui_command(const FxServiceModule *api,
         vcl.ui_dirty = 1u;
         break;
     case FX_Z63_VIDEO_COLOR_UI_BOOT:
-    case FX_Z63_VIDEO_COLOR_UI_REFRESH:
         if (vcl.legacy_gate_on) {
             vcl.cfg_valid = 0u;
             vcl.cfg_read = 0u;
             vcl.cycle_requested = 1u;
         }
         vcl.ui_format_ready = 0u;
+        vcl.fmt_tried = 0u;
+        vcl.fmt_retry_at = 0u;
+        vcl.ui_dirty = 1u;
+        break;
+    case FX_Z63_VIDEO_COLOR_UI_REFRESH:
+        /* Re-query format without blindly forcing a full restore+commit cycle;
+         * QUERY_FORMAT triggers re-apply only when file_type actually changed. */
+        vcl.ui_format_ready = 0u;
+        vcl.fmt_tried = 0u;
+        vcl.fmt_retry_at = 0u;
         vcl.ui_dirty = 1u;
         break;
     default:
@@ -1849,6 +1858,7 @@ static void handle_menu_reply(const FxServiceModule *api,
         FxZ63Menu2Event event;
         FxResult taken = fx_sdk_z63_menu2_take_event(reply, &event);
         if (taken == FX_EMPTY) {
+            vcl.gate_poll_at = api->time_ms + 100u;
             vcl.menu_phase = VCL_MENU_IDLE;
             vcl.step = VCL_STEP_IDLE;
             break;
@@ -1904,6 +1914,8 @@ static void handle_menu_reply(const FxServiceModule *api,
         } else if (taken == FX_STALE || taken == FX_CAPABILITY) {
             vcl.menu_va_registered = 0u;
             vcl.menu_va_handle = 0u;
+        } else if (taken == FX_EMPTY) {
+            vcl.gate_poll_at = api->time_ms + 100u;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
@@ -2226,10 +2238,18 @@ static void handle_ui_reply(const FxServiceModule *api,
     case VCL_UI_PHASE_QUERY_FORMAT: {
         FxZ63VideoToneState state;
         if (fx_sdk_z63_video_tone_take_state(reply, &state) == FX_OK) {
+            uint32_t prev = vcl.file_type;
             vcl.file_type = state.value;
             vcl.tone_generation = state.generation;
             vcl.tone_key = vcl_log_tone_key(vcl.file_type);
             vcl.ui_format_ready = 1u;
+            vcl.fmt_tried = 0u;
+            if (prev != 0u && prev != state.value &&
+                vcl.legacy_gate_on && vcl.armed) {
+                vcl.cfg_valid = 0u;
+                vcl.cfg_read = 0u;
+                vcl.cycle_requested = 1u;
+            }
             note_diag(VCL_STEP_IDLE, 0, 0);
         } else {
             vcl.fmt_tried = 1u;
@@ -3080,7 +3100,6 @@ int fenestra_module_entry(const FxModuleServices *base)
         return 0;
     }
     if (vcl.cycle_requested && vcl.legacy_gate_on &&
-        !(vcl.ui_scan_wanted && vcl.step == VCL_STEP_IDLE) &&
         !(vcl.step >= VCL_STEP_DIR_OPEN && vcl.step <= VCL_STEP_DIR_CLOSE)) {
         (void)run_apply(api);
         return 0;
@@ -3123,12 +3142,6 @@ int fenestra_module_entry(const FxModuleServices *base)
         }
         return 0;
     }
-    if (api->time_ms >= vcl.gate_poll_at) {
-        vcl.gate_poll_at = api->time_ms + 250u;
-        run_menu_tail(api);
-        if (vcl.client.pending)
-            return 0;
-    }
     if (!vcl.ui_format_ready && api->time_ms >= vcl.fmt_retry_at &&
         !vcl.fmt_tried) {
         if (submit_ui_phase(api, VCL_UI_PHASE_QUERY_FORMAT) == FX_OK) {
@@ -3143,6 +3156,12 @@ int fenestra_module_entry(const FxModuleServices *base)
             vcl.step = VCL_STEP_UI_WAIT;
         }
         return 0;
+    }
+    if (api->time_ms >= vcl.gate_poll_at) {
+        vcl.gate_poll_at = api->time_ms + 100u;
+        run_menu_tail(api);
+        if (vcl.client.pending)
+            return 0;
     }
     if (!vcl.ui_format_ready && api->time_ms >= vcl.fmt_retry_at) {
         if (submit_ui_phase(api, VCL_UI_PHASE_QUERY_FORMAT) == FX_OK) {
