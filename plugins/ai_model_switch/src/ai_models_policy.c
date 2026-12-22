@@ -50,6 +50,23 @@ uint32_t ai_next_variant(uint32_t slot, uint32_t current)
                                                : FX_Z63_AI_VARIANT_STOCK;
 }
 
+uint32_t ai_classify_slot_crc(const FxZ63AiSpec *spec, uint32_t crc)
+{
+    if (!spec)
+        return FX_Z63_AI_VARIANT_COUNT;
+    if (crc == spec->stock_crc)
+        return FX_Z63_AI_VARIANT_STOCK;
+    if (spec->slot == FX_Z63_AI_SLOT_BIRD) {
+        if (crc == spec->opt_crc) return FX_Z63_AI_VARIANT_BIRD_V2;
+        if (crc == spec->alt_crc) return FX_Z63_AI_VARIANT_BIRD_V3;
+        if (crc == spec->v3_cal_crc) return FX_Z63_AI_VARIANT_BIRD_V3_CAL;
+        if (crc == spec->v4_crc) return FX_Z63_AI_VARIANT_BIRD_V4;
+        return FX_Z63_AI_VARIANT_COUNT;
+    }
+    return crc == spec->opt_crc ? FX_Z63_AI_VARIANT_OPT
+                                : FX_Z63_AI_VARIANT_COUNT;
+}
+
 const FxZ63AiSpec *ai_spec(uint32_t slot)
 {
     return slot < FX_Z63_AI_SLOT_COUNT ? &k_ai_specs[slot] : 0;

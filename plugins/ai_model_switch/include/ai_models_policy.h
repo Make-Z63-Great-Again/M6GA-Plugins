@@ -31,6 +31,7 @@ int ai_subject_slot(uint32_t subject);
 const char *ai_subject_label(uint32_t subject);
 int ai_variant_valid(uint32_t slot,uint32_t variant);
 uint32_t ai_next_variant(uint32_t slot,uint32_t current);
+uint32_t ai_classify_slot_crc(const FxZ63AiSpec *spec,uint32_t crc);
 const FxZ63AiSpec *ai_spec(uint32_t slot);
 int ai_build_apply(FxZ63AiApply *out,uint32_t slot,uint32_t variant,int legacy);
 void ai_copy_specs(FxZ63AiSpec out[FX_Z63_AI_SLOT_COUNT]);
