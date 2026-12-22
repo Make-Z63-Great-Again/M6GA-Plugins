@@ -183,7 +183,7 @@ static int submit_ui_put(const FxServiceModule *api)
         row.size = (uint32_t)sizeof(row);
         row.version = FX_Z63_MENU2_VERSION;
         copy_text(row.id, sizeof(row.id), "r3d_ne.mode");
-        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE;
         row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
         row.order = 50;
         copy_u16_r3d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_r3d_title_zh);
