@@ -1063,6 +1063,8 @@ static FxResult submit_cfg_migrate(const FxServiceModule *api)
 
 static void begin_lut_or_compile(void)
 {
+    char name[VCL_CFG_NAME_MAX];
+    int has_lut = cfg_name_for_type(name) && build_lut_path(name);
     if (vcl.ui_scan_log != vcl.requested_type || !vcl.ui_scan_done) {
         vcl.ui_scan_log = vcl.requested_type < VCL_LOG_COUNT ?
             vcl.requested_type : VCL_LOG_NLOG;
@@ -1070,11 +1072,16 @@ static void begin_lut_or_compile(void)
         vcl.ui_scan_wanted = 1u;
         vcl.ui_page = 0u;
         vcl_lut_scan_reset(&vcl.scan);
-        vcl.step = VCL_STEP_IDLE;
+        if (has_lut) {
+            vcl.step = VCL_STEP_IDLE;
+            return;
+        }
+        /* No LUT selected: commit the Log curve immediately instead of
+         * stalling behind a 32-file LUT directory scan. */
+        vcl.step = VCL_STEP_COMPILE;
         return;
     }
-    char name[VCL_CFG_NAME_MAX];
-    if (cfg_name_for_type(name) && build_lut_path(name)) {
+    if (has_lut) {
         vcl.lut_failed = 0u;
         vcl.step = VCL_STEP_LUT_OPEN;
     } else {
@@ -2926,6 +2933,12 @@ int fenestra_module_entry(const FxModuleServices *base)
         (void)run_cleanup(api);
         return 0;
     }
+    if (vcl.cycle_requested && vcl.legacy_gate_on &&
+        !(vcl.ui_scan_wanted && vcl.step == VCL_STEP_IDLE) &&
+        !(vcl.step >= VCL_STEP_DIR_OPEN && vcl.step <= VCL_STEP_DIR_CLOSE)) {
+        (void)run_apply(api);
+        return 0;
+    }
     if (vcl.ui_scan_wanted) {
         start_scan();
         if (submit_step(api, VCL_STEP_DIR_OPEN) != FX_OK) {
@@ -2937,10 +2950,6 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (vcl.step >= VCL_STEP_DIR_OPEN &&
         vcl.step <= VCL_STEP_DIR_CLOSE) {
         (void)submit_step(api, vcl.step);
-        return 0;
-    }
-    if (vcl.cycle_requested && vcl.legacy_gate_on) {
-        (void)run_apply(api);
         return 0;
     }
     if (vcl.menu_persist_pending || vcl.menu_update_pending ||
