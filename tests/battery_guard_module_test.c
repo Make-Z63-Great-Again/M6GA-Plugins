@@ -87,6 +87,24 @@ static int status_is(const uint16_t *want)
     while (want[i] && row->options[0][i] == want[i]) ++i;
     return !want[i] && !row->options[0][i];
 }
+static uint32_t length(const uint16_t *s)
+{
+    uint32_t n = 0u;
+    while (s[n]) ++n;
+    return n;
+}
+/* what the Port accepts: 16 units in a title, 30 in a help text, 12 in an option */
+static int texts_fit(void)
+{
+    for (uint32_t i = 0u; i < menu.count; ++i) {
+        const FxZ63Menu2Row *r = &menu.row[i];
+        if (length(r->title_zh) > 16u || length(r->title_en) > 16u || length(r->help_zh) > 30u || length(r->help_en) > 30u)
+            return 0;
+        for (uint32_t k = 0u; k < r->option_count; ++k)
+            if (!length(r->options[k]) || length(r->options[k]) > 12u) return 0;
+    }
+    return 1;
+}
 static uint32_t choice(void)
 {
     const FxZ63Menu2Row *row = fake_menu_row(&menu, fake_menu_handle(&menu, "batguard.level"));
@@ -110,13 +128,13 @@ int main(void)
     /* first start: off, no floor asked for, nothing saved */
     start();
     CHECK(menu.live_count == 2u && choice() == 0u && !floors && !saves && !menu.bad_requests);
-    CHECK(status_is(u"64%"));
+    CHECK(status_is(u"64%") && texts_fit());
     power.percent = 5u; run(3000u);
     CHECK(status_is(u"5%"));
 
     /* on: floor first, then saved, then shown as held */
     CHECK(fake_menu_press(&menu, "batguard.level", 2u)); run(1000u);
-    CHECK(floor_now == 20u && saves == 1u && choice() == 2u && has_file && status_is(u"5% 已停写"));
+    CHECK(floor_now == 20u && saves == 1u && choice() == 2u && has_file && status_is(u"5% 已停写") && texts_fit());
     power.percent = 100u; run(3000u); CHECK(status_is(u"100%"));
     power.source = PORT_POWER_EXTERNAL; power.percent = PORT_POWER_NO_PERCENT; run(3000u); CHECK(status_is(u"外接供电"));
     power.source = PORT_POWER_UNKNOWN; run(3000u); CHECK(status_is(u"未知"));

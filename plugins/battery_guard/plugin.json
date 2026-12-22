@@ -35,6 +35,6 @@
     "title_zh": "电池防护",
     "title_en": "Battery guard",
     "help_zh": "电量低时扩展功能不再新建文件，不影响拍摄",
-    "help_en": "Low battery: plugins write no new files"
+    "help_en": "Low battery: no plugin files"
   }
 }
