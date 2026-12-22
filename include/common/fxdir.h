@@ -1,0 +1,16 @@
+/* Folder listing for the Z6III C2.01 plugins. */
+#ifndef FXDIR_H
+#define FXDIR_H
+#include <stdint.h>
+#define FXD_NAME_MAX 64u
+#define FXD_ALL 0u
+#define FXD_FILES 1u
+#define FXD_FOLDERS 2u
+int fxd_supported(void);
+/* Names (plain ASCII; others skipped) in `dir` ("A:\\FENESTRA\\SOUNDS"), at most `cap`; sizes may be 0.
+   The count, or -1 when the firmware's enumerator is not the stock one. One caller at a time. */
+/* When set, only names it returns 1 for are listed and counted against `cap`. It runs on the firmware's
+   file-service task: look at the name, nothing else. */
+extern int (*fxd_keep)(const char *name);
+int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap);
+#endif
