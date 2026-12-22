@@ -10,6 +10,12 @@ typedef struct {
     uint8_t *y, *c;
     uint32_t y_stride, c_stride, w, h;       /* w even, PFX_MIN..PFX_MAX both ways */
     uint32_t swap;
+    /* for a picture that is not in memory as a whole; all 0 when it is. y and c then hold `ring` rows, picture row r in
+     * row r % ring. While row r is made they hold rows r..end-1; what lies further ahead is fetched. */
+    uint32_t ring, end;
+    /* rows first, first + every, ... of the camera's picture into ahead_y and ahead_c, w bytes from row to row */
+    void (*fetch)(uint32_t first, uint32_t rows, uint32_t every, uint8_t *y, uint8_t *c);
+    uint8_t *ahead_y, *ahead_c; uint32_t ahead_rows;
 } PfxImage;
 
 enum { PFX_MINIS = 4, PFX_MISTS = 4, PFX_KEEPS = 5 };        /* 0 is off in each */
@@ -46,6 +52,8 @@ typedef struct {
     uint32_t keep_made;
 } PfxWork;
 
+/* with a ring: rows before `end` are in it now */
+static inline void pfx_have(PfxWork *k, uint32_t end) { k->im.end = end; }
 /* 0 when the picture or the settings leave nothing to do */
 int pfx_begin(PfxWork *k, const PfxImage *im, const PfxSet *set, uint32_t top);
 /* the next `count` rows, in place; rows below them must still hold the camera's picture */

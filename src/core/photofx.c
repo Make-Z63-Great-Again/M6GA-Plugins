@@ -19,6 +19,8 @@ static float rootf(float v)                 /* no maths library in the module */
     return r;
 }
 
+static inline uint32_t place(const PfxImage *im, uint32_t y) { return im->ring ? y % im->ring : y; }
+
 /* ---- blurred copies ---- */
 static const uint32_t unit[PFX_LEVELS] = {1, 3, 8, 4, 16};                   /* times the picture's scale */
 static const uint32_t room[PFX_LEVELS] = {2304, 768, 288, 576, 144};
@@ -27,12 +29,22 @@ static const uint32_t room[PFX_LEVELS] = {2304, 768, 288, 576, 144};
 static void read_cells(PfxWork *k, PfxLevel *l, uint32_t r)
 {
     const PfxImage *im = &k->im;
-    uint32_t u = l->u, cw = l->cw, bi = im->swap ? 1u : 0u, y0 = r * u, y1 = y0 + u, rows = 0;
+    uint32_t u = l->u, cw = l->cw, bi = im->swap ? 1u : 0u, y0 = r * u, y1 = y0 + u, rows = 0, at = 0, got = 0;
     uint32_t skip = u >= 32u ? 4u : u >= 8u ? 2u : 1u;                       /* big cells: every 2nd or 4th row */
     if (y1 > im->h) y1 = im->h;
     for (uint32_t p = 0; p < 3; ++p) for (uint32_t i = 0; i < cw; ++i) k->sum[p][i] = 0;
     for (uint32_t y = y0; y < y1; y += skip, ++rows) {
-        const uint8_t *yr = im->y + (uint64_t)y * im->y_stride, *cr = im->c + (uint64_t)y * im->c_stride;
+        const uint8_t *yr, *cr;
+        if (!im->fetch || y < im->end) {
+            yr = im->y + (uint64_t)place(im, y) * im->y_stride; cr = im->c + (uint64_t)place(im, y) * im->c_stride;
+        } else {
+            if (at == got) {
+                at = 0; got = (y1 - y + skip - 1u) / skip;
+                if (got > im->ahead_rows) got = im->ahead_rows;
+                im->fetch(y, got, skip, im->ahead_y, im->ahead_c);
+            }
+            yr = im->ahead_y + (uint64_t)at * im->w; cr = im->ahead_c + (uint64_t)at * im->w; ++at;
+        }
         for (uint32_t i = 0; i < cw; ++i) {
             uint32_t x0 = i * u, x1 = x0 + u;
             if (x1 > im->w) x1 = im->w;
@@ -274,7 +286,7 @@ void pfx_rows(PfxWork *k, uint32_t count)
     uint32_t w = k->im.w, bi = k->im.swap ? 1u : 0u;
     for (; count && k->row < k->im.h; --count, ++k->row) {
         uint32_t y = k->row;
-        uint8_t *yr = k->im.y + (uint64_t)y * k->im.y_stride, *cr = k->im.c + (uint64_t)y * k->im.c_stride;
+        uint8_t *yr = k->im.y + (uint64_t)place(&k->im, y) * k->im.y_stride, *cr = k->im.c + (uint64_t)place(&k->im, y) * k->im.c_stride;
         for (uint32_t i = 0; i < PFX_LEVELS; ++i) if (k->used >> i & 1u) read_ahead(k, &k->level[i], y);
         if (k->used) for (uint32_t x = 0; x < w; ++x) k->out[0][x] = (int16_t)(yr[x] * ONE);
         for (uint32_t i = 0; i < w / 2u; ++i) {

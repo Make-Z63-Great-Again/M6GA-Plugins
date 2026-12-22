@@ -1,357 +1,674 @@
-/* Shared Fenestra native-module host for the Z6III C2.01 plugins.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission
- * (EXCEPTIONS.md). Built on the Fenestra SDK and Z6III Port interfaces; see NOTICE.
- * See fxhost.h. */
+/* See fxhost.h (portable host).
+ * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #include "fxhost.h"
-#include <stdatomic.h>
+#include "menu2.h"
+#include "fxhost_config.h"                               /* this plugin's stack, memory and log sizes */
 
-typedef struct {
-    uint32_t attributes, reserved;
-    uintptr_t context, entry;
-    uint32_t priority, reserved2;
-    uint64_t stack_bytes;
-    uintptr_t stack;
-    uint32_t processor, affinity;
-} Task;                                    /* the C2.01 task record (Port FxZ63NativeTask) */
-_Static_assert(sizeof(Task) == 56u, "task record");
+#ifndef FXH_STACK_BYTES
+#define FXH_STACK_BYTES 32768u
+#endif
+#ifndef FXH_ARENA_BYTES
+#define FXH_ARENA_BYTES 4096u
+#endif
+#ifndef FXH_LOG_BYTES
+#define FXH_LOG_BYTES 4096u
+#endif
+#define FILES_MAX 40u
+#define BUSY_TRIES 200u
 
-static struct {
-    void *(*alloc)(uint32_t, uint32_t);
-    int32_t (*task_create)(const Task *);
-    int32_t (*task_resume)(int32_t);
-    int32_t (*delay)(uint32_t);
-    int32_t (*open)(const char *, uint32_t, uint32_t);
-    uint32_t (*read)(int32_t, void *, uint32_t, uint32_t *);
-    uint32_t (*write)(int32_t, const void *, uint32_t, uint32_t *, void *);
-    uint32_t (*close)(int32_t);
-    uint32_t (*seek)(int32_t, int64_t, uint32_t, uint64_t *);
-    uint32_t (*remove)(const char *);
-    uint32_t (*rename)(const char *, const char *);
-    int64_t (*patch)(uint64_t, uint64_t, const uint32_t *, uint64_t, const uint32_t *, uint64_t);
-    int64_t (*release)(uint64_t);
-    int64_t (*rows)(uint64_t, FxZ63ModuleRows *);
-    uint64_t (*ui_ready)(void);
-} fw;
-static uint32_t owner;
-static _Atomic uint32_t stopping;
-static _Atomic uint32_t running;          /* the task exists and has not returned */
-static void (*body)(void);
-static const char *module_id;
-static uint32_t rows_wanted;
-static const char *title;
-static FxZ63ModuleRows rows __attribute__((aligned(8)));
+/* ---- the body's own stack ---- */
+void fxh_switch(void **save, void *load);
 
-#define CAVE_FIRST 0x416f6000u
-#define CAVE_END   0x41800000u
+static const FxhConfig *cfg;
+static FxSdkClient client;
+static const FxServiceModule *api;
+static FxServiceReply answer;
+static uint64_t now_ms, wake_ms;
+static uint32_t started, ended, stop, waiting, calls;
+static uint8_t stack[FXH_STACK_BYTES] __attribute__((aligned(16)));
+static void *body_sp, *entry_sp;
 
-/* ---- text ---- */
-char *fxh_put(char *o, const char *s) { while (*s) *o++ = *s++; *o = 0; return o; }
-char *fxh_num(char *o, uint64_t v)
+static void give_back(void) { fxh_switch(&body_sp, entry_sp); }
+
+static void first(void)
 {
-    char t[24]; int k = 0;
-    do { t[k++] = (char)('0' + v % 10u); v /= 10u; } while (v);
-    while (k) *o++ = t[--k];
-    *o = 0;
-    return o;
-}
-char *fxh_hex(char *o, uint64_t v, uint32_t digits)
-{
-    for (int s = (int)digits * 4 - 4; s >= 0; s -= 4) *o++ = "0123456789abcdef"[(v >> s) & 15u];
-    *o = 0;
-    return o;
-}
-int fxh_words_equal(uint64_t address, const uint32_t *words, uint32_t count)
-{
-    const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)address;
-    for (uint32_t i = 0; i < count; ++i) if (p[i] != words[i]) return 0;
-    return 1;
+    cfg->body();
+    ended = 1u;
+    for (;;) give_back();
 }
 
-/* ---- tasks and time ---- */
-uint32_t fxh_owner(void) { return owner; }
-int fxh_stopping(void) { return atomic_load_explicit(&stopping, memory_order_acquire) != 0u; }
-void fxh_sleep(uint32_t ms) { (void)fw.delay(ms); }
-int fxh_wait_ui(uint32_t max_ms)
+static void prepare(void)
 {
-    for (uint32_t t = 0; t < max_ms; t += 100u) {
-        if (fxh_stopping()) return 0;
-        if (fw.ui_ready()) return 1;
-        (void)fw.delay(100u);
-    }
-    return fw.ui_ready() != 0u;
+    /* what fxh_switch takes off: d8..d15 in a SIMD plugin, then x19..x30 */
+#ifdef FXH_SIMD
+    const uint32_t vectors = 8u;
+#else
+    const uint32_t vectors = 0u;
+#endif
+    uint64_t *s = (uint64_t *)(void *)(stack + sizeof stack - 160u);
+    for (uint32_t i = 0; i < 20u; ++i) s[i] = 0u;
+    s[vectors + 11u] = (uint64_t)(uintptr_t)first;           /* x30 */
+    body_sp = s;
 }
+
+int fxh_entry(const FxModuleServices *base, const FxhConfig *config)
+{
+    const FxServiceModule *a = (const FxServiceModule *)base;
+    if (!base || base->abi != FX_ABI || base->bytes < (uint32_t)sizeof *a || a->service_abi != FX_SERVICE_ABI || !a->exchange)
+        return (int)FX_ARGUMENT;
+    api = a;
+    now_ms = a->time_ms;
+    if (a->event == FX_EVENT_STOP) stop = 1u;
+    if (client.pending) {
+        const FxResult r = fx_sdk_take(&client, a, &answer);
+        if (r == FX_BUSY) return 0;
+        if (r != FX_OK) { client.pending = 0u; answer.result = (uint32_t)FX_IO; answer.bytes = 0u; }
+        waiting = 0u;
+    } else if (waiting && now_ms < wake_ms && !stop) return 0;
+    if (ended) return 0;
+    if (!started) { started = 1u; cfg = config; prepare(); }
+    fxh_switch(&entry_sp, body_sp);
+    return 0;
+}
+
+int fxh_stopping(void) { return stop != 0u; }
+uint32_t fxh_ms(void) { return (uint32_t)now_ms; }
+
+static void idle(uint32_t ms) { waiting = 1u; wake_ms = now_ms + ms; give_back(); waiting = 0u; }
+
+/* the request is already in the exchange */
+static FxResult finish(void) { ++calls; give_back(); return (FxResult)answer.result; }
+
+FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
+{
+    *binding = 0u;
+    FxResult r = fx_sdk_open(&client, api, name, version);
+    if (r == FX_OK) r = finish();
+    if (r == FX_OK) *binding = answer.value[0];
+    return r == FX_OK && !*binding ? FX_INTEGRITY : r;
+}
+
+FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data, uint32_t bytes, const FxServiceReply **reply)
+{
+    FxResult r;
+    if (reply) *reply = &answer;
+    answer.bytes = 0u;
+    if (!binding) return FX_CAPABILITY;
+    r = fx_sdk_platform(&client, api, FX_BIND_CALL, binding, operation, 0u, data, bytes);
+    return r == FX_OK ? finish() : r;
+}
+
+/* ---- memory: a list of blocks in address order ---- */
+typedef struct { uint32_t bytes, used, pad[2]; } Block;
+static uint8_t arena[FXH_ARENA_BYTES] __attribute__((aligned(16)));
+
+static Block *block(uint32_t at) { return (Block *)(void *)(arena + at); }
+
 void *fxh_alloc(uint32_t bytes)
 {
-    if (bytes > 0xfffffff0u) return 0;
-    uint8_t *p = fw.alloc(bytes + 15u, 0u);
-    return p ? (void *)(((uintptr_t)p + 15u) & ~(uintptr_t)15u) : 0;
+    const uint32_t end = (uint32_t)sizeof arena & ~15u;
+    if (!bytes || bytes > end - (uint32_t)sizeof(Block)) return 0;
+    if (!block(0)->bytes) block(0)->bytes = end;
+    const uint32_t need = ((bytes + 15u) & ~15u) + (uint32_t)sizeof(Block);
+    for (uint32_t at = 0; at < end; at += block(at)->bytes) {
+        Block *b = block(at);
+        if (b->used) continue;
+        while (at + b->bytes < end && !block(at + b->bytes)->used) b->bytes += block(at + b->bytes)->bytes;
+        if (b->bytes < need) continue;
+        if (b->bytes - need > (uint32_t)sizeof(Block)) {
+            *block(at + need) = (Block){.bytes = b->bytes - need};
+            b->bytes = need;
+        }
+        b->used = 1u;
+        uint64_t *p = (uint64_t *)(void *)(b + 1);
+        for (uint32_t i = 0; i < (need - (uint32_t)sizeof(Block)) / 8u; ++i) p[i] = 0u;
+        return p;
+    }
+    return 0;
 }
+void fxh_free(void *p) { if (p) ((Block *)p)[-1].used = 0u; }
 
 /* ---- files ---- */
-static int full_path(char *out, uint32_t cap, const char *path)
+typedef struct { uint64_t handle; int64_t at; uint32_t used, write; char path[160]; } Open;
+static Open files[FILES_MAX];
+static uint64_t card;
+static uint32_t card_asked, card_ops, card_chunk, card_wide;
+
+static int can(uint32_t op) { return (card_ops >> op & 1u) != 0u; }
+
+static int card_ready(void)
 {
-    uint32_t n = 0;
-    int absolute = (path[0] == 'A' || path[0] == 'B') && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
-    if (!absolute) {
-        static const char root[] = "A:\\FENESTRA\\";
-        for (; root[n]; ++n) out[n] = root[n];
+    if (card) return 1;
+    if (card_asked && now_ms - card_asked < 1000u) return 0;           /* a failed start is tried again later */
+    card_asked = (uint32_t)now_ms | 1u;
+    uint32_t only_read = 0u;
+    if (fxh_open_service("card.files", 1u, &card) != FX_OK) {
+        if (fxh_open_service("z63.file", 1u, &card) != FX_OK) return 0;
+        only_read = 1u;
     }
-    for (uint32_t i = 0; path[i]; ++i) {
-        if (n + 2 > cap) return 0;
-        out[n++] = path[i] == '/' ? '\\' : path[i];
-    }
-    out[n] = 0;
+    const FxServiceReply *r;
+    FxFileInfo info = {0};
+    if (fxh_call(card, FX_FILE_QUERY, 0, 0u, &r) == FX_OK && r->bytes >= sizeof info)
+        for (uint32_t i = 0; i < sizeof info; ++i) ((uint8_t *)&info)[i] = r->data[i];
+    card_ops = info.operations ? info.operations : 1u << FX_FILE_OPEN | 1u << FX_FILE_READ | 1u << FX_FILE_CLOSE;
+    if (only_read) card_ops &= ~(1u << FX_FILE_WRITE | 1u << FX_FILE_WRITE_MODULE | 1u << FX_FILE_RENAME);
+    card_chunk = info.max_chunk && info.max_chunk <= FX_SERVICE_BYTES ? info.max_chunk : 512u;
+    card_wide = can(FX_FILE_OPEN_EXT) && !only_read;
     return 1;
 }
+int fxh_can_write(void) { return card_ready() && can(FX_FILE_WRITE); }
+
+static uint32_t copy(char *to, uint32_t cap, const char *from)
+{
+    uint32_t n = 0;
+    for (; from[n] && n + 1u < cap; ++n) to[n] = from[n] == '/' ? '\\' : from[n];
+    to[n] = 0;
+    return from[n] ? 0u : n;                                  /* 0: too long */
+}
+
+/* the service's handle, or 0. A name inside FENESTRA is passed as such, so read-only services take it too. */
+static uint64_t open_path(const char *path, uint32_t mode)
+{
+    static const char root[] = "A:\\FENESTRA\\";
+    const FxServiceReply *r;
+    uint32_t k = 0;
+    while (root[k] && path[k] == root[k]) ++k;
+    const char *name = root[k] ? path : path + k;
+    uint32_t n = 0;
+    while (name[n]) ++n;
+    if (!n || !card_ready()) return 0u;
+    for (uint32_t t = 0; t < BUSY_TRIES; ++t) {
+        FxResult e;
+        if (n < 64u) {
+            FxFileRequest q = {.mode = mode};
+            (void)copy(q.name, sizeof q.name, name);
+            e = fxh_call(card, FX_FILE_OPEN, &q, (uint32_t)sizeof q, &r);
+        } else {
+            if (!card_wide || n >= FX_FILE_PATH_BYTES) return 0u;
+            FxFilePathRequest q = {.mode = mode};
+            (void)copy(q.name, sizeof q.name, name);
+            e = fxh_call(card, FX_FILE_OPEN_EXT, &q, (uint32_t)sizeof q, &r);
+        }
+        if (e == FX_OK) return r->value[0];
+        if (e != FX_BUSY || stop) return 0u;
+        idle(10u);
+    }
+    return 0u;
+}
+
+static int close_handle(uint64_t handle)
+{
+    const FxFileRequest q = {.handle = handle};
+    return fxh_call(card, FX_FILE_CLOSE, &q, (uint32_t)sizeof q, 0) == FX_OK ? 0 : -1;
+}
+
 int fxh_open(const char *path, int mode)
 {
-    char full[160];
-    if (!path || !full_path(full, sizeof full, path)) return -1;
-    int32_t fd = fw.open(full, mode == HOST_WRITE ? 0x301u : 0u, 0u);
-    return fd < 0 ? -1 : fd;
+    uint32_t i = 0;
+    while (i < FILES_MAX && files[i].used) ++i;
+    if (!path || i == FILES_MAX) return -1;
+    Open *f = &files[i];
+    if (!copy(f->path, sizeof f->path, path)) return -1;
+    f->handle = open_path(f->path, mode == HOST_WRITE ? FX_FILE_WRITE_TRUNCATE : FX_FILE_READ_ONLY);
+    if (!f->handle) return -1;
+    f->used = 1u; f->at = 0; f->write = mode == HOST_WRITE;
+    return (int)i;
 }
-int fxh_read(int fd, void *buf, uint32_t len)
+static Open *file(int fd) { return fd >= 0 && (uint32_t)fd < FILES_MAX && files[fd].used ? &files[fd] : 0; }
+
+/* bytes moved, -1 on error; the module's own memory is used directly where the service can */
+static int32_t move(Open *f, void *buf, uint32_t len, uint32_t write)
 {
+    const FxServiceReply *r;
+    FxResult e;
+    const uint32_t direct = write ? FX_FILE_WRITE_MODULE : FX_FILE_READ_MODULE;
+    if (can(direct)) {
+        const FxFileModuleRequest q = {f->handle, (uintptr_t)buf, len, 0u};
+        e = fxh_call(card, direct, &q, (uint32_t)sizeof q, &r);
+    } else {
+        struct { FxFileRequest q; uint8_t data[FX_SERVICE_BYTES - sizeof(FxFileRequest)]; } m;
+        if (len > card_chunk) len = card_chunk;
+        if (len > sizeof m.data) len = (uint32_t)sizeof m.data;
+        m.q = (FxFileRequest){.handle = f->handle, .bytes = len};
+        if (write) for (uint32_t i = 0; i < len; ++i) m.data[i] = ((const uint8_t *)buf)[i];
+        e = fxh_call(card, write ? FX_FILE_WRITE : FX_FILE_READ, &m, (uint32_t)sizeof m.q + (write ? len : 0u), &r);
+        if (e == FX_OK && !write) {
+            if (r->bytes > len) return -1;
+            for (uint32_t i = 0; i < r->bytes; ++i) ((uint8_t *)buf)[i] = r->data[i];
+        }
+    }
+    if (e != FX_OK || r->value[0] > len) return -1;
+    f->at += (int64_t)r->value[0];
+    return (int32_t)r->value[0];
+}
+static int transfer(int fd, void *buf, uint32_t len, uint32_t write)
+{
+    Open *f = file(fd);
+    if (!f || f->write != write || len > 0x7fffffffu) return -1;
     uint32_t done = 0;
-    if (fw.read(fd, buf, len, &done) || done > len) return -1;
+    while (done < len) {
+        const int32_t n = move(f, (uint8_t *)buf + done, len - done, write);
+        if (n < 0) return -1;
+        if (!n) break;
+        done += (uint32_t)n;
+    }
     return (int)done;
 }
-int fxh_write(int fd, const void *buf, uint32_t len)
+int fxh_read(int fd, void *buf, uint32_t len) { return transfer(fd, buf, len, 0u); }
+int fxh_write(int fd, const void *buf, uint32_t len) { return transfer(fd, (void *)(uintptr_t)buf, len, 1u); }
+
+static int64_t seek_to(Open *f, int64_t offset, uint32_t whence)
 {
-    uint32_t done = 0;
-    if (fw.write(fd, buf, len, &done, 0) || done > len) return -1;
-    return (int)done;
+    const FxServiceReply *r;
+    const FxFileSeekRequest q = {f->handle, offset, whence, 0u};
+    if (fxh_call(card, FX_FILE_SEEK, &q, (uint32_t)sizeof q, &r) != FX_OK || r->value[0] > INT64_MAX) return -1;
+    return f->at = (int64_t)r->value[0];
+}
+/* reads on to `offset` (or the end) on a service that cannot seek */
+static int64_t skip_to(Open *f, int64_t offset)
+{
+    static uint8_t waste[512];
+    if (f->write) return f->at == offset ? offset : -1;
+    if (offset < f->at) {
+        const uint64_t again = open_path(f->path, FX_FILE_READ_ONLY);
+        if (!again) return -1;
+        (void)close_handle(f->handle);
+        f->handle = again; f->at = 0;
+    }
+    while (f->at < offset) {
+        const int64_t left = offset - f->at;
+        const int32_t n = move(f, waste, left > (int64_t)sizeof waste ? (uint32_t)sizeof waste : (uint32_t)left, 0u);
+        if (n < 0) return -1;
+        if (!n) break;
+    }
+    return f->at;
 }
 int64_t fxh_seek(int fd, int64_t offset)
 {
-    uint64_t at = 0;
-    if (!fw.seek(fd, offset, 0u, &at) || at > INT64_MAX) return -1;   /* BOOL, not a status */
-    return (int64_t)at;
+    Open *f = file(fd);
+    if (!f || offset < 0) return -1;
+    if (f->at == offset) return offset;
+    return can(FX_FILE_SEEK) ? seek_to(f, offset, FX_SEEK_SET) : skip_to(f, offset);
 }
 int64_t fxh_size(int fd)
 {
-    uint64_t at = 0, end = 0;
-    if (!fw.seek(fd, 0, 1u, &at) || !fw.seek(fd, 0, 2u, &end) || end > INT64_MAX) return -1;   /* 1: current, 2: end */
-    (void)fw.seek(fd, (int64_t)at, 0u, &at);
-    return (int64_t)end;
+    Open *f = file(fd);
+    if (!f) return -1;
+    const int64_t at = f->at, end = can(FX_FILE_SEEK) ? seek_to(f, 0, FX_SEEK_END) : skip_to(f, INT64_MAX);
+    return fxh_seek(fd, at) == at ? end : -1;
 }
-int fxh_close(int fd) { return fw.close(fd) ? -1 : 0; }
+int fxh_close(int fd)
+{
+    Open *f = file(fd);
+    if (!f) return -1;
+    f->used = 0u;
+    return close_handle(f->handle);
+}
 int fxh_remove(const char *path)
 {
-    char full[160];
-    if (!path || !full_path(full, sizeof full, path)) return -1;
-    uint32_t r = fw.remove(full);
-    return r == UINT32_MAX ? -1 : (int)r;
+    const int fd = fxh_open(path, HOST_READ);                 /* do not create one that is not there */
+    if (fd < 0) return -1;
+    (void)fxh_close(fd);
+    return fxh_save(path, "", 0u);
 }
 int fxh_rename(const char *from, const char *to)
 {
-    char a[160], b[160];
-    if (!from || !to || !full_path(a, sizeof a, from) || !full_path(b, sizeof b, to)) return -1;
-    uint32_t r = fw.rename(a, b);
-    return r == UINT32_MAX ? -1 : (int)r;
+    FxFileRename q = {{0}, {0}};
+    if (!from || !to || !card_ready() || !can(FX_FILE_RENAME)) return -1;
+    if (!copy(q.from, sizeof q.from, from) || !copy(q.to, sizeof q.to, to)) return -1;
+    return fxh_call(card, FX_FILE_RENAME, &q, (uint32_t)sizeof q, 0) == FX_OK ? 0 : -1;
 }
 int fxh_load(const char *path, void *buf, uint32_t cap)
 {
-    int fd = fxh_open(path, HOST_READ);
+    const int fd = fxh_open(path, HOST_READ);
     if (fd < 0) return -1;
-    uint32_t got = 0;
-    while (got < cap) {
-        uint32_t want = cap - got > 4096u ? 4096u : cap - got;
-        int n = fxh_read(fd, (uint8_t *)buf + got, want);
-        if (n < 0) { (void)fxh_close(fd); return -1; }
-        if (!n) break;
-        got += (uint32_t)n;
-    }
+    const int n = fxh_read(fd, buf, cap);
     (void)fxh_close(fd);
-    return (int)got;
+    return n;
 }
 int fxh_save(const char *path, const void *buf, uint32_t len)
 {
-    int fd = fxh_open(path, HOST_WRITE);
+    const int fd = fxh_open(path, HOST_WRITE);
     if (fd < 0) return -1;
-    uint32_t done = 0;
-    while (done < len) {
-        int n = fxh_write(fd, (const uint8_t *)buf + done, len - done);
-        if (n <= 0) break;
-        done += (uint32_t)n;
-    }
-    return fxh_close(fd) == 0 && done == len ? 0 : -1;
+    const int n = len ? fxh_write(fd, buf, len) : 0;
+    return fxh_close(fd) == 0 && n == (int)len ? 0 : -1;
 }
 
-/* ---- code ---- */
-int64_t fxh_patch(uint64_t address, const uint32_t *words, uint32_t count, const uint32_t *expected)
+/* ---- folders ---- */
+#include "fxdir.h"
+int (*fxd_keep)(const char *name);
+
+int fxd_supported(void) { return card_ready() && can(FX_FILE_DIRECTORY_OPEN); }
+
+static int entry_name(const FxFileDirectoryEntry *e, char *out)
 {
-    uint64_t keep = address >= CAVE_FIRST && address < CAVE_END ? FX_Z63_PATCH_KEEP : 0u;
-    return fw.patch(owner, address, words, count, expected, keep);
+    uint32_t n = 0;
+    for (; e->name[n]; ++n) {
+        if (e->name[n] < 0x20u || e->name[n] > 0x7eu || n + 1u >= FXD_NAME_MAX) return 0;
+        out[n] = (char)e->name[n];
+    }
+    out[n] = 0;
+    return n && !(out[0] == '.' && (!out[1] || (out[1] == '.' && !out[2])));
 }
-int64_t fxh_patch_release(void) { return fw.release(owner); }
+
+int32_t fxd_list_from(const char *dir, uint32_t want, uint32_t skip, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap)
+{
+    static const char root[] = "A:\\FENESTRA\\";
+    const FxServiceReply *r;
+    char path[FX_FILE_PATH_BYTES] = {0};
+    if (!fxd_supported()) return -1;
+    uint32_t k = 0, len, n = 0, seen = 0;
+    while (root[k] && dir[k] == root[k]) ++k;
+    if (!(len = copy(path, sizeof path, root[k] ? dir : dir + k))) return -1;
+    FxResult e = FX_BUSY;
+    for (uint32_t t = 0; e == FX_BUSY && t < BUSY_TRIES && !stop; ++t) {
+        if (t) idle(10u);
+        e = fxh_call(card, FX_FILE_DIRECTORY_OPEN, path, len + 1u, &r);
+    }
+    if (e != FX_OK) return e == FX_EMPTY ? 0 : -1;
+    const uint64_t handle = r->value[0];
+    int32_t result = -1;
+    for (;;) {
+        FxFileDirectoryEntry d;
+        char name[FXD_NAME_MAX];
+        if (n >= cap) { result = (int32_t)n; break; }
+        e = fx_sdk_platform(&client, api, FX_BIND_CALL, card, FX_FILE_DIRECTORY_NEXT, handle, 0, 0u);
+        if (e == FX_OK) e = finish();
+        if (e == FX_EMPTY) { result = (int32_t)n; break; }
+        if (e != FX_OK || answer.bytes < sizeof d) break;
+        for (uint32_t i = 0; i < sizeof d; ++i) ((uint8_t *)&d)[i] = answer.data[i];
+        const uint32_t folder = d.attributes >> 4 & 1u;
+        if ((want == FXD_FILES && folder) || (want == FXD_FOLDERS && !folder) || !entry_name(&d, name)) continue;
+        if (fxd_keep && !fxd_keep(name)) continue;
+        if (seen++ < skip) continue;
+        for (uint32_t i = 0; i < FXD_NAME_MAX; ++i) { names[n][i] = name[i]; if (!name[i]) break; }
+        if (sizes) sizes[n] = d.bytes;
+        ++n;
+    }
+    if (fx_sdk_platform(&client, api, FX_BIND_CALL, card, FX_FILE_DIRECTORY_CLOSE, handle, 0, 0u) == FX_OK) (void)finish();
+    return result;
+}
+int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap)
+{
+    return fxd_list_from(dir, want, 0u, names, sizes, cap);
+}
 
 /* ---- menu rows ---- */
-static uint16_t *put_utf8(uint16_t *o, uint16_t *end, const char *s)
-{
-    const uint8_t *p = (const uint8_t *)s;
-    while (*p && o < end) {
-        uint32_t c = *p++;
-        if (c >= 0xe0u && p[0] && p[1]) { c = (c & 15u) << 12 | (uint32_t)(p[0] & 63u) << 6 | (p[1] & 63u); p += 2; }
-        else if (c >= 0xc0u && p[0]) { c = (c & 31u) << 6 | (p[0] & 63u); p += 1; }
-        else if (c >= 0x80u) c = '?';
-        *o++ = (uint16_t)c;
-    }
-    return o;
-}
+#define ROW_BYTES 128u
+typedef struct {
+    char text[ROW_BYTES];
+    uint32_t dirty, presses, handle, valued;
+    uint16_t name[MENU2_TEXT];                               /* as registered with z63.menu */
+} Row;
+static Row rows[FXH_ROWS_MAX];
+static uint32_t shown, menu_kind, turn, polled;                       /* menu_kind: 1 z63.menu v2, 2 standard controls */
+static uint64_t menu;
+
 void fxh_rows2(uint32_t row, const char *a, const char *b)
 {
-    if (row >= FX_Z63_MODULE_ROWS_MAX) return;
-    atomic_fetch_add_explicit(&rows.seq, 1u, memory_order_acq_rel);              /* odd: rewriting */
-    uint16_t *o = rows.text[row], *end = rows.text[row] + FX_Z63_MODULE_ROW_CHARS - 1;
-    if (a) o = put_utf8(o, end, a);
-    if (b) o = put_utf8(o, end, b);
-    *o = 0;
-    atomic_fetch_add_explicit(&rows.seq, 1u, memory_order_acq_rel);              /* even: stable */
+    if (row >= FXH_ROWS_MAX) return;
+    char t[ROW_BYTES];
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < 2u; ++k)
+        for (const char *s = k ? b : a; s && *s && n + 1u < ROW_BYTES; ++s) t[n++] = *s;
+    while (n && ((uint8_t)t[n - 1u] & 0xc0u) == 0x80u && n + 1u == ROW_BYTES) --n;
+    t[n] = 0;
+    uint32_t same = 1u;
+    for (uint32_t i = 0; i <= n; ++i) if (rows[row].text[i] != t[i]) { same = 0u; rows[row].text[i] = t[i]; }
+    if (!same) rows[row].dirty = 1u;
 }
 void fxh_row(uint32_t row, const char *utf8) { fxh_rows2(row, utf8, 0); }
-uint32_t fxh_presses(uint32_t row)
+uint32_t fxh_presses(uint32_t row) { return row < FXH_ROWS_MAX ? rows[row].presses : 0u; }
+
+/* where the value starts, 0 when the text has none; *name: length of the name */
+static uint32_t split(const char *t, uint32_t *name)
 {
-    return row < FX_Z63_MODULE_ROWS_MAX ? atomic_load_explicit(&rows.presses[row], memory_order_acquire) : 0u;
+    for (uint32_t i = 0; t[i]; ++i)
+        if (t[i] == ':' && t[i + 1u] == ' ' && t[i + 2u]) { *name = i; return i + 2u; }
+    uint32_t n = 0;
+    while (t[n]) ++n;
+    if (n && t[n - 1u] == ':') --n;
+    *name = n;
+    return 0u;
+}
+/* at most `most` characters: the Port refuses a row whose text is longer than its place on the screen */
+static void utf16(uint16_t *o, uint32_t cap, uint32_t most, const char *s, uint32_t n)
+{
+    uint32_t k = 0, i = 0;
+    while (i < n && s[i] && k < most) {
+        uint32_t c = (uint8_t)s[i++];
+        if (c >= 0xe0u && s[i] && s[i + 1u]) {
+            c = (c & 15u) << 12 | ((uint32_t)s[i] & 63u) << 6 | ((uint32_t)s[i + 1u] & 63u); i += 2u;
+        } else if (c >= 0xc0u && s[i]) { c = (c & 31u) << 6 | ((uint32_t)s[i] & 63u); i += 1u; }
+        else if (c >= 0x80u) c = '?';
+        o[k++] = (uint16_t)c;
+    }
+    while (k < cap) o[k++] = 0u;
+}
+static void utf8_cut(char *o, uint32_t cap, const char *s, uint32_t n)
+{
+    if (n > cap - 1u) { n = cap - 1u; while (n && ((uint8_t)s[n] & 0xc0u) == 0x80u) --n; }
+    for (uint32_t i = 0; i < cap; ++i) o[i] = i < n ? s[i] : 0;
+}
+static uint32_t length(const char *s) { uint32_t n = 0; while (s[n]) ++n; return n; }
+
+static void menu2_id(char *o, uint32_t row)                   /* "<id>.menu", "<id>.r0" */
+{
+    uint32_t n = 0;
+    while (cfg->id[n] && n < 16u) { o[n] = cfg->id[n]; ++n; }
+    const char *s = row == UINT32_MAX ? ".menu" : ".r";
+    while (*s) o[n++] = *s++;
+    if (row != UINT32_MAX) o[n++] = (char)('0' + row);
+    while (n < MENU2_ID) o[n++] = 0;
+}
+static void blank(void *p, uint32_t n) { for (uint32_t i = 0; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
+
+static FxResult menu2_page(void)
+{
+    static Menu2Row q;
+    blank(&q, (uint32_t)sizeof q);
+    q.size = (uint32_t)sizeof q; q.version = MENU2_VERSION;
+    menu2_id(q.id, UINT32_MAX);
+    q.place = cfg->place ? cfg->place : FXH_PLACE_SYSTEM; q.control = MENU2_SUBPAGE; q.order = 100;
+    utf16(q.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, cfg->title, length(cfg->title));
+    const char *en = cfg->title_en ? cfg->title_en : cfg->id;
+    utf16(q.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
+    q.visible = q.enabled = 1u;
+    return fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, 0);
+}
+static void menu2_options(uint16_t (*o)[MENU2_OPTION], const char *t, uint32_t at)
+{
+    for (uint32_t i = 0; i < 2u; ++i) utf16(o[i], MENU2_OPTION, MENU2_OPTION_MAX, t + at, length(t + at));
+}
+static FxResult menu2_row(uint32_t i)
+{
+    Row *w = &rows[i];
+    static Menu2Row q;
+    static uint16_t name[MENU2_TEXT];
+    const uint32_t status = cfg->status_rows >> i & 1u;
+    uint32_t n, at = split(w->text, &n);
+    if (status) {                                             /* one fixed name, so that the row stays where it is */
+        static const char word[] = "状态";
+        uint32_t k = 0;
+        while (word[k] && w->text[k] == word[k]) ++k;
+        at = !word[k] && at == k + 2u ? at : 0u;
+        utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, word, (uint32_t)sizeof word - 1u);
+    } else utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, w->text, n);
+    const uint32_t valued = at != 0u || status;
+    uint32_t same = w->handle != 0u && w->valued == valued;
+    for (uint32_t k = 0; k < MENU2_TEXT; ++k) if (name[k] != w->name[k]) same = 0u;
+    if (same) {
+        static Menu2Update u;
+        if (!valued) return FX_OK;
+        blank(&u, (uint32_t)sizeof u);
+        u.handle = w->handle; u.visible = u.enabled = 1u;
+        menu2_options(u.options, w->text, at);
+        return fxh_call(menu, MENU2_OP(MENU2_UPDATE), &u, (uint32_t)sizeof u, 0);
+    }
+    if (w->handle) {                                          /* the name of a row cannot be changed */
+        const uint32_t h[2] = {w->handle, 0u};
+        const FxResult e = fxh_call(menu, MENU2_OP(MENU2_UNREGISTER), h, (uint32_t)sizeof h, 0);
+        if (e != FX_OK) return e;
+        w->handle = 0u;
+    }
+    blank(&q, (uint32_t)sizeof q);
+    q.size = (uint32_t)sizeof q; q.version = MENU2_VERSION;
+    menu2_id(q.id, i);
+    q.place = MENU2_OWN_PAGE; q.order = (int32_t)(i + 1u) * 10;
+    for (uint32_t k = 0; k < MENU2_TEXT; ++k) q.title_zh[k] = q.title_en[k] = w->name[k] = name[k];
+    /* a pressable row with a value is a choice between twice the same text: each press is one event */
+    q.control = status ? MENU2_STATUS : valued ? MENU2_CHOICE : MENU2_ACTION;
+    q.option_count = status ? 1u : valued ? 2u : 0u;
+    if (valued) menu2_options(q.options, w->text[at] ? w->text : "-", at);
+    if (status) for (uint32_t k = 0; k < MENU2_OPTION; ++k) q.options[1][k] = 0u;
+    q.visible = q.enabled = 1u;
+    const FxServiceReply *r;
+    const FxResult e = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, &r);
+    if (e == FX_OK) { w->handle = (uint32_t)r->value[0]; w->valued = valued; }
+    return e;
+}
+
+static FxResult standard(uint32_t id, uint32_t kind, const char *name, uint32_t n, const char *value)
+{
+    FxUiControl c = {.abi = 1u, .bytes = sizeof c, .id = id, .parent = id == 1u ? 0u : 1u, .kind = kind,
+                     .flags = FX_UI_VISIBLE | FX_UI_ENABLED};
+    utf8_cut(c.label, sizeof c.label, name, n);
+    if (value) utf8_cut(c.text, sizeof c.text, value, length(value));
+    const FxResult r = fx_sdk_ui(&client, api, &c);
+    return r == FX_OK ? finish() : r;
+}
+static FxResult draw(uint32_t i)
+{
+    if (menu_kind == 1u) return menu2_row(i);
+    uint32_t n;
+    const uint32_t at = split(rows[i].text, &n);
+    return standard(i + 2u, FX_UI_ACTION, rows[i].text, n, at ? rows[i].text + at : 0);
+}
+
+static void menu_step(void)                                  /* one changed row or one look for presses */
+{
+    if (!shown) return;
+    for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) {
+        if (!rows[i].dirty) continue;
+        rows[i].dirty = 0u;
+        const FxResult e = draw(i);
+        if (e == FX_BUSY || e == FX_TIMEOUT) rows[i].dirty = 1u;
+        return;
+    }
+    /* an empty answer costs the module a whole period of the Core, so a working body is not asked too often */
+    if ((uint32_t)now_ms - polled < 100u) return;
+    polled = (uint32_t)now_ms;
+    const FxServiceReply *r;
+    if (menu_kind == 1u) {
+        const uint32_t i = turn++ % cfg->rows;
+        if (!rows[i].handle || (cfg->status_rows >> i & 1u)) return;
+        const uint32_t h[2] = {rows[i].handle, 0u};
+        if (fxh_call(menu, MENU2_OP(MENU2_EVENT), h, (uint32_t)sizeof h, &r) == FX_OK) rows[i].presses++;
+        return;
+    }
+    if (fx_sdk_events(&client, api) != FX_OK || finish() != FX_OK || answer.bytes < sizeof(FxUiEvent)) return;
+    FxUiEvent v;
+    for (uint32_t i = 0; i < sizeof v; ++i) ((uint8_t *)&v)[i] = answer.data[i];
+    if (v.event == FX_INPUT_ACTIVATE && v.control >= 2u && v.control - 2u < cfg->rows) rows[v.control - 2u].presses++;
+}
+
+int fxh_rows_show(void)
+{
+    if (!cfg->rows || shown) return shown != 0u;
+    for (uint32_t t = 0; t < BUSY_TRIES && !stop; ++t) {
+        const FxServiceReply *r;
+        if (!menu && fxh_open_service("z63.menu", 1u, &menu) == FX_OK &&
+            fxh_call(menu, MENU2_OP(MENU2_PLACES), 0, 0u, &r) != FX_OK) menu = 0u;      /* only version 1 */
+        const FxResult e = menu ? menu2_page() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
+        if (e == FX_OK) {
+            menu_kind = menu ? 1u : 2u;
+            shown = 1u;
+            for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) { rows[i].dirty = 1u; menu_step(); }
+            return 1;
+        }
+        if (e != FX_BUSY && e != FX_TIMEOUT && e != FX_INTERRUPTED) return 0;
+        idle(100u);
+    }
+    return 0;
+}
+
+void fxh_sleep(uint32_t ms)
+{
+    static uint32_t before;
+    const uint64_t until = now_ms + ms;
+    if (ms <= 2u && calls != before) {                        /* its service calls already let others run */
+        menu_step();
+        before = calls;
+        return;
+    }
+    before = calls;
+    do {
+        menu_step();
+        if (now_ms < until || !ms) idle(until - now_ms > 50u && now_ms < until ? 50u : 1u);
+    } while (!stop && now_ms < until);
+}
+/* A service that touches the card or the menu answers only once the camera is ready for it. */
+int fxh_wait_ui(uint32_t max_ms)
+{
+    const uint64_t until = now_ms + max_ms;
+    while (!stop) {
+        if (card_ready()) return 1;
+        if (now_ms >= until) return 0;
+        idle(200u);
+    }
+    return 0;
 }
 
 /* ---- log ---- */
-static char log_buf[8192];
+static char log_buf[FXH_LOG_BYTES];
 static uint32_t log_len;
-void fxh_log_clear(void) { log_len = 0; }
-void fxh_log(const char *text)
-{
-    while (*text && log_len < sizeof log_buf - 1u) log_buf[log_len++] = *text++;
-}
+void fxh_log_clear(void) { log_len = 0u; }
+void fxh_log(const char *text) { while (*text && log_len < sizeof log_buf - 1u) log_buf[log_len++] = *text++; }
 void fxh_log_num(const char *text, uint64_t value)
 {
     char t[32];
-    fxh_log(text); fxh_num(t, value); fxh_log(t); fxh_log("\r\n");
+    fxh_log(text); (void)fxh_num(t, value); fxh_log(t); fxh_log("\r\n");
 }
 void fxh_log_hex(const char *text, uint64_t value)
 {
     char t[32];
-    fxh_log(text); fxh_log("0x"); fxh_hex(t, value, value >> 32 ? 16u : 8u); fxh_log(t); fxh_log("\r\n");
+    fxh_log(text); fxh_log("0x"); (void)fxh_hex(t, value, value >> 32 ? 16u : 8u); fxh_log(t); fxh_log("\r\n");
 }
 void fxh_log_save(void)
 {
     char name[24], *o = name;
-    for (const char *s = module_id; *s && o < name + 12; ++s) *o++ = *s >= 'a' && *s <= 'z' ? (char)(*s - 32) : *s;
-    o = fxh_put(o, ".LOG");
+    for (const char *s = cfg->id; *s && o < name + 12; ++s) *o++ = *s >= 'a' && *s <= 'z' ? (char)(*s - 32) : *s;
+    (void)fxh_put(o, ".LOG");
     (void)fxh_save(name, log_buf, log_len);
 }
 
 /* ---- struct host ---- */
-static int h_open(const char *path, int mode) { return fxh_open(path, mode); }
-static int h_read(int fd, void *buf, uint32_t len) { return fxh_read(fd, buf, len); }
-static int h_write(int fd, const void *buf, uint32_t len) { return fxh_write(fd, buf, len); }
-static int h_seek(int fd, int64_t offset) { int64_t r = fxh_seek(fd, offset); return r < 0 || r > 0x7fffffff ? -1 : (int)r; }
-static int h_close(int fd) { return fxh_close(fd); }
+static int h_seek(int fd, int64_t offset) { const int64_t r = fxh_seek(fd, offset); return r < 0 || r > 0x7fffffff ? -1 : (int)r; }
 static int32_t h_menu(const char *t, const char *const *r, uint32_t n, uint32_t s) { (void)t; (void)r; (void)n; (void)s; return HOST_BACK; }
-static void h_sleep(uint32_t ms) { fxh_sleep(ms); }
-static int h_patch(void *address, const void *bytes, uint32_t len)
-{
-    uint32_t words[FX_Z63_PATCH_MAX_WORDS];
-    if (!len || (len & 3u) || len > sizeof words) return -1;
-    const uint8_t *b = bytes;
-    for (uint32_t i = 0; i < len / 4u; ++i)
-        words[i] = (uint32_t)b[4 * i] | (uint32_t)b[4 * i + 1] << 8 | (uint32_t)b[4 * i + 2] << 16 | (uint32_t)b[4 * i + 3] << 24;
-    return fxh_patch((uint64_t)(uintptr_t)address, words, len / 4u, 0) ? -1 : 0;
-}
+static int h_patch(void *address, const void *bytes, uint32_t len) { (void)address; (void)bytes; (void)len; return -1; }
 void fxh_fill_host(struct host *h)
 {
-    h->open = h_open; h->read = h_read; h->write = h_write; h->seek = h_seek; h->close = h_close;
-    h->dir_names = 0; h->menu = h_menu; h->sleep_ms = h_sleep; h->patch_code = h_patch;
+    h->open = fxh_open; h->read = fxh_read; h->write = fxh_write; h->seek = h_seek; h->close = fxh_close;
+    h->dir_names = 0; h->menu = h_menu; h->sleep_ms = fxh_sleep; h->patch_code = h_patch;
     h->autorun_listed = 1; h->autorun = 1;
     h->card_root[0] = 'A'; h->card_root[1] = ':'; h->card_root[2] = '\\'; h->card_root[3] = 0;
     h->folder = "FENESTRA";
 }
 
-/* ---- start and stop ---- */
-static void worker(void *context)
+/* ---- text ---- */
+char *fxh_put(char *o, const char *s) { while (*s) *o++ = *s++; *o = 0; return o; }
+char *fxh_num(char *o, uint64_t v)
 {
-    (void)context;
-    if (rows_wanted) {
-        rows.abi = FX_Z63_MODULE_ROWS_ABI;
-        rows.count = rows_wanted;
-        uint16_t *o = rows.title;
-        if (title) o = put_utf8(o, rows.title + FX_Z63_MODULE_TITLE_CHARS - 1, title);
-        *o = 0;
-    }
-    body();
-    atomic_store_explicit(&running, 0u, memory_order_release);
+    char t[24];
+    uint32_t n = 0;
+    do { t[n++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    while (n) *o++ = t[--n];
+    *o = 0;
+    return o;
 }
-
-/* Show the rows (call from the body once their text is set). */
-int fxh_rows_show(void) { return rows_wanted && fw.rows(owner, &rows) == FX_OK; }
-
-/* Stop: ask the body to finish and report BUSY until it has returned, so the
- * Port writes the code words back only once nothing of ours is under way. */
-static FxResult notify(void *context, uint32_t event)
+char *fxh_hex(char *o, uint64_t v, uint32_t digits)
 {
-    (void)context; (void)event;
-    atomic_store_explicit(&stopping, 1u, memory_order_release);
-    return atomic_load_explicit(&running, memory_order_acquire) ? FX_BUSY : FX_OK;
-}
-
-static uintptr_t function(const FxNativeBootstrap *api, const char *name)
-{
-    FxBindingInfo b;
-    if (api->resolve(api->context, name, 1u, &b) != FX_OK || b.kind != FX_BIND_FUNCTION || b.abi != FX_CALL_U64_8)
-        return 0;
-    return (uintptr_t)b.address;
-}
-
-int fxh_start(const FxNativeBootstrap *api, FxNativeExports *exports, const FxhConfig *config)
-{
-    exports->purpose = FX_MODULE_EXTENSION;
-    exports->notify = notify;
-    if (!api || api->abi != FX_RESIDENT_ABI || api->bytes < sizeof(*api) || !config || !config->body) return 0;
-    owner = api->owner;
-    const char *names[15] = {
-        "rtos.memory.allocate", "rtos.task.create", "rtos.task.resume", "rtos.task.delay",
-        "camera.card.open", "camera.card.read", "camera.card.write", "camera.card.close",
-        "camera.card.seek64", "camera.card.remove", "camera.card.rename", "z63.code.patch",
-        "z63.code.release", "z63.module.rows", "z63.ui.ready",
-    };
-    uintptr_t f[15];
-    for (uint32_t i = 0; i < 15u; ++i) if (!(f[i] = function(api, names[i]))) return 0;
-    for (uint32_t i = 0; i < FXH_EXTRA_MAX && config->extra_names[i]; ++i) {
-        const char *name = config->extra_names[i];
-        int optional = name[0] == '?';                       /* "?name": 0 on a Port that does not have it */
-        uintptr_t a = function(api, name + optional);
-        if (!a && !optional) return 0;
-        if (config->extra_out[i]) *config->extra_out[i] = a;
-    }
-    fw.alloc = (void *(*)(uint32_t, uint32_t))f[0];
-    fw.task_create = (int32_t (*)(const Task *))f[1];
-    fw.task_resume = (int32_t (*)(int32_t))f[2];
-    fw.delay = (int32_t (*)(uint32_t))f[3];
-    fw.open = (int32_t (*)(const char *, uint32_t, uint32_t))f[4];
-    fw.read = (uint32_t (*)(int32_t, void *, uint32_t, uint32_t *))f[5];
-    fw.write = (uint32_t (*)(int32_t, const void *, uint32_t, uint32_t *, void *))f[6];
-    fw.close = (uint32_t (*)(int32_t))f[7];
-    fw.seek = (uint32_t (*)(int32_t, int64_t, uint32_t, uint64_t *))f[8];
-    fw.remove = (uint32_t (*)(const char *))f[9];
-    fw.rename = (uint32_t (*)(const char *, const char *))f[10];
-    fw.patch = (int64_t (*)(uint64_t, uint64_t, const uint32_t *, uint64_t, const uint32_t *, uint64_t))f[11];
-    fw.release = (int64_t (*)(uint64_t))f[12];
-    fw.rows = (int64_t (*)(uint64_t, FxZ63ModuleRows *))f[13];
-    fw.ui_ready = (uint64_t (*)(void))f[14];
-    body = config->body;
-    module_id = config->id ? config->id : "module";
-    rows_wanted = config->rows > FX_Z63_MODULE_ROWS_MAX ? FX_Z63_MODULE_ROWS_MAX : config->rows;
-    title = config->title;
-
-    uint32_t stack_bytes = config->stack_bytes ? config->stack_bytes : 32768u;
-    uint8_t *stack = fw.alloc(stack_bytes + 15u, 0u);
-    if (!stack) return 0;
-    Task task = {.context = 0, .entry = (uintptr_t)worker, .priority = config->priority ? config->priority : 33u,
-                 .stack_bytes = stack_bytes, .stack = ((uintptr_t)stack + 15u) & ~(uintptr_t)15u,
-                 .processor = 1u, .affinity = UINT32_MAX};
-    atomic_store_explicit(&running, 1u, memory_order_release);
-    int32_t id = fw.task_create(&task);
-    if (id <= 0 || fw.task_resume(id) != 0)
-        atomic_store_explicit(&running, 0u, memory_order_release);
-    return 0;
+    while (digits) *o++ = "0123456789abcdef"[v >> (4u * --digits) & 15u];
+    *o = 0;
+    return o;
 }

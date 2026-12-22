@@ -1,23 +1,27 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "photofx",
-  "version": "0.2.0",
-  "kind": "native",
-  "target": "z63-c201",
+  "version": "0.3.0",
+  "kind": "portable",
+  "target": "portable",
   "entry": "src/module.c",
   "sources": [
     "src/core/photofx.c",
     "src/common/fxphoto.c",
     "src/common/fxhost.c",
-    "src/common/fxdir.c"
+    "src/common/fxswitch.S"
   ],
-  "includes": ["include/common", "src/core"],
-  "required": "0x3f0000",
+  "includes": ["include", "include/common", "src/core"],
+  "required": "0x770000",
   "optional": "0x0",
   "feature_id": "org.m6ga.photofx",
   "simd": true,
   "optimize": "2",
-  "requires": [],
+  "requires": [
+    "service:card.files",
+    "service:camera.photo.finish",
+    "optional:service:z63.menu"
+  ],
   "provides": [],
   "conflicts": []
 }
