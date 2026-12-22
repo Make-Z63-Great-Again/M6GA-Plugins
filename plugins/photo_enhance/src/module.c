@@ -21,7 +21,7 @@ static const M6gaMenu2Spec k_m2_spec = {
     .title_zh = u"照片增强",
     .title_en = u"Photo enhance",
     .help_zh = u"曝光平滑与暗电流控制",
-    .help_en = u"Exposure smoothing & dark current",
+    .help_en = u"Smooth exposure, dark current",
 };
 
 #ifdef FX_FREESTANDING
@@ -63,7 +63,7 @@ __attribute__((unused)) static FxResult pe_m2_register(FxSdkClient *c, const FxS
     static const uint16_t k_title_zh[] = u"照片增强";
     static const uint16_t k_title_en[] = u"Photo enhance";
     static const uint16_t k_help_zh[] = u"延时曝光平滑与暗电流控制";
-    static const uint16_t k_help_en[] = u"Exposure smoothing & dark current";
+    static const uint16_t k_help_en[] = u"Smooth exposure, dark current";
     static const uint16_t k_opt[] = u"已加载";
     FxZ63Menu2Row row = {0};
     row.size = (uint32_t)sizeof(row);
