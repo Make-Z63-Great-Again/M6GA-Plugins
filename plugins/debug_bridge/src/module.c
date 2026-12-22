@@ -37,7 +37,7 @@ enum {
 };
 
 enum { PENDING_NONE, PENDING_OPEN, PENDING_STATUS, PENDING_NEXT, PENDING_CALL,
-       PENDING_COMMIT, PENDING_UI, PENDING_EVENTS, PENDING_ACTION };
+       PENDING_COMMIT, PENDING_BULK, PENDING_UI, PENDING_EVENTS, PENDING_ACTION };
 
 enum { UI_PAGE = 1u, UI_STATUS, UI_ENABLE, UI_DISABLE, UI_INFO };
 
@@ -208,6 +208,10 @@ static uint32_t map_call(const uint8_t *in, uint32_t bytes,
         if (payload_bytes != arg1 || arg1 >= DBG_MAX_NAME)
             return FX_Z63_DEBUG_ARGUMENT;
         break;
+    case FX_Z63_DEBUG_FS_CAPS:
+        if (payload_bytes != 0u || arg1 != 0u || address != 0u)
+            return FX_Z63_DEBUG_ARGUMENT;
+        break;
     default:
         if (bytes != DBG_HEADER) return FX_Z63_DEBUG_ARGUMENT;
         break;
@@ -262,6 +266,7 @@ static uint32_t map_call(const uint8_t *in, uint32_t bytes,
     case FX_Z63_DEBUG_FS_BACKUPS: call->command = FX_Z63_DEBUG_CONTROL_FS_BACKUPS; break;
     case FX_Z63_DEBUG_FS_ROLLBACK: call->command = FX_Z63_DEBUG_CONTROL_FS_ROLLBACK; break;
     case FX_Z63_DEBUG_FS_AUDIT: call->command = FX_Z63_DEBUG_CONTROL_FS_AUDIT; break;
+    case FX_Z63_DEBUG_FS_CAPS: call->command = FX_Z63_DEBUG_CONTROL_CAPS; break;
     default: return FX_Z63_DEBUG_UNSUPPORTED;
     }
     return FX_Z63_DEBUG_OK;
@@ -360,7 +365,7 @@ static void begin_job(const FxServiceModule *api, const FxServiceReply *reply) {
     memcpy(&req, reply->data, sizeof(req));
     const uint32_t rc = (uint32_t)reply->value[0];
     if (rc == DBG_PTP_EMPTY) {
-        next_poll_at = api->time_ms + (api->time_ms < hot_until ? 5u : 15u);
+        next_poll_at = api->time_ms + (api->time_ms < hot_until ? 2u : 15u);
         return;
     }
     if (rc != DBG_PTP_OK) {
@@ -393,6 +398,46 @@ static void begin_job(const FxServiceModule *api, const FxServiceReply *reply) {
         response_bytes = make_response(response_frame, job_opcode, echoed_id,
                                        status, 0, 0u);
         job_need_commit = 1u;
+        return;
+    }
+    if (req.reserved & FX_Z63_DEBUG_CONTROL_FLAG_BULK) {
+        if (job_opcode != FX_Z63_DEBUG_FS_READ_CHUNK &&
+            job_opcode != FX_Z63_DEBUG_FS_WRITE_CHUNK &&
+            job_opcode != FX_Z63_DEBUG_FS_AUDIT &&
+            job_opcode != FX_Z63_DEBUG_DIAG_READ) {
+            response_bytes = make_response(response_frame, job_opcode, echoed_id,
+                                           FX_Z63_DEBUG_UNSUPPORTED, 0, 0u);
+            job_need_commit = 1u;
+            return;
+        }
+        FxZ63DebugControlBulkExec exec;
+        memset(&exec, 0, sizeof(exec));
+        exec.session = job_session;
+        exec.generation = job_generation;
+        exec.request_id = job_request_id;
+        exec.opcode = job_opcode;
+        exec.echoed_id = echoed_id;
+        exec.arg0 = get32(job_frame + 12);
+        exec.address = get64(job_frame + 16);
+        exec.arg1 = get32(job_frame + 24);
+        if (job_opcode == FX_Z63_DEBUG_FS_READ_CHUNK) {
+            const uint32_t meta = job_frame_bytes - DBG_HEADER;
+            if (!meta || meta != exec.arg1 || meta >= DBG_MAX_NAME || meta > sizeof(exec.payload)) {
+                response_bytes = make_response(response_frame, job_opcode, echoed_id,
+                                               FX_Z63_DEBUG_ARGUMENT, 0, 0u);
+                job_need_commit = 1u;
+                return;
+            }
+            exec.bytes = meta;
+            memcpy(exec.payload, job_frame + DBG_HEADER, meta);
+        }
+        pending = PENDING_BULK;
+        if (submit_call(api, FX_Z63_DEBUG_CONTROL_BULK_EXEC, &exec, sizeof(exec)) != FX_OK) {
+            pending = PENDING_NONE;
+            response_bytes = make_response(response_frame, job_opcode, echoed_id,
+                                           FX_Z63_DEBUG_BUSY, 0, 0u);
+            job_need_commit = 1u;
+        }
         return;
     }
     int conflict = 0;
@@ -477,7 +522,26 @@ static void finish_commit(const FxServiceModule *api, const FxServiceReply *repl
      * chunks), then fall back to the normal idle poll cadence. Polling is
      * scheduled through next_poll_at so a burst never spins in one tick. */
     if (binding)
-        hot_until = api->time_ms + 250u;
+        hot_until = api->time_ms + 2000u;
+}
+
+static void finish_bulk(const FxServiceModule *api, const FxServiceReply *reply) {
+    if (reply->result == FX_STALE) {
+        binding = 0u;
+        next_open_at = api->time_ms + 500u;
+    } else if (reply->result == FX_CAPABILITY) {
+        /* Older Port without BULK_EXEC: answer with UNSUPPORTED. */
+        response_bytes = make_response(response_frame, job_opcode, job_echoed_id,
+                                       FX_Z63_DEBUG_UNSUPPORTED, 0, 0u);
+        job_need_commit = 1u;
+        return;
+    }
+    job_active = 0u;
+    job_need_commit = 0u;
+    response_bytes = 0u;
+    next_poll_at = api->time_ms + 1u;
+    if (binding)
+        hot_until = api->time_ms + 2000u;
 }
 
 static int take_reply(const FxServiceModule *api) {
@@ -544,6 +608,11 @@ static int take_reply(const FxServiceModule *api) {
         break;
     case PENDING_COMMIT:
         finish_commit(api, &reply);
+        break;
+    case PENDING_BULK:
+        finish_bulk(api, &reply);
+        if (job_active && job_need_commit)
+            start_commit(api);
         break;
     case PENDING_ACTION:
         take_binding_status(&reply);
