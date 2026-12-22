@@ -35,5 +35,6 @@
     "title_en": "Desqueeze",
     "help_zh": "按镜头倍率还原宽画幅",
     "help_en": "Desqueeze anamorphic preview"
-  }
+  },
+  "always_keep": true
 }

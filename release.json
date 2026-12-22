@@ -184,7 +184,8 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "z63.raw.precapture",
-        "z63.gate"
+        "z63.gate",
+        "z63.menu"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/raw_precapture"
@@ -210,7 +211,9 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.assets.font",
-        "camera.plugin.callback"
+        "camera.plugin.callback",
+        "z63.menu",
+        "z63.gate"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/zh_font"

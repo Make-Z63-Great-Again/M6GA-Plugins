@@ -36,5 +36,6 @@
     "title_en": "Bird AI model",
     "help_zh": "切换鸟类识别增强模型",
     "help_en": "Switch bird detection model"
-  }
+  },
+  "always_keep": true
 }

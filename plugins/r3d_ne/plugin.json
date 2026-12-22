@@ -36,5 +36,6 @@
     "title_en": "R3D NE",
     "help_zh": "启用 R3D NE 录制格式",
     "help_en": "Enable R3D NE recording"
-  }
+  },
+  "always_keep": true
 }

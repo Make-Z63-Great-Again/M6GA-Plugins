@@ -35,5 +35,6 @@
     "title_en": "H.265 bitrate",
     "help_zh": "调节 H.265 录制码率档位",
     "help_en": "Adjust H.265 bitrate tier"
-  }
+  },
+  "always_keep": true
 }

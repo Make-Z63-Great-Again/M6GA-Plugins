@@ -38,5 +38,6 @@
     "title_en": "ProRes quality",
     "help_zh": "选择 ProRes 422 录制档位",
     "help_en": "Select ProRes 422 tier"
-  }
+  },
+  "always_keep": true
 }

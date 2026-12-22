@@ -37,5 +37,6 @@
     "title_en": "N-RAW quality",
     "help_zh": "调节 N-RAW 录制画质档位",
     "help_en": "Adjust N-RAW quality tier"
-  }
+  },
+  "always_keep": true
 }
