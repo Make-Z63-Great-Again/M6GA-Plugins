@@ -11,6 +11,8 @@ static const uint32_t sig_enum[25] = {0xd10543ffU, 0xf90093fdU, 0xa91357feU, 0xa
 #define INFO_ATTR  0x20eu
 #define INFO_SIZE  0x218u
 
+int (*fxd_keep)(const char *name);
+
 static struct { char (*names)[FXD_NAME_MAX]; uint64_t *sizes; uint32_t cap, n, want, zero_only; } g;
 
 /* Runs on the firmware's file-service task while fxd_list waits: no other calls here. */
@@ -35,6 +37,7 @@ static uint32_t each(const uint8_t *info)
         }
     out[k] = 0;
     if (!k || (out[0] == '.' && (!out[1] || (out[1] == '.' && !out[2])))) return 0;
+    if (fxd_keep && !fxd_keep(out)) return 0;
     if (g.sizes) {
         uint64_t size = 0;
         for (uint32_t b = 0; b < 8; b++) size |= (uint64_t)info[INFO_SIZE + b] << (8 * b);

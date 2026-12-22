@@ -68,6 +68,7 @@ int fxh_words_equal(uint64_t address, const uint32_t *words, uint32_t count)
 }
 
 /* ---- tasks and time ---- */
+uint32_t fxh_owner(void) { return owner; }
 int fxh_stopping(void) { return atomic_load_explicit(&stopping, memory_order_acquire) != 0u; }
 void fxh_sleep(uint32_t ms) { (void)fw.delay(ms); }
 int fxh_wait_ui(uint32_t max_ms)
@@ -215,8 +216,9 @@ uint32_t fxh_presses(uint32_t row)
 }
 
 /* ---- log ---- */
-static char log_buf[4096];
+static char log_buf[8192];
 static uint32_t log_len;
+void fxh_log_clear(void) { log_len = 0; }
 void fxh_log(const char *text)
 {
     while (*text && log_len < sizeof log_buf - 1u) log_buf[log_len++] = *text++;
@@ -315,8 +317,10 @@ int fxh_start(const FxNativeBootstrap *api, FxNativeExports *exports, const FxhC
     uintptr_t f[15];
     for (uint32_t i = 0; i < 15u; ++i) if (!(f[i] = function(api, names[i]))) return 0;
     for (uint32_t i = 0; i < FXH_EXTRA_MAX && config->extra_names[i]; ++i) {
-        uintptr_t a = function(api, config->extra_names[i]);
-        if (!a) return 0;
+        const char *name = config->extra_names[i];
+        int optional = name[0] == '?';                       /* "?name": 0 on a Port that does not have it */
+        uintptr_t a = function(api, name + optional);
+        if (!a && !optional) return 0;
         if (config->extra_out[i]) *config->extra_out[i] = a;
     }
     fw.alloc = (void *(*)(uint32_t, uint32_t))f[0];

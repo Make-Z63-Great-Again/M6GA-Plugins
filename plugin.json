@@ -1,12 +1,13 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "photofx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "native",
   "target": "z63-c201",
   "entry": "src/module.c",
   "sources": [
     "src/core/photofx.c",
+    "src/common/fxphoto.c",
     "src/common/fxhost.c",
     "src/common/fxdir.c"
   ],
