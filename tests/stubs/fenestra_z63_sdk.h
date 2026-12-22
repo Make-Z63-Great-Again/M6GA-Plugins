@@ -34,8 +34,18 @@ enum {
     FX_Z63_MENU2_CONTROL_CHOICE,
     FX_Z63_MENU2_CONTROL_ACTION,
     FX_Z63_MENU2_CONTROL_STATUS,
-    FX_Z63_MENU2_CONTROL_SUBPAGE
+    FX_Z63_MENU2_CONTROL_SUBPAGE,
+    FX_Z63_MENU2_CONTROL_RADIO,
+    FX_Z63_MENU2_CONTROL_LIST
 };
+#define FX_Z63_MENU2_LIST_MAX 65u
+#define FX_Z63_MENU2_LIST_LABEL_UTF16 24u
+#define FX_Z63_MENU2_LIST_CHUNK 12u
+#define FX_Z63_MENU2_LIST_NO_SELECTION UINT32_MAX
+typedef struct {
+    uint32_t handle, total, offset, count, selected, reserved;
+    uint16_t labels[FX_Z63_MENU2_LIST_CHUNK][FX_Z63_MENU2_LIST_LABEL_UTF16];
+} FxZ63Menu2ListChunk;
 
 typedef struct {
     uint32_t size, version;
@@ -63,6 +73,7 @@ typedef struct {
 
 _Static_assert(sizeof(FxZ63Menu2Row) == 488u, "menu v2 row ABI");
 _Static_assert(sizeof(FxZ63Menu2Update) == 148u, "menu v2 update ABI");
+_Static_assert(sizeof(FxZ63Menu2ListChunk) == 600u, "menu v2 list chunk ABI");
 _Static_assert(sizeof(FxZ63VideoColorDiag) == 72u, "Z63 video color diag ABI");
 
 #endif

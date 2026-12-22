@@ -105,6 +105,33 @@ int main(void)
           ascii_eq(change.options[2], FX_Z63_MENU2_OPTION_UTF16,
                    "Log3G10"),
           "video_color_lut update carries current choice options");
+
+    /* Self-declared OWN_PAGE rows: file list, strength, kind, route, photo link. */
+    for (uint32_t i = 0u; i < VCL_SUB_COUNT; ++i) {
+        vcl_menu_fill_sub(&row, i, 0u);
+        check(menu2_registry_validate(&row),
+              "video_color_lut own-page row passes menu v2 validation");
+        check(row.place == FX_Z63_MENU_PLACE_OWN_PAGE &&
+              row.help_zh[0] == 0u && row.help_en[0] == 0u,
+              "video_color_lut own-page row lives on own page with no hint text");
+        check(menu2_registry_add(3u, &row),
+              "video_color_lut own-page row installs");
+    }
+    check(menu2_registry_count() == VCL_SUB_COUNT,
+          "all five own-page rows install under one owner");
+    menu2_registry_release_owner(3u);
+    check(menu2_registry_count() == 0u,
+          "removing plugin clears all own-page rows");
+    {
+        char names[3][64] = {"a.cube", "b.cube", "c.cube"};
+        FxZ63Menu2ListChunk chunk;
+        vcl_menu_fill_file_chunk(&chunk, 7u, names, 3u, 1u, 0u);
+        check(chunk.handle == 7u && chunk.total == 4u &&
+              chunk.count == 4u && chunk.selected == 2u &&
+              ascii_eq(chunk.labels[1], FX_Z63_MENU2_LIST_LABEL_UTF16, "a.cube") &&
+              ascii_eq(chunk.labels[2], FX_Z63_MENU2_LIST_LABEL_UTF16, "b.cube"),
+              "file list chunk prepends off item and maps selection index");
+    }
     printf("PASS video_color_lut menu v2: %d/%d checks\n",
            checks - failures, checks);
     return failures ? 1 : 0;

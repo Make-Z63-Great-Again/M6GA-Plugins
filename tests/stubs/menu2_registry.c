@@ -61,7 +61,7 @@ int menu2_registry_validate(const FxZ63Menu2Row *row)
     if (row->place < FX_Z63_MENU_PLACE_CAT_PHOTO ||
         row->place >= FX_Z63_MENU_PLACE_COUNT ||
         row->control < FX_Z63_MENU2_CONTROL_TOGGLE ||
-        row->control > FX_Z63_MENU2_CONTROL_SUBPAGE)
+        row->control > FX_Z63_MENU2_CONTROL_LIST)
         return 0;
     if (!text_valid(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, 16u, 0) ||
         !text_valid(row->title_en, FX_Z63_MENU2_TEXT_UTF16, 16u, 0) ||
@@ -75,6 +75,11 @@ int menu2_registry_validate(const FxZ63Menu2Row *row)
             return 0;
     } else if (row->control == FX_Z63_MENU2_CONTROL_STATUS) {
         if (row->option_count != 1u || row->value)
+            return 0;
+    } else if (row->control == FX_Z63_MENU2_CONTROL_LIST) {
+        if (row->option_count ||
+            (row->value != FX_Z63_MENU2_LIST_NO_SELECTION &&
+             row->value >= FX_Z63_MENU2_LIST_MAX))
             return 0;
     } else if (row->option_count || row->value > 1u) {
         return 0;
