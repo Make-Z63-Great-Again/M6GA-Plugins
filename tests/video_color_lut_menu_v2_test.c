@@ -123,14 +123,21 @@ int main(void)
     check(menu2_registry_count() == 0u,
           "removing plugin clears all own-page rows");
     {
-        char names[3][64] = {"a.cube", "b.cube", "c.cube"};
+        char names[4][64] = {
+            "a.cube",
+            "b.cube",
+            "red_cinematic_rec2020_n-log_to_rec709_bt1886.cube",
+            "slog3sgamut3.cinetofilmic_to_rec709_bt1886.cube",
+        };
         FxZ63Menu2ListChunk chunk;
-        vcl_menu_fill_file_chunk(&chunk, 7u, names, 3u, 1u, 0u);
-        check(chunk.handle == 7u && chunk.total == 4u &&
-              chunk.count == 4u && chunk.selected == 2u &&
-              ascii_eq(chunk.labels[1], FX_Z63_MENU2_LIST_LABEL_UTF16, "a.cube") &&
-              ascii_eq(chunk.labels[2], FX_Z63_MENU2_LIST_LABEL_UTF16, "b.cube"),
-              "file list chunk prepends off item and maps selection index");
+        vcl_menu_fill_file_chunk(&chunk, 7u, names, 4u, 1u, 0u);
+        check(chunk.handle == 7u && chunk.total == 5u &&
+              chunk.count == 5u && chunk.selected == 2u &&
+              ascii_eq(chunk.labels[1], FX_Z63_MENU2_LIST_LABEL_UTF16, "a") &&
+              ascii_eq(chunk.labels[2], FX_Z63_MENU2_LIST_LABEL_UTF16, "b") &&
+              ascii_eq(chunk.labels[3], FX_Z63_MENU2_LIST_LABEL_UTF16, "cinematic") &&
+              ascii_eq(chunk.labels[4], FX_Z63_MENU2_LIST_LABEL_UTF16, "filmic"),
+              "file list chunk prepends off item, shortens labels, and maps selection index");
     }
     printf("PASS video_color_lut menu v2: %d/%d checks\n",
            checks - failures, checks);

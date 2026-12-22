@@ -50,12 +50,14 @@ typedef struct {
     uint32_t va_place;
     uint32_t log_handle;
     uint32_t va_handle;
+    uint32_t file_handle;
     uint32_t last_menu_update_val;
     int menu_update_count;
     int fail_color_commit;
     int fail_gate_persist;
     uint32_t sim_file_type;
     uint32_t pending_event_handle;
+    uint32_t pending_event_kind;
     uint32_t pending_event_val;
     int has_pending_event;
     int has_pending_ui_cmd;
@@ -82,6 +84,15 @@ typedef struct {
     int curve_committed_before_lut_done;
     int color_committed_once;
     uint32_t sim_va_mode;
+    /* Vertical LUT list & display clear tracking */
+    int lut_list_sim_enabled;
+    uint32_t dir_next_idx;
+    uint32_t lut_list_packets;
+    uint32_t lut_list_total;
+    uint32_t lut_list_log;
+    char lut_list_names[32][64];
+    uint32_t list_meta_mask;
+    uint32_t display_clear_count;
 } SimState;
 
 static SimState g_sim;
@@ -174,7 +185,41 @@ static void pump_exchange(void) {
                     g_sim.va_place = row.place;
                     g_sim.va_handle = 2u;
                     out.value[0] = 2u;
+                } else if (strcmp(row.id, "videocol.file") == 0) {
+                    assert(row.control == FX_Z63_MENU2_CONTROL_LIST);
+                    g_sim.file_handle = 3u;
+                    out.value[0] = 3u;
+                } else if (strcmp(row.id, "videocol.str") == 0) {
+                    out.value[0] = 4u;
+                } else if (strcmp(row.id, "videocol.kind") == 0) {
+                    out.value[0] = 5u;
+                } else if (strcmp(row.id, "videocol.route") == 0) {
+                    out.value[0] = 6u;
+                } else if (strcmp(row.id, "videocol.photo") == 0) {
+                    out.value[0] = 7u;
+                } else {
+                    out.value[0] = 8u;
                 }
+            } else if (op == FX_Z63_MENU2_LIST_SET) {
+                FxZ63Menu2ListChunk chunk;
+                memcpy(&chunk, req->data, sizeof(chunk));
+                assert(chunk.count <= FX_Z63_MENU2_LIST_CHUNK);
+                assert(chunk.total <= FX_Z63_MENU2_LIST_MAX);
+                if (chunk.offset == 0u) {
+                    memset(g_sim.lut_list_names, 0, sizeof(g_sim.lut_list_names));
+                    g_sim.lut_list_total = chunk.total;
+                    g_sim.lut_list_log = g_sim.last_view.log_type;
+                }
+                for (uint32_t i = 0u; i < chunk.count && chunk.offset + i < 32u; ++i) {
+                    uint32_t k = 0u;
+                    while (k < 63u && k < FX_Z63_MENU2_LIST_LABEL_UTF16 && chunk.labels[i][k]) {
+                        g_sim.lut_list_names[chunk.offset + i][k] =
+                            chunk.labels[i][k] < 128u ? (char)chunk.labels[i][k] : '?';
+                        ++k;
+                    }
+                    g_sim.lut_list_names[chunk.offset + i][k] = '\0';
+                }
+                ++g_sim.lut_list_packets;
             } else if (op == FX_Z63_MENU2_UPDATE) {
                 FxZ63Menu2Update up;
                 memcpy(&up, req->data, sizeof(up));
@@ -186,10 +231,13 @@ static void pump_exchange(void) {
                 uint32_t h = 0u;
                 memcpy(&h, req->data, sizeof(h));
                 if (g_sim.has_pending_event && h == g_sim.pending_event_handle) {
-                    FxZ63Menu2Event ev = {h, FX_Z63_MENU2_CONTROL_CHOICE, g_sim.pending_event_val, 0u};
+                    uint32_t kind = g_sim.pending_event_kind
+                        ? g_sim.pending_event_kind : FX_Z63_MENU2_CONTROL_CHOICE;
+                    FxZ63Menu2Event ev = {h, kind, g_sim.pending_event_val, 0u};
                     memcpy(out.data, &ev, sizeof(ev));
                     out.bytes = (uint32_t)sizeof(ev);
                     g_sim.has_pending_event = 0;
+                    g_sim.pending_event_kind = 0u;
                 } else {
                     out.result = (uint32_t)FX_EMPTY;
                 }
@@ -222,9 +270,13 @@ static void pump_exchange(void) {
                 memcpy(&g_sim.last_diag, req->data, sizeof(g_sim.last_diag));
                 g_sim.diag_published = 1;
                 if (g_sim.last_diag.err != 0u) {
-                    g_sim.saw_diag_err = 1;
-                    strncpy(g_sim.saw_diag_svc, g_sim.last_diag.svc, 15);
-                    g_sim.saw_diag_retry = g_sim.last_diag.retry;
+                    if (!g_sim.saw_diag_err) {
+                        g_sim.saw_diag_err = 1;
+                        memcpy(g_sim.saw_diag_svc, g_sim.last_diag.svc, 15);
+                        g_sim.saw_diag_svc[15] = '\0';
+                    }
+                    if (g_sim.last_diag.retry > g_sim.saw_diag_retry)
+                        g_sim.saw_diag_retry = g_sim.last_diag.retry;
                 }
             } else if (subop == FX_Z63_VIDEO_COLOR_STAGE_CURVE ||
                        subop == FX_Z63_VIDEO_COLOR_COMMIT) {
@@ -275,7 +327,8 @@ static void pump_exchange(void) {
                 memcpy(&fr, req->data, sizeof(fr));
                 if (strcmp(fr.name, "LUT.CFG") == 0) {
                     out.value[0] = 500u;
-                } else if (strcmp(fr.name, "LUTS\\LOG3G10\\red.cube") == 0) {
+                } else if (strcmp(fr.name, "LUTS\\LOG3G10\\red.cube") == 0 ||
+                           strncmp(fr.name, "LUTS\\SLOG3\\slog_", 16) == 0) {
                     g_sim.lut_sim_pos = 0u;
                     out.value[0] = 501u;
                 } else {
@@ -333,15 +386,35 @@ static void pump_exchange(void) {
             } else if (subop == FX_FILE_CLOSE) {
                 out.result = (uint32_t)FX_OK;
             } else if (subop == FX_FILE_DIRECTORY_OPEN) {
-                out.value[0] = 502u;
+                g_sim.dir_next_idx = 0u;
+                /* Match real fx_slot_pool_take(): 64-bit generation|index token! */
+                out.value[0] = (UINT64_C(1) << 32) | 502u;
                 out.result = (uint32_t)FX_OK;
             } else if (subop == FX_FILE_DIRECTORY_NEXT) {
-                out.result = (uint32_t)FX_EMPTY;
+                assert(req->arg[3] == ((UINT64_C(1) << 32) | 502u));
+                if (g_sim.lut_list_sim_enabled && g_sim.dir_next_idx < 10u) {
+                    FxFileDirectoryEntry ent;
+                    memset(&ent, 0, sizeof(ent));
+                    char tmp[32];
+                    int tlen = snprintf(tmp, sizeof(tmp),
+                                        "slog_%02u.cube", g_sim.dir_next_idx++);
+                    for (int k = 0; k < tlen; ++k)
+                        ent.name[k] = (uint16_t)(uint8_t)tmp[k];
+                    memcpy(out.data, &ent, sizeof(ent));
+                    out.bytes = (uint32_t)sizeof(ent);
+                    out.result = (uint32_t)FX_OK;
+                } else {
+                    out.result = (uint32_t)FX_EMPTY;
+                }
             } else if (subop == FX_FILE_DIRECTORY_CLOSE) {
+                assert(req->arg[3] == ((UINT64_C(1) << 32) | 502u));
                 out.result = (uint32_t)FX_OK;
             } else {
                 out.result = (uint32_t)FX_CAPABILITY;
             }
+        } else if (strcmp(b->name, FX_Z63_VIDEO_LOG_DISPLAY_BINDING) == 0) {
+            if (subop == FX_Z63_VIDEO_LOG_DISPLAY_CLEAR)
+                ++g_sim.display_clear_count;
         }
     }
 
@@ -606,6 +679,27 @@ static void run_bulk_lut_tests(uint32_t gen) {
     printf("PASS bulk_lut_monitor_nonblocking (bytes=%u bulk_reads=%u va_staged=%u)\n",
            cube_len, g_sim.lut_bulk_reads, g_sim.va_staged_count);
 
+    /* Case A2: Switch Log3G10 -> S-Log3 -> Log3G10: RAM cache must satisfy
+     * the return switch with ZERO SD card .cube reads and ZERO extra parse. */
+    uint32_t reads_before = g_sim.lut_bulk_reads;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u; /* S-Log3 */
+    step_sim(&mod, 60);
+    assert(g_sim.last_view.log_type == 1u);
+    assert(g_sim.last_view.lut_active == 0u);
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u; /* Log3G10 again */
+    step_sim(&mod, 80);
+    assert(g_sim.lut_bulk_reads == reads_before);
+    assert(g_sim.lut_chunk_reads == 0u);
+    assert(g_sim.last_view.log_type == 2u);
+    assert(g_sim.last_view.curve_active == 1u);
+    assert(g_sim.last_view.lut_active == 1u);
+    assert(g_sim.last_view.lut_error == 0u);
+    printf("PASS bulk_lut_ram_cache_hit (reused with 0 extra reads)\n");
+
     /* Case B: BOTH route (3) + FX_FILE_READ_MODULE refused -> transparent
      * fallback to FX_FILE_READ (688 B) still loads the cube cleanly. */
     memset(&g_sim, 0, sizeof(g_sim));
@@ -633,6 +727,113 @@ static void run_bulk_lut_tests(uint32_t gen) {
     free(cube);
 }
 
+static void run_lut_list_and_no_flash_test(uint32_t gen) {
+    uint32_t cube_len = 0u;
+    uint8_t *cube = build_33_cube(&cube_len);
+    memset(&g_sim, 0, sizeof(g_sim));
+    g_sim.gate_on = 1u;
+    g_sim.lut_sim_enabled = 1;
+    g_sim.lut_list_sim_enabled = 1;
+    g_sim.lut_sim_route = 1u;
+    g_sim.lut_sim_data = cube;
+    g_sim.lut_sim_len = cube_len;
+    FxServiceModule mod;
+    memset(&mod, 0, sizeof(mod));
+    mod.base.abi = FX_ABI;
+    mod.base.bytes = (uint32_t)sizeof(mod);
+    mod.service_abi = FX_SERVICE_ABI;
+    mod.owner = 42u;
+    mod.generation = gen;
+    mod.exchange = &g_sim.exchange;
+
+    /* Select S-Log3 first, then trigger scan -> expects 11 entries (Off + 10 files) via CONTROL_LIST. */
+    step_sim(&mod, 120);
+    assert(g_sim.file_handle != 0u);
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u; /* S-Log3 */
+    step_sim(&mod, 120);
+    assert(g_sim.last_view.log_type == 1u);
+
+    g_sim.lut_list_packets = 0u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SCAN;
+    g_sim.pending_ui_arg0 = 1u;
+    step_sim(&mod, 200);
+    assert(g_sim.lut_list_total == 11u);
+    assert(g_sim.lut_list_log == 1u);
+    assert(g_sim.lut_list_packets >= 1u);
+    assert(strcmp(g_sim.lut_list_names[1], "slog_00") == 0);
+    assert(strcmp(g_sim.lut_list_names[10], "slog_09") == 0);
+
+    /* Direct index select via CONTROL_LIST (10 -> slog_09.cube, bypassing 4-slot paging). */
+    g_sim.lut_sim_pos = 0u;
+    g_sim.va_staged_count = 0u;
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.file_handle;
+    g_sim.pending_event_kind = FX_Z63_MENU2_CONTROL_LIST;
+    g_sim.pending_event_val = 10u; /* 0=Off, 1..10 = files 0..9 */
+    step_sim(&mod, 240);
+    assert(g_sim.last_view.lut_selected == 1u);
+    assert(g_sim.last_view.lut_file_idx == 9u);
+    assert(strcmp(g_sim.last_view.file_name, "slog_09.cube") == 0);
+    assert(g_sim.last_view.lut_active == 1u);
+    assert(g_sim.va_staged_count >= 1u);
+
+    /* Direct Off via CONTROL_LIST (0 -> Off). */
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.file_handle;
+    g_sim.pending_event_kind = FX_Z63_MENU2_CONTROL_LIST;
+    g_sim.pending_event_val = 0u;
+    step_sim(&mod, 120);
+    assert(g_sim.last_view.lut_selected == 0u);
+    assert(g_sim.last_view.lut_active == 0u);
+
+    /* S-Log3 -> Log3G10 must NOT call DISPLAY_CLEAR (no N-Log flash). */
+    uint32_t clears_before = g_sim.display_clear_count;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u; /* Log3G10 */
+    step_sim(&mod, 120);
+    assert(g_sim.last_view.log_type == 2u);
+    assert(g_sim.display_clear_count == clears_before);
+
+    /* Log3G10 -> N-Log MUST clear display back to stock. */
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 0u; /* N-Log */
+    step_sim(&mod, 80);
+    assert(g_sim.last_view.log_type == 0u);
+    assert(g_sim.display_clear_count > clears_before);
+
+    /* Replicate real camera fx_worker_pace_reply(): 100 ms sleep on FX_EMPTY.
+     * Verify VCL_UI_PHASE_POLL is NEVER starved by gate_poll_at! */
+    g_sim.lut_list_packets = 0u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SCAN;
+    g_sim.pending_ui_arg0 = 1u;
+    for (int t = 0; t < 200; ++t) {
+        mod.time_ms = g_sim.now_ms;
+        pump_exchange();
+        assert(fenestra_module_entry(&mod.base) == 0);
+        /* On FX_EMPTY reply, jump 100 ms like fx_worker_pace_reply(). */
+        if (!g_sim.pending &&
+            g_sim.exchange.reply.result == (uint32_t)FX_EMPTY &&
+            g_sim.exchange.reply.sequence == g_sim.exchange.request.sequence)
+            g_sim.now_ms += 100u;
+        else
+            g_sim.now_ms += 1u;
+        if (g_sim.lut_list_packets >= 1u && g_sim.has_pending_ui_cmd == 0)
+            break;
+    }
+    assert(g_sim.has_pending_ui_cmd == 0);
+    assert(g_sim.last_diag.ui_cmd >= 1u);
+
+    free(cube);
+    printf("PASS lut_list_scroll_idx_and_no_nlog_flash (ui_cmd=%u)\n",
+           g_sim.last_diag.ui_cmd);
+}
+
 int main(void) {
     uint32_t gen = 1u;
     for (int i = 0; i < 6; ++i) {
@@ -646,7 +847,9 @@ int main(void) {
     run_scenario(-1, 0, 250u, 1, 0u, 1, gen++);
     printf("PASS late_app_ready_ar3_auto_enable_slog3\n");
     run_log_roundtrip_and_rollback(gen++);
-    run_bulk_lut_tests(gen++);
+    run_bulk_lut_tests(gen);
+    gen += 4u;
+    run_lut_list_and_no_flash_test(gen++);
     printf("ALL videocol resilience + bulk LUT scenarios passed\n");
     return 0;
 }

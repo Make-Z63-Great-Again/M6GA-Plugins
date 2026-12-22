@@ -242,6 +242,48 @@ void vcl_menu_update_sub(FxZ63Menu2Update *change, uint32_t which,
     change->value = value < max_n ? value : 0u;
 }
 
+static int ascii_eq_at(const char *s, uint32_t len, uint32_t pos, const char *lit)
+{
+    uint32_t i = 0u;
+    while (lit[i]) {
+        if (pos + i >= len || s[pos + i] != lit[i])
+            return 0;
+        ++i;
+    }
+    return 1;
+}
+
+static void format_lut_label(char out[64], const char *name)
+{
+    uint32_t nlen = 0u;
+    while (nlen < 63u && name[nlen])
+        ++nlen;
+    if (nlen > 5u && ascii_eq_at(name, nlen, nlen - 5u, ".cube"))
+        nlen -= 5u;
+    else if (nlen > 4u && ascii_eq_at(name, nlen, nlen - 4u, ".cub"))
+        nlen -= 4u;
+    uint32_t start = 0u;
+    if (ascii_eq_at(name, nlen, 0u, "red_") && nlen > 4u)
+        start = 4u;
+    else if (ascii_eq_at(name, nlen, 0u, "slog3sgamut3.cineto") && nlen > 19u)
+        start = 19u;
+    uint32_t end = nlen;
+    if (end - start > 31u && ascii_eq_at(name, end, end - 31u, "_rec2020_n-log_to_rec709_bt1886"))
+        end -= 31u;
+    else if (end - start > 17u && ascii_eq_at(name, end, end - 17u, "_to_rec709_bt1886"))
+        end -= 17u;
+    else if (end - start > 32u && ascii_eq_at(name, end, end - 32u, "_bt2020_to_rec709_bt1886_size_33"))
+        end -= 32u;
+    uint32_t pos = 0u;
+    for (uint32_t i = start; i < end && pos < 63u; ++i)
+        out[pos++] = name[i];
+    if (pos == 0u) {
+        for (uint32_t i = 0u; i < nlen && pos < 63u; ++i)
+            out[pos++] = name[i];
+    }
+    out[pos] = '\0';
+}
+
 void vcl_menu_fill_file_chunk(FxZ63Menu2ListChunk *chunk, uint32_t handle,
                               const char (*names)[64], uint32_t file_count,
                               uint32_t selected_file_idx, uint32_t offset)
@@ -263,9 +305,12 @@ void vcl_menu_fill_file_chunk(FxZ63Menu2ListChunk *chunk, uint32_t handle,
     chunk->selected = selected;
     for (uint32_t i = 0u; i < count; ++i) {
         uint32_t g = offset + i;
-        if (g == 0u)
+        if (g == 0u) {
             PUT_TEXT(chunk->labels[i], u"关闭");
-        else
-            put_ascii(chunk->labels[i], FX_Z63_MENU2_LIST_LABEL_UTF16, names[g - 1u]);
+        } else {
+            char short_name[64];
+            format_lut_label(short_name, names[g - 1u]);
+            put_ascii(chunk->labels[i], FX_Z63_MENU2_LIST_LABEL_UTF16, short_name);
+        }
     }
 }

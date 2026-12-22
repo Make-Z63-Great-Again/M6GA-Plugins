@@ -285,21 +285,26 @@ static int parse_line(vcl_lut3d_parser *parser)
     parser->started = 1;
     if (parser->entries >= parser->total)
         goto bad;
-    uint16_t rgb[3];
+    uint32_t entry = parser->entries;
+    uint32_t red = entry % parser->size;
+    uint32_t green = (entry / parser->size) % parser->size;
+    uint32_t blue = entry / (parser->size * parser->size);
+    uint32_t step = parser->size == 65u ? 4u : parser->size == 33u ? 2u : 1u;
+    int keep = ((red % step) == 0u && (green % step) == 0u &&
+                (blue % step) == 0u);
+    uint16_t rgb[3] = {0u, 0u, 0u};
     for (uint32_t ch = 0u; ch < 3u; ch++) {
         uint64_t num, den;
         if (parse_decimal(tok[ch], &num, &den) != 0) {
             parser->error = VCL_LUT3D_ERR_RANGE;
             goto bad;
         }
-        to_q16(num, den, &rgb[ch]);
+        /* Still validate every discarded entry, but avoid 64-bit division
+         * on the 7/8 (33^3) or 63/64 (65^3) rows that are downsampled away. */
+        if (keep)
+            to_q16(num, den, &rgb[ch]);
     }
-    uint32_t entry = parser->entries;
-    uint32_t red = entry % parser->size;
-    uint32_t green = (entry / parser->size) % parser->size;
-    uint32_t blue = entry / (parser->size * parser->size);
-    uint32_t step = parser->size == 65u ? 4u : parser->size == 33u ? 2u : 1u;
-    if ((red % step) == 0u && (green % step) == 0u && (blue % step) == 0u) {
+    if (keep) {
         uint32_t grid = VCL_LUT3D_MAX_SIZE;
         uint32_t index = ((blue / step) * grid + (green / step)) * grid + (red / step);
         parser->table[index * 3u + 0u] = rgb[0];
