@@ -1834,9 +1834,6 @@ static void finish_scan(uint32_t error)
     vcl.ui_dir_handle = 0u;
     vcl.ui_scan_done = 1u;
     vcl.ui_scan_wanted = 0u;
-    if (error == (uint32_t)VCL_LUT3D_ERR_INPUT &&
-        vcl.ui_dir_entries != 0u)
-        error = 0u;
     vcl.ui_lut_error = (int32_t)error;
     vcl.ui_page = 0u;
     ui_refresh_selection();
@@ -1912,13 +1909,11 @@ static void handle_ui_reply(const FxServiceModule *api,
             }
         } else if (result == FX_EMPTY ||
                    (result == FX_OK && reply->bytes == 0u)) {
-            int32_t error = vcl.ui_dir_entries ? 0 :
-                            VCL_LUT3D_ERR_INPUT;
+            vcl.ui_lut_error = 0;
             if (vcl.ui_dir_handle)
                 vcl.step = VCL_STEP_DIR_CLOSE;
             else
-                finish_scan((uint32_t)error);
-            vcl.ui_lut_error = error;
+                finish_scan(0u);
         } else {
             vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
             if (vcl.ui_dir_handle)
@@ -1929,8 +1924,7 @@ static void handle_ui_reply(const FxServiceModule *api,
         break;
     case VCL_UI_PHASE_DIR_CLOSE:
         finish_scan(vcl.ui_lut_error < 0 ? (uint32_t)vcl.ui_lut_error :
-                    (vcl.ui_dir_entries ? 0u :
-                     (uint32_t)VCL_LUT3D_ERR_INPUT));
+                    0u);
         break;
     case VCL_UI_PHASE_QUERY_FORMAT: {
         FxZ63VideoToneState state;

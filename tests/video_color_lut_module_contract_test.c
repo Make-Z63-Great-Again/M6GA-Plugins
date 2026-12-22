@@ -40,6 +40,7 @@ static uint32_t cfg_present;
 static uint32_t cfg_legacy_v1;
 static uint32_t lut_present;
 static uint32_t dir_has_red;
+static uint32_t dir_open_fail;
 static uint32_t dir_entry_index;
 static uint8_t lut_data[30000];
 static uint32_t lut_data_len;
@@ -126,6 +127,7 @@ static void reset_module(void)
     cfg_legacy_v1 = 0u;
     lut_present = 0u;
     dir_has_red = 0u;
+    dir_open_fail = 0u;
     dir_entry_index = 0u;
     lut_data_len = 0u;
     lut_pos = 0u;
@@ -511,6 +513,11 @@ static void respond(const FxServiceRequest *request)
         uint32_t op = (uint32_t)request->arg[2];
         if (op == FX_FILE_DIRECTORY_OPEN) {
             ++dir_open_calls;
+            if (dir_open_fail) {
+                reply.result = FX_IO;
+                exchange.reply = reply;
+                return;
+            }
             uint32_t n = request->bytes < sizeof(opened_dir)
                 ? request->bytes : (uint32_t)sizeof(opened_dir) - 1u;
             memset(opened_dir, 0, sizeof(opened_dir));
@@ -687,10 +694,11 @@ int main(void)
           "S-Log3 commits through the N-Log tone-2 carrier");
     check(text_eq(opened_dir, "LUTS\\SLOG3") &&
           dir_close_calls >= 1u &&
-          (int32_t)published_view.lut_error == VCL_LUT3D_ERR_INPUT &&
+          (int32_t)published_view.lut_error == 0 &&
           published_view.lut_selected == 0u &&
+          published_view.lut_file_idx == VCL_LUT3D_FILE_OFF &&
           published_view.lut_active == 0u,
-          "empty S-Log3 LUT folder reports -7 while built-in Log stays active");
+          "empty S-Log3 LUT folder is normal while built-in Log stays active");
     check(va_stage_calls == 0u && tone_set_calls == 0u &&
           published_view.curve_active == 1u &&
           published_view.curve_type == VCL_LOG_SLOG3,
@@ -838,6 +846,20 @@ int main(void)
           (int32_t)published_view.log_error == -7 &&
           !(published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE),
           "cleanup finishes only after restore and retains the DIAG error");
+
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    dir_open_fail = 1u;
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    check((int32_t)published_view.lut_error == VCL_LUT3D_ERR_IO &&
+          published_view.lut_selected == 0u &&
+          published_view.lut_active == 0u &&
+          published_view.curve_active == 1u &&
+          published_view.curve_type == VCL_LOG_LOG3G10,
+          "unreadable LUT folder keeps the IO error and built-in Log");
 
     check(max_request_bytes <= FX_SERVICE_BYTES && max_request_bytes > 0u,
           "every request stayed inside the fixed exchange payload");
