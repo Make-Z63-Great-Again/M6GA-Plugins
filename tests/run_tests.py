@@ -841,6 +841,41 @@ def test_desqueeze_policy_host() -> None:
         check("desqueeze: policy host tests", ok, summary)
 
 
+def run_module_host_test(plugin_id: str, test_name: str) -> None:
+    """Build one plugin with a host test of its service calls, and run it."""
+    sdk_dir = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk_dir:
+        print(f"[SKIP] {plugin_id}: module host test "
+              "(set FENESTRA_SDK_DIR to an exported SDK)")
+        return
+    compiler = find_c_compiler()
+    check(f"{plugin_id}: C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / plugin_id
+    with tempfile.TemporaryDirectory(prefix="m6ga-module-") as temporary:
+        binary = Path(temporary) / "module_test.exe"
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(Path(sdk_dir) / "include"), "-I", str(plugin / "include"),
+            *(str(path) for path in sorted((plugin / "src").glob("*.c"))),
+            str(ROOT / "tests" / test_name), "-o", str(binary),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120)
+        check(f"{plugin_id}: module host test builds", built.returncode == 0,
+              (built.stdout + built.stderr).strip()[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=30)
+        lines = (result.stdout + result.stderr).splitlines()
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        check(f"{plugin_id}: module host test", result.returncode == 0,
+              "; ".join(failed[:3] or lines[-1:]))
+
+
 def test_service_contracts() -> None:
     for plugin, expected in EXPECTED_SERVICES.items():
         plugin_dir = ROOT / "plugins" / plugin
@@ -1332,6 +1367,8 @@ def main() -> int:
     test_menu2_toggle_sequence()
     test_opengate_policy()
     test_desqueeze_policy_host()
+    run_module_host_test("desqueeze", "desqueeze_module_contract_test.c")
+    run_module_host_test("wav_shutter", "wav_shutter_module_test.c")
     test_service_contracts()
     test_policy_hosts()
     test_raw_precapture_module_contract()

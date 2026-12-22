@@ -12,7 +12,7 @@
 
 enum {
     OP_NONE = 0u,
-    OP_OPEN_MENU, OP_M2_REG, OP_M2_UPD, OP_M2_POLL,
+    OP_OPEN_FILES, OP_OPEN_MENU, OP_M2_REG, OP_M2_UPD, OP_M2_POLL,
     OP_OPEN_SERVICE, OP_CONFIGURE,
     OP_QUERY, OP_NEXT_EVENT,
     OP_FILE_OPEN, OP_FILE_SIZE, OP_FILE_SEEK0, OP_FILE_READ,
@@ -240,6 +240,13 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
 {
     const uint32_t current = op;
     switch (current) {
+    case OP_OPEN_FILES:
+        if (r->result == FX_OK && r->value[0])
+            file_binding = r->value[0];
+        else
+            schedule_retry(api);
+        op = OP_NONE;
+        break;
     case OP_OPEN_MENU:
         if (r->result == FX_OK && r->value[0]) {
             menu_binding = r->value[0];
@@ -536,9 +543,10 @@ int fenestra_module_entry(const FxModuleServices *base)
         return 0;
     }
     if (!file_binding) {
-        if (fx_sdk_open(&client, api, FX_Z63_FILE_BINDING,
+        if (api->time_ms >= next_poll_at &&
+            fx_sdk_open(&client, api, FX_Z63_FILE_BINDING,
                         FX_Z63_FILE_VERSION) == FX_OK)
-            op = OP_NONE;
+            op = OP_OPEN_FILES;
         return 0;
     }
     submit_next(api);

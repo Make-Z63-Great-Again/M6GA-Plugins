@@ -68,7 +68,8 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "z63.menu",
-        "z63.gate"
+        "z63.gate",
+        "camera.video.desqueeze"
       ],
       "default_state": "disabled",
       "source_dir": "plugins/desqueeze"

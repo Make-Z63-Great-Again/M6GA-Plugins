@@ -16,7 +16,8 @@
   "feature_id": "org.m6ga.desqueeze",
   "requires": [
     "z63.menu",
-    "z63.gate"
+    "z63.gate",
+    "camera.video.desqueeze"
   ],
   "provides": [],
   "conflicts": [],
