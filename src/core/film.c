@@ -176,44 +176,56 @@ static uint32_t cell_size(uint32_t v, uint32_t cells)        /* cells of the sam
     return s < 32u ? 32u : s;
 }
 
-int film_haze_measure(const FilmImage *im, const FilmTables *t, FilmWork *w, FilmAir *air)
+int film_haze_begin(const FilmImage *im, const FilmTables *t, FilmWork *w)
 {
-    static const uint16_t part[FILM_HAZES] = {0, 100, 150, 205};         /* how much of the haze goes, 1/256 */
     uint32_t cw = cell_size(im->w, FILM_GRID_W), ch = cell_size(im->h, FILM_GRID_H);
     uint32_t gw = (im->w + cw - 1u) / cw, gh = (im->h + ch - 1u) / ch;
     if (!t->haze || gw < 4u || gh < 4u || gw > FILM_GRID_W || gh > FILM_GRID_H) return 0;
+    for (uint32_t i = 0; i < 256; ++i) w->hist[i] = 0, w->light[i][0] = w->light[i][1] = w->light[i][2] = 0;
+    return 1;
+}
+
+/* darkest colour channel, averaged over 8x8-spaced samples of each cell; its low part per cell */
+void film_haze_row(const FilmImage *im, FilmWork *w, uint32_t y, const uint8_t *yr, const uint8_t *cr)
+{
+    uint32_t cw = cell_size(im->w, FILM_GRID_W), ch = cell_size(im->h, FILM_GRID_H), gw = (im->w + cw - 1u) / cw;
     uint32_t cbi = im->swap ? 1u : 0u;
-    /* darkest colour channel, averaged over 8x8-spaced samples of each cell; its low part per cell */
-    uint32_t *hist = w->hist, samples = 0;
-    for (uint32_t i = 0; i < 256; ++i) hist[i] = 0;
-    for (uint32_t gy = 0; gy < gh; ++gy)
-        for (uint32_t gx = 0; gx < gw; ++gx) {
-            uint32_t least = 255, sum = 0, n = 0;
-            for (uint32_t y = gy * ch; y < (gy + 1u) * ch && y < im->h; y += 8u) {
-                const uint8_t *yr = im->y + (uint64_t)y * im->y_stride, *cr = im->c + (uint64_t)y * im->c_stride;
-                for (uint32_t x = gx * cw; x < (gx + 1u) * cw && x + 1u < im->w; x += 8u) {
-                    int32_t l = (yr[x] + yr[x + 1u] + 1) >> 1, b = cr[(x & ~1u) + cbi] - 128, r = cr[(x & ~1u) + (cbi ^ 1u)] - 128;
-                    int32_t R = l + ((359 * r) >> 8), G = l - ((88 * b + 183 * r) >> 8), B = l + ((454 * b) >> 8);
-                    int32_t m = clampi(R < G ? (R < B ? R : B) : (G < B ? G : B), 0, 255);
-                    if ((uint32_t)m < least) least = (uint32_t)m;
-                    sum += (uint32_t)m; ++n; ++hist[m]; ++samples;
-                }
-            }
-            w->veil[gy * FILM_GRID_W + gx] = (uint8_t)(n ? (3u * least + sum / n) / 4u : 0u);
-        }
+    if (y % ch == 0) for (uint32_t gx = 0; gx < gw; ++gx) w->least[gx] = 255, w->sum[gx] = w->n[gx] = 0;
+    for (uint32_t x = 0; x + 1u < im->w; x += 8u) {
+        int32_t l = (yr[x] + yr[x + 1u] + 1) >> 1, b = cr[x + cbi] - 128, r = cr[x + (cbi ^ 1u)] - 128;
+        int32_t R = l + ((359 * r) >> 8), G = l - ((88 * b + 183 * r) >> 8), B = l + ((454 * b) >> 8);
+        int32_t m = clampi(R < G ? (R < B ? R : B) : (G < B ? G : B), 0, 255);
+        uint32_t gx = x / cw;
+        if ((uint32_t)m < w->least[gx]) w->least[gx] = (uint32_t)m;
+        w->sum[gx] += (uint32_t)m; ++w->n[gx]; ++w->hist[m];
+        w->light[m][0] += l; w->light[m][1] += b; w->light[m][2] += r;
+    }
+    if (y % ch + 8u >= ch || y + 8u >= im->h)                   /* the last sampled row of these cells */
+        for (uint32_t gx = 0; gx < gw; ++gx)
+            w->veil[y / ch * FILM_GRID_W + gx] = (uint8_t)(w->n[gx] ? (3u * w->least[gx] + w->sum[gx] / w->n[gx]) / 4u : 0u);
+}
+
+int film_haze_measure(const FilmImage *im, const FilmTables *t, FilmWork *w, FilmAir *air)
+{
+    if (!film_haze_begin(im, t, w)) return 0;
+    for (uint32_t y = 0; y < im->h; y += 8u)
+        film_haze_row(im, w, y, im->y + (uint64_t)y * im->y_stride, im->c + (uint64_t)y * im->c_stride);
+    return film_haze_end(im, t, w, air);
+}
+
+int film_haze_end(const FilmImage *im, const FilmTables *t, FilmWork *w, FilmAir *air)
+{
+    static const uint16_t part[FILM_HAZES] = {0, 100, 150, 205};         /* how much of the haze goes, 1/256 */
+    uint32_t cw = cell_size(im->w, FILM_GRID_W), ch = cell_size(im->h, FILM_GRID_H);
+    uint32_t gw = (im->w + cw - 1u) / cw, gh = (im->h + ch - 1u) / ch, samples = 0;
+    for (uint32_t i = 0; i < 256; ++i) samples += w->hist[i];
     if (!samples) return 0;
     /* the air light: mean colour of the haziest half percent */
     uint32_t top = samples / 200u + 1u, level = 255, count = 0;
-    while (level > 0 && (count += hist[level]) < top) --level;
+    while (level > 0 && (count += w->hist[level]) < top) --level;
     int64_t sy = 0, sb = 0, sr = 0, sn = 0;
-    for (uint32_t y = 0; y < im->h; y += 8u) {
-        const uint8_t *yr = im->y + (uint64_t)y * im->y_stride, *cr = im->c + (uint64_t)y * im->c_stride;
-        for (uint32_t x = 0; x + 1u < im->w; x += 8u) {
-            int32_t l = (yr[x] + yr[x + 1u] + 1) >> 1, b = cr[x + cbi] - 128, r = cr[x + (cbi ^ 1u)] - 128;
-            int32_t R = l + ((359 * r) >> 8), G = l - ((88 * b + 183 * r) >> 8), B = l + ((454 * b) >> 8);
-            int32_t m = clampi(R < G ? (R < B ? R : B) : (G < B ? G : B), 0, 255);
-            if ((uint32_t)m >= level) { sy += l; sb += b; sr += r; ++sn; }
-        }
+    for (uint32_t i = level; i < 256; ++i) {
+        sy += w->light[i][0]; sb += w->light[i][1]; sr += w->light[i][2]; sn += w->hist[i];
     }
     if (!sn) return 0;
     air->y = (int32_t)(sy / sn); air->cb = (int32_t)(sb / sn) / 2 + 128; air->cr = (int32_t)(sr / sn) / 2 + 128;
@@ -327,7 +339,7 @@ void film_rows(const FilmImage *im, const FilmTables *t, const FilmWork *w, cons
                uint32_t first, uint32_t count)
 {
     for (uint32_t r = first; r < first + count && r < im->h; ++r) {
-        uint8_t *y = im->y + (uint64_t)r * im->y_stride, *c = im->c + (uint64_t)r * im->c_stride;
+        uint8_t *y = im->y + (uint64_t)(r - im->top) * im->y_stride, *c = im->c + (uint64_t)(r - im->top) * im->c_stride;
         if (air) haze_row(im, w, air, y, c, r);
         if (t->look) look_row(t, y, c, im->w, im->swap);
         if (t->grain) grain_row(t, w, y, im->w, r, seed);
