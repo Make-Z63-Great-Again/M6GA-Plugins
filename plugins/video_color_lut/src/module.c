@@ -1788,7 +1788,8 @@ static void handle_menu_reply(const FxServiceModule *api,
             if (accept_log_choice(event.value)) {
                 vcl.diag_rej = 0u;
                 vcl.menu_update_pending = 1u;
-                vcl.menu_persist_pending = 1u;
+                /* Do not persist GATE.CFG on every curve switch: VCL_MENU_SET_GATE
+                 * already sets menu_persist_pending when the gate bit changes. */
             } else {
                 vcl.diag_rej = 3u; /* same (already applied/pending from UI cmd) */
             }
@@ -2913,8 +2914,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (vcl.client.pending)
         return 0;
-    if (vcl.gate_set_pending || vcl.menu_persist_pending ||
-        vcl.menu_update_pending || vcl.menu_va_update_pending) {
+    if (vcl.gate_set_pending) {
         run_menu_tail(api);
         return 0;
     }
@@ -2941,6 +2941,11 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (vcl.cycle_requested && vcl.legacy_gate_on) {
         (void)run_apply(api);
+        return 0;
+    }
+    if (vcl.menu_persist_pending || vcl.menu_update_pending ||
+        vcl.menu_va_update_pending) {
+        run_menu_tail(api);
         return 0;
     }
     if (vcl.ui_save_wanted && vcl.legacy_gate_on &&

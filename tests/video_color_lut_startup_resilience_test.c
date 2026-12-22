@@ -53,6 +53,7 @@ typedef struct {
     uint32_t last_menu_update_val;
     int menu_update_count;
     int fail_color_commit;
+    int fail_gate_persist;
     uint32_t sim_file_type;
     uint32_t pending_event_handle;
     uint32_t pending_event_val;
@@ -191,6 +192,8 @@ static void pump_exchange(void) {
                 ++g_sim.gate_set_calls;
             } else if (subop == FX_Z63_GATE_PERSIST) {
                 ++g_sim.gate_persist_calls;
+                if (g_sim.fail_gate_persist)
+                    out.result = (uint32_t)FX_BUSY;
             }
         } else if (strcmp(b->name, FX_Z63_VIDEO_COLOR_BINDING) == 0) {
             delay = g_sim.delay_ms;
@@ -429,6 +432,24 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     assert(g_sim.last_view.curve_active == 1u);
     printf("PASS ft2_no_livelock_then_ft3_slog3 (loops=%u m2=%u ui=%u)\n",
            g_sim.last_diag.loops, g_sim.last_diag.m2_ev, g_sim.last_diag.ui_cmd);
+
+    /* 7) Switching S-Log3 -> Log3G10 with gate already ON must NOT call
+     * gate_persist and must commit Log3G10 even if gate_persist would return
+     * FX_BUSY (regression for real-camera DSC_3365 -> DSC_3366). */
+    g_sim.gate_persist_calls = 0u;
+    g_sim.fail_gate_persist = 1;
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 2u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u;
+    step_sim(&mod, 80);
+    assert(g_sim.gate_persist_calls == 0u);
+    assert(g_sim.last_view.log_type == 2u);
+    assert(g_sim.last_view.curve_active == 1u);
+    g_sim.fail_gate_persist = 0;
+    printf("PASS slog3_to_log3g10_no_persist_block\n");
 }
 
 int main(void) {
