@@ -22,7 +22,51 @@
  */
 
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "pixel_shift gate ABI");
-_Static_assert(FX_Z63_MENU_VERSION == 1u, "pixel_shift menu ABI");
+_Static_assert(FX_Z63_MENU2_VERSION == 2u, "pixel_shift menu v2 ABI");
+
+static void px_m2_copy_id(char *dst, const char *src) {
+    uint32_t i = 0u;
+    while (i + 1u < FX_Z63_MENU2_ID_BYTES && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < FX_Z63_MENU2_ID_BYTES) dst[i++] = '\0';
+}
+
+static void px_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static FxResult px_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
+    static const uint16_t k_title_zh[] = u"像素位移合成";
+    static const uint16_t k_title_en[] = u"Pixel shift";
+    static const uint16_t k_opt[] = u"待机";
+    FxZ63Menu2Row row = {0};
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    px_m2_copy_id(row.id, "pxshift.state");
+    row.place = FX_Z63_MENU_PLACE_CAT_PHOTO;
+    row.control = FX_Z63_MENU2_CONTROL_STATUS;
+    row.order = 20;
+    px_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_title_zh);
+    px_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_title_en);
+    px_m2_copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_opt);
+    row.option_count = 1u;
+    row.visible = 1u;
+    row.enabled = 1u;
+    return fx_sdk_z63_menu2_register(c, api, b, &row);
+}
+
+static FxResult px_m2_update(FxSdkClient *c, const FxServiceModule *api, uint64_t b,
+                             uint32_t handle, uint32_t visible, uint32_t active) {
+    static const uint16_t k_idle[] = u"待机";
+    static const uint16_t k_run[] = u"运行中";
+    FxZ63Menu2Update upd = {0};
+    upd.handle = handle;
+    upd.visible = visible ? 1u : 0u;
+    upd.enabled = 1u;
+    px_m2_copy_u16(upd.options[0], FX_Z63_MENU2_OPTION_UTF16, active ? k_run : k_idle);
+    return fx_sdk_z63_menu2_update(c, api, b, &upd);
+}
 _Static_assert(FX_Z63_PIXEL_SHIFT_VERSION == 2u, "pixel_shift service ABI");
 _Static_assert(FX_Z63_PIXEL_SHIFT_MAX_FRAMES == PXS_MAX_FRAMES,
                "pixel_shift frame limit");
@@ -357,9 +401,9 @@ static int submit_dispatch(const FxServiceModule *api, uint32_t value)
 {
     if (!px.menu_handle || !px.menu_visible || !px.menu_binding)
         return 0;
-    if (fx_sdk_z63_menu_dispatch(&px.client, api, px.menu_binding,
-                                 px.menu_handle, FX_INPUT_CHANGE,
-                                 value) != FX_OK)
+    if (px_m2_update(&px.client, api, px.menu_binding,
+                     px.menu_handle, px.menu_visible,
+                     px.run_active ? 1u : 0u) != FX_OK)
         return 0;
     px.dispatch_value = value;
     px.op = PX_OP_DISPATCH;
@@ -989,8 +1033,8 @@ static int stop_step(const FxServiceModule *api)
             break;
         case PX_OP_STOP_HIDE:
             if (px.menu_handle && px.menu_visible && px.menu_binding) {
-                if (fx_sdk_z63_menu_show(&px.client, api, px.menu_binding,
-                                         px.menu_handle, 0u) == FX_OK)
+                if (px_m2_update(&px.client, api, px.menu_binding,
+                                 px.menu_handle, 0u, 0u) == FX_OK)
                     return 0;
                 px.menu_visible = 0u;
             }
@@ -998,7 +1042,7 @@ static int stop_step(const FxServiceModule *api)
             break;
         case PX_OP_STOP_UNREGISTER:
             if (px.menu_handle && px.menu_binding) {
-                if (fx_sdk_z63_menu_unregister(
+                if (fx_sdk_z63_menu2_unregister(
                         &px.client, api, px.menu_binding,
                         px.menu_handle) == FX_OK)
                     return 0;
@@ -1118,12 +1162,11 @@ int fenestra_module_entry(const FxModuleServices *base)
                           FX_Z63_MENU_VERSION);
         break;
     case PX_OP_MENU_REGISTER:
-        (void)fx_sdk_z63_menu_register(&px.client, api, px.menu_binding,
-                                       PXM_FEATURE_ID);
+        (void)px_m2_register(&px.client, api, px.menu_binding);
         break;
     case PX_OP_MENU_SHOW:
-        (void)fx_sdk_z63_menu_show(&px.client, api, px.menu_binding,
-                                   px.menu_handle, 1u);
+        (void)px_m2_update(&px.client, api, px.menu_binding,
+                           px.menu_handle, 1u, px.run_active ? 1u : 0u);
         break;
     case PX_OP_OPEN_PIXEL:
         (void)fx_sdk_open(&px.client, api, FX_Z63_PIXEL_SHIFT_BINDING,

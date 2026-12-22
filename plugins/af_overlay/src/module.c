@@ -6,13 +6,12 @@
 
 #include <stdint.h>
 
-#define AF_FEATURE_ID 22u
 #define AF_POLL_MS 250u
 #define AF_RETRY_MS 1000u
 
 enum {
     OP_NONE = 0u,
-    OP_OPEN_MENU, OP_MENU_REGISTER, OP_MENU_SHOW,
+    OP_OPEN_MENU, OP_M2_REG, OP_M2_UPD, OP_M2_POLL,
     OP_OPEN_SERVICE, OP_CONFIGURE, OP_TEXT_HANS, OP_TEXT_HANT,
     OP_QUERY, OP_NEXT_EVENT, OP_SELECT
 };
@@ -23,15 +22,48 @@ static AfOverlayMenuPlan plan;
 static uint32_t owner, generation, op, setup_step;
 static uint64_t service_binding, menu_binding;
 static uint64_t retry_menu_at, next_poll_at;
-static uint32_t menu_handle, menu_visible, requested_on, selected_mirror;
+static uint32_t m2_handle, m2_shown_valid, m2_shown_val, m2_allowed;
+static uint32_t requested_on, selected_mirror;
 static uint32_t observation_generation, observed_once;
+
+static const uint16_t k_af_title_zh[] = u"单点 AF 主体叠加";
+static const uint16_t k_af_title_en[] = u"AF overlay";
+static const uint16_t k_af_help_zh[] = u"单点AF时在屏幕叠加主体识别框";
+static const uint16_t k_af_help_en[] = u"Subject box in single-point AF";
+
+static uint32_t read_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void zero_bytes(void *dst, uint32_t n)
+{
+    uint8_t *p = (uint8_t *)dst;
+    for (uint32_t i = 0u; i < n; ++i) p[i] = 0u;
+}
+
+static void copy_id(char *dst, uint32_t cap, const char *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = '\0';
+}
+
+static void copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
 
 static void reset_runtime(void)
 {
     client = (FxSdkClient){0u, 0u};
     af_overlay_policy_init(&policy);
     af_overlay_menu_plan(&plan);
-    op = setup_step = menu_handle = menu_visible = requested_on = 0u;
+    op = setup_step = requested_on = 0u;
+    m2_handle = m2_shown_valid = m2_shown_val = m2_allowed = 0u;
     selected_mirror = observation_generation = observed_once = 0u;
     service_binding = menu_binding = retry_menu_at = next_poll_at = 0u;
 }
@@ -52,8 +84,7 @@ static int pack_text(uint32_t language, FxZ63FeatureTextBatch *out)
     const AfTextEntry *entries = af_text_entries(language, &count);
     if (!entries || count != FX_Z63_AF_TEXT_COUNT)
         return 0;
-    for (i = 0u; i < (uint32_t)sizeof(*out); ++i)
-        ((uint8_t *)out)[i] = 0u;
+    zero_bytes(out, (uint32_t)sizeof(*out));
     out->first_slot = 0u;
     out->slot_count = count;
     out->language = language;
@@ -76,7 +107,8 @@ static int pack_text(uint32_t language, FxZ63FeatureTextBatch *out)
 
 static void schedule_menu(const FxServiceModule *api)
 {
-    menu_binding = menu_handle = menu_visible = 0u;
+    menu_binding = 0u;
+    m2_handle = m2_shown_valid = 0u;
     retry_menu_at = api->time_ms > UINT64_MAX - AF_RETRY_MS ?
                     UINT64_MAX : api->time_ms + AF_RETRY_MS;
 }
@@ -93,6 +125,43 @@ static void schedule_retry(const FxServiceModule *api)
                    UINT64_MAX : api->time_ms + AF_RETRY_MS;
 }
 
+static int queue_m2_reg(const FxServiceModule *api)
+{
+    FxZ63Menu2Row row;
+    zero_bytes(&row, (uint32_t)sizeof(row));
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "afoverly.mode");
+    row.place = FX_Z63_MENU_PLACE_CAT_FOCUS;
+    row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row.order = 20;
+    copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_af_title_zh);
+    copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_af_title_en);
+    copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, k_af_help_zh);
+    copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, k_af_help_en);
+    row.value = selected_mirror ? 1u : 0u;
+    row.visible = 1u;
+    row.enabled = 1u;
+    if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) != FX_OK)
+        return 0;
+    op = OP_M2_REG;
+    return 1;
+}
+
+static int queue_m2_upd(const FxServiceModule *api, uint32_t val)
+{
+    FxZ63Menu2Update upd;
+    zero_bytes(&upd, (uint32_t)sizeof(upd));
+    upd.handle = m2_handle;
+    upd.value = val ? 1u : 0u;
+    upd.visible = 1u;
+    upd.enabled = m2_allowed ? 1u : 0u;
+    if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) != FX_OK)
+        return 0;
+    op = OP_M2_UPD;
+    return 1;
+}
+
 static void handle_status(const FxServiceModule *api,
                           const FxServiceReply *reply)
 {
@@ -105,13 +174,20 @@ static void handle_status(const FxServiceModule *api,
     FxZ63AfStatus s;
     for (uint32_t i = 0u; i < (uint32_t)sizeof(s); ++i)
         ((uint8_t *)&s)[i] = reply->data[i];
+    if (m2_allowed != (s.allowed ? 1u : 0u)) {
+        m2_allowed = s.allowed ? 1u : 0u;
+        m2_shown_valid = 0u;
+    }
     if (!s.allowed || !s.selected) {
-        if (selected_mirror || policy.gate.custom_active)
+        if (selected_mirror || policy.gate.custom_active) {
             af_overlay_policy_selected(&policy, 0, 0);
+            m2_shown_valid = 0u;
+        }
         selected_mirror = 0u;
     } else if (selected_mirror != 1u) {
         selected_mirror = 1u;
         af_overlay_policy_selected(&policy, 1, 1u);
+        m2_shown_valid = 0u;
     }
     if (!observed_once) {
         observed_once = 1u;
@@ -134,44 +210,45 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
     case OP_OPEN_MENU:
         if (r->result == FX_OK && r->value[0]) {
             menu_binding = r->value[0];
-            if (fx_sdk_z63_menu_register(&client, api, menu_binding,
-                                          AF_FEATURE_ID) == FX_OK)
-                op = OP_MENU_REGISTER;
-            else {
-                schedule_menu(api);
-                op = OP_NONE;
-            }
+            op = OP_NONE;
         } else {
             schedule_menu(api);
             op = OP_NONE;
         }
         break;
-    case OP_MENU_REGISTER:
+    case OP_M2_REG:
         if (r->result == FX_OK && r->value[0]) {
-            menu_handle = (uint32_t)r->value[0];
-            if (fx_sdk_z63_menu_show(&client, api, menu_binding,
-                                     menu_handle, 1u) == FX_OK)
-                op = OP_MENU_SHOW;
-            else {
-                schedule_menu(api);
-                op = OP_NONE;
-            }
-        } else if (r->result == FX_STATE) {
+            m2_handle = (uint32_t)r->value[0];
+            m2_shown_valid = 0u;
             retry_menu_at = UINT64_MAX;
-            op = OP_NONE;
-        } else {
-            schedule_menu(api);
-            op = OP_NONE;
-        }
-        break;
-    case OP_MENU_SHOW:
-        if (r->result == FX_OK) {
-            menu_visible = 1u;
+        } else if (r->result == FX_STATE) {
             retry_menu_at = UINT64_MAX;
         } else {
             schedule_menu(api);
         }
         op = OP_NONE;
+        break;
+    case OP_M2_UPD:
+        if (r->result == FX_OK) {
+            m2_shown_valid = 1u;
+            m2_shown_val = selected_mirror;
+        }
+        op = OP_NONE;
+        break;
+    case OP_M2_POLL:
+        op = OP_NONE;
+        if (r->result == FX_OK && r->bytes >= 12u) {
+            uint32_t ev = read_u32(r->data + 4u);
+            uint32_t val = read_u32(r->data + 8u);
+            if (ev == FX_Z63_MENU2_CONTROL_TOGGLE && m2_allowed) {
+                requested_on = val & 1u;
+                if (fx_sdk_z63_af_select(&client, api, service_binding,
+                                         requested_on) == FX_OK) {
+                    op = OP_SELECT;
+                    return;
+                }
+            }
+        }
         break;
     case OP_OPEN_SERVICE:
         if (r->result == FX_OK && r->value[0]) {
@@ -217,6 +294,7 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
             } else if (event.kind == FX_Z63_AF_EVENT_RESET) {
                 af_overlay_policy_rollback(&policy);
                 selected_mirror = 0u;
+                m2_shown_valid = 0u;
             }
         }
         op = OP_NONE;
@@ -226,6 +304,7 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
         if (r->result == FX_OK && r->value[0]) {
             selected_mirror = requested_on;
             af_overlay_policy_selected(&policy, 1, requested_on);
+            m2_shown_valid = 0u;
         }
         op = OP_NONE;
         schedule_poll(api);
@@ -269,6 +348,22 @@ static void submit_next(const FxServiceModule *api)
             if (fx_sdk_open(&client, api, FX_Z63_MENU_BINDING,
                             FX_Z63_MENU_VERSION) == FX_OK)
                 op = OP_OPEN_MENU;
+            return;
+        }
+        if (menu_binding && !m2_handle) {
+            (void)queue_m2_reg(api);
+            return;
+        }
+        if (menu_binding && m2_handle) {
+            if (!m2_shown_valid || m2_shown_val != selected_mirror) {
+                (void)queue_m2_upd(api, selected_mirror);
+                return;
+            }
+            if (fx_sdk_z63_menu2_event(&client, api, menu_binding,
+                                       m2_handle) == FX_OK) {
+                op = OP_M2_POLL;
+                return;
+            }
         }
         return;
     }

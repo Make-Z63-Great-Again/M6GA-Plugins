@@ -23,7 +23,51 @@
 #define PT_XMP_PACKET_MAX 4096u
 
 _Static_assert(FX_Z63_PHOTO_TOOLS_VERSION == 2u, "photo tools ABI");
-_Static_assert(FX_Z63_MENU_VERSION == 1u, "photo tools menu ABI");
+_Static_assert(FX_Z63_MENU2_VERSION == 2u, "photo tools menu v2 ABI");
+
+static void pt_m2_copy_id(char *dst, const char *src) {
+    uint32_t i = 0u;
+    while (i + 1u < FX_Z63_MENU2_ID_BYTES && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < FX_Z63_MENU2_ID_BYTES) dst[i++] = '\0';
+}
+
+static void pt_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static FxResult pt_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
+    static const uint16_t k_title_zh[] = u"照片画幅工具";
+    static const uint16_t k_title_en[] = u"Photo tools";
+    static const uint16_t k_opt[] = u"关闭";
+    FxZ63Menu2Row row = {0};
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    pt_m2_copy_id(row.id, "phototls.state");
+    row.place = FX_Z63_MENU_PLACE_CAT_PHOTO;
+    row.control = FX_Z63_MENU2_CONTROL_STATUS;
+    row.order = 10;
+    pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_title_zh);
+    pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_title_en);
+    pt_m2_copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_opt);
+    row.option_count = 1u;
+    row.visible = 1u;
+    row.enabled = 1u;
+    return fx_sdk_z63_menu2_register(c, api, b, &row);
+}
+
+static FxResult pt_m2_update(FxSdkClient *c, const FxServiceModule *api, uint64_t b,
+                             uint32_t handle, uint32_t visible, uint32_t value) {
+    static const uint16_t k_off[] = u"关闭";
+    static const uint16_t k_on[] = u"已启用";
+    FxZ63Menu2Update upd = {0};
+    upd.handle = handle;
+    upd.visible = visible ? 1u : 0u;
+    upd.enabled = 1u;
+    pt_m2_copy_u16(upd.options[0], FX_Z63_MENU2_OPTION_UTF16, value ? k_on : k_off);
+    return fx_sdk_z63_menu2_update(c, api, b, &upd);
+}
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "photo tools gate ABI");
 _Static_assert(sizeof(FxZ63PhotoToolsStatus) == 24u, "photo tools status ABI");
 _Static_assert(sizeof(FxZ63PhotoToolsReport) == 24u, "photo tools report ABI");
@@ -330,16 +374,15 @@ static int submit_status(const FxServiceModule *api)
 static int submit_register(const FxServiceModule *api)
 {
     return stage_wait(api,
-        fx_sdk_z63_menu_register(&photo.client, api, photo.menu_binding,
-                                 PT_CATALOG_FEATURE_ID),
+        pt_m2_register(&photo.client, api, photo.menu_binding),
         PT_PH_REGISTER_REPLY);
 }
 
 static int submit_show(const FxServiceModule *api, uint32_t visible)
 {
     return stage_wait(api,
-        fx_sdk_z63_menu_show(&photo.client, api, photo.menu_binding,
-                             photo.menu_handle, visible),
+        pt_m2_update(&photo.client, api, photo.menu_binding,
+                     photo.menu_handle, visible, photo.seen_menu_value),
         PT_PH_SHOW_REPLY);
 }
 
@@ -347,8 +390,8 @@ static int submit_dispatch(const FxServiceModule *api, uint32_t value)
 {
     photo.dispatch_value = value;
     return stage_wait(api,
-        fx_sdk_z63_menu_dispatch(&photo.client, api, photo.menu_binding,
-                                 photo.menu_handle, FX_INPUT_CHANGE, value),
+        pt_m2_update(&photo.client, api, photo.menu_binding,
+                     photo.menu_handle, photo.menu_visible, value),
         PT_PH_DISPATCH_REPLY);
 }
 
@@ -1256,9 +1299,9 @@ static int stop_step(const FxServiceModule *api)
                 continue;
             }
             photo.stop_attempts++;
-            result = fx_sdk_z63_menu_show(
+            result = pt_m2_update(
                 &photo.client, api, photo.menu_binding,
-                photo.menu_handle, 0u);
+                photo.menu_handle, 0u, 0u);
             if (result == FX_OK) {
                 photo.stop_inflight = PT_ST_OP_HIDE;
                 return 0;
@@ -1272,7 +1315,7 @@ static int stop_step(const FxServiceModule *api)
                 continue;
             }
             photo.stop_attempts++;
-            result = fx_sdk_z63_menu_unregister(
+            result = fx_sdk_z63_menu2_unregister(
                 &photo.client, api, photo.menu_binding,
                 photo.menu_handle);
             if (result == FX_OK) {

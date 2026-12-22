@@ -5,14 +5,8 @@
 /*
  * C2.01 black-level plugin. The Port only executes stock calls and the
  * mechanical rule published here; this module computes the fast/slow policy,
- * follows the native stills choice from the service status, and uses only
- * copied SDK services.
- *
- * The policy loop is deliberately independent of z63.menu: the Port's native
- * black-level page owns the UI (pre-split position), and z63.menu v1 is
- * refused when cfgmenu is off or when the gate already bound the catalog
- * row. Waiting for a menu row kept the service closed and left the bridge
- * unbound.
+ * self-declares its Monitor row and radio subpage via z63.menu v2, and uses
+ * only copied SDK services.
  */
 
 #define BL_RETRY_MS 250u
@@ -24,6 +18,11 @@ enum {
     BL_PH_OPEN,
     BL_PH_STATUS,
     BL_PH_SET,
+    BL_PH_STILLS,
+    BL_PH_MENU_OPEN,
+    BL_PH_MENU_REG,
+    BL_PH_MENU_UPD,
+    BL_PH_MENU_POLL,
     BL_PH_STOP_CLEAR,
     BL_PH_STOP_CLOSE,
     BL_PH_STOPPED,
@@ -31,6 +30,7 @@ enum {
 
 static FxSdkClient client;
 static uint64_t binding;
+static uint64_t menu_binding;
 static uint64_t retry_at;
 static uint64_t next_status_at;
 static uint32_t owner;
@@ -48,6 +48,25 @@ static uint32_t applied_stills;
 static uint32_t applied_revision;
 static uint32_t stop_attempts;
 
+/* z63.menu v2 self-declared state: parent SUBPAGE on Monitor row + 2 RADIO rows. */
+static uint32_t m2_radio[2];
+static uint32_t m2_step;      /* 0=parent, 1=off, 2=on, 3=ready */
+static uint32_t m2_failed;
+static uint32_t m2_shown_valid;
+static uint32_t m2_shown_stills;
+static uint32_t m2_upd_idx;
+static uint32_t m2_poll_idx;
+static uint32_t m2_want_stills;
+static uint32_t m2_stills_dirty;
+static uint32_t m2_stills_target;
+
+static const uint16_t k_bl_title_zh[] = u"静态照片黑电平";
+static const uint16_t k_bl_title_en[] = u"Black level";
+static const uint16_t k_bl_opt0_zh[] = u"关闭";
+static const uint16_t k_bl_opt0_en[] = u"Off";
+static const uint16_t k_bl_opt1_zh[] = u"开启";
+static const uint16_t k_bl_opt1_en[] = u"On";
+
 static uint32_t read_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -60,10 +79,25 @@ static void zero_bytes(void *out, uint32_t bytes)
     for (uint32_t i = 0u; i < bytes; ++i) p[i] = 0u;
 }
 
+static void copy_id(char *dst, uint32_t cap, const char *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = '\0';
+}
+
+static void copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
 static void reset_session(const FxServiceModule *api)
 {
     zero_bytes(&client, (uint32_t)sizeof(client));
-    zero_bytes(&binding, (uint32_t)sizeof(binding));
+    binding = 0u;
+    menu_binding = 0u;
     retry_at = 0u;
     next_status_at = 0u;
     owner = api->owner;
@@ -74,6 +108,10 @@ static void reset_session(const FxServiceModule *api)
     revision = writable = stills = pending_stills = 0u;
     applied = applied_stills = applied_revision = 0u;
     stop_attempts = 0u;
+    m2_radio[0] = m2_radio[1] = 0u;
+    m2_step = m2_failed = m2_shown_valid = m2_shown_stills = 0u;
+    m2_upd_idx = m2_poll_idx = m2_want_stills = 0u;
+    m2_stills_dirty = m2_stills_target = 0u;
 }
 
 static void schedule(const FxServiceModule *api, uint32_t delay_ms)
@@ -164,6 +202,81 @@ static int queue_set(const FxServiceModule *api)
     if (result != FX_OK) return (int)result;
     phase = BL_PH_SET;
     return 0;
+}
+
+static int queue_menu_open(const FxServiceModule *api)
+{
+    FxResult r = fx_sdk_open(&client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION);
+    if (r != FX_OK) return 0;
+    phase = BL_PH_MENU_OPEN;
+    return 1;
+}
+
+static int queue_menu_reg(const FxServiceModule *api)
+{
+    FxZ63Menu2Row row;
+    zero_bytes(&row, (uint32_t)sizeof(row));
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    row.visible = 1u;
+    row.enabled = 1u;
+    if (m2_step == 0u) {
+        copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.stills");
+        row.place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW;
+        row.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
+        row.order = 10;
+        copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_title_zh);
+        copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_title_en);
+    } else if (m2_step == 1u) {
+        copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.off");
+        row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
+        row.control = FX_Z63_MENU2_CONTROL_RADIO;
+        row.order = 10;
+        copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt0_zh);
+        copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt0_en);
+        row.option_count = 2u;
+        copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_zh);
+        copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_en);
+        row.value = stills ? 0u : 1u;
+    } else {
+        copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.on");
+        row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
+        row.control = FX_Z63_MENU2_CONTROL_RADIO;
+        row.order = 20;
+        copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt1_zh);
+        copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt1_en);
+        row.option_count = 2u;
+        copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt1_zh);
+        copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt1_en);
+        row.value = stills ? 1u : 0u;
+    }
+    if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) != FX_OK)
+        return 0;
+    phase = BL_PH_MENU_REG;
+    return 1;
+}
+
+static int queue_menu_update(const FxServiceModule *api, uint32_t idx, uint32_t val)
+{
+    FxZ63Menu2Update upd;
+    zero_bytes(&upd, (uint32_t)sizeof(upd));
+    upd.handle = m2_radio[idx];
+    upd.value = val ? 1u : 0u;
+    upd.visible = 1u;
+    upd.enabled = writable ? 1u : 0u;
+    if (idx == 0u) {
+        copy_u16(upd.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_zh);
+        copy_u16(upd.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_en);
+    } else {
+        copy_u16(upd.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt1_zh);
+        copy_u16(upd.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt1_en);
+    }
+    m2_upd_idx = idx;
+    m2_want_stills = stills;
+    if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) != FX_OK)
+        return 0;
+    phase = BL_PH_MENU_UPD;
+    return 1;
 }
 
 static int handle_open_reply(const FxServiceModule *api,
@@ -301,6 +414,54 @@ static int step_reply(const FxServiceModule *api)
     case BL_PH_OPEN: return handle_open_reply(api, &reply);
     case BL_PH_STATUS: return handle_status(api, &reply);
     case BL_PH_SET: return handle_set(api, &reply);
+    case BL_PH_STILLS:
+        if (reply.result == FX_OK) {
+            stills = m2_stills_target;
+            m2_shown_valid = 0u;
+        }
+        m2_stills_dirty = 0u;
+        phase = BL_PH_IDLE;
+        return queue_status(api);
+    case BL_PH_MENU_OPEN:
+        if (reply.result == FX_OK && reply.value[0])
+            menu_binding = reply.value[0];
+        else
+            m2_failed = 1u;
+        phase = BL_PH_IDLE;
+        return 0;
+    case BL_PH_MENU_REG:
+        if (reply.result == FX_OK && reply.value[0]) {
+            if (m2_step > 0u) m2_radio[m2_step - 1u] = (uint32_t)reply.value[0];
+            ++m2_step;
+            m2_shown_valid = 0u;
+        } else {
+            m2_failed = 1u;
+        }
+        phase = BL_PH_IDLE;
+        return 0;
+    case BL_PH_MENU_UPD:
+        if (reply.result == FX_OK) {
+            if (m2_upd_idx == 1u) {
+                m2_shown_valid = 1u;
+                m2_shown_stills = m2_want_stills;
+            } else {
+                phase = BL_PH_IDLE;
+                return queue_menu_update(api, 1u, m2_want_stills ? 1u : 0u) ? 0 : 0;
+            }
+        }
+        phase = BL_PH_IDLE;
+        return 0;
+    case BL_PH_MENU_POLL:
+        phase = BL_PH_IDLE;
+        if (reply.result == FX_OK && reply.bytes >= 12u) {
+            uint32_t ev = read_u32(reply.data + 4u);
+            if (ev == FX_Z63_MENU2_CONTROL_RADIO) {
+                m2_stills_target = m2_poll_idx ? 1u : 0u;
+                m2_stills_dirty = 1u;
+            }
+        }
+        m2_poll_idx ^= 1u;
+        return 0;
     default:
         schedule(api, BL_RETRY_MS);
         return 0;
@@ -315,7 +476,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     const FxServiceModule *api = (const FxServiceModule *)base;
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange)
         return (int)FX_ARGUMENT;
-    const uint32_t required = FX_SDK_QUERY | FX_SDK_BINDING;
+    const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     if ((api->capabilities & required) != required)
         return (int)FX_CAPABILITY;
     if (!session_ready || owner != api->owner || generation != api->generation)
@@ -324,8 +485,38 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (stopping) return stop_next(api);
     if (stopped) return 0;
     if (client.pending) return step_reply(api);
-    if (api->time_ms < retry_at) return 0;
-    if (!binding) return queue_open(api);
-    if (api->time_ms >= next_status_at) return queue_status(api);
+    if (binding && m2_stills_dirty) {
+        if (fx_sdk_z63_blacklevel_stills(&client, api, binding,
+                                         m2_stills_target) == FX_OK) {
+            phase = BL_PH_STILLS;
+            return 0;
+        }
+        m2_stills_dirty = 0u;
+    }
+    if (api->time_ms >= retry_at) {
+        if (!binding) return queue_open(api);
+        if (api->time_ms >= next_status_at) return queue_status(api);
+    }
+    if (!m2_failed) {
+        if (!menu_binding) {
+            (void)queue_menu_open(api);
+            return 0;
+        }
+        if (m2_step < 3u) {
+            (void)queue_menu_reg(api);
+            return 0;
+        }
+        if (binding && (!m2_shown_valid || m2_shown_stills != stills)) {
+            uint32_t active_val = stills ? 0u : 1u;
+            (void)queue_menu_update(api, 0u, active_val);
+            return 0;
+        }
+        if (m2_radio[m2_poll_idx] &&
+            fx_sdk_z63_menu2_event(&client, api, menu_binding,
+                                   m2_radio[m2_poll_idx]) == FX_OK) {
+            phase = BL_PH_MENU_POLL;
+            return 0;
+        }
+    }
     return 0;
 }

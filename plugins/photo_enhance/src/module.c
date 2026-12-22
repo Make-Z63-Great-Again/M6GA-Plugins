@@ -32,7 +32,55 @@ _Static_assert(FX_Z63_PHOTO_ENHANCE_STATUS == 0u &&
                    FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE == 5u,
                "photo enhance operation ABI");
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "photo enhance gate ABI");
-_Static_assert(FX_Z63_MENU_VERSION == 1u, "photo enhance menu ABI");
+_Static_assert(FX_Z63_MENU2_VERSION == 2u, "photo enhance menu v2 ABI");
+
+static void pe_m2_copy_id(char *dst, const char *src) {
+    uint32_t i = 0u;
+    while (i + 1u < FX_Z63_MENU2_ID_BYTES && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < FX_Z63_MENU2_ID_BYTES) dst[i++] = '\0';
+}
+
+static void pe_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static FxResult pe_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
+    static const uint16_t k_title_zh[] = u"照片增强";
+    static const uint16_t k_title_en[] = u"Photo enhance";
+    static const uint16_t k_help_zh[] = u"延时曝光平滑与暗电流控制";
+    static const uint16_t k_help_en[] = u"Exposure smoothing & dark current";
+    static const uint16_t k_opt[] = u"已加载";
+    FxZ63Menu2Row row = {0};
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    pe_m2_copy_id(row.id, "photoenh.state");
+    row.place = FX_Z63_MENU_PLACE_CAT_PHOTO;
+    row.control = FX_Z63_MENU2_CONTROL_STATUS;
+    row.order = 30;
+    pe_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_title_zh);
+    pe_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_title_en);
+    pe_m2_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, k_help_zh);
+    pe_m2_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, k_help_en);
+    pe_m2_copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_opt);
+    row.option_count = 1u;
+    row.visible = 1u;
+    row.enabled = 1u;
+    return fx_sdk_z63_menu2_register(c, api, b, &row);
+}
+
+static FxResult pe_m2_update(FxSdkClient *c, const FxServiceModule *api, uint64_t b,
+                             uint32_t handle, uint32_t visible, uint32_t packed) {
+    static const uint16_t k_off[] = u"关闭";
+    static const uint16_t k_on[] = u"已启用";
+    FxZ63Menu2Update upd = {0};
+    upd.handle = handle;
+    upd.visible = visible ? 1u : 0u;
+    upd.enabled = 1u;
+    pe_m2_copy_u16(upd.options[0], FX_Z63_MENU2_OPTION_UTF16, packed ? k_on : k_off);
+    return fx_sdk_z63_menu2_update(c, api, b, &upd);
+}
 
 enum {
     PE_ACTION_FLICKER_OFF = 0u,
@@ -539,7 +587,7 @@ static void handle_normal_reply(const FxServiceModule *api,
                 rt.dispatched = 0u;
                 if (rt.menu_handle) {
                     (void)queue(PE_OP_MENU_UNREGISTER,
-                                fx_sdk_z63_menu_unregister(
+                                fx_sdk_z63_menu2_unregister(
                                     &rt.client, api, rt.menu_binding,
                                     rt.menu_handle));
                 }
@@ -774,9 +822,8 @@ static int stop_step(const FxServiceModule *api)
         if (rt.menu_handle && rt.menu_visible) {
             rt.menu_show_want = 0u;
             if (!queue(PE_OP_MENU_SHOW,
-                       fx_sdk_z63_menu_show(
-                           &rt.client, api, rt.menu_binding,
-                           rt.menu_handle, 0u))) {
+                       pe_m2_update(&rt.client, api, rt.menu_binding,
+                                    rt.menu_handle, 0u, 0u))) {
                 rt.menu_visible = 0u;
                 rt.stop_phase = 3u;
             }
@@ -787,7 +834,7 @@ static int stop_step(const FxServiceModule *api)
     case 3u:
         if (rt.menu_handle) {
             if (!queue(PE_OP_MENU_UNREGISTER,
-                       fx_sdk_z63_menu_unregister(
+                       fx_sdk_z63_menu2_unregister(
                            &rt.client, api, rt.menu_binding,
                            rt.menu_handle))) {
                 rt.menu_handle = 0u;
@@ -875,7 +922,7 @@ static int step_normal(const FxServiceModule *api)
     if (!rt.gate_on) {
         if (rt.menu_handle) {
             (void)queue(PE_OP_MENU_UNREGISTER,
-                        fx_sdk_z63_menu_unregister(
+                        fx_sdk_z63_menu2_unregister(
                             &rt.client, api, rt.menu_binding,
                             rt.menu_handle));
         } else if (rt.gate_poll_ticks) {
@@ -922,16 +969,15 @@ static int step_normal(const FxServiceModule *api)
     uint32_t want_visible = rt.menu_allowed && rt.status_valid ? 1u : 0u;
     if (want_visible && !rt.menu_handle) {
         (void)queue(PE_OP_MENU_REGISTER,
-                    fx_sdk_z63_menu_register(
-                        &rt.client, api, rt.menu_binding, PE_FEATURE_ID));
+                    pe_m2_register(&rt.client, api, rt.menu_binding));
         return 0;
     }
     if (rt.menu_handle && rt.menu_visible != want_visible) {
         rt.menu_show_want = want_visible;
         (void)queue(PE_OP_MENU_SHOW,
-                    fx_sdk_z63_menu_show(
-                        &rt.client, api, rt.menu_binding,
-                        rt.menu_handle, want_visible));
+                    pe_m2_update(&rt.client, api, rt.menu_binding,
+                                 rt.menu_handle, want_visible,
+                                 rt.flicker | (rt.dark_current << 16)));
         return 0;
     }
     if (want_visible && rt.menu_visible) {
@@ -971,9 +1017,8 @@ static int step_normal(const FxServiceModule *api)
             const uint32_t packed = (rt.flicker & UINT32_C(0xffff)) |
                 ((rt.dark_current & UINT32_C(0xffff)) << 16);
             (void)queue(PE_OP_MENU_DISPATCH,
-                        fx_sdk_z63_menu_dispatch(
-                            &rt.client, api, rt.menu_binding,
-                            rt.menu_handle, FX_INPUT_CHANGE, packed));
+                        pe_m2_update(&rt.client, api, rt.menu_binding,
+                                     rt.menu_handle, 1u, packed));
             return 0;
         }
     }

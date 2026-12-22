@@ -11,7 +11,6 @@
 #define DESQ_PAGE_ID UINT32_C(0xD500)
 #define DESQ_CHOICE_ID UINT32_C(0xD501)
 
-_Static_assert(FX_Z63_MENU_VERSION == 1u, "desqueeze menu ABI");
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "desqueeze gate ABI");
 _Static_assert(FX_Z63_DESQUEEZE_DEFAULT_RATIO < FX_Z63_DESQ_COUNT,
                "desqueeze default ratio");
@@ -20,21 +19,16 @@ enum {
     DS_OP_OPEN_MENU = 1,
     DS_OP_OPEN_GATE,
     DS_OP_GATE_GET,
-    DS_OP_MENU_REGISTER,
-    DS_OP_MENU_SHOW,
     DS_OP_UI_PAGE,
     DS_OP_UI_CHOICE,
     DS_OP_UI_POLL,
     DS_OP_ACTIVE,
-    DS_OP_MENU_DISPATCH,
     DS_OP_M2_REG,
     DS_OP_M2_UPDATE,
     DS_OP_M2_POLL,
     DS_OP_GATE_DISABLE,
     DS_OP_STOP_GATE,
     DS_OP_STOP_PERSIST,
-    DS_OP_STOP_STOCK,
-    DS_OP_STOP_HIDE,
     DS_OP_STOP_UNREGISTER,
     DS_OP_STOPPED,
 };
@@ -157,7 +151,6 @@ static int queue_ui_choice(const FxServiceModule *api, uint32_t value, uint32_t 
 
 static int is_stop_op(uint32_t op) {
     return op == DS_OP_STOP_GATE || op == DS_OP_STOP_PERSIST ||
-           op == DS_OP_STOP_STOCK || op == DS_OP_STOP_HIDE ||
            op == DS_OP_STOP_UNREGISTER || op == DS_OP_STOPPED;
 }
 
@@ -251,7 +244,7 @@ static int submit_stop(const FxServiceModule *api) {
             return 0;
         }
         desq.gate_on = 0u;
-        desq.op = DS_OP_STOP_STOCK;
+        desq.op = DS_OP_STOP_UNREGISTER;
     }
     if (desq.op == DS_OP_STOP_PERSIST) {
         if (desq.gate_binding && desq.ready) {
@@ -259,39 +252,18 @@ static int submit_stop(const FxServiceModule *api) {
                 &desq.client, api, desq.gate_binding);
             return 0;
         }
-        desq.op = DS_OP_STOP_STOCK;
-    }
-    if (desq.op == DS_OP_STOP_STOCK) {
-        uint32_t packed_rows = 0u;
-        uint64_t rows = 0u;
-        (void)evaluate_policy(FX_Z63_DESQ_OFF, &packed_rows, &rows);
-        desq.seen_before = desq.seen_ratio;
-        (void)fx_z63_desq_mask_delta(FX_Z63_DESQ_OFF, &desq.seen_ratio);
-        if (desq.menu_handle) {
-            (void)fx_sdk_z63_menu_dispatch(
-                &desq.client, api, desq.menu_binding, desq.menu_handle,
-                FX_INPUT_CHANGE, packed_rows);
-            return 0;
-        }
-        desq.op = DS_OP_STOP_HIDE;
-    }
-    if (desq.op == DS_OP_STOP_HIDE) {
-        if (desq.menu_handle && desq.menu_visible) {
-            (void)fx_sdk_z63_menu_show(
-                &desq.client, api, desq.menu_binding, desq.menu_handle, 0u);
-            return 0;
-        }
         desq.op = DS_OP_STOP_UNREGISTER;
     }
     if (desq.op == DS_OP_STOP_UNREGISTER) {
-        if (desq.menu_handle) {
-            (void)fx_sdk_z63_menu_unregister(
-                &desq.client, api, desq.menu_binding, desq.menu_handle);
+        if (desq.m2_handle && desq.menu_binding) {
+            (void)fx_sdk_z63_menu2_unregister(
+                &desq.client, api, desq.menu_binding, desq.m2_handle);
             return 0;
         }
         desq.op = DS_OP_STOPPED;
     }
     if (desq.op == DS_OP_STOPPED) {
+        desq.m2_handle = 0u;
         desq.menu_handle = 0u;
         desq.menu_visible = 0u;
         desq.stopped = 1u;
@@ -300,45 +272,13 @@ static int submit_stop(const FxServiceModule *api) {
 }
 
 static int submit_active(const FxServiceModule *api) {
-    uint32_t effective = desq.gate_on ? desq.requested_ratio :
-                                       FX_Z63_DESQ_OFF;
-    if (desq.stock_clear_pending) {
-        desq.stock_clear_pending = 0u;
-        if (desq.menu_handle) {
-            uint32_t stock_packed = 0u;
-            uint64_t stock_rows = 0u;
-            if (evaluate_policy(FX_Z63_DESQ_OFF, &stock_packed, &stock_rows)) {
-                desq.dispatch_ratio = FX_Z63_DESQ_OFF;
-                (void)fx_sdk_z63_menu_dispatch(
-                    &desq.client, api, desq.menu_binding, desq.menu_handle,
-                    FX_INPUT_CHANGE, stock_packed);
-                desq.op = DS_OP_MENU_DISPATCH;
-                return 0;
-            }
-        }
-    }
-    if (desq.gate_on && !desq.menu_handle) {
-        desq.op = DS_OP_MENU_REGISTER;
-        return 0;
-    }
-    uint32_t packed_rows = 0u;
-    uint64_t rows = 0u;
-    if (!evaluate_policy(effective, &packed_rows, &rows)) {
-        desq.op = DS_OP_ACTIVE;
-        return 0;
-    }
-    if (desq.gate_on &&
-        (!desq.published_valid || desq.published_ratio != effective)) {
-        desq.dispatch_ratio = effective;
-        (void)fx_sdk_z63_menu_dispatch(
-            &desq.client, api, desq.menu_binding, desq.menu_handle,
-            FX_INPUT_CHANGE, packed_rows);
-        desq.op = DS_OP_MENU_DISPATCH;
-        return 0;
-    }
     if (!desq.m2_handle)
         return queue_ui_page(api);
     uint32_t ui_value = desq.gate_on ? desq.requested_ratio : FX_Z63_DESQ_OFF;
+    uint32_t packed_rows = 0u;
+    uint64_t rows = 0u;
+    if (!evaluate_policy(ui_value, &packed_rows, &rows))
+        ui_value = FX_Z63_DESQ_OFF;
     uint32_t ui_idx = desq_ratio_to_idx(ui_value);
     uint32_t ui_enabled = desq.gate_on ? 1u : 0u;
     if (!desq.m2_shown_valid || desq.m2_shown_idx != ui_idx ||
@@ -353,11 +293,7 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
     uint32_t op = desq.op;
     FxResult result = (FxResult)reply->result;
     if (result != FX_OK) {
-        if (op == DS_OP_MENU_REGISTER) {
-            desq.menu_handle = 0u;
-            desq.setup_done = 1u;
-            desq.op = DS_OP_ACTIVE;
-        } else if (op == DS_OP_M2_REG) {
+        if (op == DS_OP_M2_REG) {
             desq.m2_handle = 0u;
             desq.op = DS_OP_ACTIVE;
         } else if (op == DS_OP_M2_UPDATE) {
@@ -371,15 +307,6 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             } else {
                 desq.op = DS_OP_ACTIVE;
             }
-        } else if (op == DS_OP_MENU_SHOW && result == FX_STALE) {
-            desq.menu_handle = 0u;
-            desq.menu_visible = 0u;
-            desq.op = DS_OP_MENU_REGISTER;
-        } else if (op == DS_OP_MENU_DISPATCH) {
-            desq.published_valid = 0u;
-            if (result == FX_STALE)
-                desq.menu_handle = 0u;
-            desq.op = DS_OP_ACTIVE;
         } else if (op == DS_OP_UI_POLL) {
             if (desq.ready && desq.gate_binding) {
                 (void)fx_sdk_z63_gate_get(
@@ -392,12 +319,8 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             desq.gate_on = 0u;
             desq.published_valid = 0u;
             desq.op = (desq.ready && desq.gate_binding) ?
-                          DS_OP_STOP_PERSIST : DS_OP_STOP_STOCK;
+                          DS_OP_STOP_PERSIST : DS_OP_STOP_UNREGISTER;
         } else if (op == DS_OP_STOP_PERSIST) {
-            desq.op = DS_OP_STOP_STOCK;
-        } else if (op == DS_OP_STOP_STOCK) {
-            desq.op = DS_OP_STOP_HIDE;
-        } else if (op == DS_OP_STOP_HIDE) {
             desq.op = DS_OP_STOP_UNREGISTER;
         } else if (op == DS_OP_STOP_UNREGISTER) {
             desq.op = DS_OP_STOPPED;
@@ -429,22 +352,6 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             }
         }
         desq.ready = 1u;
-        desq.setup_done = 1u;
-        desq.op = DS_OP_ACTIVE;
-        break;
-    case DS_OP_MENU_REGISTER:
-        if (!reply->value[0] || reply->value[0] > UINT32_MAX) {
-            desq.menu_handle = 0u;
-        } else {
-            desq.menu_handle = (uint32_t)reply->value[0];
-            desq.menu_visible = 0u;
-        }
-        desq.op = desq.menu_handle ? DS_OP_MENU_SHOW : DS_OP_ACTIVE;
-        if (!desq.menu_handle)
-            desq.setup_done = 1u;
-        break;
-    case DS_OP_MENU_SHOW:
-        desq.menu_visible = 1u;
         desq.setup_done = 1u;
         desq.op = DS_OP_ACTIVE;
         break;
@@ -485,12 +392,6 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             desq.op = DS_OP_ACTIVE;
         }
         break;
-    case DS_OP_MENU_DISPATCH:
-        desq.published_valid = desq.gate_on ? 1u : 0u;
-        desq.published_ratio = desq.dispatch_ratio;
-        desq.stock_clear_pending = 0u;
-        desq.op = DS_OP_ACTIVE;
-        break;
     case DS_OP_GATE_DISABLE:
         desq.gate_on = 0u;
         desq.published_valid = 0u;
@@ -501,19 +402,13 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
         desq.gate_on = 0u;
         desq.published_valid = 0u;
         desq.op = (desq.ready && desq.gate_binding) ?
-                      DS_OP_STOP_PERSIST : DS_OP_STOP_STOCK;
+                      DS_OP_STOP_PERSIST : DS_OP_STOP_UNREGISTER;
         break;
     case DS_OP_STOP_PERSIST:
-        desq.op = DS_OP_STOP_STOCK;
-        break;
-    case DS_OP_STOP_STOCK:
-        desq.op = DS_OP_STOP_HIDE;
-        break;
-    case DS_OP_STOP_HIDE:
-        desq.menu_visible = 0u;
         desq.op = DS_OP_STOP_UNREGISTER;
         break;
     case DS_OP_STOP_UNREGISTER:
+        desq.m2_handle = 0u;
         desq.menu_handle = 0u;
         desq.op = DS_OP_STOPPED;
         break;
@@ -589,14 +484,6 @@ int fenestra_module_entry(const FxModuleServices *base) {
         (void)fx_sdk_z63_gate_get(&desq.client, api, desq.gate_binding,
                                   FX_Z63_DESQUEEZE_ID);
         break;
-    case DS_OP_MENU_REGISTER:
-        (void)fx_sdk_z63_menu_register(
-            &desq.client, api, desq.menu_binding, FX_Z63_DESQUEEZE_ID);
-        break;
-    case DS_OP_MENU_SHOW:
-        (void)fx_sdk_z63_menu_show(
-            &desq.client, api, desq.menu_binding, desq.menu_handle, 1u);
-        break;
     case DS_OP_UI_PAGE:
         (void)queue_ui_page(api);
         break;
@@ -611,9 +498,6 @@ int fenestra_module_entry(const FxModuleServices *base) {
         return submit_active(api);
     case DS_OP_GATE_DISABLE:
         (void)submit_gate_set(api, 0u);
-        break;
-    case DS_OP_MENU_DISPATCH:
-        desq.op = DS_OP_ACTIVE;
         break;
     default:
         desq.op = DS_OP_OPEN_MENU;
