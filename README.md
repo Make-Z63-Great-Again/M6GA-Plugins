@@ -6,8 +6,15 @@
 
 在相机把照片压缩成 JPEG 之前，直接在机内加上胶片色调、胶片颗粒和去雾。RAW 数据不在处理范围内。
 
-> 状态：0.1.0，**还没有在真机上测过**。算法在电脑和模拟器上的结果逐字节一致；模拟器不能真正拍照，
+> 状态：0.2.0，**还没有在真机上测过**。算法在电脑和模拟器上的结果逐字节一致；模拟器不能真正拍照，
 > 所以"照片真的被处理"、耗时和各拍摄模式的覆盖范围都要以真机为准。
+
+### 需要的版本
+
+- Nikon Z6III，固件 C2.01；Fenestra Loader 加带 `z63.photo.finish` 服务的 C2.01 Port（分支 `c201-photo-service-20261221` 起）。
+- 旧版 Port 上模块不会改动照片，状态行显示“需要新版 Port”。
+- 可以和“照片 LUT”“镜头特效”“影像风格”同时使用，处理顺序固定为 LUT → 镜头 → 风格。
+- **不要**和 0.1.0 版的“镜头特效”“影像风格”混用：旧版自己改固件指令，会和新版抢同一处。
 
 ### 使用方法
 
@@ -38,14 +45,14 @@
 
 ### 工作原理
 
-照片流程最后一步有五处入口，每处都先调用同一个固件函数来填写图像描述（尺寸、行距、亮度和色度平面的地址）。
-模块把这五处调用改到代码区 `0x41782000` 的一小段代码：先执行原函数，再处理这张图。
+照片显影完成、压缩成 JPEG 之前，Port 的 `z63.photo.finish` 服务会依次调用登记过的模块，本模块排在最后。
+模块自己不含照片流程的固件地址，也不改固件指令。
 
 - **风格**：17×17×17 的三维查找表，用亮度和两个色度做三线性插值。配方是自己写的，不是任何厂商的胶片模拟。
 - **噪点**：预先生成两张颗粒图，每 64×64 像素随机取一块，按亮度调整强度，每张照片的颗粒都不同。
 - **通透**：用暗通道估计雾的分布和雾的颜色，平滑后按位置恢复对比度，最多两倍。
 
-只改内存，关机时由 Port 还原。五处原指令必须和 C2.01 完全一致才会安装。
+挂钩由 Port 管理：全部关闭或关机时恢复原指令，原指令与 C2.01 不一致时不安装。
 
 ### 编译与测试
 
@@ -62,9 +69,16 @@ clang -O2 -Isrc/core tests/film_pc.c src/core/film.c -o film_pc     # film_pc �
 Adds a film colour look, film grain and haze removal inside the camera, just before a photo is compressed to
 JPEG. The raw data is not part of it.
 
-> Status: 0.1.0, **not yet tested on a real camera**. The processing gives byte-identical results on a PC and in
+> Status: 0.2.0, **not yet tested on a real camera**. The processing gives byte-identical results on a PC and in
 > the emulator. The emulator cannot take real photos, so whether photos are processed, how long it takes and
 > which shooting modes are covered still have to be confirmed on the camera.
+
+### Requirements
+
+- Nikon Z6III with firmware C2.01, the Fenestra Loader, and a C2.01 Port that has the `z63.photo.finish` service (branch
+  `c201-photo-service-20261221` or later). On an older Port the module leaves photos alone and says so in its status row.
+- Works together with Photo LUT, Lens Effects and Film Look; the order is always LUT, lens, look.
+- Do **not** mix with version 0.1.0 of Lens Effects or Film Look: those patch the same firmware place themselves.
 
 ### Use
 
@@ -93,12 +107,11 @@ Files: `FILMLOOK.CFG` (three digits; a fourth character `C` swaps the chroma ord
 
 ### How it works
 
-Five places at the end of the photo pipeline call one firmware function that fills in the picture's descriptor.
-The module points those calls at a short piece of code at `0x41782000`, which runs the original function and then
-processes the picture in place. The look is a 17×17×17 table with trilinear interpolation, the grain comes from
+After a photo is developed and before it is compressed, the Port's `z63.photo.finish` service calls the registered
+modules one after the other, this one last. The module holds no firmware address of the photo pipeline. The look is a 17×17×17 table with trilinear interpolation, the grain comes from
 two generated tiles placed at random per 64×64 block, and haze removal uses a dark channel estimate with at most
-twice the contrast. The looks are own recipes, not any maker's film simulations. Only memory is changed and the
-Port restores it at power-off; nothing is installed unless all five instructions match C2.01.
+twice the contrast. The looks are own recipes, not any maker's film simulations. The Port owns the hook and puts the
+firmware instruction back when everything is off and at power-off.
 
 Build and test: see the commands above. Licence: CC BY-NC-SA 4.0 with Fenestra's commercial photography
 permission (`LICENSE`, `EXCEPTIONS.md`).

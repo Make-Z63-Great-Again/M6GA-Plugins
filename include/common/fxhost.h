@@ -31,13 +31,15 @@ typedef struct {
     uint32_t priority;               /* 0: 33 */
     uint32_t rows;                   /* menu rows wanted, 0..4 */
     const char *title;               /* UTF-8 title of the module's page (Fenestra > External modules) */
-    /* extra firmware functions or Port services to resolve (FX_CALL_U64_8 functions) */
+    /* extra firmware functions or Port services to resolve (FX_CALL_U64_8 functions); a name written
+       "?name" may be missing: its address is then 0, any other missing name keeps the module off */
     const char *extra_names[FXH_EXTRA_MAX];
     uintptr_t *extra_out[FXH_EXTRA_MAX];
 } FxhConfig;
 
 int fxh_start(const FxNativeBootstrap *api, FxNativeExports *exports, const FxhConfig *config);
 
+uint32_t fxh_owner(void);            /* this module's owner number, for Port services */
 int fxh_stopping(void);
 void fxh_sleep(uint32_t ms);
 /* Wait until the camera UI is up; 0 when stopping or after `max_ms`. */
@@ -67,6 +69,7 @@ int fxh_rows_show(void);                                      /* register the ro
 uint32_t fxh_presses(uint32_t row);
 
 /* log kept in memory and written to A:\FENESTRA\<ID>.LOG by fxh_log_save() */
+void fxh_log_clear(void);
 void fxh_log(const char *text);
 void fxh_log_num(const char *text, uint64_t value);   /* "text<decimal>\r\n" */
 void fxh_log_hex(const char *text, uint64_t value);   /* "text0x<hex>\r\n" */
