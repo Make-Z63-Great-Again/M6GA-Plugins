@@ -211,6 +211,8 @@ uint32_t pe_enhance_smooth_gradient(uint32_t level, uint32_t delta_ev_q8,
 uint32_t pe_enhance_dark_threshold(uint32_t extended,
                                    uint32_t exposure_seconds,
                                    uint32_t sensor_c);
+uint32_t pe_enhance_flicker_limit_q8(uint32_t level);
+uint32_t pe_enhance_lenr_units_floor(uint32_t dark_current_level);
 int pe_enhance_runtime_allowed(int master_on, int feature_allowed);
 int pe_enhance_menu_allowed(int master_on, int feature_allowed,
                             int record_busy);

@@ -529,9 +529,9 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         next_status_ms = api->time_ms + 500u;
         break;
     case PH_EVENTS_WAIT:
-        if (reply->result == (uint32_t)FX_OK && reply->bytes >= 8u) {
-            uint32_t ev = read_u32(reply->data);
-            uint32_t val = read_u32(reply->data + 4u);
+        if (reply->result == (uint32_t)FX_OK && reply->bytes >= 12u) {
+            uint32_t ev = read_u32(reply->data + 4u);
+            uint32_t val = read_u32(reply->data + 8u);
             if (ev == FX_Z63_MENU2_CONTROL_CHOICE && val < PRC_GRADE_COUNT) {
                 m2_shown_valid = 0u;
                 FxUiEvent event = {0};

@@ -15,9 +15,7 @@
   "optional": "0x0",
   "feature_id": "org.m6ga.blacklevel",
   "requires": [
-    "camera.sensor.black_level",
-    "z63.gate",
-    "z63.menu"
+    "camera.sensor.black_level"
   ],
   "provides": [],
   "conflicts": [],

@@ -720,6 +720,18 @@ uint32_t pe_enhance_dark_threshold(uint32_t extended,
     return grown > 1023u ? 1023u : grown;
 }
 
+uint32_t pe_enhance_flicker_limit_q8(uint32_t level)
+{
+    if (level == PE_FLICKER_SMOOTH_HIGH) return 43u;
+    if (level == PE_FLICKER_SMOOTH_LOW) return 86u;
+    return 0u;
+}
+
+uint32_t pe_enhance_lenr_units_floor(uint32_t dark_current_level)
+{
+    return dark_current_level == PE_DARK_CURRENT_EXTENDED ? 352u : 0u;
+}
+
 int pe_enhance_runtime_allowed(int master_on, int feature_allowed)
 {
     return master_on && feature_allowed;

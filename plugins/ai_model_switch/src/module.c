@@ -317,12 +317,12 @@ static int main_step(const FxServiceModule *api)
 
         AI_CALL(g.main_line,
                 fx_sdk_z63_menu2_event(&g.client, api, g.menu_binding, g.m2_handle));
-        if (g.reply.result == FX_OK && g.reply.bytes >= 8u) {
+        if (g.reply.result == FX_OK && g.reply.bytes >= 12u) {
             const uint8_t *p = g.reply.data;
-            uint32_t ev = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-                          ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-            uint32_t val = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
-                           ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+            uint32_t ev = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
+                          ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
+            uint32_t val = (uint32_t)p[8] | ((uint32_t)p[9] << 8) |
+                           ((uint32_t)p[10] << 16) | ((uint32_t)p[11] << 24);
             if (ev == FX_Z63_MENU2_CONTROL_CHOICE && val < FX_Z63_MENU2_OPTIONS) {
                 g.m2_shown_valid = 0u;
                 g.m2_dirty = 1u;
