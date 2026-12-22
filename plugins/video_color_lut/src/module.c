@@ -133,6 +133,7 @@ enum {
     VCL_UI_PHASE_DISPLAY_STATUS,
     VCL_UI_PHASE_QUERY_FORMAT,
     VCL_UI_PHASE_DIAG,
+    VCL_UI_PHASE_LUT_LIST,
 };
 
 enum {
@@ -255,6 +256,9 @@ typedef struct {
     uint32_t ui_select_lut_arg;
     uint32_t ui_scan_wanted;
     uint32_t ui_scan_log;
+    uint32_t lut_list_dirty;
+    uint32_t lut_list_offset;
+    uint32_t lut_list_log;
     uint32_t ui_dir_handle;
     uint32_t ui_dir_entries;
     uint32_t ui_publish_retry;
@@ -637,6 +641,27 @@ static FxResult submit_cfg_write(const FxServiceModule *api)
                                         vcl.config_binding, &rec);
 }
 
+static FxResult submit_lut_list(const FxServiceModule *api)
+{
+    FxZ63VideoColorLutList list;
+    zero_bytes(&list, (uint32_t)sizeof(list));
+    uint32_t total = vcl.scan.count <= FX_Z63_LUT3D_LIST_MAX
+        ? vcl.scan.count : FX_Z63_LUT3D_LIST_MAX;
+    uint32_t offset = vcl.lut_list_offset <= total ? vcl.lut_list_offset : total;
+    uint32_t n = 0u;
+    while (n < FX_Z63_LUT3D_LIST_PAGE && offset + n < total) {
+        text_copy(list.names[n], 64u, vcl.scan.names[offset + n]);
+        ++n;
+    }
+    list.log_type = vcl.lut_list_log < VCL_LOG_COUNT
+        ? vcl.lut_list_log : vcl.requested_type;
+    list.offset = offset;
+    list.count = n;
+    list.total = total;
+    return fx_sdk_z63_video_color_ui_lut_list(&vcl.client, api,
+                                              vcl.color_binding, &list);
+}
+
 static FxResult submit_ui_phase(const FxServiceModule *api, uint32_t phase)
 {
     switch (phase) {
@@ -644,6 +669,8 @@ static FxResult submit_ui_phase(const FxServiceModule *api, uint32_t phase)
         return submit_ui_poll(api);
     case VCL_UI_PHASE_PUBLISH:
         return submit_ui_publish(api);
+    case VCL_UI_PHASE_LUT_LIST:
+        return submit_lut_list(api);
     case VCL_UI_PHASE_CFG_WRITE:
         return submit_cfg_write(api);
     case VCL_UI_PHASE_DIR_OPEN:
@@ -1270,6 +1297,37 @@ static void apply_lut_selection(uint32_t arg)
     vcl.ui_dirty = 1u;
 }
 
+static void apply_lut_selection_idx(uint32_t idx)
+{
+    if (vcl.requested_type >= VCL_LOG_COUNT)
+        return;
+    ui_ensure_cfg();
+    if (idx == UINT32_MAX) {
+        vcl.cfg_state.names[vcl.requested_type][0] = '\0';
+        vcl.ui_file_idx[vcl.requested_type] = VCL_LUT3D_FILE_OFF;
+        vcl.ui_slots[vcl.requested_type] = VCL_LUT3D_OFF;
+    } else if (idx < vcl.scan.count) {
+        text_copy(vcl.cfg_state.names[vcl.requested_type],
+                  VCL_CFG_NAME_MAX, vcl.scan.names[idx]);
+        vcl.ui_file_idx[vcl.requested_type] = idx;
+        vcl.ui_slots[vcl.requested_type] = idx % VCL_LUT3D_SLOTS;
+    } else {
+        return;
+    }
+    vcl.lut_ready = 0u;
+    vcl.lut_load_pending = 0u;
+    vcl.lut_bg_loading = 0u;
+    vcl.lut_load_done = 0u;
+    vcl.lut_cached_valid = 0u;
+    vcl.lut_bytes_read = 0u;
+    vcl.lut_bulk_in_flight = 0u;
+    vcl_lut3d_clear(&vcl.lut);
+    vcl.ui_lut_error = 0;
+    vcl.ui_save_wanted = 1u;
+    vcl.ui_publish_retry = 0u;
+    vcl.ui_dirty = 1u;
+}
+
 static void fail_to_stock(int32_t log_err, int32_t lut_err)
 {
     if (log_err)
@@ -1588,6 +1646,20 @@ static void handle_ui_command(const FxServiceModule *api,
             break;
         }
         apply_lut_selection(arg);
+        begin_reconcile();
+        break;
+    case FX_Z63_VIDEO_COLOR_UI_SELECT_LUT_IDX:
+        if (vcl.requested_type >= VCL_LOG_COUNT)
+            break;
+        if (!vcl.cfg_read) {
+            vcl.ui_select_lut_pending = 2u;
+            vcl.ui_select_lut_arg = arg;
+            vcl.cfg_read = 0u;
+            vcl.cycle_requested = 1u;
+            vcl.ui_dirty = 1u;
+            break;
+        }
+        apply_lut_selection_idx(arg);
         begin_reconcile();
         break;
     case FX_Z63_VIDEO_COLOR_UI_PAGE_STEP:
@@ -2158,6 +2230,10 @@ static void finish_scan(uint32_t error)
         vcl.ui_lut_error = (int32_t)error;
     vcl.ui_page = 0u;
     ui_refresh_selection();
+    vcl.lut_list_log = vcl.ui_scan_log < VCL_LOG_COUNT
+        ? vcl.ui_scan_log : vcl.requested_type;
+    vcl.lut_list_offset = 0u;
+    vcl.lut_list_dirty = 1u;
     vcl.ui_dirty = 1u;
     vcl.step = VCL_STEP_IDLE;
 }
@@ -2191,6 +2267,23 @@ static void handle_ui_reply(const FxServiceModule *api,
             vcl.ui_save_retry_at = api->time_ms + 250u;
         } else {
             vcl.ui_dirty = 1u;
+        }
+        break;
+    case VCL_UI_PHASE_LUT_LIST:
+        if (result == FX_OK) {
+            uint32_t total = vcl.scan.count <= FX_Z63_LUT3D_LIST_MAX
+                ? vcl.scan.count : FX_Z63_LUT3D_LIST_MAX;
+            uint32_t next = vcl.lut_list_offset + FX_Z63_LUT3D_LIST_PAGE;
+            if (next < total) {
+                vcl.lut_list_offset = next;
+                vcl.lut_list_dirty = 1u;
+            } else {
+                vcl.lut_list_offset = 0u;
+                vcl.lut_list_dirty = 0u;
+            }
+        } else {
+            vcl.lut_list_dirty = 0u;
+            vcl.lut_list_offset = 0u;
         }
         break;
     case VCL_UI_PHASE_CFG_WRITE:
@@ -2449,15 +2542,34 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.cfg_read = 1u;
             ui_apply_pending_cfg();
             if (vcl.ui_select_lut_pending) {
+                uint32_t mode = vcl.ui_select_lut_pending;
                 vcl.ui_select_lut_pending = 0u;
-                apply_lut_selection(vcl.ui_select_lut_arg);
+                if (mode == 2u)
+                    apply_lut_selection_idx(vcl.ui_select_lut_arg);
+                else
+                    apply_lut_selection(vcl.ui_select_lut_arg);
             }
             begin_lut_or_compile();
         }
         break;
     case VCL_STEP_CFG_READ: {
-        vcl.cfg_valid = 0u;
         vcl.cfg_read = 1u;
+        if (vcl.ui_save_wanted) {
+            /* Keep unsaved in-RAM user selection instead of overwriting it
+             * with stale LUT.CFG on disk. */
+            vcl.cfg_valid = 1u;
+            vcl.cfg_legacy = 0u;
+            vcl.cfg_migrate = 0u;
+            if (vcl.file_handle) {
+                vcl.step = VCL_STEP_CFG_CLOSE;
+            } else if (vcl.cycle_requested) {
+                begin_lut_or_compile();
+            } else {
+                vcl.step = VCL_STEP_IDLE;
+            }
+            break;
+        }
+        vcl.cfg_valid = 0u;
         int legacy = 0;
         if (result == FX_OK && reply->bytes &&
             vcl_lut_cfg_decode(reply->data, reply->bytes,
@@ -2485,8 +2597,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         vcl.file_kind = VCL_FILE_NONE;
         vcl.cfg_read = 1u;
         if (vcl.ui_select_lut_pending) {
+            uint32_t mode = vcl.ui_select_lut_pending;
             vcl.ui_select_lut_pending = 0u;
-            apply_lut_selection(vcl.ui_select_lut_arg);
+            if (mode == 2u)
+                apply_lut_selection_idx(vcl.ui_select_lut_arg);
+            else
+                apply_lut_selection(vcl.ui_select_lut_arg);
         }
         if (vcl.cfg_migrate) {
             vcl.step = VCL_STEP_CFG_MIGRATE;
@@ -2803,7 +2919,14 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     case VCL_STEP_CLEAN_PHOTO:
         if (cleanup_should_retry(api, result, VCL_LOG_ERR_RESTORE))
             break;
-        vcl.step = VCL_STEP_CLEAN_DISPLAY;
+        if (!vcl.stopping && !vcl.gate_off_after_cleanup &&
+            vcl.legacy_gate_on && vcl.requested_type != VCL_LOG_NLOG) {
+            /* Keep the active Log display badge across S-Log3 <-> Log3G10
+             * switches instead of flashing back to stock N-Log. */
+            vcl.step = VCL_STEP_CLEAN_DONE;
+        } else {
+            vcl.step = VCL_STEP_CLEAN_DISPLAY;
+        }
         break;
     case VCL_STEP_CLEAN_DISPLAY:
         if (cleanup_should_retry(api, result, VCL_LOG_ERR_RESTORE))
@@ -2917,9 +3040,11 @@ static void finish_cleanup(void)
     vcl.lut_load_done = 0u;
     vcl.lut_bytes_read = 0u;
     vcl.lut_bulk_in_flight = 0u;
-    vcl.cfg_valid = 0u;
-    vcl.cfg_legacy = 0u;
-    vcl.cfg_migrate = 0u;
+    if (!vcl.ui_save_wanted) {
+        vcl.cfg_valid = 0u;
+        vcl.cfg_legacy = 0u;
+        vcl.cfg_migrate = 0u;
+    }
     if (vcl.stopping || !vcl.legacy_gate_on || !vcl.cycle_requested ||
         vcl.gate_off_after_cleanup) {
         vcl.lut_cached_valid = 0u;
@@ -3082,7 +3207,7 @@ int fenestra_module_entry(const FxModuleServices *base)
             !vcl.ui_scan_wanted && !vcl.gate_set_pending &&
             !vcl.menu_update_pending && !vcl.menu_va_update_pending &&
             !vcl.menu_persist_pending && !vcl.ui_save_wanted &&
-            !vcl.ui_dirty && vcl.step == VCL_STEP_IDLE)
+            !vcl.lut_list_dirty && !vcl.ui_dirty && vcl.step == VCL_STEP_IDLE)
             return 0;
         if (!vcl.ready && api->time_ms < vcl.setup_retry_at)
             return 0;
@@ -3201,6 +3326,13 @@ int fenestra_module_entry(const FxModuleServices *base)
             vcl.step = VCL_STEP_UI_WAIT;
             return 0;
         }
+    }
+    if (vcl.lut_list_dirty) {
+        if (submit_ui_phase(api, VCL_UI_PHASE_LUT_LIST) == FX_OK) {
+            vcl.ui_phase = VCL_UI_PHASE_LUT_LIST;
+            vcl.step = VCL_STEP_UI_WAIT;
+        }
+        return 0;
     }
     if (vcl.ui_dirty) {
         if (submit_ui_phase(api, VCL_UI_PHASE_PUBLISH) == FX_OK) {
