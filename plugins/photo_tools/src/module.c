@@ -88,6 +88,14 @@ _Static_assert(sizeof(FxZ63PhotoToolsRouteB) == 44u, "photo tools routeb ABI");
 _Static_assert(sizeof(FxZ63PhotoToolsXmpChunk) == 532u, "photo tools xmp ABI");
 
 enum {
+    PT_NROW_RAW = 0,
+    PT_NROW_SDR,
+    PT_NROW_239,
+    PT_NROW_XPAN,
+    PT_NROW_COUNT
+};
+
+enum {
     PT_PH_ACTIVE = 0,
     PT_PH_OPEN_TOOLS_REPLY,
     PT_PH_OPEN_MENU_REPLY,
@@ -104,6 +112,9 @@ enum {
     PT_PH_RESTORE_REPLY,
     PT_PH_DISPATCH_REPLY,
     PT_PH_GATE_OFF_REPLY,
+    PT_PH_NROW_REG_REPLY,
+    PT_PH_NROW_UPD_REPLY,
+    PT_PH_NROW_EVENT_REPLY,
 };
 
 /* What the plugin is waiting for in PT_PH_APPLY_REPLY. */
@@ -181,6 +192,13 @@ typedef struct {
     uint32_t stop_inflight;
     uint32_t stop_attempts;
     uint32_t persist_on_stop;
+    uint32_t nrow_handles[PT_NROW_COUNT];
+    uint8_t nrow_vis[PT_NROW_COUNT];
+    uint32_t nrow_val[PT_NROW_COUNT];
+    uint32_t nrow_idx;
+    uint32_t nrow_op_idx;
+    uint32_t stop_nrow_idx;
+    uint64_t next_nrow_poll_at;
     PhotoStatus status;
 } PhotoRuntime;
 
@@ -382,6 +400,219 @@ static int submit_status(const FxServiceModule *api)
         fx_sdk_z63_photo_tools_status(&photo.client, api,
                                       photo.tools_binding),
         PT_PH_STATUS_REPLY);
+}
+
+static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
+{
+    *vis = 0u;
+    *val = 0u;
+    if (!photo.gate_on || !photo.status_valid)
+        return;
+    switch (idx) {
+    case PT_NROW_RAW:
+        *vis = 1u;
+        *val = photo.raw_uncropped ? 1u : 0u;
+        break;
+    case PT_NROW_SDR:
+        *vis = ((photo.status.flags & FX_Z63_PT_F_SDR_WIRED) &&
+                (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
+        *val = photo.sdr_heif ? 1u : 0u;
+        break;
+    case PT_NROW_239:
+    case PT_NROW_XPAN:
+        *vis = (photo.status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ? 1u : 0u;
+        *val = 0u;
+        break;
+    default:
+        break;
+    }
+}
+
+static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
+{
+    static const char *const k_ids[PT_NROW_COUNT] = {
+        "phototls.raw", "phototls.sdr", "phototls.239", "phototls.xpan",
+    };
+    static const uint16_t k_raw_zh[] = u"RAW 保留完整画幅";
+    static const uint16_t k_raw_en[] = u"RAW uncropped";
+    static const uint16_t k_sdr_zh[] = u"SDR";
+    static const uint16_t k_sdr_en[] = u"SDR";
+    static const uint16_t k_opt_jpeg[] = u"JPEG";
+    static const uint16_t k_opt_heif[] = u"HEIF";
+    static const uint16_t k_239_zh[] = u"2.39:1 宽幅";
+    static const uint16_t k_239_en[] = u"2.39:1 Wide";
+    static const uint16_t k_xpan_zh[] = u"65:24 宽银幕";
+    static const uint16_t k_xpan_en[] = u"65:24 XPan";
+    uint32_t vis = 0u, val = 0u;
+    pt_nrow_desired(idx, &vis, &val);
+    FxZ63Menu2Row row = {0};
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    pt_m2_copy_id(row.id, k_ids[idx]);
+    row.visible = vis;
+    row.enabled = 1u;
+    row.value = val;
+    switch (idx) {
+    case PT_NROW_RAW:
+        row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        row.order = 10;
+        pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_raw_zh);
+        pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_raw_en);
+        break;
+    case PT_NROW_SDR:
+        row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE;
+        row.control = FX_Z63_MENU2_CONTROL_CHOICE;
+        row.order = 10;
+        pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_sdr_zh);
+        pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_sdr_en);
+        pt_m2_copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_opt_jpeg);
+        pt_m2_copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_opt_heif);
+        row.option_count = 2u;
+        break;
+    case PT_NROW_239:
+        row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA;
+        row.control = FX_Z63_MENU2_CONTROL_ACTION;
+        row.order = 10;
+        pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_239_zh);
+        pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_239_en);
+        break;
+    case PT_NROW_XPAN:
+        row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA;
+        row.control = FX_Z63_MENU2_CONTROL_ACTION;
+        row.order = 20;
+        pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_xpan_zh);
+        pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_xpan_en);
+        break;
+    default:
+        return 0;
+    }
+    photo.nrow_op_idx = idx;
+    photo.nrow_vis[idx] = (uint8_t)vis;
+    photo.nrow_val[idx] = val;
+    return stage_wait(api,
+        fx_sdk_z63_menu2_register(&photo.client, api, photo.menu_binding, &row),
+        PT_PH_NROW_REG_REPLY);
+}
+
+static int submit_nrow_update(const FxServiceModule *api, uint32_t idx,
+                              uint32_t vis, uint32_t val)
+{
+    FxZ63Menu2Update upd = {0};
+    upd.handle = photo.nrow_handles[idx];
+    upd.visible = vis ? 1u : 0u;
+    upd.enabled = 1u;
+    upd.value = val;
+    photo.nrow_op_idx = idx;
+    photo.nrow_vis[idx] = (uint8_t)(vis ? 1u : 0u);
+    photo.nrow_val[idx] = val;
+    return stage_wait(api,
+        fx_sdk_z63_menu2_update(&photo.client, api, photo.menu_binding, &upd),
+        PT_PH_NROW_UPD_REPLY);
+}
+
+static int finish_nrow_reg(const FxServiceModule *api, FxServiceReply *reply)
+{
+    uint32_t h = 0u;
+    uint32_t idx = photo.nrow_op_idx;
+    if (idx < PT_NROW_COUNT && fx_sdk_z63_menu2_take_register(reply, &h) == FX_OK && h) {
+        photo.nrow_handles[idx] = h;
+    } else if (idx < PT_NROW_COUNT) {
+        photo.nrow_handles[idx] = 0u;
+        schedule_retry(api, PT_RETRY_MS);
+    }
+    return 0;
+}
+
+static int finish_nrow_upd(const FxServiceModule *api, const FxServiceReply *reply)
+{
+    uint32_t idx = photo.nrow_op_idx;
+    FxResult result = (FxResult)reply->result;
+    if (result == FX_STALE && idx < PT_NROW_COUNT) {
+        photo.nrow_handles[idx] = 0u;
+    } else if (result != FX_OK) {
+        schedule_retry(api, result == FX_BUSY ? PT_BUSY_RETRY_MS : PT_RETRY_MS);
+    }
+    return 0;
+}
+
+static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
+{
+    uint32_t idx = photo.nrow_op_idx;
+    FxZ63Menu2Event ev;
+    FxResult r = fx_sdk_z63_menu2_take_event(reply, &ev);
+    if (r == FX_STALE && idx < PT_NROW_COUNT) {
+        photo.nrow_handles[idx] = 0u;
+        return 0;
+    }
+    if (r != FX_OK || idx >= PT_NROW_COUNT || ev.handle != photo.nrow_handles[idx])
+        return 0;
+    uint32_t act = 0u;
+    switch (idx) {
+    case PT_NROW_RAW:
+        if (ev.event == FX_Z63_MENU2_CONTROL_TOGGLE)
+            act = PT_ACTION_RAW_TOGGLE;
+        break;
+    case PT_NROW_SDR:
+        if (ev.event == FX_Z63_MENU2_CONTROL_CHOICE && ev.value <= 1u)
+            act = ev.value ? PT_ACTION_SDR_HEIF : PT_ACTION_SDR_JPEG;
+        break;
+    case PT_NROW_239:
+        if (ev.event == FX_Z63_MENU2_CONTROL_ACTION)
+            act = PT_ACTION_WIDE_239;
+        break;
+    case PT_NROW_XPAN:
+        if (ev.event == FX_Z63_MENU2_CONTROL_ACTION)
+            act = PT_ACTION_WIDE_6524;
+        break;
+    default:
+        break;
+    }
+    if (act) {
+        photo.pending_action = act;
+        photo.apply_attempts = 0u;
+        photo.status_valid = 0u;
+        photo.next_gate_at = api->time_ms;
+    }
+    return 0;
+}
+
+static int nrow_sync_step(const FxServiceModule *api)
+{
+    if (!photo.menu_binding)
+        return 0;
+    for (uint32_t i = 0u; i < PT_NROW_COUNT; ++i) {
+        uint32_t vis = 0u, val = 0u;
+        pt_nrow_desired(i, &vis, &val);
+        if (!photo.nrow_handles[i]) {
+            if (vis)
+                return submit_nrow_register(api, i);
+            continue;
+        }
+        if (photo.nrow_vis[i] != (uint8_t)vis || photo.nrow_val[i] != val)
+            return submit_nrow_update(api, i, vis, val);
+    }
+    return 0;
+}
+
+static int nrow_poll_step(const FxServiceModule *api)
+{
+    if (!photo.menu_binding || !photo.gate_on || api->time_ms < photo.next_nrow_poll_at)
+        return 0;
+    for (uint32_t k = 0u; k < PT_NROW_COUNT; ++k) {
+        uint32_t idx = (photo.nrow_idx + k) % PT_NROW_COUNT;
+        if (photo.nrow_handles[idx] && photo.nrow_vis[idx]) {
+            photo.nrow_idx = (idx + 1u) % PT_NROW_COUNT;
+            photo.nrow_op_idx = idx;
+            photo.next_nrow_poll_at = later(api, PT_POLL_MS);
+            return stage_wait(api,
+                fx_sdk_z63_menu2_event(&photo.client, api, photo.menu_binding,
+                                       photo.nrow_handles[idx]),
+                PT_PH_NROW_EVENT_REPLY);
+        }
+    }
+    photo.next_nrow_poll_at = later(api, PT_POLL_MS);
+    return 0;
 }
 
 static int submit_register(const FxServiceModule *api)
@@ -1007,7 +1238,7 @@ static int finish_gate_off(const FxServiceModule *api,
 }
 
 static int finish_normal_reply(const FxServiceModule *api,
-                               const FxServiceReply *reply)
+                               FxServiceReply *reply)
 {
     uint32_t phase = photo.phase;
     FxResult result = (FxResult)reply->result;
@@ -1044,6 +1275,12 @@ static int finish_normal_reply(const FxServiceModule *api,
         return finish_dispatch(api, reply);
     case PT_PH_GATE_OFF_REPLY:
         return finish_gate_off(api, reply);
+    case PT_PH_NROW_REG_REPLY:
+        return finish_nrow_reg(api, reply);
+    case PT_PH_NROW_UPD_REPLY:
+        return finish_nrow_upd(api, reply);
+    case PT_PH_NROW_EVENT_REPLY:
+        return finish_nrow_event(api, reply);
     default:
         if (result == FX_OK)
             return 0;
@@ -1097,6 +1334,8 @@ static int active_step(const FxServiceModule *api)
     }
 
     if (!photo.gate_on) {
+        if (nrow_sync_step(api))
+            return 0;
         if (photo.stock_menu_pending && photo.menu_handle)
             return submit_dispatch(api, 0u);
         if (photo.stock_menu_pending)
@@ -1127,6 +1366,8 @@ static int active_step(const FxServiceModule *api)
         return submit_report(api);
     if (photo.xmp_active && photo.gate_on)
         return submit_xmp_step(api);
+    if (nrow_sync_step(api))
+        return 0;
 
     if (photo.menu_handle) {
         uint32_t value = photo_menu_value(&photo.status);
@@ -1140,6 +1381,8 @@ static int active_step(const FxServiceModule *api)
         return submit_gate_get(api);
     if (api->time_ms >= photo.next_status_at)
         return submit_status(api);
+    if (nrow_poll_step(api))
+        return 0;
     return 0;
 }
 
@@ -1327,6 +1570,22 @@ static int stop_step(const FxServiceModule *api)
             photo.stop_op = PT_ST_OP_UNREGISTER;
             continue;
         case PT_ST_OP_UNREGISTER:
+            while (photo.stop_nrow_idx < PT_NROW_COUNT &&
+                   !photo.nrow_handles[photo.stop_nrow_idx])
+                photo.stop_nrow_idx++;
+            if (photo.menu_binding && photo.stop_nrow_idx < PT_NROW_COUNT) {
+                uint32_t h = photo.nrow_handles[photo.stop_nrow_idx];
+                photo.nrow_handles[photo.stop_nrow_idx] = 0u;
+                photo.stop_nrow_idx++;
+                photo.stop_attempts++;
+                result = fx_sdk_z63_menu2_unregister(
+                    &photo.client, api, photo.menu_binding, h);
+                if (result == FX_OK) {
+                    photo.stop_inflight = PT_ST_OP_HIDE;
+                    return 0;
+                }
+                continue;
+            }
             if (!photo.menu_binding || !photo.menu_handle) {
                 photo.stop_op = PT_ST_OP_CLOSE_TOOLS;
                 continue;
