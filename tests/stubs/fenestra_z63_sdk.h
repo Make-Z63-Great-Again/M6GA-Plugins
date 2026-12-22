@@ -55,7 +55,14 @@ typedef struct {
     uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
 } FxZ63Menu2Update;
 
+typedef struct {
+    uint32_t step, err, retry, menu_state, menu_err, format_type, ready, flags;
+    uint32_t loops, m2_ev, ui_cmd, last_cmd, rej, m2_polls;
+    char svc[16];
+} FxZ63VideoColorDiag;
+
 _Static_assert(sizeof(FxZ63Menu2Row) == 488u, "menu v2 row ABI");
 _Static_assert(sizeof(FxZ63Menu2Update) == 148u, "menu v2 update ABI");
+_Static_assert(sizeof(FxZ63VideoColorDiag) == 72u, "Z63 video color diag ABI");
 
 #endif

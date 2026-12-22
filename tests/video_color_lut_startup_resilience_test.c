@@ -50,9 +50,16 @@ typedef struct {
     uint32_t va_place;
     uint32_t log_handle;
     uint32_t va_handle;
+    uint32_t last_menu_update_val;
+    int menu_update_count;
+    int fail_color_commit;
+    uint32_t sim_file_type;
     uint32_t pending_event_handle;
     uint32_t pending_event_val;
     int has_pending_event;
+    int has_pending_ui_cmd;
+    uint32_t pending_ui_op;
+    uint32_t pending_ui_arg0;
     int view_published;
     FxZ63VideoColorView last_view;
     int diag_published;
@@ -153,6 +160,13 @@ static void pump_exchange(void) {
                     g_sim.va_handle = 2u;
                     out.value[0] = 2u;
                 }
+            } else if (op == FX_Z63_MENU2_UPDATE) {
+                FxZ63Menu2Update up;
+                memcpy(&up, req->data, sizeof(up));
+                if (up.handle == g_sim.log_handle) {
+                    g_sim.last_menu_update_val = up.value;
+                    ++g_sim.menu_update_count;
+                }
             } else if (op == FX_Z63_MENU2_EVENT) {
                 uint32_t h = 0u;
                 memcpy(&h, req->data, sizeof(h));
@@ -195,14 +209,33 @@ static void pump_exchange(void) {
                     strncpy(g_sim.saw_diag_svc, g_sim.last_diag.svc, 15);
                     g_sim.saw_diag_retry = g_sim.last_diag.retry;
                 }
+            } else if (subop == FX_Z63_VIDEO_COLOR_STAGE_CURVE ||
+                       subop == FX_Z63_VIDEO_COLOR_COMMIT) {
+                if (g_sim.fail_color_commit)
+                    out.result = (uint32_t)FX_STATE;
             } else if (subop == FX_Z63_VIDEO_COLOR_UI_POLL) {
-                FxZ63VideoColorCommand cmd = {0, 0, 0, 0};
-                memcpy(out.data, &cmd, sizeof(cmd));
-                out.bytes = (uint32_t)sizeof(cmd);
+                if (g_sim.has_pending_ui_cmd) {
+                    FxZ63VideoColorCommand cmd = {g_sim.pending_ui_op, g_sim.pending_ui_arg0, 0, 0};
+                    memcpy(out.data, &cmd, sizeof(cmd));
+                    out.bytes = (uint32_t)sizeof(cmd);
+                    g_sim.has_pending_ui_cmd = 0;
+                } else {
+                    out.result = (uint32_t)FX_EMPTY;
+                }
             }
         } else if (strcmp(b->name, FX_Z63_VIDEO_TONE_BINDING) == 0) {
             delay = g_sim.delay_ms;
-            FxZ63VideoToneState ts = {3u, 1u};
+            FxZ63VideoToneRequest req_t;
+            uint32_t val = g_sim.sim_file_type ? g_sim.sim_file_type : 3u;
+            if (req->bytes == (uint32_t)sizeof(req_t)) {
+                memcpy(&req_t, req->data, sizeof(req_t));
+                if (req_t.key == FX_Z63_TONE_KEY_TONE_H265 ||
+                    req_t.key == FX_Z63_TONE_KEY_TONE_PRORES)
+                    val = 2u;
+                else if (req_t.key == FX_Z63_TONE_KEY_VIEW_ASSIST)
+                    val = 0u;
+            }
+            FxZ63VideoToneState ts = {val, 1u};
             memcpy(out.data, &ts, sizeof(ts));
             out.bytes = (uint32_t)sizeof(ts);
         } else if (strcmp(b->name, FX_Z63_FILE_BINDING) == 0) {
@@ -272,6 +305,132 @@ static void run_scenario(int fail_target, int fail_count, uint64_t delay_ms,
     }
 }
 
+static void step_sim(FxServiceModule *mod, int ticks) {
+    for (int i = 0; i < ticks; ++i) {
+        mod->time_ms = g_sim.now_ms;
+        pump_exchange();
+        assert(fenestra_module_entry(&mod->base) == 0);
+        pump_exchange();
+        g_sim.now_ms += 25u;
+    }
+}
+
+static void run_log_roundtrip_and_rollback(uint32_t gen) {
+    memset(&g_sim, 0, sizeof(g_sim));
+    g_sim.gate_on = 1u;
+    FxServiceModule mod;
+    memset(&mod, 0, sizeof(mod));
+    mod.base.abi = FX_ABI;
+    mod.base.bytes = (uint32_t)sizeof(mod);
+    mod.service_abi = FX_SERVICE_ABI;
+    mod.owner = 42u;
+    mod.generation = gen;
+    mod.exchange = &g_sim.exchange;
+
+    step_sim(&mod, 120);
+    assert(g_sim.view_published);
+    assert(g_sim.last_view.format_type == 3u);
+    assert(g_sim.last_view.log_type == 0u);
+    assert(g_sim.last_view.curve_active == 0u);
+    assert(g_sim.last_diag.loops > 0u);
+
+    /* 1) S-Log3 via both menu2 event + UI command (matches menu.c click path) */
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 1u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u;
+    step_sim(&mod, 80);
+    assert(g_sim.last_view.log_type == 1u);
+    assert(g_sim.last_view.log_selected == 1u);
+    assert(g_sim.last_view.curve_active == 1u);
+    assert(g_sim.last_diag.ui_cmd >= 1u || g_sim.last_diag.m2_ev >= 1u);
+
+    /* 2) Log3G10 */
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 2u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u;
+    step_sim(&mod, 80);
+    assert(g_sim.last_view.log_type == 2u);
+    assert(g_sim.last_view.log_selected == 1u);
+    assert(g_sim.last_view.curve_active == 1u);
+
+    /* 3) Back to N-Log */
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 0u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 0u;
+    step_sim(&mod, 80);
+    assert(g_sim.last_view.log_type == 0u);
+    assert(g_sim.last_view.curve_active == 0u);
+
+    /* 4) S-Log3 again */
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 1u;
+    step_sim(&mod, 80);
+    assert(g_sim.last_view.log_type == 1u);
+    assert(g_sim.last_view.log_selected == 1u);
+    assert(g_sim.last_view.curve_active == 1u);
+
+    /* 5) Back to N-Log, then force curve apply failure -> menu rolls back to 0 */
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 0u;
+    step_sim(&mod, 80);
+    assert(g_sim.last_view.log_type == 0u);
+
+    g_sim.fail_color_commit = 1;
+    g_sim.menu_update_count = 0;
+    g_sim.last_menu_update_val = 99u;
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 2u;
+    step_sim(&mod, 120);
+    assert(g_sim.last_view.log_type == 0u);
+    assert(g_sim.last_view.curve_active == 0u);
+    assert(g_sim.menu_update_count >= 1);
+    assert(g_sim.last_menu_update_val == 0u);
+    printf("PASS log_roundtrip_ft3_and_rollback (loops=%u m2=%u ui=%u rej=%u)\n",
+           g_sim.last_diag.loops, g_sim.last_diag.m2_ev,
+           g_sim.last_diag.ui_cmd, g_sim.last_diag.rej);
+
+    /* 6) Unsupported format (file_type=2) must NOT livelock: reverts menu to 0,
+     * sets log_error != 0, keeps gate_on == 1, and still accepts S-Log3 after
+     * switching back to file_type=3. */
+    g_sim.fail_color_commit = 0;
+    g_sim.sim_file_type = 2u;
+    g_sim.menu_update_count = 0;
+    g_sim.last_menu_update_val = 99u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u;
+    step_sim(&mod, 120);
+    assert(g_sim.last_view.log_type == 0u);
+    assert(g_sim.last_view.curve_active == 0u);
+    assert(g_sim.last_view.log_error != 0u);
+    assert(g_sim.gate_on == 1u);
+    assert(g_sim.menu_update_count >= 1);
+    assert(g_sim.last_menu_update_val == 0u);
+    assert((g_sim.last_diag.flags & 0x20u) == 0u); /* cycle_requested cleared */
+
+    g_sim.sim_file_type = 3u;
+    g_sim.has_pending_event = 1;
+    g_sim.pending_event_handle = g_sim.log_handle;
+    g_sim.pending_event_val = 1u;
+    step_sim(&mod, 120);
+    assert(g_sim.last_view.log_type == 1u);
+    assert(g_sim.last_view.curve_active == 1u);
+    printf("PASS ft2_no_livelock_then_ft3_slog3 (loops=%u m2=%u ui=%u)\n",
+           g_sim.last_diag.loops, g_sim.last_diag.m2_ev, g_sim.last_diag.ui_cmd);
+}
+
 int main(void) {
     uint32_t gen = 1u;
     for (int i = 0; i < 6; ++i) {
@@ -284,6 +443,7 @@ int main(void) {
     printf("PASS latency_500ms\n");
     run_scenario(-1, 0, 250u, 1, 0u, 1, gen++);
     printf("PASS late_app_ready_ar3_auto_enable_slog3\n");
-    printf("ALL 9 videocol resilience scenarios passed\n");
+    run_log_roundtrip_and_rollback(gen++);
+    printf("ALL 10 videocol resilience scenarios passed\n");
     return 0;
 }
