@@ -134,7 +134,7 @@ static void va_put32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
-/* Stock C2.01 curve_a table (0xa02811148): exact sRGB EOTF in Q13 (0..8192)
+/* Stock C2.01 curve_a table: exact sRGB EOTF in Q13 (0..8192)
  * at uniform x = 0, 1/32, ..., 32/32.  The View Assist pipeline runs:
  *   x_in -> curve_a (33 uniform knots) -> 3x3 Q10 matrix -> curve_b (33 knots
  *   at the log-spaced c2 x-positions below). */
