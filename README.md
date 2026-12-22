@@ -1,4 +1,4 @@
-# 人脸记录 / Face Recorder（Nikon Z6III C2.01，Fenestra 外部模块）
+# 人脸记录 / Face Recorder（Nikon Z6III C2.01，Fenestra 便携模块）
 
 [中文](#中文) · [English](#english)
 
@@ -6,7 +6,17 @@
 
 这是“人脸注册”的第一步：**只记录，不识别是谁，也不影响对焦**。
 
-> 状态：0.1.0，**还没有在真机上测过**。模拟器里能读到识别数据表，但模拟器没有真实人脸。
+> 状态：0.2.0，便携版，**目前还不能在相机上用**（见下一节）。原生版 0.1.0 也还没有在真机上测过。
+
+### 便携版（`dev-facereg-portable` 分支）
+
+从 0.2.0 起，本模块按 Fenestra 原版的做法改成便携模块：在 EL0 运行，只通过有名字的服务工作，不含固件地址，也不改固件代码。原生版（0.1.0）保留在原来的分支里。
+
+- **目前还不能在相机上用。** 读取相机的主体数据表和小图必须由 Port 来做。本模块为它定义了只读服务 `camera.af.subjects`（[include/port_subjects.h](include/port_subjects.h)），现在还没有 Port 提供。没有这个服务时，菜单照常显示，状态为"需要新版 Port"。
+- 菜单：Port 有 `z63.menu` v2 时放在对焦菜单里，否则用 Fenestra 标准页面。
+- 写记录要用标准服务 `card.files` 的写入功能，现有的 Z6III C2.01 Port 只能读。
+- 内存：模块映像约 1.2 MiB（其中 900 KiB 放一张小图）。
+- 已测（2026-12-22，都在电脑上）：用一个模拟的 Fenestra Core 测过完整的 60 秒记录、保存 8 张小图、没有识别数据、缺少服务；记录的文字格式与原生版的测试用例一致。相机用的 AArch64 代码在一台裸 QEMU 虚拟机里启动、显示菜单、响应按键正常。**没有在相机固件的模拟器里测过，也没有在真机上测过。**
 
 ### 为什么先做记录
 
@@ -19,7 +29,7 @@ C2.01 固件会找出人脸和眼睛，并给每个主体一个编号，但在�
 
 ### 使用方法
 
-1. 把 `facereg.wlm` 放进存储卡的 `FENESTRA/PLUGINS/`，在 **设定菜单 › Fenestra › 外部模块** 打开 **人脸记录**。
+1. 把 `facereg.wlm` 放进存储卡的 `FENESTRA/PLUGINS/`，在对焦菜单里打开 **人脸记录**（没有 `z63.menu` v2 时在 Fenestra 页面）。
 2. 需要小图时，把 **保存图片** 切到开启。
 3. 在 **记录** 上按 OK，5 秒内返回拍摄画面，对着两三个人拍 60 秒：转头、互相遮挡、走出再走回。
 4. 记录结束后，重新进入本页可以看到结果。
@@ -30,11 +40,11 @@ C2.01 固件会找出人脸和眼睛，并给每个主体一个编号，但在�
 
 ### 需要的版本与限制
 
-- Nikon Z6III，固件 C2.01；Fenestra Loader 和 C2.01 Port。不需要照片服务。
-- 模块只读内存，不改任何固件指令或数据。读取前会先向处理器确认地址有效。
+- Nikon Z6III，固件 C2.01；提供 `camera.af.subjects` 和可写 `card.files` 的 Fenestra Port（目前还没有）。
+- 模块和它要的服务都只读，不改任何固件指令或数据。分工见 [docs/PORT_SERVICE.md](docs/PORT_SERVICE.md)。
 - 和其他模块没有冲突。
 
-编译：`EG=<C2.01 原厂 EG 映像> bash build.sh <Fenestra 源码目录> [输出目录]`
+编译：`bash build.sh <Fenestra 源码目录> [输出目录]`，不需要相机固件（用 M6GA-Fenestra 提交 `5d098dc` 编译核对过）。
 
 许可证：CC BY-NC-SA 4.0，附 Fenestra 的商业摄影许可（`LICENSE`、`EXCEPTIONS.md`）。
 
@@ -43,24 +53,32 @@ C2.01 固件会找出人脸和眼睛，并给每个主体一个编号，但在�
 The first step towards face registration. It **only records; it does not tell people apart and does not influence the
 autofocus**.
 
-> Status: 0.1.0, **not yet tested on a real camera**. The detection table can be read in the emulator, which has no real
-> faces.
+> Status: 0.2.0, portable, **cannot be used on a camera yet** (see the next section). The native version 0.1.0 has not been tested on a camera either.
+
+### Portable version (branch `dev-facereg-portable`)
+
+Since 0.2.0 this is a portable module, the way upstream Fenestra does it: it runs at EL0, works only through named services, holds no firmware address and changes no firmware code. The native version (0.1.0) stays on the original branch.
+
+- **It cannot be used on a camera yet.** Reading the camera's subject table and small images has to be done by the Port. This module defines the read-only service `camera.af.subjects` for it ([include/port_subjects.h](include/port_subjects.h)); no Port offers it yet. Without it the menu appears and the status says "需要新版 Port" (needs a newer Port).
+- Menu: in the focus menu where the Port has `z63.menu` v2, else the standard Fenestra page.
+- Writing the recording needs the writing part of the standard service `card.files`; today's Z6III C2.01 Ports can only read.
+- Memory: the module image takes about 1.2 MiB, 900 KiB of it for one small image.
+- Tested on 2026-12-22, on a PC only: on a small stand-in for the Fenestra Core: a whole 60 second recording, eight saved images, no detection data, a missing service; the text format matches the native version's test cases. The AArch64 code starts, shows its menu and answers presses on a bare QEMU machine. **Not tested in the camera firmware emulator and not on a camera.**
 
 The C2.01 firmware finds faces and eyes and numbers its subjects, but nothing that says whose face it is was found in the
 parts analysed so far. Before writing a recogniser we need to know from a camera whether a number stays with a person, what
 the small tracking image looks like (about 384×256 according to the code, so faces may be too small), and in which focus
 modes the firmware accepts a chosen subject number.
 
-Use: put `facereg.wlm` into `FENESTRA/PLUGINS/`, open **Setup menu › Fenestra › 外部模块 › 人脸记录**, switch **保存图片** (save
+Use: put `facereg.wlm` into `FENESTRA/PLUGINS/`, open **人脸记录** in the focus menu (on the Fenestra page without `z63.menu` v2), switch **保存图片** (save
 images) on if wanted, press OK on **记录** (record) and go back to the shooting screen within five seconds. One minute is
 recorded to `FENESTRA/FACEREC.TXT`, with up to eight small images `FACE0.RAW` to `FACE7.RAW`.
 
 **Privacy:** the images show faces. They are written to the memory card only. Ask the people first and do not publish them.
 
-Requirements: firmware C2.01, the Fenestra Loader and a C2.01 Port. The module only reads memory, asks the processor whether
-an address is valid before reading it, and does not conflict with other modules.
+Requirements: firmware C2.01 and a Fenestra Port with `camera.af.subjects` and a writable `card.files` (there is none yet). The module and the service only read; nothing in the firmware is changed. It does not conflict with other modules.
 
-Build: `EG=<stock C2.01 EG image> bash build.sh <Fenestra source folder> [output folder]`. Licence: CC BY-NC-SA 4.0 with
+Build: `bash build.sh <Fenestra source folder> [output folder]`; no camera firmware is needed. Licence: CC BY-NC-SA 4.0 with
 Fenestra's commercial photography permission (`LICENSE`, `EXCEPTIONS.md`).
 
-Check on a PC (no camera data needed): `clang -O1 -Wall -Wextra -Werror -Isrc tests/check_pc.c src/table.c -o check_pc && ./check_pc`
+Check on a PC (no camera data needed): `gcc -O1 -Wall -Wextra -Werror -Isrc -Iinclude tests/check_pc.c src/table.c -o check_pc && ./check_pc`
