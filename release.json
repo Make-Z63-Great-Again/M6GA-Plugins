@@ -119,6 +119,17 @@
       "source_dir": "plugins/nlog_nr"
     },
     {
+      "id": "noise_filter",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.audio.capture_filter",
+        "z63.menu",
+        "z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/noise_filter"
+    },
+    {
       "id": "nraw_tier",
       "version": "0.3.0",
       "required_sdk_services": [

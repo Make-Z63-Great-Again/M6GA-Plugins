@@ -1258,6 +1258,36 @@ def test_zh_font_policy_host() -> None:
               (result.stdout + result.stderr).strip())
 
 
+def test_noise_filter_policy_host() -> None:
+    compiler = find_c_compiler()
+    check("noise_filter: host C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    plugin = ROOT / "plugins" / "noise_filter"
+    with tempfile.TemporaryDirectory(prefix="m6ga-noise-filter-") as temporary:
+        exe = Path(temporary) / ("noise_filter_policy_test.exe" if os.name == "nt"
+                                 else "noise_filter_policy_test")
+        command = [
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(plugin / "include"),
+            str(plugin / "src" / "noise_filter_policy.c"),
+            str(ROOT / "tests" / "noise_filter_policy_test.c"),
+            "-o", str(exe),
+        ]
+        built = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=120)
+        check("noise_filter: policy test builds", built.returncode == 0,
+              (built.stdout + built.stderr).strip()[:400])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], cwd=ROOT, capture_output=True,
+                                text=True, timeout=30)
+        check("noise_filter: policy test",
+              result.returncode == 0 and "PASS " in result.stdout,
+              (result.stdout + result.stderr).strip())
+
+
 def test_log_icons() -> None:
     plugin = ROOT / "plugins" / "video_color_lut"
     with tempfile.TemporaryDirectory(prefix="m6ga-log-icons-") as tmp:
@@ -1310,6 +1340,7 @@ def main() -> int:
     test_fn3_policy_host()
     test_ai_model_switch_policy_host()
     test_zh_font_policy_host()
+    test_noise_filter_policy_host()
     test_log_icons()
     test_public_export_gate()
     print()
