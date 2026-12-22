@@ -766,8 +766,33 @@ static void run_lut_list_and_no_flash_test(uint32_t gen) {
     assert(g_sim.last_view.log_type == 0u);
     assert(g_sim.display_clear_count > clears_before);
 
+    /* Replicate real camera fx_worker_pace_reply(): 100 ms sleep on FX_EMPTY.
+     * Verify VCL_UI_PHASE_POLL is NEVER starved by gate_poll_at! */
+    g_sim.lut_list_packets = 0u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SCAN;
+    g_sim.pending_ui_arg0 = 1u;
+    for (int t = 0; t < 200; ++t) {
+        mod.time_ms = g_sim.now_ms;
+        pump_exchange();
+        assert(fenestra_module_entry(&mod.base) == 0);
+        /* On FX_EMPTY reply, jump 100 ms like fx_worker_pace_reply(). */
+        if (!g_sim.pending &&
+            g_sim.exchange.reply.result == (uint32_t)FX_EMPTY &&
+            g_sim.exchange.reply.sequence == g_sim.exchange.request.sequence)
+            g_sim.now_ms += 100u;
+        else
+            g_sim.now_ms += 1u;
+        if (g_sim.lut_list_packets >= 2u && g_sim.has_pending_ui_cmd == 0)
+            break;
+    }
+    assert(g_sim.has_pending_ui_cmd == 0);
+    assert(g_sim.lut_list_packets >= 2u);
+    assert(g_sim.last_diag.ui_cmd >= 1u);
+
     free(cube);
-    printf("PASS lut_list_scroll_idx_and_no_nlog_flash\n");
+    printf("PASS lut_list_scroll_idx_and_no_nlog_flash (ui_cmd=%u)\n",
+           g_sim.last_diag.ui_cmd);
 }
 
 int main(void) {

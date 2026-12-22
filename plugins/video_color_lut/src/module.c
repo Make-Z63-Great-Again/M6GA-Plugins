@@ -256,6 +256,7 @@ typedef struct {
     uint32_t ui_select_lut_arg;
     uint32_t ui_scan_wanted;
     uint32_t ui_scan_log;
+    uint32_t ui_poll_due;
     uint32_t lut_list_dirty;
     uint32_t lut_list_offset;
     uint32_t lut_list_log;
@@ -1954,6 +1955,7 @@ static void handle_menu_reply(const FxServiceModule *api,
         FxResult taken = fx_sdk_z63_menu2_take_event(reply, &event);
         if (taken == FX_EMPTY) {
             vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.ui_poll_due = 1u;
             vcl.menu_phase = VCL_MENU_IDLE;
             vcl.step = VCL_STEP_IDLE;
             break;
@@ -2011,6 +2013,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.menu_va_handle = 0u;
         } else if (taken == FX_EMPTY) {
             vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.ui_poll_due = 1u;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
@@ -2235,6 +2238,7 @@ static void finish_scan(uint32_t error)
     vcl.lut_list_offset = 0u;
     vcl.lut_list_dirty = 1u;
     vcl.ui_dirty = 1u;
+    vcl.diag_dirty = 1u;
     vcl.step = VCL_STEP_IDLE;
 }
 
@@ -2255,8 +2259,13 @@ static void handle_ui_reply(const FxServiceModule *api,
                 vcl.diag_last_cmd = (2u << 28) | ((command.op & 0xfffu) << 16) |
                                     (command.arg0 & 0xffffu);
                 vcl.diag_dirty = 1u;
+                vcl.ui_poll_due = 1u; /* drain any remaining queued UI cmds */
                 handle_ui_command(api, &command);
+            } else {
+                vcl.ui_poll_due = 0u;
             }
+        } else {
+            vcl.ui_poll_due = 0u;
         }
         break;
     case VCL_UI_PHASE_PUBLISH:
@@ -2307,6 +2316,7 @@ static void handle_ui_reply(const FxServiceModule *api,
             vcl.ui_dir_handle = (uint32_t)reply->value[0];
             vcl.step = VCL_STEP_DIR_NEXT;
         } else {
+            note_diag(VCL_STEP_DIR_OPEN, (int32_t)result, 0);
             finish_scan((uint32_t)VCL_LUT3D_ERR_IO);
         }
         break;
@@ -2334,6 +2344,7 @@ static void handle_ui_reply(const FxServiceModule *api,
             else
                 finish_scan(0u);
         } else {
+            note_diag(VCL_STEP_DIR_NEXT, (int32_t)result, 0);
             vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
             if (vcl.ui_dir_handle)
                 vcl.step = VCL_STEP_DIR_CLOSE;
@@ -3207,7 +3218,8 @@ int fenestra_module_entry(const FxModuleServices *base)
             !vcl.ui_scan_wanted && !vcl.gate_set_pending &&
             !vcl.menu_update_pending && !vcl.menu_va_update_pending &&
             !vcl.menu_persist_pending && !vcl.ui_save_wanted &&
-            !vcl.lut_list_dirty && !vcl.ui_dirty && vcl.step == VCL_STEP_IDLE)
+            !vcl.lut_list_dirty && !vcl.ui_dirty && !vcl.ui_poll_due &&
+            vcl.step == VCL_STEP_IDLE)
             return 0;
         if (!vcl.ready && api->time_ms < vcl.setup_retry_at)
             return 0;
@@ -3340,6 +3352,14 @@ int fenestra_module_entry(const FxModuleServices *base)
             vcl.step = VCL_STEP_UI_WAIT;
         }
         return 0;
+    }
+    if (vcl.ui_poll_due) {
+        vcl.ui_poll_due = 0u;
+        if (submit_ui_phase(api, VCL_UI_PHASE_POLL) == FX_OK) {
+            vcl.ui_phase = VCL_UI_PHASE_POLL;
+            vcl.step = VCL_STEP_UI_WAIT;
+            return 0;
+        }
     }
     if (api->time_ms >= vcl.gate_poll_at) {
         vcl.gate_poll_at = api->time_ms + 100u;
