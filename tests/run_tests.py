@@ -37,9 +37,6 @@ BARE_ADDR_RE = re.compile(
     r"\b0x(?:40|41|42|43|44|45)[0-9a-fA-F]{6}\b|"
     r"\b0x[aA][0-9a-fA-F]{8,}\b"
 )
-EXPECTED_VCL_SERVICES = {
-    "z63.log_curve", "z63.view_assist", "z63.tone", "z63.file",
-}
 FORBIDDEN_VCL_TOKENS = (
     ("route_asm", re.compile(r"_routes\.S\b")),
     ("cave_write_primitive", re.compile(
@@ -65,6 +62,7 @@ EXPECTED_SERVICES = {
         "z63.menu", "z63.gate",
     },
 }
+EXPECTED_VCL_SERVICES = EXPECTED_SERVICES["video_color_lut"]
 FORBIDDEN_TOKENS = {
     "photo_tools": (
         ("route_asm", re.compile(r"_routes\.S\b")),
@@ -292,7 +290,7 @@ def test_video_color_lut_contract() -> None:
     manifest = load_json(plugin_dir / "plugin.json")
     if manifest is None:
         return
-    check("video_color_lut: requires four SDK services",
+    check("video_color_lut: requires eight SDK services",
           set(manifest.get("requires", [])) == EXPECTED_VCL_SERVICES,
           f"requires={manifest.get('requires')}")
     module = plugin_dir / "src" / "module.c"
