@@ -51,7 +51,7 @@ typedef struct {
 static FxSdkClient client;
 static uint64_t binding;
 static uint32_t pending;
-static uint64_t next_open_at, next_poll_at, next_ui_at;
+static uint64_t next_open_at, next_poll_at, next_ui_at, hot_until;
 static uint32_t enabled;
 static uint32_t last_status;
 static uint32_t ui_ready, ui_unsupported, ui_dirty, ui_row;
@@ -62,7 +62,7 @@ static FxZ63DebugBindingStatus binding_status;
 static FxZ63DebugControlCall active_call;
 
 static uint32_t job_active, job_need_commit;
-static uint32_t job_generation, job_request_id, job_opcode;
+static uint32_t job_generation, job_request_id, job_echoed_id, job_opcode;
 static uint64_t job_session;
 static uint8_t job_frame[DBG_FRAME_MAX];
 static uint32_t job_frame_bytes;
@@ -360,7 +360,7 @@ static void begin_job(const FxServiceModule *api, const FxServiceReply *reply) {
     memcpy(&req, reply->data, sizeof(req));
     const uint32_t rc = (uint32_t)reply->value[0];
     if (rc == DBG_PTP_EMPTY) {
-        next_poll_at = api->time_ms + 15u;
+        next_poll_at = api->time_ms + (api->time_ms < hot_until ? 5u : 15u);
         return;
     }
     if (rc != DBG_PTP_OK) {
@@ -370,6 +370,7 @@ static void begin_job(const FxServiceModule *api, const FxServiceReply *reply) {
     job_session = req.session;
     job_generation = req.generation;
     job_request_id = req.request_id;
+    job_echoed_id = 0u;
     job_frame_bytes = req.frame_bytes;
     job_opcode = 0u;
     uint32_t echoed_id = 0u;
@@ -381,6 +382,7 @@ static void begin_job(const FxServiceModule *api, const FxServiceReply *reply) {
     } else {
         job_opcode = get16(job_frame + 6);
         echoed_id = get32(job_frame + 8);
+        job_echoed_id = echoed_id;
         if (get32(job_frame) != UINT32_C(0x47424446) ||
             get16(job_frame + 4) != FX_Z63_DEBUG_PROTOCOL_VERSION ||
             !echoed_id || get32(job_frame + 28) != 0u)
@@ -449,7 +451,9 @@ static void finish_call(const FxServiceModule *api, const FxServiceReply *reply)
             }
         }
     }
-    response_bytes = make_response(response_frame, job_opcode, job_request_id,
+    /* Echo the request id from the FDBG frame: host-side PTP job ids are
+     * transport-level and may be rewritten/randomized independently. */
+    response_bytes = make_response(response_frame, job_opcode, job_echoed_id,
                                    status, data, data_bytes);
     cache_store(job_frame, job_frame_bytes, response_frame, response_bytes);
     job_need_commit = 1u;
@@ -469,6 +473,11 @@ static void finish_commit(const FxServiceModule *api, const FxServiceReply *repl
     job_need_commit = 0u;
     response_bytes = 0u;
     next_poll_at = api->time_ms + 1u;
+    /* Stay responsive for a short burst of host requests (list pages, read
+     * chunks), then fall back to the normal idle poll cadence. Polling is
+     * scheduled through next_poll_at so a burst never spins in one tick. */
+    if (binding)
+        hot_until = api->time_ms + 250u;
 }
 
 static int take_reply(const FxServiceModule *api) {
@@ -519,6 +528,8 @@ static int take_reply(const FxServiceModule *api) {
     case PENDING_NEXT:
         if (reply.result == FX_OK) {
             begin_job(api, &reply);
+            if (job_active && job_need_commit)
+                start_commit(api);
         } else if (reply.result == FX_STALE) {
             binding = 0u;
             next_open_at = api->time_ms + 500u;
@@ -528,6 +539,8 @@ static int take_reply(const FxServiceModule *api) {
         break;
     case PENDING_CALL:
         finish_call(api, &reply);
+        if (job_active && job_need_commit)
+            start_commit(api);
         break;
     case PENDING_COMMIT:
         finish_commit(api, &reply);
