@@ -18,6 +18,7 @@
 #define CONFIG_TOKEN  UINT64_C(0x4545)
 #define FILE_TOKEN    UINT64_C(0x5555)
 #define GATE_TOKEN    UINT64_C(0x6666)
+#define MENU_TOKEN    UINT64_C(0x7777)
 #define CFG_HANDLE    UINT64_C(0x5151)
 #define LUT_HANDLE    UINT64_C(0x5252)
 #define DIR_HANDLE    UINT64_C(0x5353)
@@ -75,8 +76,11 @@ static FxZ63VideoColorCommit last_commit;
 static uint32_t restore_calls;
 static uint32_t restore_fail;
 static uint32_t photo_clear_calls;
+static uint32_t photo_publish_calls;
+static FxZ63PhotoLogCache last_photo;
 static uint32_t display_clear_calls;
 static uint32_t gate_on;
+static uint32_t menu_rows;
 static uint32_t gate_set_calls;
 static uint32_t gate_persist_calls;
 static uint32_t max_request_bytes;
@@ -165,10 +169,13 @@ static void reset_module(void)
     restore_calls = 0u;
     restore_fail = 0u;
     photo_clear_calls = 0u;
+    photo_publish_calls = 0u;
+    memset(&last_photo, 0, sizeof(last_photo));
     display_clear_calls = 0u;
     gate_on = 0u;
     gate_set_calls = 0u;
     gate_persist_calls = 0u;
+    menu_rows = 0u;
     max_request_bytes = 0u;
 }
 
@@ -283,6 +290,12 @@ static void respond(const FxServiceRequest *request)
         } else if (text_eq(name, FX_Z63_FILE_BINDING)) {
             reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
             reply.value[0] = app_ready ? FILE_TOKEN : 0u;
+        } else if (text_eq(name, FX_Z63_MENU_BINDING)) {
+            /* the menu answers before APP_READY; the module declares rows first */
+            reply.result = FX_OK;
+            reply.value[0] = MENU_TOKEN;
+            reply.value[1] = FX_BIND_DEVICE;
+            reply.value[2] = FX_CALL_DEVICE;
         } else if (text_eq(name, FX_Z63_GATE_BINDING)) {
             reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
             reply.value[0] = app_ready ? GATE_TOKEN : 0u;
@@ -402,7 +415,14 @@ static void respond(const FxServiceRequest *request)
         if (request->arg[2] == FX_Z63_VIDEO_PHOTO_LOG_CLEAR &&
             request->bytes == 0u) {
             ++photo_clear_calls;
+            last_photo.enable = 0u;
             reply.result = FX_OK;
+        } else if (request->arg[2] == FX_Z63_VIDEO_PHOTO_LOG_PUBLISH &&
+                   request->bytes == sizeof(FxZ63PhotoLogCache)) {
+            memcpy(&last_photo, request->data, sizeof(last_photo));
+            ++photo_publish_calls;
+            reply.result = last_photo.enable <= 1u && !last_photo.reserved0 &&
+                           !last_photo.reserved1 ? FX_OK : FX_ARGUMENT;
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -426,6 +446,16 @@ static void respond(const FxServiceRequest *request)
         } else {
             reply.result = FX_ARGUMENT;
         }
+        exchange.reply = reply;
+        return;
+    }
+    if (request->operation == FX_S_PLATFORM &&
+        request->arg[0] == FX_BIND_CALL &&
+        request->arg[1] == MENU_TOKEN) {
+        uint32_t op = (uint32_t)request->arg[2] & 0xffu;
+        if (op == FX_Z63_MENU2_REGISTER)
+            reply.value[0] = ++menu_rows;
+        reply.result = op == FX_Z63_MENU2_EVENT ? FX_EMPTY : FX_OK;
         exchange.reply = reply;
         return;
     }
@@ -694,7 +724,8 @@ int main(void)
     check(gate_on == 0u && !(published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE),
           "default-off publishes an inactive view");
     check(dir_open_calls <= VCL_LOG_COUNT && file_open_calls == 0u &&
-          config_write_calls == 0u &&
+          config_write_calls == 0u && tone_set_calls == 0u &&
+          photo_publish_calls == 0u &&
           curve_stage_calls == 0u && commit_calls == 0u,
           "default-off only lists each LUT folder once and writes nothing");
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
@@ -739,8 +770,10 @@ int main(void)
     file_type = VCL_LOG_FILE_PRORES;
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
     check(published_view.format_type == VCL_LOG_FILE_PRORES &&
-          published_view.supported_logs == 0x7u,
-          "ProRes keeps all three rows visible in the camera tone page");
+          published_view.supported_logs == 0x7u &&
+          published_view.log_type == VCL_LOG_NLOG &&
+          published_view.curve_active == 0u,
+          "ProRes keeps all three rows visible and falls back to stock N-Log");
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
     check(curve_stage_calls == curves_before && commit_calls == commits_before,
           "unsupported ProRes Log selection is refused without recording SDR");
@@ -895,6 +928,56 @@ int main(void)
           published_view.curve_active == 1u &&
           published_view.curve_type == VCL_LOG_LOG3G10,
           "unreadable LUT folder keeps the IO error and built-in Log");
+
+    /* Still-photo Log: the row must reach the Port's camera.video.photo_log
+     * cache, survive a LUT.CFG already on the card, and switch off again. */
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    cfg_present = 1u;
+    lut_present = 1u;
+    dir_has_red = 1u;
+    make_zero_cube();
+    memcpy(disk_cfg.names[VCL_LOG_LOG3G10], "red.cube", 9u);
+    disk_cfg.route = VCL_VA_MODE_MONITOR;
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    check(photo_publish_calls >= 1u && last_photo.enable == 0u &&
+          published_view.lut_photo_log == 0u,
+          "still-photo Log stays off until its row is chosen");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG, 1u);
+    check(last_photo.enable == 1u && published_view.lut_photo_log == 1u &&
+          published_view.lut_active == 1u &&
+          published_view.lut_route == VCL_VA_MODE_MONITOR &&
+          memcmp(last_photo.curve, vcl_log3g10_curve,
+                 sizeof(last_photo.curve)) == 0,
+          "still-photo Log on publishes the selected 229-point curve");
+    {
+        vcl_lut_cfg decoded;
+        int legacy = 0;
+        check(vcl_lut_cfg_decode(last_config_record.record,
+                                 FX_Z63_CARD_CONFIG_RECORD_BYTES,
+                                 VCL_LOG_LOG3G10, &decoded, &legacy) == 1 &&
+              (decoded.flags & 8u) != 0u,
+              "still-photo Log on is saved to LUT.CFG");
+    }
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_ROUTE, VCL_VA_MODE_BURN);
+    check(last_photo.enable == 0u && published_view.lut_photo_log == 1u,
+          "burn-only route withdraws the still-photo curve, keeps the choice");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_ROUTE, VCL_VA_MODE_BOTH);
+    check(last_photo.enable == 1u &&
+          memcmp(last_photo.curve, vcl_log3g10_curve,
+                 sizeof(last_photo.curve)) != 0,
+          "monitor plus burn publishes the LUT-derived curve");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG, 0u);
+    check(last_photo.enable == 0u && published_view.lut_photo_log == 0u,
+          "still-photo Log off withdraws the curve");
+    /* View Assist off on the camera when the module starts */
+    native_va = VCL_VA_OFF;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG, 1u);
+    check(last_photo.enable == 1u && native_va == VCL_VA_ON,
+          "still-photo Log with a monitor LUT turns View Assist on first");
 
     check(max_request_bytes <= FX_SERVICE_BYTES && max_request_bytes > 0u,
           "every request stayed inside the fixed exchange payload");

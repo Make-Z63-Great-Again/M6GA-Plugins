@@ -414,7 +414,9 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
         *val = photo.raw_uncropped ? 1u : 0u;
         break;
     case PT_NROW_SDR:
+        /* Without the encode chain the choice would show but never apply. */
         *vis = ((photo.status.flags & FX_Z63_PT_F_SDR_WIRED) &&
+                (photo.status.flags & FX_Z63_PT_F_SDR_PREIMAGE) &&
                 (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
         *val = photo.sdr_heif ? 1u : 0u;
         break;
@@ -441,7 +443,7 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
     static const uint16_t k_opt_heif[] = u"HEIF";
     static const uint16_t k_239_zh[] = u"2.39:1 宽幅";
     static const uint16_t k_239_en[] = u"2.39:1 Wide";
-    static const uint16_t k_xpan_zh[] = u"65:24 宽银幕";
+    static const uint16_t k_xpan_zh[] = u"65:24 超宽幅";
     static const uint16_t k_xpan_en[] = u"65:24 XPan";
     uint32_t vis = 0u, val = 0u;
     pt_nrow_desired(idx, &vis, &val);
@@ -577,6 +579,7 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
     return 0;
 }
 
+/* Returns 1 after it sent a request; the caller must then stop for this turn. */
 static int nrow_sync_step(const FxServiceModule *api)
 {
     if (!photo.menu_binding)
@@ -585,12 +588,16 @@ static int nrow_sync_step(const FxServiceModule *api)
         uint32_t vis = 0u, val = 0u;
         pt_nrow_desired(i, &vis, &val);
         if (!photo.nrow_handles[i]) {
-            if (vis)
-                return submit_nrow_register(api, i);
+            if (vis) {
+                (void)submit_nrow_register(api, i);
+                return 1;
+            }
             continue;
         }
-        if (photo.nrow_vis[i] != (uint8_t)vis || photo.nrow_val[i] != val)
-            return submit_nrow_update(api, i, vis, val);
+        if (photo.nrow_vis[i] != (uint8_t)vis || photo.nrow_val[i] != val) {
+            (void)submit_nrow_update(api, i, vis, val);
+            return 1;
+        }
     }
     return 0;
 }
@@ -622,6 +629,7 @@ static int submit_register(const FxServiceModule *api)
     photo.menu_handle = 0u;
     photo.menu_visible = 0u;
     photo.menu_synced = 1u;
+    photo.setup_done = 1u;      /* nothing to wait for: go on to STATUS */
     photo.phase = PT_PH_ACTIVE;
     return 0;
 }

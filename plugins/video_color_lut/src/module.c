@@ -26,6 +26,7 @@
 #define VCL_LUT_READ_CHUNK \
     (FX_SERVICE_BYTES - (uint32_t)sizeof(FxFileRequest))
 #define VCL_LUT_BULK_BYTES 16384u
+#define VCL_GATE_READ_MS 2000u
 #define VCL_MENU_RETRY_MS 1000u
 #define VCL_FEATURE_CODE 14u
 
@@ -283,6 +284,7 @@ typedef struct {
     uint32_t stock_tone_target;
     uint32_t stock_tone_pending;
     uint64_t gate_poll_at;
+    uint64_t gate_read_at;
     uint32_t ui_file_idx[VCL_LOG_COUNT];
     uint32_t ui_slots[VCL_LOG_COUNT];
     uint32_t ui_page;
@@ -450,6 +452,19 @@ static void ui_apply_pending_cfg(void)
             vcl.cfg_state.flags |= 8u;
         vcl.pending_photo_log = UINT32_MAX;
     }
+}
+
+/* A choice from the menu: straight into the configuration in RAM, or, while
+ * LUT.CFG has not been read yet, kept until it has been. */
+static void ui_take_choice(void)
+{
+    if (vcl.cfg_valid)
+        ui_apply_pending_cfg();
+    else
+        vcl.cfg_read = 0u;
+    vcl.ui_save_wanted = 1u;
+    vcl.ui_publish_retry = 0u;
+    vcl.ui_dirty = 1u;
 }
 
 static const char *vcl_step_svc(uint32_t step)
@@ -1541,10 +1556,12 @@ static int accept_log_choice(uint32_t wanted)
         vcl.lut_load_done = 0u;
         vcl.lut_bytes_read = 0u;
         vcl.lut_bulk_in_flight = 0u;
-        vcl.cfg_valid = 0u;
-        vcl.cfg_read = 0u;
-        vcl.cfg_legacy = 0u;
-        vcl.cfg_migrate = 0u;
+        if (!vcl.ui_save_wanted) {      /* unsaved choices stay in RAM */
+            vcl.cfg_valid = 0u;
+            vcl.cfg_read = 0u;
+            vcl.cfg_legacy = 0u;
+            vcl.cfg_migrate = 0u;
+        }
         vcl.lut_failed = 0u;
         vcl.ui_page = 0u;
         vcl.ui_scan_done = 0u;
@@ -1675,22 +1692,16 @@ static void handle_ui_command(const FxServiceModule *api,
                               arg != VCL_LUT3D_STRENGTH_25))
             break;
         vcl.pending_strength = arg;
-        vcl.cfg_read = 0u;
-        vcl.ui_save_wanted = 1u;
-        vcl.ui_publish_retry = 0u;
+        ui_take_choice();
         vcl.cycle_requested = 1u;
-        vcl.ui_dirty = 1u;
         begin_reconcile();
         break;
     case FX_Z63_VIDEO_COLOR_UI_ROUTE:
         if (arg >= VCL_VA_MODE_COUNT)
             break;
         vcl.pending_route = arg;
-        vcl.cfg_read = 0u;
-        vcl.ui_save_wanted = 1u;
-        vcl.ui_publish_retry = 0u;
+        ui_take_choice();
         vcl.cycle_requested = 1u;
-        vcl.ui_dirty = 1u;
         begin_reconcile();
         break;
     case FX_Z63_VIDEO_COLOR_UI_KIND:
@@ -1698,22 +1709,16 @@ static void handle_ui_command(const FxServiceModule *api,
             break;
         vcl.pending_kind_log = vcl.requested_type;
         vcl.pending_kind_value = arg;
-        vcl.cfg_read = 0u;
-        vcl.ui_save_wanted = 1u;
-        vcl.ui_publish_retry = 0u;
+        ui_take_choice();
         vcl.cycle_requested = 1u;
-        vcl.ui_dirty = 1u;
         begin_reconcile();
         break;
     case FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG:
         if (arg > 1u)
             break;
         vcl.pending_photo_log = arg;
-        vcl.cfg_read = 0u;
-        vcl.ui_save_wanted = 1u;
-        vcl.ui_publish_retry = 0u;
+        ui_take_choice();
         vcl.cycle_requested = 1u;
-        vcl.ui_dirty = 1u;
         begin_reconcile();
         break;
     case FX_Z63_VIDEO_COLOR_UI_SCAN:
@@ -3487,7 +3492,9 @@ int fenestra_module_entry(const FxModuleServices *base)
         run_menu_tail(api);
         return 0;
     }
+    /* Not before LUT.CFG was read: defaults would replace the user's file. */
     if (vcl.ui_save_wanted && vcl.legacy_gate_on &&
+        (vcl.cfg_valid || vcl.cfg_read) &&
         api->time_ms >= vcl.ui_save_retry_at) {
         if (submit_ui_phase(api, VCL_UI_PHASE_CFG_WRITE) == FX_OK) {
             vcl.ui_phase = VCL_UI_PHASE_CFG_WRITE;
@@ -3530,6 +3537,19 @@ int fenestra_module_entry(const FxModuleServices *base)
         run_menu_tail(api);
         if (vcl.client.pending)
             return 0;
+    }
+    /* The switch can also be changed outside this module. Read it back now
+     * and then, or the Log curves would stay published after it went off. */
+    if (vcl.gate_binding && vcl.gate_code &&
+        api->time_ms >= vcl.gate_read_at &&
+        api->time_ms >= vcl.menu_retry_at) {
+        vcl.gate_read_at = api->time_ms + VCL_GATE_READ_MS;
+        if (fx_sdk_z63_gate_get(&vcl.client, api, vcl.gate_binding,
+                                vcl.gate_code) == FX_OK) {
+            vcl.menu_phase = VCL_MENU_GET;
+            vcl.step = VCL_STEP_MENU_WAIT;
+            return 0;
+        }
     }
     if (vcl.ui_poll_due) {
         vcl.ui_poll_due = 0u;
