@@ -247,6 +247,13 @@ static void test_plan_record(void) {
     CHECK(memcmp(&record, &before, sizeof(record)) == 0);
 }
 
+static void put_le32(uint8_t *p, uint32_t value) {
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+    p[2] = (uint8_t)(value >> 16);
+    p[3] = (uint8_t)(value >> 24);
+}
+
 static void put_be32(uint8_t *p, uint32_t value) {
     p[0] = (uint8_t)(value >> 24);
     p[1] = (uint8_t)(value >> 16);
@@ -300,7 +307,7 @@ static void make_header(uint8_t *buf, uint32_t kind) {
     uint8_t *ifd = buf + pos + 15u;
     put_le16(ifd, 0x45u);
     put_le16(ifd + 2u, 3u);
-    put_be32(ifd + 4u, 4u);
+    put_le32(ifd + 4u, 4u);
     put_le16(ifd + 8u, a);
     put_le16(ifd + 10u, 4u);
     put_le16(ifd + 12u, (uint16_t)(kind == OG_KIND_6K ? 6048u : 4032u));
@@ -389,6 +396,14 @@ static void test_nraw_header(void) {
     CHECK(fx_z63_opengate_fix_nraw_header(buf, OG_NRAW_BUFFER_SIZE,
                                           OG_KIND_OFF) == 0);
     CHECK(fx_z63_opengate_fix_nraw_header(buf, OG_NRAW_BUFFER_SIZE, 5u) == 0);
+    /* Real recordings write payload_size + 0x400 into the NRAW box size. */
+    make_header(buf, OG_KIND_6K);
+    put_be32(buf + 0u, 0x00461000u);
+    CHECK(fx_z63_opengate_fix_nraw_header(buf, OG_NRAW_BUFFER_SIZE, OG_KIND_6K) == 1);
+    /* A box smaller than the header buffer is rejected. */
+    make_header(buf, OG_KIND_6K);
+    put_be32(buf + 0u, OG_NRAW_BUFFER_SIZE - 1u);
+    CHECK(fx_z63_opengate_fix_nraw_header(buf, OG_NRAW_BUFFER_SIZE, OG_KIND_6K) == 0);
 }
 
 static void reset_replan(OgReplanState *state, uint32_t have_kind) {
