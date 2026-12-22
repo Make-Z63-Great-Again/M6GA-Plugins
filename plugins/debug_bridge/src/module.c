@@ -37,7 +37,8 @@ enum {
 };
 
 enum { PENDING_NONE, PENDING_OPEN, PENDING_STATUS, PENDING_NEXT, PENDING_CALL,
-       PENDING_COMMIT, PENDING_BULK, PENDING_UI, PENDING_EVENTS, PENDING_ACTION };
+       PENDING_COMMIT, PENDING_BULK, PENDING_LIST, PENDING_BK_DIR, PENDING_BK_TXT,
+       PENDING_UI, PENDING_EVENTS, PENDING_ACTION };
 
 enum { UI_PAGE = 1u, UI_STATUS, UI_ENABLE, UI_DISABLE, UI_INFO };
 
@@ -70,6 +71,100 @@ static uint8_t response_frame[DBG_RESPONSE_MAX];
 static uint32_t response_bytes;
 static FxDbgCacheEntry cache[CACHE_SLOTS];
 static uint32_t cache_next;
+
+/* EL0 directory listing & backup enumeration state (moved out of Port). */
+#define DBG_RAW_DIR_PAGE FX_Z63_DEBUG_RAW_DIR_PAGE
+#define DBG_BK_MAX 128u
+static char el0_list_dir[16];
+static uint32_t el0_list_dir_len, el0_list_cursor, el0_list_raw_cursor;
+static uint32_t el0_list_total, el0_list_count, el0_list_in_backup;
+static FxZ63DebugFsListEntry el0_list_entries[FX_Z63_DEBUG_FS_LIST_PAGE];
+
+typedef struct { uint32_t seq; uint64_t size; } FxDbgBkItem;
+static FxDbgBkItem el0_bk_items[DBG_BK_MAX];
+static char el0_bk_filter[DBG_MAX_NAME];
+static uint32_t el0_bk_filter_len, el0_bk_cursor, el0_bk_raw_cursor;
+static uint32_t el0_bk_item_count, el0_bk_idx, el0_bk_total, el0_bk_out_count;
+static FxZ63DebugBackupRecord el0_bk_out[FX_Z63_DEBUG_FS_LIST_PAGE];
+
+static uint32_t dbg_uupper(uint32_t ch) {
+    return (ch >= 'a' && ch <= 'z') ? (ch - 32u) : ch;
+}
+static int dbg_ci_eq(const char *a, const char *b, uint32_t n) {
+    for (uint32_t i = 0u; i < n; ++i)
+        if (!a[i] || !b[i] || dbg_uupper((uint8_t)a[i]) != dbg_uupper((uint8_t)b[i])) return 0;
+    return 1;
+}
+static uint32_t dbg_slen(const char *s) {
+    uint32_t n = 0u;
+    if (s) while (s[n]) ++n;
+    return n;
+}
+static int dbg_seg_ok(const char *s, uint32_t len, int allow_tilde) {
+    if (!s || !len || len > 31u || s[0] == '.' || s[len - 1u] == '.' || s[len - 1u] == ' ')
+        return 0;
+    for (uint32_t i = 0u; i < len; ++i) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c <= 0x20u || c >= 0x7fu) return 0;
+        const int ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                       (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                       c == '-' || c == '+' || (allow_tilde && c == '~');
+        if (!ok) return 0;
+    }
+    if (len >= 3u) {
+        uint32_t base = 0u;
+        while (base < len && s[base] != '.') ++base;
+        if (base == 3u && (dbg_ci_eq(s, "CON", 3u) || dbg_ci_eq(s, "PRN", 3u) ||
+                           dbg_ci_eq(s, "AUX", 3u) || dbg_ci_eq(s, "NUL", 3u))) return 0;
+        if (base == 4u && (dbg_uupper((uint8_t)s[0]) == 'C' || dbg_uupper((uint8_t)s[0]) == 'L') &&
+            (dbg_uupper((uint8_t)s[1]) == 'O' || dbg_uupper((uint8_t)s[1]) == 'P') &&
+            (dbg_uupper((uint8_t)s[2]) == 'M' || dbg_uupper((uint8_t)s[2]) == 'T') &&
+            s[3] >= '1' && s[3] <= '9') return 0;
+    }
+    return 1;
+}
+static int dbg_valid_path_mode(const char *p, uint32_t len, int write) {
+    if (!p || !len || len >= FX_Z63_DEBUG_FS_PATH_MAX) return 0;
+    const int is_bk = len >= 7u && dbg_ci_eq(p, "BACKUP/", 7u);
+    if (write && (is_bk || (len == 9u && dbg_ci_eq(p, "AUDIT.LOG", 9u)))) return 0;
+    uint32_t segs = 0u, start = 0u;
+    for (uint32_t i = 0u; i <= len; ++i) {
+        if (i < len) {
+            const unsigned char c = (unsigned char)p[i];
+            if (c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' ||
+                c == '<' || c == '>' || c == '|' || c <= 0x20u || c >= 0x7fu) return 0;
+            if (c != '/') continue;
+        }
+        const uint32_t sl = i - start;
+        if (!sl || (sl == 1u && p[start] == '.') ||
+            (sl == 2u && p[start] == '.' && p[start + 1u] == '.') || ++segs > 8u) return 0;
+        if (!dbg_seg_ok(p + start, sl, !write && is_bk)) return 0;
+        start = i + 1u;
+    }
+    return 1;
+}
+static int dbg_parse_bk_name(const char *name, uint32_t len, uint32_t *seq_out) {
+    if (!name || len != 12u || !dbg_ci_eq(name + 8, ".BAK", 4u)) return 0;
+    uint32_t seq = 0u;
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        const uint32_t c = dbg_uupper((uint8_t)name[i]);
+        uint32_t d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10u;
+        else return 0;
+        seq = (seq << 4u) | d;
+    }
+    if (!seq) return 0;
+    if (seq_out) *seq_out = seq;
+    return 1;
+}
+static void dbg_encode_bk_txt(uint32_t seq, char out[20]) {
+    static const char hex[] = "0123456789ABCDEF";
+    memcpy(out, "BACKUP/", 7u);
+    for (uint32_t i = 0u; i < 8u; ++i)
+        out[7u + i] = hex[(seq >> (28u - i * 4u)) & 0xfu];
+    memcpy(out + 15u, ".TXT", 5u);
+}
 
 static uint16_t get16(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
@@ -462,6 +557,68 @@ static void begin_job(const FxServiceModule *api, const FxServiceReply *reply) {
         job_need_commit = 1u;
         return;
     }
+    if (job_opcode == FX_Z63_DEBUG_FS_LIST) {
+        el0_list_dir_len = active_call.bytes;
+        memset(el0_list_dir, 0, sizeof(el0_list_dir));
+        if (el0_list_dir_len) memcpy(el0_list_dir, active_call.payload, el0_list_dir_len);
+        el0_list_cursor = active_call.arg0;
+        el0_list_raw_cursor = 0u;
+        el0_list_total = 0u;
+        el0_list_count = 0u;
+        el0_list_in_backup = (el0_list_dir_len == 6u && dbg_ci_eq(el0_list_dir, "BACKUP", 6u)) ? 1u : 0u;
+        memset(el0_list_entries, 0, sizeof(el0_list_entries));
+        FxZ63DebugControlCall raw;
+        memset(&raw, 0, sizeof(raw));
+        raw.command = FX_Z63_DEBUG_CONTROL_FS_RAW_DIR;
+        raw.arg0 = 0u;
+        raw.arg1 = el0_list_dir_len;
+        raw.bytes = el0_list_dir_len;
+        if (el0_list_dir_len) memcpy(raw.payload, el0_list_dir, el0_list_dir_len);
+        pending = PENDING_LIST;
+        if (submit_call(api, FX_Z63_DEBUG_CONTROL_FS_RAW_DIR, &raw, sizeof(raw)) != FX_OK) {
+            pending = PENDING_NONE;
+            response_bytes = make_response(response_frame, job_opcode, echoed_id,
+                                           FX_Z63_DEBUG_BUSY, 0, 0u);
+            job_need_commit = 1u;
+        }
+        return;
+    }
+    if (job_opcode == FX_Z63_DEBUG_FS_BACKUPS) {
+        el0_bk_filter_len = active_call.bytes;
+        memset(el0_bk_filter, 0, sizeof(el0_bk_filter));
+        if (el0_bk_filter_len) {
+            if (!dbg_valid_path_mode((const char *)active_call.payload, el0_bk_filter_len, 1)) {
+                response_bytes = make_response(response_frame, job_opcode, echoed_id,
+                                               FX_Z63_DEBUG_DENIED, 0, 0u);
+                cache_store(job_frame, job_frame_bytes, response_frame, response_bytes);
+                job_need_commit = 1u;
+                return;
+            }
+            memcpy(el0_bk_filter, active_call.payload, el0_bk_filter_len);
+        }
+        el0_bk_cursor = active_call.arg0;
+        el0_bk_raw_cursor = 0u;
+        el0_bk_item_count = 0u;
+        el0_bk_idx = 0u;
+        el0_bk_total = 0u;
+        el0_bk_out_count = 0u;
+        memset(el0_bk_out, 0, sizeof(el0_bk_out));
+        FxZ63DebugControlCall raw;
+        memset(&raw, 0, sizeof(raw));
+        raw.command = FX_Z63_DEBUG_CONTROL_FS_RAW_DIR;
+        raw.arg0 = 0u;
+        raw.arg1 = 6u;
+        raw.bytes = 6u;
+        memcpy(raw.payload, "BACKUP", 6u);
+        pending = PENDING_BK_DIR;
+        if (submit_call(api, FX_Z63_DEBUG_CONTROL_FS_RAW_DIR, &raw, sizeof(raw)) != FX_OK) {
+            pending = PENDING_NONE;
+            response_bytes = make_response(response_frame, job_opcode, echoed_id,
+                                           FX_Z63_DEBUG_BUSY, 0, 0u);
+            job_need_commit = 1u;
+        }
+        return;
+    }
     pending = PENDING_CALL;
     if (submit_call(api, active_call.command, &active_call, sizeof(active_call)) != FX_OK) {
         pending = PENDING_NONE;
@@ -469,6 +626,249 @@ static void begin_job(const FxServiceModule *api, const FxServiceReply *reply) {
                                        FX_Z63_DEBUG_BUSY, 0, 0u);
         job_need_commit = 1u;
     }
+}
+
+static void el0_finish_error(uint32_t status) {
+    response_bytes = make_response(response_frame, job_opcode, job_echoed_id, status, 0, 0u);
+    cache_store(job_frame, job_frame_bytes, response_frame, response_bytes);
+    job_need_commit = 1u;
+}
+
+static void el0_submit_bk_next(const FxServiceModule *api) {
+    if (el0_bk_idx >= el0_bk_item_count) {
+        uint8_t out[8u + FX_Z63_DEBUG_FS_LIST_PAGE * sizeof(FxZ63DebugBackupRecord)];
+        put32(out, el0_bk_total);
+        put32(out + 4, el0_bk_out_count);
+        for (uint32_t i = 0u; i < el0_bk_out_count; ++i) {
+            uint8_t *e = out + 8u + i * sizeof(FxZ63DebugBackupRecord);
+            memset(e, 0, sizeof(FxZ63DebugBackupRecord));
+            memcpy(e, el0_bk_out[i].target, sizeof(el0_bk_out[i].target));
+            put32(e + DBG_MAX_NAME, el0_bk_out[i].sequence);
+            put32(e + DBG_MAX_NAME + 4u, el0_bk_out[i].flags);
+            put32(e + DBG_MAX_NAME + 8u, (uint32_t)el0_bk_out[i].size);
+            put32(e + DBG_MAX_NAME + 12u, (uint32_t)(el0_bk_out[i].size >> 32));
+        }
+        const uint32_t ob = 8u + el0_bk_out_count * sizeof(FxZ63DebugBackupRecord);
+        response_bytes = make_response(response_frame, job_opcode, job_echoed_id,
+                                       FX_Z63_DEBUG_OK, out, ob);
+        cache_store(job_frame, job_frame_bytes, response_frame, response_bytes);
+        job_need_commit = 1u;
+        return;
+    }
+    char side[20];
+    dbg_encode_bk_txt(el0_bk_items[el0_bk_idx].seq, side);
+    FxZ63DebugControlCall rc;
+    memset(&rc, 0, sizeof(rc));
+    rc.command = FX_Z63_DEBUG_CONTROL_FS_READ_CHUNK;
+    rc.arg0 = DBG_MAX_NAME - 1u;
+    rc.arg1 = 19u;
+    rc.bytes = 19u;
+    memcpy(rc.payload, side, 19u);
+    pending = PENDING_BK_TXT;
+    if (submit_call(api, FX_Z63_DEBUG_CONTROL_FS_READ_CHUNK, &rc, sizeof(rc)) != FX_OK) {
+        pending = PENDING_NONE;
+        el0_finish_error(FX_Z63_DEBUG_BUSY);
+    }
+}
+
+static void finish_list(const FxServiceModule *api, const FxServiceReply *reply) {
+    if (reply->result == FX_STALE) {
+        binding = 0u; next_open_at = api->time_ms + 500u;
+        job_active = 0u; job_need_commit = 0u; response_bytes = 0u;
+        return;
+    }
+    if (reply->result == FX_CAPABILITY ||
+        (reply->result == FX_OK && reply->value[0] == FX_Z63_DEBUG_UNSUPPORTED)) {
+        pending = PENDING_CALL;
+        if (submit_call(api, active_call.command, &active_call, sizeof(active_call)) != FX_OK) {
+            pending = PENDING_NONE;
+            el0_finish_error(FX_Z63_DEBUG_BUSY);
+        }
+        return;
+    }
+    if (reply->result != FX_OK || reply->value[0] != FX_Z63_DEBUG_OK) {
+        el0_finish_error(reply->result == FX_OK ? (uint32_t)reply->value[0]
+                                                : map_service_result(reply->result));
+        return;
+    }
+    if (reply->bytes < 8u) { el0_finish_error(FX_Z63_DEBUG_INTEGRITY); return; }
+    const uint32_t raw_total = get32(reply->data);
+    const uint32_t raw_count = get32(reply->data + 4);
+    if (raw_count > DBG_RAW_DIR_PAGE || reply->bytes != 8u + raw_count * 64u) {
+        el0_finish_error(FX_Z63_DEBUG_INTEGRITY);
+        return;
+    }
+    for (uint32_t i = 0u; i < raw_count; ++i) {
+        const uint8_t *raw = reply->data + 8u + i * 64u;
+        char name[DBG_MAX_NAME];
+        memcpy(name, raw, DBG_MAX_NAME);
+        name[DBG_MAX_NAME - 1u] = 0;
+        const uint64_t size = get64(raw + DBG_MAX_NAME);
+        const uint32_t is_dir = get32(raw + DBG_MAX_NAME + 8u) ? 1u : 0u;
+        const uint32_t nlen = dbg_slen(name);
+        if (!nlen || nlen >= DBG_MAX_NAME) continue;
+        if ((nlen == 1u && name[0] == '.') || (nlen == 2u && name[0] == '.' && name[1] == '.'))
+            continue;
+        char rel[FX_Z63_DEBUG_FS_PATH_MAX];
+        if (el0_list_dir_len) {
+            if (el0_list_dir_len + 1u + nlen >= sizeof(rel)) continue;
+            memcpy(rel, el0_list_dir, el0_list_dir_len);
+            rel[el0_list_dir_len] = '/';
+            memcpy(rel + el0_list_dir_len + 1u, name, nlen + 1u);
+        } else {
+            memcpy(rel, name, nlen + 1u);
+        }
+        if (!el0_list_in_backup && el0_list_dir_len == 0u) {
+            if (is_dir) {
+                if (!dbg_seg_ok(name, nlen, 0)) continue;
+            } else if (!dbg_valid_path_mode(rel, nlen, 0)) {
+                continue;
+            }
+        }
+        if (el0_list_total >= el0_list_cursor && el0_list_count < FX_Z63_DEBUG_FS_LIST_PAGE) {
+            const uint32_t rlen = dbg_slen(rel);
+            if (rlen >= DBG_MAX_NAME) continue;
+            FxZ63DebugFsListEntry *e = &el0_list_entries[el0_list_count++];
+            memset(e, 0, sizeof(*e));
+            memcpy(e->name, rel, rlen + 1u);
+            e->size = size;
+            e->flags = is_dir ? 1u : (el0_list_in_backup ? 2u : 0u);
+        }
+        ++el0_list_total;
+    }
+    el0_list_raw_cursor += raw_count;
+    if (raw_count == DBG_RAW_DIR_PAGE && el0_list_raw_cursor < raw_total) {
+        FxZ63DebugControlCall raw;
+        memset(&raw, 0, sizeof(raw));
+        raw.command = FX_Z63_DEBUG_CONTROL_FS_RAW_DIR;
+        raw.arg0 = el0_list_raw_cursor;
+        raw.arg1 = el0_list_dir_len;
+        raw.bytes = el0_list_dir_len;
+        if (el0_list_dir_len) memcpy(raw.payload, el0_list_dir, el0_list_dir_len);
+        pending = PENDING_LIST;
+        if (submit_call(api, FX_Z63_DEBUG_CONTROL_FS_RAW_DIR, &raw, sizeof(raw)) != FX_OK) {
+            pending = PENDING_NONE;
+            el0_finish_error(FX_Z63_DEBUG_BUSY);
+        }
+        return;
+    }
+    uint8_t out[8u + FX_Z63_DEBUG_FS_LIST_PAGE * sizeof(FxZ63DebugFsListEntry)];
+    put32(out, el0_list_total);
+    put32(out + 4, el0_list_count);
+    for (uint32_t i = 0u; i < el0_list_count; ++i) {
+        uint8_t *e = out + 8u + i * sizeof(FxZ63DebugFsListEntry);
+        memset(e, 0, sizeof(FxZ63DebugFsListEntry));
+        memcpy(e, el0_list_entries[i].name, sizeof(el0_list_entries[i].name));
+        put32(e + DBG_MAX_NAME, (uint32_t)el0_list_entries[i].size);
+        put32(e + DBG_MAX_NAME + 4u, (uint32_t)(el0_list_entries[i].size >> 32));
+        put32(e + DBG_MAX_NAME + 8u, el0_list_entries[i].flags);
+        put32(e + DBG_MAX_NAME + 12u, el0_list_entries[i].reserved);
+    }
+    const uint32_t ob = 8u + el0_list_count * sizeof(FxZ63DebugFsListEntry);
+    response_bytes = make_response(response_frame, job_opcode, job_echoed_id,
+                                   FX_Z63_DEBUG_OK, out, ob);
+    cache_store(job_frame, job_frame_bytes, response_frame, response_bytes);
+    job_need_commit = 1u;
+}
+
+static void finish_bk_dir(const FxServiceModule *api, const FxServiceReply *reply) {
+    if (reply->result == FX_STALE) {
+        binding = 0u; next_open_at = api->time_ms + 500u;
+        job_active = 0u; job_need_commit = 0u; response_bytes = 0u;
+        return;
+    }
+    if (reply->result == FX_CAPABILITY ||
+        (reply->result == FX_OK && reply->value[0] == FX_Z63_DEBUG_UNSUPPORTED)) {
+        pending = PENDING_CALL;
+        if (submit_call(api, active_call.command, &active_call, sizeof(active_call)) != FX_OK) {
+            pending = PENDING_NONE;
+            el0_finish_error(FX_Z63_DEBUG_BUSY);
+        }
+        return;
+    }
+    if (reply->result != FX_OK || reply->value[0] != FX_Z63_DEBUG_OK) {
+        el0_finish_error(reply->result == FX_OK ? (uint32_t)reply->value[0]
+                                                : map_service_result(reply->result));
+        return;
+    }
+    if (reply->bytes < 8u) { el0_finish_error(FX_Z63_DEBUG_INTEGRITY); return; }
+    const uint32_t raw_total = get32(reply->data);
+    const uint32_t raw_count = get32(reply->data + 4);
+    if (raw_count > DBG_RAW_DIR_PAGE || reply->bytes != 8u + raw_count * 64u) {
+        el0_finish_error(FX_Z63_DEBUG_INTEGRITY);
+        return;
+    }
+    for (uint32_t i = 0u; i < raw_count; ++i) {
+        const uint8_t *raw = reply->data + 8u + i * 64u;
+        if (get32(raw + DBG_MAX_NAME + 8u)) continue;
+        char name[DBG_MAX_NAME];
+        memcpy(name, raw, DBG_MAX_NAME);
+        name[DBG_MAX_NAME - 1u] = 0;
+        uint32_t seq = 0u;
+        if (dbg_parse_bk_name(name, dbg_slen(name), &seq) && el0_bk_item_count < DBG_BK_MAX) {
+            el0_bk_items[el0_bk_item_count].seq = seq;
+            el0_bk_items[el0_bk_item_count].size = get64(raw + DBG_MAX_NAME);
+            ++el0_bk_item_count;
+        }
+    }
+    el0_bk_raw_cursor += raw_count;
+    if (raw_count == DBG_RAW_DIR_PAGE && el0_bk_raw_cursor < raw_total) {
+        FxZ63DebugControlCall raw;
+        memset(&raw, 0, sizeof(raw));
+        raw.command = FX_Z63_DEBUG_CONTROL_FS_RAW_DIR;
+        raw.arg0 = el0_bk_raw_cursor;
+        raw.arg1 = 6u;
+        raw.bytes = 6u;
+        memcpy(raw.payload, "BACKUP", 6u);
+        pending = PENDING_BK_DIR;
+        if (submit_call(api, FX_Z63_DEBUG_CONTROL_FS_RAW_DIR, &raw, sizeof(raw)) != FX_OK) {
+            pending = PENDING_NONE;
+            el0_finish_error(FX_Z63_DEBUG_BUSY);
+        }
+        return;
+    }
+    for (uint32_t i = 1u; i < el0_bk_item_count; ++i) {
+        const FxDbgBkItem key = el0_bk_items[i];
+        uint32_t j = i;
+        while (j > 0u && el0_bk_items[j - 1u].seq < key.seq) {
+            el0_bk_items[j] = el0_bk_items[j - 1u];
+            --j;
+        }
+        el0_bk_items[j] = key;
+    }
+    el0_bk_idx = 0u;
+    el0_submit_bk_next(api);
+}
+
+static void finish_bk_txt(const FxServiceModule *api, const FxServiceReply *reply) {
+    if (reply->result == FX_STALE) {
+        binding = 0u; next_open_at = api->time_ms + 500u;
+        job_active = 0u; job_need_commit = 0u; response_bytes = 0u;
+        return;
+    }
+    if (reply->result == FX_OK && reply->value[0] == FX_Z63_DEBUG_OK && reply->bytes > 16u) {
+        const uint32_t actual = get32(reply->data + 4);
+        const uint32_t total = get32(reply->data + 8);
+        if (actual > 0u && actual < DBG_MAX_NAME && total == actual && reply->bytes >= 16u + actual) {
+            char target[DBG_MAX_NAME];
+            memcpy(target, reply->data + 16u, actual);
+            target[actual] = 0;
+            if (dbg_valid_path_mode(target, actual, 1) &&
+                (!el0_bk_filter_len || (actual == el0_bk_filter_len &&
+                                        dbg_ci_eq(target, el0_bk_filter, el0_bk_filter_len)))) {
+                if (el0_bk_total >= el0_bk_cursor && el0_bk_out_count < FX_Z63_DEBUG_FS_LIST_PAGE) {
+                    FxZ63DebugBackupRecord *r = &el0_bk_out[el0_bk_out_count++];
+                    memset(r, 0, sizeof(*r));
+                    memcpy(r->target, target, actual + 1u);
+                    r->sequence = el0_bk_items[el0_bk_idx].seq;
+                    r->size = el0_bk_items[el0_bk_idx].size;
+                }
+                ++el0_bk_total;
+            }
+        }
+    }
+    ++el0_bk_idx;
+    el0_submit_bk_next(api);
 }
 
 static void finish_call(const FxServiceModule *api, const FxServiceReply *reply) {
@@ -611,6 +1011,21 @@ static int take_reply(const FxServiceModule *api) {
         break;
     case PENDING_BULK:
         finish_bulk(api, &reply);
+        if (job_active && job_need_commit)
+            start_commit(api);
+        break;
+    case PENDING_LIST:
+        finish_list(api, &reply);
+        if (job_active && job_need_commit)
+            start_commit(api);
+        break;
+    case PENDING_BK_DIR:
+        finish_bk_dir(api, &reply);
+        if (job_active && job_need_commit)
+            start_commit(api);
+        break;
+    case PENDING_BK_TXT:
+        finish_bk_txt(api, &reply);
         if (job_active && job_need_commit)
             start_commit(api);
         break;
