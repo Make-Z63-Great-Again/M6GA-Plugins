@@ -1,19 +1,28 @@
-# 录音处理 / Audio Tools（Nikon Z6III C2.01，Fenestra 外部模块）
+# 录音处理 / Audio Tools（Nikon Z6III C2.01，Fenestra 便携模块）
 
 [中文](#中文) · [English](#english)
 
 ## 中文
 
-录像时，在声音编码之前直接在机内处理：选声道、切低频、加增益并自动限幅。
+录像时，在声音编码之前由相机处理：选声道、切低频、加增益并自动限幅。
 
-> 状态：0.1.0，**还没有在真机上测过**。算法在电脑和模拟器上的结果逐字节一致；模拟器不能真正录像，
-> 所以声音的实际排列、覆盖的录像格式和效果都要以真机为准。**先用不重要的素材试录，再用于正式拍摄。**
+> 状态：0.2.0，便携版，**目前还不能在相机上用**（见下一节）。原生版 0.1.0 也还没有在真机上测过。
+
+### 便携版（`dev-recfx-portable` 分支）
+
+从 0.2.0 起，本模块按 Fenestra 原版的做法改成便携模块：在 EL0 运行，只通过有名字的服务工作，不含固件地址，也不改固件代码。原生版（0.1.0）保留在原来的分支里。
+
+- **目前还不能在相机上用。** 处理声音这一步必须由 Port 来做：相机约每 21 毫秒交给声音 DSP 一小段，便携模块不能保证赶得上。本模块为它定义了服务 `camera.audio.record`（[include/port_record_sound.h](include/port_record_sound.h)），现在还没有 Port 提供。没有这个服务时，菜单照常显示，状态为"需要新版 Port"。
+- 菜单：Port 有 `z63.menu` v2 时放在视频拍摄菜单里，否则用 Fenestra 标准页面。
+- 保存设置要用标准服务 `card.files` 的写入功能，现有的 Z6III C2.01 Port 只能读。
+- 内存：模块映像约 58 KiB。
+- 已测（2026-12-22，都在电脑上）：用一个模拟的 Fenestra Core 测过三项设置的切换、保存和恢复、录像状态和日志、缺少服务、位置被占用、只读卡。处理声音的算法不在本分支里，没有重新测。相机用的 AArch64 代码在一台裸 QEMU 虚拟机里启动、显示菜单、响应按键正常。**没有在相机固件的模拟器里测过，也没有在真机上测过。**
 
 ### 使用方法
 
 1. 把 `recfx.wlm` 放进存储卡的 `FENESTRA/PLUGINS/`。
-2. 开机，进入 **设定菜单 › Fenestra › 外部模块**，确认"加载外部模块"是开启。
-3. 进入 **录音处理**，在某一行按 OK 切换：
+2. 开机，在视频拍摄菜单里找到 **录音处理**（没有 `z63.menu` v2 时在 Fenestra 页面）。
+3. 进入后在某一行按 OK 切换：
 
 | 行 | 选项 |
 | --- | --- |
@@ -37,18 +46,15 @@
 
 ### 工作原理
 
-相机把每一小段声音搬进音频 DSP（CEVA TeakLite-4）的输入缓冲，再由它编成 AAC，或把 32 位数据打包成 24 位 PCM。
-模块接管这两处搬运：先照原样搬完，再在 CPU 上修改缓冲里的声音，然后 DSP 才开始工作。
-DSP 的程序没有被改动，回放影片用的同一套流程也不会被处理。
-
-代码放在 `0x41784000`。只改内存，关机时由 Port 还原。两处原指令必须和 C2.01 完全一致才会安装；
-三项全部关闭时不安装。
+相机把每一小段声音搬进声音 DSP 的输入缓冲，再由它编成 AAC 或打包成 24 位 PCM。Port 在搬完之后、DSP 开始之前修改缓冲里的声音；本模块只负责菜单、设置和日志，通过 `camera.audio.record` 告诉 Port 要做什么。回放影片不处理。分工见 [docs/PORT_SERVICE.md](docs/PORT_SERVICE.md)。
 
 ### 编译与测试
 
+需要 LLVM（`clang`、`ld.lld`）、Python 3 和 Fenestra 源码（用 M6GA-Fenestra 提交 `5d098dc` 编译核对过）。不需要相机固件。
+
 ```
-EG=<C2.01 原厂 EG 映像> bash build.sh <Fenestra 源码目录> [输出目录]
-clang -O2 -Isrc/core -Itests tests/check_pc.c src/core/recfx.c -o check_pc && ./check_pc
+bash build.sh <Fenestra 源码目录> [输出目录]
+MOCK_EXTRA=tests/mock_record.c bash tests/build_mock.sh <Fenestra 源码目录> mock.exe
 ```
 
 许可证：CC BY-NC-SA 4.0，附 Fenestra 的商业摄影许可（`LICENSE`、`EXCEPTIONS.md`）。
@@ -58,15 +64,23 @@ clang -O2 -Isrc/core -Itests tests/check_pc.c src/core/recfx.c -o check_pc && ./
 Processes the sound of movies inside the camera before it is encoded: channel choice, low cut, and gain with a
 limiter.
 
-> Status: 0.1.0, **not yet tested on a real camera**. The processing gives byte-identical results on a PC and in
-> the emulator. The emulator cannot record, so the real sample layout, the movie formats covered and the result
-> still have to be confirmed on the camera. **Try it on recordings that do not matter first.**
+> Status: 0.2.0, portable, **cannot be used on a camera yet** (see the next section). The native version 0.1.0 has not been tested on a camera either.
+
+### Portable version (branch `dev-recfx-portable`)
+
+Since 0.2.0 this is a portable module, the way upstream Fenestra does it: it runs at EL0, works only through named services, holds no firmware address and changes no firmware code. The native version (0.1.0) stays on the original branch.
+
+- **It cannot be used on a camera yet.** The sound has to be changed by the Port: about every 21 ms the camera hands a portion to its sound DSP, and a portable module cannot be sure to be in time. This module defines the service `camera.audio.record` for it ([include/port_record_sound.h](include/port_record_sound.h)); no Port offers it yet. Without it the menu appears and the status says "需要新版 Port" (needs a newer Port).
+- Menu: in the video recording menu where the Port has `z63.menu` v2, else the standard Fenestra page.
+- Saving settings needs the writing part of the standard service `card.files`; today's Z6III C2.01 Ports can only read.
+- Memory: the module image takes about 58 KiB.
+- Tested on 2026-12-22, on a PC only: on a small stand-in for the Fenestra Core: changing, saving and restoring the three settings, the recording status and the log, a missing service, a taken place, a read-only card. The sound processing itself is not on this branch and was not tested again. The AArch64 code starts, shows its menu and answers presses on a bare QEMU machine. **Not tested in the camera firmware emulator and not on a camera.**
 
 ### Use
 
 1. Put `recfx.wlm` into `FENESTRA/PLUGINS/` on the memory card.
-2. Open **Setup menu › Fenestra › 外部模块** (external modules) and make sure loading is switched on.
-3. Open **录音处理** and press OK on a row to change it:
+2. Switch on and find **录音处理** in the video recording menu (on the Fenestra page without `z63.menu` v2).
+3. Open it and press OK on a row to change it:
 
 | Row | Choices |
 | --- | --- |
@@ -89,11 +103,7 @@ Files: `RECFX.CFG` (three digits) and `RECFX.LOG` (format details of the last 8 
 
 ### How it works
 
-The camera copies each portion of sound into the input buffer of its sound DSP (CEVA TeakLite-4), which makes AAC or
-packs 32 bit words to 24 bit PCM. The module takes over those two copies: the original copy runs first, then the CPU
-changes the buffer, then the DSP starts. The DSP program is not changed and movie playback is not processed. The code
-sits at `0x41784000`. Only memory is changed and the Port restores it at power-off; nothing is installed unless both
-instructions match C2.01.
+The camera copies each portion of sound into the input buffer of its sound DSP, which makes AAC or packs 24 bit PCM. The Port changes the buffer after the copy and before the DSP starts; this module has the menu, the settings and the log and tells the Port what to do through `camera.audio.record`. Movie playback is not processed. See [docs/PORT_SERVICE.md](docs/PORT_SERVICE.md) (Chinese).
 
-Build and test: see the commands above. Licence: CC BY-NC-SA 4.0 with Fenestra's commercial photography
+Build and test: see the commands above; no camera firmware is needed. Licence: CC BY-NC-SA 4.0 with Fenestra's commercial photography
 permission (`LICENSE`, `EXCEPTIONS.md`).
