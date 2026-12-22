@@ -7,7 +7,7 @@
  *
  * Order of the steps: channels, low cut, gain. The gain has a limiter just under full scale. Sound of movies being
  * played, the camera's level display and the headphones are not touched. With everything at zero, and when the plugin
- * stops, faults or closes the binding, the Port puts the camera's own instructions back and recordings are unchanged.
+ * stops, faults or closes the binding, the Port changes nothing: recordings are the camera's own again.
  * A format the Port does not know is left as it is and reported in `refused`.
  *
  * All messages are little endian, without pointers; reserved fields are zero. */
