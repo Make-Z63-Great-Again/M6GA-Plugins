@@ -3034,7 +3034,22 @@ int fenestra_module_entry(const FxModuleServices *base)
             start_cleanup();
         else if (vcl.cleanup_needed && vcl.cleaning)
             vcl.cleanup_needed = 0u;
-        return 0;
+        if (vcl.stopped || vcl.client.pending)
+            return 0;
+        /* Chain the next active IPC step in the same entry call so
+         * fx_worker_pace_reply() sees sequence == prev+1 and continues
+         * without a 100 ms idle sleep between every single step. */
+        if (reply.result != (uint32_t)FX_OK &&
+            !vcl.cleanup_needed && !vcl.cleaning &&
+            !vcl.cycle_requested && !vcl.lut_bg_loading &&
+            !vcl.ui_scan_wanted && !vcl.gate_set_pending &&
+            !vcl.menu_update_pending && !vcl.menu_va_update_pending &&
+            !vcl.menu_persist_pending && !vcl.ui_save_wanted &&
+            !vcl.ui_dirty && vcl.step == VCL_STEP_IDLE)
+            return 0;
+        if (!vcl.ready && api->time_ms < vcl.setup_retry_at)
+            return 0;
+        /* Fall through to submit next step immediately. */
     }
 
     if (vcl.stopping || vcl.cleanup_needed) {
