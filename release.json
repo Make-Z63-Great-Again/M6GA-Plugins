@@ -24,6 +24,17 @@
       "source_dir": "plugins/ai_model_switch"
     },
     {
+      "id": "battery_guard",
+      "version": "0.1.0",
+      "required_sdk_services": [
+        "camera.power.status",
+        "camera.card.config",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/battery_guard"
+    },
+    {
       "id": "blacklevel",
       "version": "0.1.0",
       "required_sdk_services": [
