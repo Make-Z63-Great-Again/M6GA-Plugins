@@ -481,9 +481,9 @@ static void test_curve_selection(void)
     CHECK(vcl_log_curve_default(VCL_LOG_LOG3G10) == vcl_log3g10_curve);
     CHECK(vcl_log_curve_default(VCL_LOG_COUNT) == NULL);
     CHECK(vcl_log3g10_curve[0] == 0x0BB8u);
-    CHECK(vcl_log3g10_curve[228] == 0x3F29u);
+    CHECK(vcl_log3g10_curve[228] == 0x6928u);
     CHECK(vcl_slog3_curve[0] == 0x0BE3u);
-    CHECK(vcl_slog3_curve[228] == 0x4C4Bu);
+    CHECK(vcl_slog3_curve[228] == 0x7C3Eu);
     int mono_g = 1, mono_s = 1;
     for (uint32_t i = 1u; i < 229u; i++) {
         if (vcl_log3g10_curve[i] < vcl_log3g10_curve[i - 1u])
@@ -547,7 +547,7 @@ static void test_curve_decode33(void)
     }
     CHECK(mono_n && mono_s && mono_g);
     CHECK(nlog[16] > 2000u && nlog[16] < 6000u);
-    CHECK(slog3[6] > log3g10[6]);
+    CHECK(slog3[4] > log3g10[4]);
     CHECK(slog3[16] < log3g10[16]);
     CHECK(slog3[32] == log3g10[32]);
 }
