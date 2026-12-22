@@ -11,8 +11,9 @@ extern "C" {
 /* Deliberately narrow limits for a single camera shutter sound. */
 #define WAV_SHUTTER_MIN_HZ UINT32_C(8000)
 #define WAV_SHUTTER_MAX_HZ UINT32_C(48000)
-#define WAV_SHUTTER_MAX_PCM_BYTES UINT32_C(524288)
-#define WAV_SHUTTER_MAX_FILE_BYTES UINT32_C(1048576)
+/* The plugin keeps the whole file in its own memory. */
+#define WAV_SHUTTER_MAX_PCM_BYTES UINT32_C(262144)
+#define WAV_SHUTTER_MAX_FILE_BYTES UINT32_C(262144)
 #define WAV_SHUTTER_MAX_DURATION_MS UINT32_C(3000)
 
 typedef enum {
