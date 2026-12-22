@@ -16,7 +16,7 @@
   "includes": [
     "include"
   ],
-  "required": "0x310000",
+  "required": "0x350000",
   "optional": "0x0",
   "feature_id": "org.m6ga.video_color_lut",
   "requires": [
