@@ -22,7 +22,8 @@ enum {
     PT_ACTION_RESTORE = 8,
     PT_ACTION_WIDE_239 = 9,
     PT_ACTION_WIDE_6524 = 10,
-    PT_ACTION_AREA_ENTER = 11
+    PT_ACTION_AREA_ENTER = 11,
+    PT_ACTION_WIDE_OFF = 12     /* back to the stock FX frame */
 };
 
 static inline uint32_t pt_protocol_menu_value(uint32_t area, int sdr_heif,

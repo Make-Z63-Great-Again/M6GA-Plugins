@@ -423,7 +423,9 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
     case PT_NROW_239:
     case PT_NROW_XPAN:
         *vis = (photo.status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ? 1u : 0u;
-        *val = 0u;
+        *val = photo.selected_custom ==
+                       (idx == PT_NROW_239 ? (uint32_t)PT_IMAGE_AREA_239
+                                           : (uint32_t)PT_IMAGE_AREA_6524) ? 1u : 0u;
         break;
     default:
         break;
@@ -474,14 +476,14 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
         break;
     case PT_NROW_239:
         row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA;
-        row.control = FX_Z63_MENU2_CONTROL_ACTION;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
         row.order = 10;
         pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_239_zh);
         pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_239_en);
         break;
     case PT_NROW_XPAN:
         row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA;
-        row.control = FX_Z63_MENU2_CONTROL_ACTION;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
         row.order = 20;
         pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_xpan_zh);
         pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_xpan_en);
@@ -560,17 +562,22 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
             act = ev.value ? PT_ACTION_SDR_HEIF : PT_ACTION_SDR_JPEG;
         break;
     case PT_NROW_239:
-        if (ev.event == FX_Z63_MENU2_CONTROL_ACTION)
-            act = PT_ACTION_WIDE_239;
+        if (ev.event == FX_Z63_MENU2_CONTROL_TOGGLE)
+            act = ev.value ? PT_ACTION_WIDE_239 : PT_ACTION_WIDE_OFF;
         break;
     case PT_NROW_XPAN:
-        if (ev.event == FX_Z63_MENU2_CONTROL_ACTION)
-            act = PT_ACTION_WIDE_6524;
+        if (ev.event == FX_Z63_MENU2_CONTROL_TOGGLE)
+            act = ev.value ? PT_ACTION_WIDE_6524 : PT_ACTION_WIDE_OFF;
         break;
     default:
         break;
     }
     if (act) {
+        /* The Port already shows the pressed value; remember it, so that a
+         * refused action puts the row back to what is really in force. */
+        photo.nrow_val[idx] = ev.value;
+        if (ev.value && (idx == PT_NROW_239 || idx == PT_NROW_XPAN))
+            photo.nrow_val[idx == PT_NROW_239 ? PT_NROW_XPAN : PT_NROW_239] = 0u;
         photo.pending_action = act;
         photo.apply_attempts = 0u;
         photo.status_valid = 0u;
@@ -796,6 +803,19 @@ static int submit_pending_action(const FxServiceModule *api)
             PT_PH_ROUTEB_REPLY);
     }
 
+    if (action == PT_ACTION_WIDE_OFF) {
+        /* An empty selector withdraws the crop from the Port hooks; a REPORT
+         * alone would leave the last geometry in force. */
+        FxZ63PhotoToolsRouteB none = {0};
+        photo.apply_kind = PT_APPLY_WIDE_SELECT;
+        photo.apply_value = 0u;
+        photo.apply_attempts++;
+        return stage_wait(api,
+            fx_sdk_z63_photo_tools_routeb_config(
+                &photo.client, api, photo.tools_binding, &none),
+            PT_PH_ROUTEB_REPLY);
+    }
+
     if (action == PT_ACTION_AREA_ENTER) {
         /* The menu page opened: re-read the stock key before anything else. */
         photo.pending_action = 0u;
@@ -885,6 +905,13 @@ static int finish_status(const FxServiceModule *api,
         }
         photo.next_gate_at = later(api, PT_POLL_MS);
         photo.next_status_at = later(api, PT_STATUS_MS);
+        /* A wide crop only exists on the FX frame: choosing DX, 1:1 or 16:9
+         * on the camera page cancels it instead of leaving it armed. */
+        if (photo.gate_on && photo.selected_custom && !photo.pending_action &&
+            decoded.stock_area != FX_Z63_PHOTO_TOOLS_AREA_FX) {
+            photo.pending_action = PT_ACTION_WIDE_OFF;
+            photo.apply_attempts = 0u;
+        }
         return 0;
     }
     photo.status_valid = 0u;

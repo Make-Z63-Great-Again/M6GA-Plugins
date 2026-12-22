@@ -94,6 +94,13 @@ tone×file 互锁、View Assist 选择策略与 280 字节记录生成）、针�
 - The `.wlm` retains the LUT, curve, interlock, and View Assist policy code.
   Gamut multiplication matrices remain out of scope.
 
+## 菜单选择与保存
+
+- 视频格式没有 Log（例如 N-RAW）时不会套用曲线，但插件仍会单独读一次
+  `LUT.CFG`，菜单照常显示并保存 LUT、强度、类型、路线和照片联动。
+- 旧版 FXLUT1/FXLUT2 配置在这种单独读取中不迁移，避免归到错误的 Log 下。
+- 菜单文字不要用“监”字：机身菜单字体没有它，会显示成方块，因此写“预览”。
+
 ## 菜单 v2 测试
 
 `tests/video_color_lut_menu_v2_test.c` 校验 3 个选项、中英文字、位置 40

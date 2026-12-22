@@ -25,6 +25,9 @@ RAW 不裁切切换、Route B 2.39:1 / 65:24 私有宽幅，以及从 Port 搬�
 - 每次状态变化都用 `z63.menu DISPATCH(FX_INPUT_CHANGE)` 投影一个 32 位摘要：
   低 8 位为显示画幅（Route B 选中时为私有选区 3 / 6），bit8 为 SDR HEIF，
   bit9 为 RAW 不裁切，bit10 为 Route B 活动。
+- 2.39:1 与 65:24 是互斥的开关行：再按一次即关闭；在原厂画幅页选了 DX、
+  16:9 或 1:1 后，宽幅自动取消。被拒绝或失败的操作会把菜单行改回真实状态。
+- HEIF（SDR）行只在 Port 报告编码链核对通过（`SDR_PREIMAGE`）时显示。
 - gate 被外部关闭时，若插件做过修改则调用 `RESTORE` 回到原厂，不写 gate
   或卡。收到 `FX_EVENT_STOP` 时按“清 gate → 已确认 ready 后 PERSIST →
   RESTORE → 隐藏菜单 → 注销菜单 → 关闭三个绑定”的顺序收尾；未到
@@ -42,6 +45,7 @@ RAW 不裁切切换、Route B 2.39:1 / 65:24 私有宽幅，以及从 Port 搬�
 | 8 | 恢复原厂状态 | `RESTORE` |
 | 9 / 10 | Route B 2.39:1 / 65:24 | 只在 stock 画幅为 FX 时：`ROUTEB_CONFIG`（ROI、LiveView 比例、AF 框），再 `REPORT(ROUTEB_ACTIVE|WIDE_DIRTY)` |
 | 11 | 菜单页打开 | 清状态缓存，重新读取 STATUS 与 stock 画幅键 |
+| 12（仅插件内部） | 关闭宽幅 | 空的 `ROUTEB_CONFIG`（selector 0），再 `REPORT`；由 2.39:1 / 65:24 菜单行再按一次触发 |
 
 ## 与 Port 的职责划分
 

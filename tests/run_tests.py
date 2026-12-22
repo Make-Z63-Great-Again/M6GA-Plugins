@@ -1112,6 +1112,51 @@ def test_menu_v2_contracts() -> None:
                               f"exit {result.returncode}"))
 
 
+def test_photo_tools_module_contract() -> None:
+    sdk = os.environ.get("FENESTRA_SDK_DIR")
+    if not sdk:
+        print("[SKIP] photo_tools: module contract test "
+              "(FENESTRA_SDK_DIR not set)")
+        return
+    include = Path(sdk) / "include"
+    compiler = find_c_compiler()
+    check("photo_tools: module contract compiler available",
+          compiler is not None and (include / "fenestra_sdk.h").is_file())
+    if compiler is None or not (include / "fenestra_sdk.h").is_file():
+        return
+    plugin = ROOT / "plugins" / "photo_tools"
+    env = os.environ.copy()
+    env["PATH"] = (str(Path(compiler).resolve().parent) + os.pathsep +
+                   env.get("PATH", ""))
+    with tempfile.TemporaryDirectory(prefix="m6ga-photo-tools-") as temporary:
+        exe = Path(temporary) / (
+            "photo_tools_module_contract_test.exe" if os.name == "nt"
+            else "photo_tools_module_contract_test")
+        built = subprocess.run([
+            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wconversion", "-Wshadow",
+            "-I", str(include), "-I", str(plugin / "include"),
+            "-I", str(ROOT / "include"),
+            str(plugin / "src" / "module.c"),
+            str(plugin / "src" / "photo_tools_policy.c"),
+            str(plugin / "src" / "xmp_meta_core.c"),
+            str(ROOT / "tests" / "photo_tools_module_contract_test.c"),
+            "-o", str(exe),
+        ], capture_output=True, text=True, timeout=120, env=env)
+        detail = (built.stdout + built.stderr).strip()
+        check("photo_tools: module contract test compiles",
+              built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        result = subprocess.run([str(exe)], capture_output=True, text=True,
+                                timeout=30, env=env)
+        lines = (result.stdout + result.stderr).splitlines()
+        failed = [line for line in lines if line.startswith("FAIL ")]
+        check("photo_tools: module contract",
+              result.returncode == 0 and not failed,
+              failed[0] if failed else (lines[-1] if lines else ""))
+
+
 def test_menu_module_contracts() -> None:
     sdk = os.environ.get("FENESTRA_SDK_DIR")
     if not sdk:
@@ -1383,6 +1428,7 @@ def main() -> int:
     test_policy_hosts()
     test_raw_precapture_module_contract()
     test_menu_v2_contracts()
+    test_photo_tools_module_contract()
     test_menu_module_contracts()
     test_fn3_policy_host()
     test_ai_model_switch_policy_host()

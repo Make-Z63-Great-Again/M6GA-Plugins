@@ -979,6 +979,37 @@ int main(void)
     check(last_photo.enable == 1u && native_va == VCL_VA_ON,
           "still-photo Log with a monitor LUT turns View Assist on first");
 
+    /* N-RAW has no Log mode, so no apply cycle runs. The menu still shows what
+     * LUT.CFG holds, and a choice is kept without losing the rest of it. */
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = 9u; /* no Log tone item */
+    cfg_present = 1u;
+    disk_cfg.strength = VCL_LUT3D_STRENGTH_50;
+    memcpy(disk_cfg.names[VCL_LOG_SLOG3], "keep.cube", 10u);
+    boot_ready();
+    check(published_view.lut_strength == VCL_LUT3D_STRENGTH_50 &&
+          published_view.lut_photo_log == 0u && config_write_calls == 0u,
+          "N-RAW shows the saved choices without writing");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG, 1u);
+    {
+        vcl_lut_cfg decoded;
+        int legacy = 0;
+        check(config_write_calls == 1u &&
+              vcl_lut_cfg_decode(last_config_record.record,
+                                 FX_Z63_CARD_CONFIG_RECORD_BYTES,
+                                 VCL_LOG_NLOG, &decoded, &legacy) == 1 &&
+              legacy == 0 && (decoded.flags & 8u) != 0u &&
+              decoded.strength == VCL_LUT3D_STRENGTH_50 &&
+              text_eq(decoded.names[VCL_LOG_SLOG3], "keep.cube"),
+              "still-photo Log chosen in N-RAW is saved, the rest is kept");
+        disk_cfg = decoded;
+    }
+    check(published_view.lut_photo_log == 1u && curve_stage_calls == 0u &&
+          commit_calls == 0u && last_photo.enable == 0u,
+          "the choice shows at once and touches no Log curve in N-RAW");
+
     check(max_request_bytes <= FX_SERVICE_BYTES && max_request_bytes > 0u,
           "every request stayed inside the fixed exchange payload");
     check(checks > 0u && failures == 0u, "all module contract checks passed");

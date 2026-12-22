@@ -281,6 +281,7 @@ typedef struct {
     uint32_t pending_kind_log;
     uint32_t pending_kind_value;
     uint32_t pending_photo_log;
+    uint32_t cfg_only;       /* LUT.CFG is read on its own, no apply cycle */
     uint32_t stock_tone_target;
     uint32_t stock_tone_pending;
     uint64_t gate_poll_at;
@@ -1140,6 +1141,22 @@ static FxResult submit_cfg_migrate(const FxServiceModule *api)
 }
 
 static int ui_name_equal(const char *a, const char *b);
+
+static void begin_lut_or_compile(void);
+
+/* LUT.CFG has been read. A read of its own ends here: the menu shows the saved
+ * choices, and the current video format does not matter. */
+static void cfg_done(void)
+{
+    if (!vcl.cfg_only) {
+        begin_lut_or_compile();
+        return;
+    }
+    vcl.cfg_only = 0u;
+    vcl.menu_sub_upd_mask = (1u << VCL_SUB_COUNT) - 1u;
+    vcl.ui_dirty = 1u;
+    vcl.step = VCL_STEP_IDLE;
+}
 
 static void begin_lut_or_compile(void)
 {
@@ -2733,7 +2750,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 vcl.ui_select_lut_pending = 0u;
                 apply_lut_selection(vcl.ui_select_lut_arg);
             }
-            begin_lut_or_compile();
+            cfg_done();
         }
         break;
     case VCL_STEP_CFG_READ: {
@@ -2759,7 +2776,10 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         if (result == FX_OK && reply->bytes &&
             vcl_lut_cfg_decode(reply->data, reply->bytes,
                                vcl.requested_type, &vcl.cfg_state,
-                               &legacy) == 1) {
+                               &legacy) == 1 &&
+            /* An old file names one LUT for the Log chosen at the time. Do not
+             * file it under another Log just to fill the menu. */
+            !(legacy && vcl.cfg_only && !vcl.ui_save_wanted)) {
             vcl.cfg_valid = 1u;
             vcl.cfg_legacy = legacy ? (uint32_t)legacy : 0u;
             vcl.cfg_migrate = legacy && vcl.config_binding ? 1u : 0u;
@@ -2788,12 +2808,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         if (vcl.cfg_migrate) {
             vcl.step = VCL_STEP_CFG_MIGRATE;
         } else {
-            begin_lut_or_compile();
+            cfg_done();
         }
         break;
     case VCL_STEP_CFG_MIGRATE:
         vcl.cfg_migrate = 0u;
-        begin_lut_or_compile();
+        cfg_done();
         break;
     case VCL_STEP_LUT_OPEN:
         if (result == FX_OK && reply->value[0]) {
@@ -3221,8 +3241,10 @@ static void finish_cleanup(void)
     vcl.lut_load_done = 0u;
     vcl.lut_bytes_read = 0u;
     vcl.lut_bulk_in_flight = 0u;
+    vcl.cfg_only = 0u;
     if (!vcl.ui_save_wanted) {
         vcl.cfg_valid = 0u;
+        vcl.cfg_read = 0u;
         vcl.cfg_legacy = 0u;
         vcl.cfg_migrate = 0u;
     }
@@ -3490,6 +3512,20 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (vcl.menu_persist_pending || vcl.menu_update_pending ||
         vcl.menu_va_update_pending) {
         run_menu_tail(api);
+        return 0;
+    }
+    /* An apply cycle stops before LUT.CFG when the video format has no Log
+     * mode (N-RAW, 8-bit). The menu must still show and keep the choices. */
+    if (vcl.legacy_gate_on && !vcl.cfg_valid && !vcl.cfg_read &&
+        vcl.step == VCL_STEP_IDLE) {
+        vcl.cfg_only = 1u;
+        vcl.step = VCL_STEP_CFG_OPEN;
+    }
+    if (vcl.cfg_only) {
+        if (submit_step(api, vcl.step) != FX_OK) {
+            vcl.cfg_only = 0u;
+            vcl.step = VCL_STEP_IDLE;
+        }
         return 0;
     }
     /* Not before LUT.CFG was read: defaults would replace the user's file. */

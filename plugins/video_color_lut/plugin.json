@@ -44,7 +44,7 @@
     "order": 40,
     "title_zh": "Log 格式",
     "title_en": "Log format",
-    "help_zh": "切换视频 Log 与 LUT 监看",
+    "help_zh": "切换视频 Log 与 LUT 预览",
     "help_en": "Switch video Log curve & LUT"
   },
   "always_keep": true

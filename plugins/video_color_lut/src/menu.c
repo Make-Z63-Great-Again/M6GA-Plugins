@@ -78,9 +78,9 @@ static void fill_va_options(uint16_t options[FX_Z63_MENU2_OPTIONS]
 {
     /* Verified present in ZH_CN.HIF; no missing glyphs or hint text. */
     PUT_TEXT(options[0], u"关闭");
-    PUT_TEXT(options[1], u"仅监看");
+    PUT_TEXT(options[1], u"仅预览");
     PUT_TEXT(options[2], u"仅录制");
-    PUT_TEXT(options[3], u"监看+录制");
+    PUT_TEXT(options[3], u"预览+录制");
 }
 
 static void fill_sub_options(uint32_t which,
@@ -144,7 +144,7 @@ void vcl_menu_fill_va(FxZ63Menu2Row *row, uint32_t value)
     row->place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST;
     row->order = 41;
     row->control = FX_Z63_MENU2_CONTROL_CHOICE;
-    PUT_TEXT(row->title_zh, u"监看辅助");
+    PUT_TEXT(row->title_zh, u"预览辅助");
     PUT_TEXT(row->title_en, u"View assist");
     fill_va_options(row->options);
     row->option_count = 4u;
