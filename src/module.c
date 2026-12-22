@@ -1,43 +1,40 @@
-/* Photo LUT for the Nikon Z6III C2.01: a .cube LUT on finished JPEGs, and N-Log development of photos.
+/* Photo LUT as a portable Fenestra module: a .cube LUT on finished JPEGs, and N-Log development of photos.
  * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
- * Both hooks belong to the Port ("z63.photo.finish", "z63.photo.log"); this module holds no firmware address of
- * its own for them. LUTs for ordinary photos are in A:\FENESTRA\LUTS, LUTs that expect N-Log in LUTS\NLOG. */
-#include <stdatomic.h>
+ * Both hooks belong to the Port ("camera.photo.finish", "camera.photo.log", see port_photo_finish.h); there is no
+ * firmware address here. LUTs for ordinary photos are in A:\FENESTRA\LUTS, LUTs that expect N-Log in LUTS\NLOG. */
 #include "fxphoto.h"
 #include "fxdir.h"
 #include "lut.h"
 
 #define CFG "PHOTOLUT.CFG"
 #define FILES 48u
+#define WINDOW (32u * 6048u * 2u)             /* 32 rows of the camera's largest picture */
 enum { ROW_LUT, ROW_STRENGTH, ROW_LOG };
 static const char *const folder[2] = {"A:\\FENESTRA\\LUTS", "A:\\FENESTRA\\LUTS\\NLOG"};
 static const uint32_t percent[4] = {100u, 75u, 50u, 25u};
 
 static char names[2][FILES][FXD_NAME_MAX];       /* [0] ordinary photos, [1] N-Log */
 static uint32_t count[2], chosen[2];             /* chosen: 0 none, else name + 1 */
-static LutTable *table;
-static uint16_t *nodes; static uint32_t room;
+static LutTable table __attribute__((aligned(16)));
+/* the file's nodes; picture rows use the end of the same memory, which only files above 59 steps reach */
+static uint16_t nodes[LUT_NODES(LUT_SIZE_MAX) * 3u] __attribute__((aligned(16)));
+#define ROWS_AT ((uint8_t *)nodes + ((sizeof nodes - WINDOW) & ~(size_t)15u))
 static LutFile file;
 /* what the table holds: 0 nothing (being rebuilt), 1 for ordinary photos, 2 for N-Log ones */
-static _Atomic uint32_t ready;
-static struct { uint32_t kind, name, strength; } held;
+static uint32_t ready;
+static struct { uint32_t kind, name, strength, seen; } held;
 static uint32_t read_error;
-static int64_t log_answer;
+static FxResult log_answer;
 
 static uint32_t logged(void) { return fxp_set[ROW_LOG] ? 1u : 0u; }
 
-static uint32_t work(const FxZ63Photo *p, uint32_t note[2])
+static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
 {
-    const uint32_t kind = atomic_load(&ready), is = p->flags & FX_Z63_PHOTO_LOG ? 2u : 1u;
-    note[0] = kind; note[1] = is;
-    if (kind != is) return 0;                    /* HLG, or a photo from just before the switch */
-    for (uint32_t r = 0; r < p->height; r += 32u) {
-        const uint32_t n = p->height - r < 32u ? p->height - r : 32u;
-        lut_rows(table, p->y + (uint64_t)r * p->y_stride, p->c + (uint64_t)r * p->c_stride, p->y_stride, p->c_stride,
-                 p->width, n, fxp_swap);
-        fxp_breathe(r);
-    }
+    const uint32_t is = p->flags & FX_PHOTO_LOG ? 2u : 1u;
+    note[0] = ready; note[1] = is;
+    if (ready != is) return 0;                   /* HLG, or a photo from just before the switch */
+    for (FxpBand b = {0}; fxp_next(&b);) lut_rows(&table, b.y, b.c, b.stride, b.stride, p->width, b.rows, fxp_swap);
     return 1;
 }
 
@@ -75,62 +72,51 @@ static void list(uint32_t k)
     count[k] = m;
 }
 
-/* 0 no memory, 1 done (read_error says how) */
-static int read_lut(uint32_t k, uint32_t name)
+static void read_lut(uint32_t k, uint32_t name)               /* read_error says how it went */
 {
+    static uint8_t b[4096];
     char path[160], *o = fxh_put(path, folder[k]);
     o = fxh_put(o, "\\"); (void)fxh_put(o, names[k][name]);
-    uint32_t want = 33u;
-    for (;;) {
-        if (room < LUT_NODES(want)) {
-            uint16_t *p = fxh_alloc(LUT_NODES(want) * 6u);
-            if (!p) return 0;
-            nodes = p; room = LUT_NODES(want);
-        }
-        lut_begin(&file, nodes, room);
-        int fd = fxh_open(path, HOST_READ);
-        if (fd < 0) { read_error = 100u; return 1; }
-        uint8_t b[256];
-        int n;
-        uint32_t turns = 0;
-        while ((n = fxh_read(fd, b, sizeof b)) > 0 && !lut_feed(&file, b, (uint32_t)n)) {
-            if (!(++turns & 255u)) fxh_sleep(1u);             /* every 64 KiB */
-            if (fxh_stopping()) { n = -1; break; }
-        }
-        (void)fxh_close(fd);
-        read_error = n < 0 ? 100u : lut_end(&file);
-        if (read_error != LUT_BIG || want == LUT_SIZE_MAX) return 1;
-        want = LUT_SIZE_MAX;
-    }
+    lut_begin(&file, nodes, LUT_NODES(LUT_SIZE_MAX));
+    int fd = fxh_open(path, HOST_READ), n;
+    if (fd < 0) { read_error = 100u; return; }
+    while ((n = fxh_read(fd, b, sizeof b)) > 0 && !lut_feed(&file, b, (uint32_t)n))
+        if (fxh_stopping()) { n = -1; break; }
+    (void)fxh_close(fd);
+    read_error = n < 0 ? 100u : lut_end(&file);
 }
+/* the nodes of the held file are still there */
+static int nodes_held(void) { return (uint8_t *)(nodes + LUT_NODES(file.n) * 3u) <= ROWS_AT || held.seen == fxp_seen(); }
 
 /* 1 when the table holds what the rows ask for */
 static int current(void)
 {
-    return atomic_load(&ready) && held.kind == logged() + 1u && held.name == fxp_set[ROW_LUT] && held.strength == fxp_set[ROW_STRENGTH];
+    return ready && held.kind == logged() + 1u && held.name == fxp_set[ROW_LUT] && held.strength == fxp_set[ROW_STRENGTH];
 }
 
+static uint32_t logging;                                      /* the Port has N-Log on for us */
 static int apply(void)
 {
     const uint32_t k = logged(), name = fxp_set[ROW_LUT], strength = fxp_set[ROW_STRENGTH];
-    log_answer = 0;
-    if (fxp_log) log_answer = ((int64_t (*)(uint64_t, uint64_t))fxp_log)(fxh_owner(), k);
+    if (k || logging) {
+        log_answer = fxp_log(k);
+        logging = k && log_answer == FX_OK;
+    } else log_answer = FX_OK;
     if (name && current()) return 1;
-    atomic_store(&ready, 0u);
-    fxp_wait();                                               /* a picture may still use the table */
+    fxp_pause();                                              /* photos pass untouched until the table is made */
+    ready = 0u;
     read_error = 0;
     if (!name) return 1;
-    if (!table && !(table = fxh_alloc(sizeof *table))) return 0;
-    int memory = held.kind == k + 1u && held.name == name ? 1 : read_lut(k, name - 1u);
+    if (held.kind != k + 1u || held.name != name || !nodes_held()) read_lut(k, name - 1u);
     held.kind = 0;
-    if (!memory || read_error) return memory;
+    if (read_error) return 1;
     for (uint32_t cb = 0; cb < LUT_GRID; ++cb) {
         if (fxh_stopping()) return 1;
-        lut_bake(table, &file, percent[strength], cb);
+        lut_bake(&table, &file, percent[strength], cb);
         if ((cb & 3u) == 3u) fxh_sleep(1u);
     }
-    held.kind = k + 1u; held.name = name; held.strength = strength;
-    atomic_store(&ready, k + 1u);
+    held.kind = k + 1u; held.name = name; held.strength = strength; held.seen = fxp_seen();
+    ready = k + 1u;
     return 1;
 }
 
@@ -153,15 +139,16 @@ static const char *choice(uint32_t row, uint32_t v)
     t[n - 5u] = 0;                                            /* without ".cube" */
     return t;
 }
-static int on(void) { return atomic_load(&ready) != 0u; }
+static int on(void) { return ready != 0u; }
 static const char *trouble(void)
 {
-    if (logged() && log_answer) return log_answer == FX_BUSY ? "状态: N-Log 已被占用" : "状态: N-Log 未能开启";
-    /* the page is drawn once per press; a long file is still being read then */
-    if (fxp_set[ROW_LUT] && !read_error && !current()) return "状态: 读取中, 重进本页查看";
+    if (logged() && log_answer != FX_OK)
+        return log_answer == FX_BUSY ? "状态: N-Log 已被占用" : log_answer == FX_CAPABILITY ? "状态: 无 N-Log 服务" : "状态: N-Log 未能开启";
+    /* a long file is still being read */
+    if (fxp_set[ROW_LUT] && !read_error && !current()) return "状态: 读取中, 稍后再看";
     if (read_error == 100u) return "状态: LUT 读取失败";
     if (read_error) return "状态: 此 LUT 文件不可用";
-    if (logged() && !fxp_set[ROW_LUT]) return "状态: 照片为 N-Log, 无 LUT";
+    if (logged() && !fxp_set[ROW_LUT]) return "状态: N-Log, 无 LUT";
     return 0;
 }
 static void pressed(uint32_t row)
@@ -202,24 +189,19 @@ static void save(void)
     (void)fxh_save(CFG, b, (uint32_t)(o - b));
 }
 
-#ifdef FXP_SELFTEST
-#include "../tests/selftest.h"
-#else
-#define selftest 0
-#endif
 static void body(void)
 {
     static const FxpModule m = {
-        .version = "photo-lut 0.1.0", .rows = 3u, .order = FX_Z63_PHOTO_ORDER_LUT, .count = choices, .label = label,
-        .choice = choice, .on = on, .apply = apply, .work = work, .trouble = trouble, .load = load, .save = save,
-        .pressed = pressed, .started = selftest};
+        .version = "photo-lut 0.2.0", .rows = 3u, .order = FX_PHOTO_ORDER_LUT, .window = ROWS_AT,
+        .window_bytes = WINDOW, .count = choices, .label = label, .choice = choice, .on = on, .apply = apply, .work = work,
+        .trouble = trouble, .load = load, .save = save, .pressed = pressed};
     fxp_main(&m);
-    if (fxp_log) (void)((int64_t (*)(uint64_t, uint64_t))fxp_log)(fxh_owner(), 0u);
+    if (logging) (void)fxp_log(0u);
 }
 
-int fenestra_native_entry(const FxNativeBootstrap *api, FxNativeExports *exports)
+int fenestra_module_entry(const FxModuleServices *base)
 {
-    FxhConfig c = {.id = "photolut", .body = body, .rows = 4u, .title = "照片 LUT",
-                   .extra_names = {FXP_EXTRA_NAMES}, .extra_out = {FXP_EXTRA_OUT}};
-    return fxh_start(api, exports, &c);
+    static const FxhConfig c = {.id = "photolut", .body = body, .rows = 4u, .status_rows = 1u << 3, .place = FXH_PLACE_PHOTO,
+                                .title = "照片 LUT", .title_en = "Photo LUT"};
+    return fxh_entry(base, &c);
 }
