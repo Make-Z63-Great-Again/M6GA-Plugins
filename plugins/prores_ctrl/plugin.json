@@ -6,6 +6,7 @@
   "target": "portable",
   "entry": "src/module.c",
   "sources": [
+    "src/menu.c",
     "src/prc_policy.c",
     "src/prc_record_policy.c"
   ],

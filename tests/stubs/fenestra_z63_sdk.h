@@ -3,7 +3,9 @@
 
 #include <stdint.h>
 
-/* Test-only mirror of the menu v2 wire structs in Fenestra 06f05aa. */
+/* Test-only mirror of the menu v2 wire structs and place list in
+ * M6GA-Fenestra (native-menu-20261222). Keep in step with
+ * include/fenestra_z63_sdk.h. */
 #define FX_Z63_MENU2_VERSION 2u
 #define FX_Z63_MENU2_TEXT_UTF16 24u
 #define FX_Z63_MENU2_HELP_UTF16 48u
@@ -18,6 +20,9 @@ enum {
     FX_Z63_MENU_PLACE_CAT_SYSTEM,
     FX_Z63_MENU_PLACE_OWN_PAGE,
     FX_Z63_MENU_PLACE_NATIVE_SETUP,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_H265,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
     FX_Z63_MENU_PLACE_COUNT
 };
 

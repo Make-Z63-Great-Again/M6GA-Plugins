@@ -8,6 +8,7 @@
 #include "fenestra_z63_sdk.h"
 #include "prc_policy.h"
 #include "prc_record_policy.h"
+#include "prc_menu.h"
 
 _Static_assert(sizeof(prc_policy_config_t) + sizeof(uint32_t) ==
                sizeof(FxZ63ProResPolicySet), "ProRes policy wire layout");
@@ -68,17 +69,6 @@ static uint32_t stop_requested;
 static prc_state policy;
 static FxZ63ProResStatus status;
 static FxZ63RecordStatus record_status;
-
-static void copy_text(char *dst, uint32_t capacity, const char *src) {
-    uint32_t i = 0u;
-    if (!dst || !capacity)
-        return;
-    while (src && src[i] && i + 1u < capacity) {
-        dst[i] = src[i];
-        ++i;
-    }
-    dst[i] = 0;
-}
 
 static uint32_t read_u32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 |
@@ -198,26 +188,10 @@ static int submit_record_policy(const FxServiceModule *api) {
     return 1;
 }
 
-static const uint16_t k_prc_title_zh[] = {'P','r','o','R','e','s',' ',0x6863u,0x4f4du,0u}; /* ProRes 档位 */
-static const uint16_t k_prc_title_en[] = {'P','r','o','R','e','s',' ','G','r','a','d','e',0u};
-static const uint16_t k_prc_opt0[] = {'H','Q',0u};
-static const uint16_t k_prc_opt1[] = {'4','2','2',0u};
-static const uint16_t k_prc_opt2[] = {'L','T',0u};
-static const uint16_t k_prc_opt3[] = {'P','r','o','x','y',0u};
-
-static void copy_u16_p(uint16_t *dst, uint32_t cap, const uint16_t *src) {
-    uint32_t i = 0u;
-    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
-    while (i < cap) dst[i++] = 0u;
-}
-
-static void prc_fill_opts(uint16_t opts[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16]) {
-    copy_u16_p(opts[0], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt0);
-    copy_u16_p(opts[1], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt1);
-    copy_u16_p(opts[2], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt2);
-    copy_u16_p(opts[3], FX_Z63_MENU2_OPTION_UTF16, k_prc_opt3);
-}
-
+/* The row lives on the camera's own Video file type page, next to the
+ * built-in ProRes 422 HQ row. Row text comes from the Port's native text
+ * bank ("ProRes 422 10位 (MOV)" etc.), so these option labels only name the
+ * value for the help line and never add "stock / unselected / applied". */
 static int queue_choice(const FxServiceModule *api, uint32_t value,
                         uint32_t enabled) {
     if (value >= PRC_GRADE_COUNT)
@@ -225,12 +199,8 @@ static int queue_choice(const FxServiceModule *api, uint32_t value,
     enabled = enabled ? 1u : 0u;
     if (!menu_binding || !m2_handle)
         return 0;
-    FxZ63Menu2Update upd = {0};
-    upd.handle = m2_handle;
-    upd.value = value;
-    upd.visible = 1u;
-    upd.enabled = enabled;
-    prc_fill_opts(upd.options);
+    FxZ63Menu2Update upd;
+    prc_menu_update_grade(&upd, m2_handle, value, enabled);
     want_value = value;
     want_enabled = enabled;
     if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) != FX_OK)
@@ -247,20 +217,8 @@ static int queue_page(const FxServiceModule *api) {
         return 1;
     }
     prc_row_status row_st = prc_read_row(&policy);
-    FxZ63Menu2Row row = {0};
-    row.size = (uint32_t)sizeof(row);
-    row.version = FX_Z63_MENU2_VERSION;
-    copy_text(row.id, (uint32_t)sizeof(row.id), "prorctl.grade");
-    row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
-    row.control = FX_Z63_MENU2_CONTROL_CHOICE;
-    row.order = 40;
-    copy_u16_p(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_prc_title_zh);
-    copy_u16_p(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_prc_title_en);
-    prc_fill_opts(row.options);
-    row.option_count = PRC_GRADE_COUNT;
-    row.value = row_st.value < PRC_GRADE_COUNT ? row_st.value : PRC_GRADE_HQ;
-    row.visible = 1u;
-    row.enabled = 1u;
+    FxZ63Menu2Row row;
+    prc_menu_fill_grade(&row, row_st.value);
     if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) != FX_OK)
         return 0;
     phase = PH_M2_REG_WAIT;
