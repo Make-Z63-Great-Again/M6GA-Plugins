@@ -166,6 +166,18 @@ static uint32_t copy(char *to, uint32_t cap, const char *from)
     return from[n] ? 0u : n;                                  /* 0: too long */
 }
 
+/* The service refuses writing while a movie is recorded, and says so with FX_BUSY before it does anything: wait a
+ * little and ask again. A longer movie makes the call fail. */
+static FxResult card_call(uint32_t operation, const void *data, uint32_t bytes, const FxServiceReply **reply)
+{
+    FxResult e = fxh_call(card, operation, data, bytes, reply);
+    for (uint32_t t = 1; e == FX_BUSY && t < BUSY_TRIES && !stop; ++t) {
+        idle(10u);
+        e = fxh_call(card, operation, data, bytes, reply);
+    }
+    return e;
+}
+
 /* the service's handle, or 0. A name inside FENESTRA is passed as such, so read-only services take it too. */
 static uint64_t open_path(const char *path, uint32_t mode)
 {
@@ -177,23 +189,18 @@ static uint64_t open_path(const char *path, uint32_t mode)
     uint32_t n = 0;
     while (name[n]) ++n;
     if (!n || !card_ready()) return 0u;
-    for (uint32_t t = 0; t < BUSY_TRIES; ++t) {
-        FxResult e;
-        if (n < 64u) {
-            FxFileRequest q = {.mode = mode};
-            (void)copy(q.name, sizeof q.name, name);
-            e = fxh_call(card, FX_FILE_OPEN, &q, (uint32_t)sizeof q, &r);
-        } else {
-            if (!card_wide || n >= FX_FILE_PATH_BYTES) return 0u;
-            FxFilePathRequest q = {.mode = mode};
-            (void)copy(q.name, sizeof q.name, name);
-            e = fxh_call(card, FX_FILE_OPEN_EXT, &q, (uint32_t)sizeof q, &r);
-        }
-        if (e == FX_OK) return r->value[0];
-        if (e != FX_BUSY || stop) return 0u;
-        idle(10u);
+    FxResult e;
+    if (n < 64u) {
+        FxFileRequest q = {.mode = mode};
+        (void)copy(q.name, sizeof q.name, name);
+        e = card_call(FX_FILE_OPEN, &q, (uint32_t)sizeof q, &r);
+    } else {
+        if (!card_wide || n >= FX_FILE_PATH_BYTES) return 0u;
+        FxFilePathRequest q = {.mode = mode};
+        (void)copy(q.name, sizeof q.name, name);
+        e = card_call(FX_FILE_OPEN_EXT, &q, (uint32_t)sizeof q, &r);
     }
-    return 0u;
+    return e == FX_OK ? r->value[0] : 0u;
 }
 
 static int close_handle(uint64_t handle)
@@ -224,14 +231,14 @@ static int32_t move(Open *f, void *buf, uint32_t len, uint32_t write)
     const uint32_t direct = write ? FX_FILE_WRITE_MODULE : FX_FILE_READ_MODULE;
     if (can(direct)) {
         const FxFileModuleRequest q = {f->handle, (uintptr_t)buf, len, 0u};
-        e = fxh_call(card, direct, &q, (uint32_t)sizeof q, &r);
+        e = card_call(direct, &q, (uint32_t)sizeof q, &r);
     } else {
         struct { FxFileRequest q; uint8_t data[FX_SERVICE_BYTES - sizeof(FxFileRequest)]; } m;
         if (len > card_chunk) len = card_chunk;
         if (len > sizeof m.data) len = (uint32_t)sizeof m.data;
         m.q = (FxFileRequest){.handle = f->handle, .bytes = len};
         if (write) for (uint32_t i = 0; i < len; ++i) m.data[i] = ((const uint8_t *)buf)[i];
-        e = fxh_call(card, write ? FX_FILE_WRITE : FX_FILE_READ, &m, (uint32_t)sizeof m.q + (write ? len : 0u), &r);
+        e = card_call(write ? FX_FILE_WRITE : FX_FILE_READ, &m, (uint32_t)sizeof m.q + (write ? len : 0u), &r);
         if (e == FX_OK && !write) {
             if (r->bytes > len) return -1;
             for (uint32_t i = 0; i < r->bytes; ++i) ((uint8_t *)buf)[i] = r->data[i];
@@ -316,7 +323,7 @@ int fxh_rename(const char *from, const char *to)
     FxFileRename q = {{0}, {0}};
     if (!from || !to || !card_ready() || !can(FX_FILE_RENAME)) return -1;
     if (!copy(q.from, sizeof q.from, from) || !copy(q.to, sizeof q.to, to)) return -1;
-    return fxh_call(card, FX_FILE_RENAME, &q, (uint32_t)sizeof q, 0) == FX_OK ? 0 : -1;
+    return card_call(FX_FILE_RENAME, &q, (uint32_t)sizeof q, 0) == FX_OK ? 0 : -1;
 }
 int fxh_load(const char *path, void *buf, uint32_t cap)
 {
