@@ -12,7 +12,8 @@
     "src/pixel_shift_menu.c"
   ],
   "includes": [
-    "include"
+    "include",
+    "../../include"
   ],
   "required": "0x310000",
   "optional": "0x0",
@@ -30,5 +31,14 @@
     "description": "像素位移帧组选择、NEFX 元数据与合成事务策略（默认关闭）",
     "default": false,
     "group": "photo"
+  },
+  "menu": {
+    "id": "pxshift.gate",
+    "place": "cat_photo",
+    "order": 40,
+    "title_zh": "像素位移合成",
+    "title_en": "Pixel shift",
+    "help_zh": "机内合并多张像素位移照片",
+    "help_en": "In-camera pixel shift merge"
   }
 }

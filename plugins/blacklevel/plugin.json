@@ -26,5 +26,14 @@
     "description": "C2.01 黑电平快慢稳定序列与 Stills 黑电平显式开关（纯策略，默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "blacklvl.stills",
+    "place": "native_monitor_row",
+    "order": 10,
+    "title_zh": "黑电平静态",
+    "title_en": "Black level",
+    "help_zh": "开启或关闭静态黑电平校正",
+    "help_en": "Enable stills black level"
   }
 }

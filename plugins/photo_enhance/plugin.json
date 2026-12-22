@@ -9,7 +9,8 @@
     "src/photo_enhance_policy.c"
   ],
   "includes": [
-    "include"
+    "include",
+    "../../include"
   ],
   "required": "0x310000",
   "optional": "0x0",
@@ -27,5 +28,14 @@
     "description": "延时曝光平滑、长曝暗电流门限、色彩/裁切/ROI/NEF 纯策略（默认关闭）",
     "default": false,
     "group": "photo"
+  },
+  "menu": {
+    "id": "photoenh.gate",
+    "place": "cat_photo",
+    "order": 30,
+    "title_zh": "照片增强",
+    "title_en": "Photo enhance",
+    "help_zh": "曝光平滑与暗电流控制",
+    "help_en": "Exposure smoothing & dark current"
   }
 }

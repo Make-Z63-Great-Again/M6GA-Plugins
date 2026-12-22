@@ -12,6 +12,19 @@
 #include "fenestra_z63_sdk.h"
 #include "opengate_config.h"
 #include "opengate_policy.h"
+#include "m6ga_menu2_toggle.h"
+
+static M6gaMenu2Toggle m2;
+static const M6gaMenu2Spec k_m2_spec = {
+    .row_id = "opengate.mode",
+    .gate_id = "nraw_opengate",
+    .place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+    .order = 60,
+    .title_zh = u"Open Gate 3:2",
+    .title_en = u"Open Gate 3:2",
+    .help_zh = u"使用完整 3:2 画幅录像",
+    .help_en = u"Record full 3:2 sensor area",
+};
 
 #include <stdint.h>
 
@@ -254,5 +267,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
     if (stop_requested)
         return begin_stop(api);
+    if (!client.pending && mm2_step(&m2, api, &k_m2_spec))
+        return 0;
     return drive(api);
 }

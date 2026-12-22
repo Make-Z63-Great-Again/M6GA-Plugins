@@ -27,5 +27,14 @@
     "description": "R3D NE 命名与格式策略（默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "r3d_ne.mode",
+    "place": "native_video_file",
+    "order": 50,
+    "title_zh": "R3D NE",
+    "title_en": "R3D NE",
+    "help_zh": "启用 R3D NE 录制格式",
+    "help_en": "Enable R3D NE recording"
   }
 }

@@ -9,7 +9,8 @@
     "src/nlog_nr_policy.c"
   ],
   "includes": [
-    "include"
+    "include",
+    "../../include"
   ],
   "required": "0x310000",
   "optional": "0x0",
@@ -29,5 +30,14 @@
     "description": "N-Log 高 ISO 降噪档位、Log 互锁与回滚策略（纯业务模块，功能默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "nlog_nr.gate",
+    "place": "cat_video",
+    "order": 20,
+    "title_zh": "N-Log 降噪",
+    "title_en": "N-Log NR",
+    "help_zh": "调节 N-Log 高感降噪强度",
+    "help_en": "Adjust N-Log high ISO NR"
   }
 }

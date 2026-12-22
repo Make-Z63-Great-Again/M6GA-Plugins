@@ -10,6 +10,19 @@
 #include "fenestra_services.h"
 #include "fenestra_z63_sdk.h"
 #include "photo_enhance_policy.h"
+#include "m6ga_menu2_toggle.h"
+
+static M6gaMenu2Toggle m2;
+static const M6gaMenu2Spec k_m2_spec = {
+    .row_id = "photoenh.gate",
+    .gate_id = "photo_enhance",
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .order = 30,
+    .title_zh = u"照片增强",
+    .title_en = u"Photo enhance",
+    .help_zh = u"曝光平滑与暗电流控制",
+    .help_en = u"Exposure smoothing & dark current",
+};
 
 #ifdef FX_FREESTANDING
 #include "fenestra_memory.h"
@@ -46,7 +59,7 @@ static void pe_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     while (i < cap) dst[i++] = 0u;
 }
 
-static FxResult pe_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
+__attribute__((unused)) static FxResult pe_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
     static const uint16_t k_title_zh[] = u"照片增强";
     static const uint16_t k_title_en[] = u"Photo enhance";
     static const uint16_t k_help_zh[] = u"延时曝光平滑与暗电流控制";
@@ -967,12 +980,7 @@ static int step_normal(const FxServiceModule *api)
         return 0;
     }
     uint32_t want_visible = rt.menu_allowed && rt.status_valid ? 1u : 0u;
-    if (want_visible && !rt.menu_handle) {
-        (void)queue(PE_OP_MENU_REGISTER,
-                    pe_m2_register(&rt.client, api, rt.menu_binding));
-        return 0;
-    }
-    if (rt.menu_handle && rt.menu_visible != want_visible) {
+    if (want_visible && rt.menu_handle && rt.menu_visible != want_visible) {
         rt.menu_show_want = want_visible;
         (void)queue(PE_OP_MENU_SHOW,
                     pe_m2_update(&rt.client, api, rt.menu_binding,
@@ -1100,5 +1108,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         handle_normal_reply(api, &reply);
         return 0;
     }
+    if (mm2_step(&m2, api, &k_m2_spec))
+        return 0;
     return step_normal(api);
 }

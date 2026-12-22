@@ -37,5 +37,14 @@
     "description": "Log 曲线、监看 LUT 与 tone/file 互锁（纯业务模块，功能默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "videocol.log",
+    "place": "native_video_tone",
+    "order": 40,
+    "title_zh": "Log 格式",
+    "title_en": "Log format",
+    "help_zh": "切换视频 Log 与 LUT 监看",
+    "help_en": "Switch video Log curve & LUT"
   }
 }

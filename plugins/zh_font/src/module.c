@@ -2,6 +2,19 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "zh_font_policy.h"
+#include "m6ga_menu2_toggle.h"
+
+static M6gaMenu2Toggle m2;
+static const M6gaMenu2Spec k_m2_spec = {
+    .row_id = "zhfont.gate",
+    .gate_id = "zh_font",
+    .place = FX_Z63_MENU_PLACE_CAT_SYSTEM,
+    .order = 20,
+    .title_zh = u"中文字体",
+    .title_en = u"Chinese font",
+    .help_zh = u"加载扩展界面中文显示字体",
+    .help_en = u"Load Chinese UI font",
+};
 
 #define FONT_FILE_HANDLE 1u
 #define FONT_CHUNK 512u
@@ -289,5 +302,6 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange) return 2;
     if ((api->capabilities & FX_SDK_BINDING) != FX_SDK_BINDING) return 3;
     if (g.request_sequence) return work_step(api);
+    if (!g.client.pending && mm2_step(&m2, api, &k_m2_spec)) return 0;
     return main_step(api);
 }

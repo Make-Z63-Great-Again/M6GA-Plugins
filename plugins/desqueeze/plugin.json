@@ -26,5 +26,14 @@
     "description": "变形镜头监看按倍率还原（portable WLM 运行时服务接线，功能默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "desq.mode",
+    "place": "cat_video",
+    "order": 30,
+    "title_zh": "变形镜头监看",
+    "title_en": "Desqueeze",
+    "help_zh": "按镜头倍率还原宽画幅",
+    "help_en": "Desqueeze anamorphic preview"
   }
 }

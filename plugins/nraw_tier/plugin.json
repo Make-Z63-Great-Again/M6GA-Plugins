@@ -28,5 +28,14 @@
     "description": "N-RAW 档位映射、6K Open Gate 码率上限与剩余时长行码率策略（纯业务模块，功能默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "nraw.tier",
+    "place": "native_video_nraw",
+    "order": 20,
+    "title_zh": "N-RAW 画质",
+    "title_en": "N-RAW quality",
+    "help_zh": "调节 N-RAW 录制画质档位",
+    "help_en": "Adjust N-RAW quality tier"
   }
 }

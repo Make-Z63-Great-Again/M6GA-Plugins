@@ -11,7 +11,9 @@
     "src/af_overlay_menu.c",
     "src/af_text.c"
   ],
-  "includes": ["include"],
+  "includes": [
+    "include"
+  ],
   "required": "0x310000",
   "optional": "0x0",
   "feature_id": "af_subject_overlay",
@@ -27,5 +29,14 @@
     "description": "单点 AF 时叠加主体识别框，证据未知或不安全时默认关闭",
     "default": false,
     "group": "af"
+  },
+  "menu": {
+    "id": "afoverly.mode",
+    "place": "cat_focus",
+    "order": 20,
+    "title_zh": "单点主体框",
+    "title_en": "AF subject box",
+    "help_zh": "单点对焦时显示主体识别框",
+    "help_en": "Show subject box in single-point AF"
   }
 }

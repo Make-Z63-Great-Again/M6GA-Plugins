@@ -10,6 +10,19 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "raw_pc_policy.h"
+#include "m6ga_menu2_toggle.h"
+
+static M6gaMenu2Toggle m2;
+static const M6gaMenu2Spec k_m2_spec = {
+    .row_id = "rawprec.gate",
+    .gate_id = "raw_precapture",
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .order = 5,
+    .title_zh = u"RAW 预拍摄",
+    .title_en = u"RAW Pre-Capture",
+    .help_zh = u"高速连拍前缓存 RAW 照片",
+    .help_en = u"Buffer RAW frames before burst",
+};
 
 /* Z6III C2.01 catalog identity for Z63_FEATURE_RAW_PRECAPTURE. */
 #define FX_Z63_RAW_PRECAPTURE_ID 16u
@@ -408,6 +421,10 @@ int fenestra_module_entry(const FxModuleServices *base)
             &pc.client, api, pc.raw_binding, &pc.plan);
         break;
     case PC_OP_RAW_STATUS:
+        /* Register/poll menu only after RAW pre-capture is already configured
+         * so pre-capture comes up first on boot. */
+        if (mm2_step(&m2, api, &k_m2_spec))
+            return 0;
         (void)fx_sdk_z63_raw_precapture_status(
             &pc.client, api, pc.raw_binding);
         break;

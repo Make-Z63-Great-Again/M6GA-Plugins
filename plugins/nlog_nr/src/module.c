@@ -1,36 +1,1156 @@
-/*
- * nlog_nr entry.
+﻿/*
+ * nlog_nr runtime adapter.
  *
- * Pure tier / interlock / apply-restore policy lives in
- * src/nlog_nr_policy.c and include/nlog_nr_policy.h. This module never holds
- * firmware addresses, frame offsets, route assembly, caves, or card I/O;
- * every read and write goes through the service bindings declared below.
- *
- *   z63.tone        READ(level, file_type) / WRITE(level)
- *   z63.log_curve   SELECTED_LOG query for the N-Log interlock
- *   z63.menu        REGISTER(row) / UNREGISTER / DISPATCH
- *   z63.gate        SET(feature, on) / GET / PERSIST / RESTORE_FACTORY
- *   z63.nlog_nr     STOCK_TONE(slot) / STOCK_LEVEL / FRAME_SET(level, enabled)
- *
- * Default state is off (plugin.json switch.default=false).
+ * The tier, N-Log interlock, apply/readback and restore policy remains the
+ * compiled nlog_nr_policy.c implementation. This file only translates those
+ * decisions into bounded z63.tone / z63.log_curve / z63.menu / z63.gate /
+ * z63.nlog_nr service calls. It holds no firmware address, frame offset,
+ * route assembly, or card I/O.
  */
 
 #include "fenestra_sdk.h"
+#include "fenestra_z63_sdk.h"
 #include "nlog_nr_policy.h"
+#include "m6ga_menu2_toggle.h"
 
-static const char *const nlog_nr_services[] = {
-    "z63.tone",
-    "z63.log_curve",
-    "z63.menu",
-    "z63.gate",
-    "z63.nlog_nr",
+static M6gaMenu2Toggle m2;
+static const M6gaMenu2Spec k_m2_spec = {
+    .row_id = "nlog_nr.gate",
+    .gate_id = "item51.nlog_nr",
+    .place = FX_Z63_MENU_PLACE_CAT_VIDEO,
+    .order = 20,
+    .title_zh = u"N-Log 降噪",
+    .title_en = u"N-Log NR",
+    .help_zh = u"调节 N-Log 高感降噪强度",
+    .help_en = u"Adjust N-Log high ISO NR",
 };
 
-/* Placeholder entry: service wiring lands once export_sdk exposes the
- * binding/dispatch symbols for the five services above. */
-int fenestra_module_entry(const FxModuleServices *sdk)
+/* Z6III C2.01 catalog identity for item51.nlog_nr. */
+#define NLOG_NR_FEATURE_ID 18u
+#define NLOG_NR_GATE_POLL_MS 500u
+#define NLOG_NR_LEVEL_POLL_MS 2000u
+#define NLOG_NR_RETRY_MS 500u
+#define NLOG_NR_BUSY_RETRY_MS 250u
+#define NLOG_NR_REQUEST_POLL_MS 250u
+#define NLOG_NR_STOP_RESTORE_ATTEMPTS 3u
+
+_Static_assert(FX_Z63_TONE_VERSION == 1u, "nlog_nr tone ABI");
+_Static_assert(FX_Z63_LOG_CURVE_VERSION == 1u, "nlog_nr log curve ABI");
+_Static_assert(FX_Z63_MENU_VERSION == 1u, "nlog_nr menu ABI");
+_Static_assert(FX_Z63_GATE_VERSION == 1u, "nlog_nr gate ABI");
+_Static_assert(FX_Z63_NLOG_NR_VERSION == 2u, "nlog_nr ABI");
+_Static_assert(NLOG_NR_LOG_NLOG == FX_Z63_LOG_CURVE_NLOG,
+               "nlog_nr N-Log type");
+_Static_assert(NLOG_NR_LOG_SLOG3 == FX_Z63_LOG_CURVE_SLOG3,
+               "nlog_nr S-Log3 type");
+_Static_assert(NLOG_NR_LOG_LOG3G10 == FX_Z63_LOG_CURVE_LOG3G10,
+               "nlog_nr Log3G10 type");
+
+typedef enum {
+    NLOG_NR_CALL_NONE = 0,
+    NLOG_NR_CALL_OPEN_MENU,
+    NLOG_NR_CALL_OPEN_GATE,
+    NLOG_NR_CALL_OPEN_TONE,
+    NLOG_NR_CALL_OPEN_LOG,
+    NLOG_NR_CALL_OPEN_NR,
+    NLOG_NR_CALL_GATE_GET,
+    NLOG_NR_CALL_MENU_REGISTER,
+    NLOG_NR_CALL_MENU_SHOW,
+    NLOG_NR_CALL_MENU_UNREGISTER,
+    NLOG_NR_CALL_MENU_DISPATCH,
+    NLOG_NR_CALL_LEVEL_READ,
+    NLOG_NR_CALL_LOG_DETECT,
+    NLOG_NR_CALL_LEVEL_BEFORE_APPLY,
+    NLOG_NR_CALL_NR_APPLY,
+    NLOG_NR_CALL_LEVEL_VERIFY,
+    NLOG_NR_CALL_NR_RESTORE,
+    NLOG_NR_CALL_CONFIGURE,
+    NLOG_NR_CALL_TAKE_REQUEST
+} nlog_nr_call;
+
+typedef struct {
+    FxSdkClient client;
+    nlog_nr_call call;
+    nlog_nr_state policy;
+    uint32_t owner;
+    uint32_t generation;
+    int session_ready;
+    uint64_t menu_binding;
+    uint64_t gate_binding;
+    uint64_t tone_binding;
+    uint64_t log_binding;
+    uint64_t nr_binding;
+    FxZ63NlogNrPlan sent_plan;
+    int wire_sent;
+    int menu_open;
+    int gate_open;
+    int tone_open;
+    int log_open;
+    int nr_open;
+    uint32_t menu_handle;
+    int menu_registered;
+    int menu_visible;
+    int gate_on;
+    uint32_t desired_tier;
+    int desired_valid;
+    int apply_requested;
+    int verify_pending;
+    int plan_valid;
+    uint32_t plan_tier;
+    uint32_t plan_previous;
+    uint32_t native_level;
+    int native_valid;
+    int log_checked;
+    int restore_pending;
+    int restore_force;
+    uint32_t restore_attempts;
+    int menu_dispatch_pending;
+    uint32_t menu_event;
+    uint32_t menu_value;
+    int menu_value_valid;
+    uint32_t menu_value_last;
+    uint64_t wait_until;
+    uint64_t gate_due;
+    uint64_t menu_due;
+    uint64_t tone_due;
+    uint64_t log_due;
+    uint64_t nr_due;
+    uint64_t native_due;
+    uint64_t request_due;
+    int stopping;
+    int stopped;
+} nlog_nr_runtime;
+
+static nlog_nr_runtime runtime;
+static int policy_checked;
+
+static uint64_t deadline(const FxServiceModule *api, uint32_t delay_ms)
 {
-    (void)sdk;
-    (void)nlog_nr_services;
+    if (api->time_ms > UINT64_MAX - (uint64_t)delay_ms)
+        return UINT64_MAX;
+    return api->time_ms + (uint64_t)delay_ms;
+}
+
+static void schedule(const FxServiceModule *api, uint32_t delay_ms)
+{
+    runtime.wait_until = deadline(api, delay_ms);
+}
+
+static int submitted(FxResult result, nlog_nr_call call)
+{
+    if (result != FX_OK)
+        return 0;
+    runtime.call = call;
+    return 1;
+}
+
+static uint32_t reply_u32(const FxServiceReply *reply)
+{
+    return (uint32_t)reply->data[0] |
+           ((uint32_t)reply->data[1] << 8) |
+           ((uint32_t)reply->data[2] << 16) |
+           ((uint32_t)reply->data[3] << 24);
+}
+
+static int open_reply_ok(const FxServiceReply *reply)
+{
+    return reply->result == (uint32_t)FX_OK &&
+           reply->value[0] != 0u &&
+           reply->value[1] == (uint64_t)FX_BIND_DEVICE &&
+           reply->value[2] == (uint64_t)FX_CALL_DEVICE;
+}
+
+__attribute__((unused)) static int submit_open_menu(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_open(&runtime.client, api, FX_Z63_MENU_BINDING,
+                                 FX_Z63_MENU_VERSION),
+                     NLOG_NR_CALL_OPEN_MENU);
+}
+
+static int submit_open_gate(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_open(&runtime.client, api, FX_Z63_GATE_BINDING,
+                                 FX_Z63_GATE_VERSION),
+                     NLOG_NR_CALL_OPEN_GATE);
+}
+
+static int submit_open_tone(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_open(&runtime.client, api, FX_Z63_TONE_BINDING,
+                                 FX_Z63_TONE_VERSION),
+                     NLOG_NR_CALL_OPEN_TONE);
+}
+
+static int submit_open_log(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_open(&runtime.client, api,
+                                 FX_Z63_LOG_CURVE_BINDING,
+                                 FX_Z63_LOG_CURVE_VERSION),
+                     NLOG_NR_CALL_OPEN_LOG);
+}
+
+static int submit_open_nr(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_open(&runtime.client, api,
+                                 FX_Z63_NLOG_NR_BINDING,
+                                 FX_Z63_NLOG_NR_VERSION),
+                     NLOG_NR_CALL_OPEN_NR);
+}
+
+static int submit_gate_get(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_gate_get(&runtime.client, api,
+                                         runtime.gate_binding,
+                                         NLOG_NR_FEATURE_ID),
+                     NLOG_NR_CALL_GATE_GET);
+}
+
+__attribute__((unused)) static int submit_menu_register(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_menu_register(&runtime.client, api,
+                                              runtime.menu_binding,
+                                              NLOG_NR_FEATURE_ID),
+                     NLOG_NR_CALL_MENU_REGISTER);
+}
+
+__attribute__((unused)) static int submit_menu_show(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_menu_show(&runtime.client, api,
+                                          runtime.menu_binding,
+                                          runtime.menu_handle, 1u),
+                     NLOG_NR_CALL_MENU_SHOW);
+}
+
+static int submit_menu_unregister(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_menu_unregister(&runtime.client, api,
+                                                runtime.menu_binding,
+                                                runtime.menu_handle),
+                     NLOG_NR_CALL_MENU_UNREGISTER);
+}
+
+static int submit_menu_dispatch(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_menu_dispatch(
+                         &runtime.client, api, runtime.menu_binding,
+                         runtime.menu_handle, runtime.menu_event,
+                         runtime.menu_value),
+                     NLOG_NR_CALL_MENU_DISPATCH);
+}
+
+static int submit_tone_get(const FxServiceModule *api, nlog_nr_call call)
+{
+    return submitted(fx_sdk_z63_tone(&runtime.client, api,
+                                     runtime.tone_binding,
+                                     FX_Z63_TONE_GET,
+                                     FX_Z63_TONE_KEY_NLOG_NR_LEVEL, 0u),
+                     call);
+}
+
+static int submit_log_detect(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_log_curve_detect(
+                         &runtime.client, api, runtime.log_binding),
+                     NLOG_NR_CALL_LOG_DETECT);
+}
+
+static int submit_nr_apply(const FxServiceModule *api, uint32_t tier)
+{
+    return submitted(fx_sdk_z63_tone(
+                         &runtime.client, api, runtime.tone_binding,
+                         FX_Z63_TONE_SET, FX_Z63_TONE_KEY_NLOG_NR_LEVEL, tier),
+                     NLOG_NR_CALL_NR_APPLY);
+}
+
+static int submit_nr_restore(const FxServiceModule *api, uint32_t level)
+{
+    return submitted(fx_sdk_z63_tone(
+                         &runtime.client, api, runtime.tone_binding,
+                         FX_Z63_TONE_SET, FX_Z63_TONE_KEY_NLOG_NR_LEVEL, level),
+                     NLOG_NR_CALL_NR_RESTORE);
+}
+
+static void build_hook_plan(FxZ63NlogNrPlan *plan)
+{
+    if (!plan)
+        return;
+    *plan = (FxZ63NlogNrPlan){0};
+    plan->active = runtime.gate_on && nlog_nr_active(&runtime.policy) ? 1u : 0u;
+    plan->r115_stock_result = NLOG_NR_STOCK_TONE_SHARED;
+    plan->r115_key0 = NLOG_NR_TONE_KEY_H265;
+    plan->r115_key1 = NLOG_NR_TONE_KEY_PRORES;
+    plan->frame_tone = NLOG_NR_STOCK_TONE_SHARED;
+    plan->file_type_key = NLOG_NR_FILE_TYPE_KEY;
+    plan->file_type0 = NLOG_NR_FILE_H265;
+    plan->file_type1 = NLOG_NR_FILE_PRORES;
+    plan->level_key = FX_Z63_TONE_KEY_NLOG_NR_LEVEL;
+    plan->level_count = NLOG_NR_TIER_COUNT;
+    plan->rollback_valid = runtime.policy.saved_valid ? 1u : 0u;
+    plan->rollback_level = runtime.policy.saved_level;
+    plan->mirror_allowed = plan->active ? 1u : 0u;
+    plan->mirror_selected = plan->active &&
+                            runtime.policy.nlog_nr_selected ? 1u : 0u;
+    plan->mirror_level = nlog_nr_selected_tier(&runtime.policy);
+}
+
+static int plan_same(const FxZ63NlogNrPlan *left,
+                     const FxZ63NlogNrPlan *right)
+{
+    const uint32_t *a = (const uint32_t *)left;
+    const uint32_t *b = (const uint32_t *)right;
+    if (!left || !right)
+        return 0;
+    for (uint32_t i = 0u; i < (uint32_t)(sizeof(*left) / sizeof(uint32_t)); ++i)
+        if (a[i] != b[i])
+            return 0;
+    return 1;
+}
+
+static int submit_configure(const FxServiceModule *api)
+{
+    FxZ63NlogNrPlan plan;
+    build_hook_plan(&plan);
+    if (!submitted(fx_sdk_z63_nlog_nr_configure(
+                       &runtime.client, api, runtime.nr_binding, &plan),
+                   NLOG_NR_CALL_CONFIGURE))
+        return 0;
+    runtime.sent_plan = plan;
+    return 1;
+}
+
+static int submit_take_request(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_nlog_nr_take_request(
+                         &runtime.client, api, runtime.nr_binding),
+                     NLOG_NR_CALL_TAKE_REQUEST);
+}
+
+static void queue_menu_event(uint32_t event, uint32_t value)
+{
+    if (!runtime.menu_registered || !runtime.menu_visible)
+        return;
+    runtime.menu_dispatch_pending = 1;
+    runtime.menu_event = event;
+    runtime.menu_value = value;
+}
+
+static void sync_menu_value(void)
+{
+    uint32_t value = nlog_nr_selected_tier(&runtime.policy);
+    if (value >= NLOG_NR_TIER_COUNT)
+        value = NLOG_NR_TIER_OFF;
+    if (runtime.menu_value_valid &&
+        runtime.menu_value_last == value)
+        return;
+    runtime.menu_value_valid = 1;
+    runtime.menu_value_last = value;
+    queue_menu_event(FX_INPUT_CHANGE, value);
+}
+
+static void set_gate_on(void)
+{
+    runtime.gate_on = 1;
+    runtime.policy.master = 1u;
+    runtime.policy.allow_nlog_nr = 1u;
+    runtime.native_valid = 0;
+    runtime.desired_valid = 0;
+    runtime.apply_requested = 0;
+    runtime.verify_pending = 0;
+    runtime.plan_valid = 0;
+    runtime.log_checked = 0;
+    runtime.log_due = 0u;
+    runtime.native_due = 0u;
+    runtime.menu_value_valid = 0;
+    runtime.wire_sent = 0;
+    runtime.request_due = 0u;
+}
+
+static void set_gate_off(int restore)
+{
+    const int had_work = runtime.gate_on &&
+                         (runtime.policy.saved_valid ||
+                          runtime.policy.nlog_nr_selected ||
+                          runtime.verify_pending || runtime.plan_valid);
+    runtime.gate_on = 0;
+    runtime.policy.master = 0u;
+    runtime.policy.allow_nlog_nr = 0u;
+    runtime.apply_requested = 0;
+    runtime.verify_pending = 0;
+    runtime.native_valid = 0;
+    runtime.desired_valid = 0;
+    runtime.native_due = 0u;
+    runtime.menu_value_valid = 0;
+    runtime.menu_due = 0u;
+    runtime.wire_sent = 0;
+    runtime.request_due = 0u;
+    if (restore && had_work) {
+        runtime.restore_pending = 1;
+        runtime.restore_force = 1;
+    }
+}
+
+static void finish_restore(const FxServiceModule *api)
+{
+    runtime.restore_pending = 0;
+    runtime.restore_force = 0;
+    runtime.restore_attempts = 0u;
+    runtime.apply_requested = 0;
+    runtime.verify_pending = 0;
+    runtime.plan_valid = 0;
+    runtime.native_valid = 0;
+    runtime.desired_valid = 0;
+    runtime.desired_tier = NLOG_NR_TIER_OFF;
+    runtime.native_due = 0u;
+    runtime.menu_value_valid = 0;
+    runtime.wire_sent = 0;
+    if (!runtime.gate_on) {
+        runtime.policy.nlog_nr = NLOG_NR_TIER_OFF;
+        runtime.policy.nlog_nr_selected = 0u;
+    }
+    runtime.wait_until = api->time_ms;
+}
+
+static void begin_stop(void)
+{
+    if (runtime.stopping)
+        return;
+    const int had_work = runtime.gate_on &&
+                         (runtime.policy.saved_valid ||
+                          runtime.policy.nlog_nr_selected ||
+                          runtime.verify_pending || runtime.plan_valid);
+    runtime.stopping = 1;
+    runtime.apply_requested = 0;
+    runtime.verify_pending = 0;
+    runtime.policy.master = 0u;
+    runtime.policy.allow_nlog_nr = 0u;
+    if (had_work) {
+        runtime.restore_pending = 1;
+        runtime.restore_force = 1;
+    }
+    runtime.wait_until = 0u;
+    runtime.wire_sent = 0;
+}
+
+static int select_tier(uint32_t tier)
+{
+    if (!runtime.gate_on || !nlog_nr_tier_valid(tier))
+        return 0;
+    runtime.policy.master = 1u;
+    runtime.policy.allow_nlog_nr = 1u;
+    runtime.policy.nlog_nr = tier;
+    runtime.policy.nlog_nr_selected = 1u;
+    runtime.desired_tier = tier;
+    runtime.desired_valid = 1;
+    runtime.apply_requested = 1;
+    runtime.log_checked = 0;
+    runtime.log_due = 0u;
+    runtime.wait_until = 0u;
+    return 1;
+}
+
+/* Keep every extracted policy branch linked and fail closed on ABI drift. */
+static int policy_self_check(void)
+{
+    nlog_nr_state state = {0};
+    uint32_t log_type = 99u;
+    nlog_nr_apply_plan apply;
+    nlog_nr_restore_plan restore;
+    nlog_nr_frame_result frame;
+
+    if (!nlog_nr_tier_valid(NLOG_NR_TIER_HIGH) ||
+        nlog_nr_tier_valid(NLOG_NR_TIER_COUNT))
+        return 0;
+    if (!nlog_nr_file_type_supported(NLOG_NR_FILE_H265) ||
+        !nlog_nr_file_type_supported(NLOG_NR_FILE_PRORES) ||
+        nlog_nr_file_type_supported(6u))
+        return 0;
+    state.master = 1u;
+    state.allow_nlog_nr = 1u;
+    state.allow_log_type = 1u;
+    state.log_type_selected = 1u;
+    state.log_type = NLOG_NR_LOG_NLOG;
+    if (!nlog_nr_log_type_effective(&state, &log_type) ||
+        log_type != NLOG_NR_LOG_NLOG || !nlog_nr_active(&state))
+        return 0;
+    if (!nlog_nr_seed_from_native(&state, 1, NLOG_NR_TIER_LOW) ||
+        nlog_nr_selected_tier(&state) != NLOG_NR_TIER_LOW)
+        return 0;
+    if (nlog_nr_r115_result(&state, NLOG_NR_TONE_H265,
+                            NLOG_NR_STOCK_TONE_SHARED) != 0u)
+        return 0;
+    if (!nlog_nr_frame_should_apply(&state, 1, 1,
+                                    NLOG_NR_STOCK_TONE_SHARED, 1,
+                                    NLOG_NR_FILE_H265))
+        return 0;
+    frame = nlog_nr_frame_result_for(NLOG_NR_TIER_HIGH);
+    if (frame.level != NLOG_NR_TIER_HIGH || frame.nr_enabled != 1u)
+        return 0;
+    apply = nlog_nr_plan_apply(&state, NLOG_NR_TIER_NORMAL, 0);
+    if (apply.result != NLOG_NR_OK || !apply.read_current ||
+        apply.tier != NLOG_NR_TIER_NORMAL)
+        return 0;
+    if (nlog_nr_check_write(1, 1, NLOG_NR_TIER_NORMAL, apply.tier) !=
+        NLOG_NR_OK)
+        return 0;
+    if (!nlog_nr_apply_rollback(NLOG_NR_ERR_READBACK))
+        return 0;
+    nlog_nr_commit_apply(&state, NLOG_NR_TIER_LOW, apply.tier);
+    if (!state.saved_valid || state.saved_level != NLOG_NR_TIER_LOW)
+        return 0;
+    restore = nlog_nr_plan_restore(&state);
+    if (restore.result != NLOG_NR_OK || !restore.needs_write ||
+        restore.level != NLOG_NR_TIER_LOW)
+        return 0;
+    if (nlog_nr_check_restore_write(&state, 1, 1, restore.level) !=
+        NLOG_NR_OK)
+        return 0;
+    nlog_nr_commit_restore(&state);
+    return !state.saved_valid;
+}
+
+static int step_restore(const FxServiceModule *api)
+{
+    if (!runtime.policy.saved_valid) {
+        finish_restore(api);
+        return 0;
+    }
+    nlog_nr_restore_plan plan = nlog_nr_plan_restore(&runtime.policy);
+    if (plan.result != NLOG_NR_OK) {
+        schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return 1;
+    }
+    if (!plan.needs_write && !runtime.restore_force) {
+        finish_restore(api);
+        return 0;
+    }
+    runtime.policy.saved_level = plan.level;
+    if (!runtime.tone_open) {
+        if (submit_open_tone(api))
+            return 1;
+        schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return 1;
+    }
+    if (!submit_nr_restore(api, plan.level)) {
+        schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return 1;
+    }
+    return 1;
+}
+
+static void handle_reply(const FxServiceModule *api,
+                         const FxServiceReply *reply)
+{
+    const nlog_nr_call done = runtime.call;
+    runtime.call = NLOG_NR_CALL_NONE;
+
+    if (runtime.stopping &&
+        done != NLOG_NR_CALL_OPEN_MENU &&
+        done != NLOG_NR_CALL_OPEN_GATE &&
+        done != NLOG_NR_CALL_OPEN_TONE &&
+        done != NLOG_NR_CALL_OPEN_LOG &&
+        done != NLOG_NR_CALL_OPEN_NR &&
+        done != NLOG_NR_CALL_MENU_UNREGISTER &&
+        done != NLOG_NR_CALL_NR_RESTORE) {
+        runtime.wait_until = api->time_ms;
+        return;
+    }
+
+    switch (done) {
+    case NLOG_NR_CALL_OPEN_MENU:
+        if (open_reply_ok(reply)) {
+            runtime.menu_binding = reply->value[0];
+            runtime.menu_open = 1;
+            runtime.menu_due = 0u;
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.menu_due = deadline(api, 1000u);
+            runtime.wait_until = api->time_ms;
+        }
+        break;
+    case NLOG_NR_CALL_OPEN_GATE:
+        if (open_reply_ok(reply)) {
+            runtime.gate_binding = reply->value[0];
+            runtime.gate_open = 1;
+            runtime.gate_due = 0u;
+            runtime.wait_until = api->time_ms;
+        } else {
+            schedule(api, NLOG_NR_RETRY_MS);
+        }
+        break;
+    case NLOG_NR_CALL_OPEN_TONE:
+        if (open_reply_ok(reply)) {
+            runtime.tone_binding = reply->value[0];
+            runtime.tone_open = 1;
+            runtime.tone_due = 0u;
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.tone_due = deadline(api, NLOG_NR_RETRY_MS);
+            schedule(api, 100u);
+        }
+        break;
+    case NLOG_NR_CALL_OPEN_LOG:
+        if (open_reply_ok(reply)) {
+            runtime.log_binding = reply->value[0];
+            runtime.log_open = 1;
+            runtime.log_due = 0u;
+            runtime.log_checked = 0;
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.log_open = 0;
+            runtime.log_binding = 0u;
+            runtime.log_checked = 1;
+            runtime.log_due = deadline(api, NLOG_NR_LEVEL_POLL_MS);
+            runtime.policy.allow_log_type = 0u;
+            runtime.policy.log_type_selected = 0u;
+            schedule(api, 100u);
+        }
+        break;
+    case NLOG_NR_CALL_OPEN_NR:
+        if (open_reply_ok(reply)) {
+            runtime.nr_binding = reply->value[0];
+            runtime.nr_open = 1;
+            runtime.nr_due = 0u;
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.nr_due = deadline(api, NLOG_NR_RETRY_MS);
+            schedule(api, 100u);
+        }
+        break;
+    case NLOG_NR_CALL_CONFIGURE:
+        if (reply->result == (uint32_t)FX_OK) {
+            runtime.wire_sent = 1;
+            runtime.request_due = api->time_ms;
+        } else {
+            runtime.wire_sent = 0;
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        }
+        break;
+    case NLOG_NR_CALL_TAKE_REQUEST:
+        if (reply->result == (uint32_t)FX_OK && reply->value[0] <= 3u) {
+            (void)select_tier((uint32_t)reply->value[0]);
+            runtime.request_due = 0u;
+            runtime.wait_until = api->time_ms;
+        } else if (reply->result == (uint32_t)FX_EMPTY) {
+            runtime.request_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.request_due = deadline(api, NLOG_NR_RETRY_MS);
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        }
+        break;
+    case NLOG_NR_CALL_GATE_GET:
+        if (reply->result == (uint32_t)FX_OK &&
+            reply->value[0] <= 1u) {
+            runtime.gate_due = deadline(api, NLOG_NR_GATE_POLL_MS);
+            if (reply->value[0] != 0u) {
+                if (!runtime.gate_on)
+                    set_gate_on();
+            } else {
+                set_gate_off(1);
+            }
+            runtime.wait_until = api->time_ms;
+        } else if (reply->result == (uint32_t)FX_CAPABILITY ||
+                   reply->result == (uint32_t)FX_ARGUMENT) {
+            set_gate_off(1);
+            runtime.gate_due = deadline(api, 1000u);
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.gate_due = deadline(api, 350u);
+            schedule(api, 350u);
+        }
+        break;
+    case NLOG_NR_CALL_MENU_REGISTER:
+        if (reply->result == (uint32_t)FX_OK &&
+            reply->value[0] != 0u && reply->value[0] <= UINT32_MAX) {
+            runtime.menu_handle = (uint32_t)reply->value[0];
+            runtime.menu_registered = 1;
+            runtime.menu_visible = 0;
+            runtime.menu_due = 0u;
+        } else if (reply->result == (uint32_t)FX_STATE) {
+            runtime.menu_registered = 0;
+            runtime.menu_handle = 0u;
+            runtime.menu_due = deadline(api, 3000u);
+        } else {
+            runtime.menu_due = deadline(api, 1000u);
+        }
+        runtime.wait_until = api->time_ms;
+        break;
+    case NLOG_NR_CALL_MENU_SHOW:
+        if (reply->result == (uint32_t)FX_OK) {
+            runtime.menu_visible = 1;
+            runtime.menu_due = deadline(api, 3000u);
+            runtime.menu_value_valid = 0;
+            sync_menu_value();
+        } else if (reply->result == (uint32_t)FX_STALE) {
+            runtime.menu_handle = 0u;
+            runtime.menu_registered = 0;
+            runtime.menu_visible = 0;
+            runtime.menu_due = 0u;
+        } else {
+            runtime.menu_due = deadline(api, 1000u);
+        }
+        runtime.wait_until = api->time_ms;
+        break;
+    case NLOG_NR_CALL_MENU_UNREGISTER:
+        if (reply->result == (uint32_t)FX_OK ||
+            reply->result == (uint32_t)FX_STALE ||
+            reply->result == (uint32_t)FX_CAPABILITY ||
+            reply->result == (uint32_t)FX_ARGUMENT ||
+            runtime.stopping) {
+            runtime.menu_registered = 0;
+            runtime.menu_visible = 0;
+            runtime.menu_handle = 0u;
+            runtime.menu_dispatch_pending = 0;
+            runtime.menu_value_valid = 0;
+            runtime.wait_until = api->time_ms;
+        } else {
+            runtime.menu_due = deadline(api, 300u);
+            schedule(api, 300u);
+        }
+        break;
+    case NLOG_NR_CALL_MENU_DISPATCH:
+        runtime.menu_dispatch_pending = 0;
+        if (reply->result == (uint32_t)FX_STALE) {
+            runtime.menu_registered = 0;
+            runtime.menu_visible = 0;
+            runtime.menu_handle = 0u;
+        }
+        runtime.wait_until = api->time_ms;
+        break;
+    case NLOG_NR_CALL_LEVEL_READ:
+        if (reply->result == (uint32_t)FX_OK && reply->bytes == 4u) {
+            const uint32_t value = reply_u32(reply);
+            runtime.native_level = value;
+            runtime.native_valid = nlog_nr_tier_valid(value);
+            if (!runtime.desired_valid) {
+                (void)nlog_nr_seed_from_native(
+                    &runtime.policy, runtime.native_valid, value);
+                runtime.desired_tier =
+                    nlog_nr_selected_tier(&runtime.policy);
+                runtime.desired_valid = 1;
+            }
+            runtime.native_due = deadline(api, NLOG_NR_LEVEL_POLL_MS);
+            runtime.wait_until = api->time_ms;
+            sync_menu_value();
+        } else {
+            runtime.native_valid = 0;
+            runtime.native_due = deadline(api, NLOG_NR_RETRY_MS);
+            runtime.wait_until = api->time_ms;
+        }
+        break;
+    case NLOG_NR_CALL_LOG_DETECT:
+        if (reply->result == (uint32_t)FX_OK &&
+            reply->value[0] < (uint64_t)NLOG_NR_LOG_COUNT) {
+            runtime.policy.allow_log_type = 1u;
+            runtime.policy.log_type_selected = 1u;
+            runtime.policy.log_type = (uint32_t)reply->value[0];
+        } else {
+            runtime.policy.allow_log_type = 0u;
+            runtime.policy.log_type_selected = 0u;
+        }
+        runtime.log_checked = 1;
+        runtime.log_due = deadline(api, NLOG_NR_LEVEL_POLL_MS);
+        runtime.wait_until = api->time_ms;
+        break;
+    case NLOG_NR_CALL_LEVEL_BEFORE_APPLY:
+        if (reply->result == (uint32_t)FX_OK && reply->bytes == 4u) {
+            const uint32_t value = reply_u32(reply);
+            runtime.native_level = value;
+            runtime.native_valid = nlog_nr_tier_valid(value);
+            runtime.plan_previous = value;
+            if (!runtime.native_valid) {
+                queue_menu_event(FX_INPUT_CANCEL, NLOG_NR_TIER_OFF);
+                runtime.policy.nlog_nr = NLOG_NR_TIER_OFF;
+                runtime.policy.nlog_nr_selected = 0u;
+                runtime.desired_tier = NLOG_NR_TIER_OFF;
+                runtime.desired_valid = 1;
+                runtime.apply_requested = 0;
+                runtime.wait_until = api->time_ms;
+                break;
+            }
+            if (value == runtime.desired_tier &&
+                !runtime.verify_pending) {
+                runtime.apply_requested = 0;
+                queue_menu_event(FX_INPUT_ACCEPT, value);
+                runtime.wait_until = api->time_ms;
+                break;
+            }
+            nlog_nr_apply_plan plan = nlog_nr_plan_apply(
+                &runtime.policy, runtime.desired_tier, 0);
+            if (plan.result == NLOG_NR_OK && plan.read_current) {
+                runtime.plan_tier = plan.tier;
+                runtime.plan_valid = 1;
+                if (!runtime.policy.saved_valid) {
+                    runtime.policy.saved_level = value;
+                    runtime.policy.saved_valid = 1u;
+                }
+                if (!submit_nr_apply(api, plan.tier))
+                    schedule(api, NLOG_NR_BUSY_RETRY_MS);
+            } else if (plan.result == NLOG_NR_ERR_INACTIVE) {
+                queue_menu_event(FX_INPUT_CANCEL, value);
+                runtime.policy.nlog_nr = value;
+                runtime.policy.nlog_nr_selected = 1u;
+                runtime.desired_tier = value;
+                runtime.desired_valid = 1;
+                runtime.apply_requested = 0;
+                runtime.log_checked = 0;
+                runtime.log_due = deadline(api, NLOG_NR_RETRY_MS);
+                runtime.wait_until = api->time_ms;
+            } else if (plan.result == NLOG_NR_ERR_BUSY) {
+                schedule(api, NLOG_NR_BUSY_RETRY_MS);
+            } else {
+                queue_menu_event(FX_INPUT_CANCEL, value);
+                runtime.policy.nlog_nr = value;
+                runtime.policy.nlog_nr_selected = 1u;
+                runtime.desired_tier = value;
+                runtime.desired_valid = 1;
+                runtime.apply_requested = 0;
+                schedule(api, NLOG_NR_RETRY_MS);
+            }
+        } else {
+            runtime.native_valid = 0;
+            runtime.native_due = deadline(api, NLOG_NR_BUSY_RETRY_MS);
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        }
+        break;
+    case NLOG_NR_CALL_NR_APPLY:
+        if (reply->result == (uint32_t)FX_OK) {
+            runtime.verify_pending = 1;
+            if (!submit_tone_get(api, NLOG_NR_CALL_LEVEL_VERIFY))
+                schedule(api, 100u);
+        } else if (reply->result == (uint32_t)FX_CAPABILITY ||
+                   reply->result == (uint32_t)FX_BUSY ||
+                   reply->result == (uint32_t)FX_INTERRUPTED ||
+                   reply->result == (uint32_t)FX_STATE) {
+            runtime.apply_requested = 1;
+            runtime.log_checked = 0;
+            runtime.log_due = deadline(api, 350u);
+            queue_menu_event(FX_INPUT_CANCEL,
+                             runtime.native_valid
+                                 ? runtime.native_level
+                                 : NLOG_NR_TIER_OFF);
+            schedule(api, reply->result == (uint32_t)FX_BUSY
+                              ? 100u
+                              : 350u);
+        } else {
+            const nlog_nr_result check = nlog_nr_check_write(
+                0, 0, 0u, runtime.plan_tier);
+            runtime.plan_valid = 0;
+            runtime.apply_requested = 0;
+            if (nlog_nr_apply_rollback(check)) {
+                runtime.restore_pending = 1;
+                runtime.restore_force = 1;
+            }
+            if (runtime.native_valid) {
+                runtime.policy.nlog_nr = runtime.native_level;
+                runtime.policy.nlog_nr_selected = 1u;
+                runtime.desired_tier = runtime.native_level;
+            }
+            queue_menu_event(FX_INPUT_CANCEL,
+                             runtime.native_valid
+                                 ? runtime.native_level
+                                 : NLOG_NR_TIER_OFF);
+            schedule(api, NLOG_NR_RETRY_MS);
+        }
+        break;
+    case NLOG_NR_CALL_LEVEL_VERIFY:
+        if (reply->result == (uint32_t)FX_OK && reply->bytes == 4u) {
+            const uint32_t value = reply_u32(reply);
+            const nlog_nr_result check = nlog_nr_check_write(
+                1, nlog_nr_tier_valid(value), value, runtime.plan_tier);
+            if (check == NLOG_NR_OK) {
+                nlog_nr_commit_apply(&runtime.policy,
+                                     runtime.plan_previous,
+                                     runtime.plan_tier);
+                runtime.native_level = value;
+                runtime.native_valid = 1;
+                runtime.desired_tier = runtime.plan_tier;
+                runtime.desired_valid = 1;
+                runtime.apply_requested = 0;
+                runtime.verify_pending = 0;
+                runtime.plan_valid = 0;
+                runtime.native_due = deadline(api, NLOG_NR_LEVEL_POLL_MS);
+                const uint32_t effective =
+                    nlog_nr_selected_tier(&runtime.policy);
+                runtime.menu_value_valid = 1;
+                runtime.menu_value_last = effective;
+                queue_menu_event(FX_INPUT_ACCEPT, effective);
+                runtime.wait_until = api->time_ms;
+            } else if (nlog_nr_apply_rollback(check)) {
+                runtime.plan_valid = 0;
+                runtime.verify_pending = 0;
+                runtime.apply_requested = 0;
+                runtime.restore_pending = 1;
+                runtime.restore_force = 1;
+                if (runtime.native_valid) {
+                    runtime.policy.nlog_nr = runtime.native_level;
+                    runtime.policy.nlog_nr_selected = 1u;
+                    runtime.desired_tier = runtime.native_level;
+                }
+                queue_menu_event(FX_INPUT_CANCEL,
+                                 runtime.native_valid
+                                     ? runtime.native_level
+                                     : NLOG_NR_TIER_OFF);
+                runtime.wait_until = api->time_ms;
+            }
+        } else {
+            runtime.native_valid = 0;
+            runtime.native_due = deadline(api, NLOG_NR_BUSY_RETRY_MS);
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        }
+        break;
+    case NLOG_NR_CALL_NR_RESTORE:
+        if (reply->result == (uint32_t)FX_OK) {
+            if (runtime.policy.saved_valid &&
+                nlog_nr_check_restore_write(
+                    &runtime.policy, 1, 1,
+                    runtime.policy.saved_level) == NLOG_NR_OK)
+                nlog_nr_commit_restore(&runtime.policy);
+            finish_restore(api);
+        } else if (reply->result == (uint32_t)FX_CAPABILITY &&
+                   !runtime.gate_on) {
+            /* Gate rollback restores the same Port-owned stock level. */
+            if (runtime.policy.saved_valid &&
+                nlog_nr_check_restore_write(
+                    &runtime.policy, 1, 1,
+                    runtime.policy.saved_level) == NLOG_NR_OK)
+                nlog_nr_commit_restore(&runtime.policy);
+            finish_restore(api);
+        } else {
+            ++runtime.restore_attempts;
+            if (runtime.stopping &&
+                runtime.restore_attempts >=
+                    NLOG_NR_STOP_RESTORE_ATTEMPTS) {
+                finish_restore(api);
+            } else {
+                schedule(api, 350u);
+            }
+        }
+        break;
+    default:
+        runtime.wait_until = api->time_ms;
+        break;
+    }
+}
+
+static void step_normal(const FxServiceModule *api)
+{
+    const uint64_t now = api->time_ms;
+
+    if (!runtime.gate_open) {
+        if (submit_open_gate(api))
+            return;
+        schedule(api, 100u);
+        return;
+    }
+    if (runtime.restore_pending) {
+        (void)step_restore(api);
+        return;
+    }
+    if (!runtime.gate_on) {
+        if (runtime.menu_registered &&
+            runtime.menu_due <= now) {
+            if (submit_menu_unregister(api))
+                return;
+            runtime.menu_due = deadline(api, 300u);
+        }
+        if (runtime.gate_due <= now) {
+            if (submit_gate_get(api))
+                return;
+            runtime.gate_due = deadline(api, 350u);
+            schedule(api, 100u);
+        }
+        return;
+    }
+
+    if (runtime.gate_due <= now) {
+        if (submit_gate_get(api))
+            return;
+        runtime.gate_due = deadline(api, 350u);
+        schedule(api, 100u);
+        return;
+    }
+    if (!runtime.tone_open) {
+        if (runtime.tone_due <= now) {
+            if (submit_open_tone(api))
+                return;
+            runtime.tone_due = deadline(api, NLOG_NR_RETRY_MS);
+        }
+        return;
+    }
+    if (runtime.verify_pending) {
+        if (submit_tone_get(api, NLOG_NR_CALL_LEVEL_VERIFY))
+            return;
+        schedule(api, 100u);
+        return;
+    }
+    if (runtime.log_due <= now) {
+        runtime.log_checked = 0;
+        if (!runtime.log_open) {
+            if (submit_open_log(api))
+                return;
+            runtime.log_due = deadline(api, NLOG_NR_RETRY_MS);
+            schedule(api, 100u);
+            return;
+        }
+        if (submit_log_detect(api))
+            return;
+        runtime.log_due = deadline(api, NLOG_NR_RETRY_MS);
+        schedule(api, 100u);
+        return;
+    }
+    if (!runtime.log_checked) {
+        if (runtime.log_open)
+            return;
+        runtime.policy.allow_log_type = 0u;
+        runtime.policy.log_type_selected = 0u;
+        runtime.log_checked = 1;
+    }
+    if (!runtime.native_valid || runtime.native_due <= now) {
+        if (runtime.native_due <= now) {
+            if (submit_tone_get(api, NLOG_NR_CALL_LEVEL_READ))
+                return;
+            runtime.native_due = deadline(api, 300u);
+        }
+        schedule(api, 100u);
+        return;
+    }
+
+    FxZ63NlogNrPlan plan;
+    build_hook_plan(&plan);
+    if (!runtime.wire_sent || !plan_same(&plan, &runtime.sent_plan)) {
+        if (!runtime.nr_open) {
+            if (runtime.nr_due <= now) {
+                if (submit_open_nr(api))
+                    return;
+                runtime.nr_due = deadline(api, NLOG_NR_RETRY_MS);
+            }
+            schedule(api, 100u);
+            return;
+        }
+        if (submit_configure(api)) {
+            runtime.request_due = deadline(api, 100u);
+            schedule(api, 50u);
+            return;
+        }
+        schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return;
+    }
+    if (runtime.request_due <= now) {
+        if (submit_take_request(api)) {
+            runtime.request_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+            schedule(api, 50u);
+            return;
+        }
+        runtime.request_due = deadline(api, NLOG_NR_BUSY_RETRY_MS);
+        schedule(api, 50u);
+        return;
+    }
+
+    if (!runtime.desired_valid) {
+        runtime.desired_tier =
+            nlog_nr_selected_tier(&runtime.policy);
+        runtime.desired_valid = 1;
+    }
+    if (runtime.apply_requested ||
+        runtime.desired_tier != runtime.native_level) {
+        if (!runtime.nr_open) {
+            if (runtime.nr_due <= now) {
+                if (submit_open_nr(api))
+                    return;
+                runtime.nr_due = deadline(api, NLOG_NR_RETRY_MS);
+            }
+            schedule(api, 100u);
+            return;
+        }
+        if (submit_tone_get(api, NLOG_NR_CALL_LEVEL_BEFORE_APPLY))
+            return;
+        runtime.native_due = deadline(api, 300u);
+        schedule(api, 100u);
+        return;
+    }
+    runtime.apply_requested = 0;
+    sync_menu_value();
+    if (runtime.menu_dispatch_pending) {
+        if (submit_menu_dispatch(api))
+            return;
+        runtime.menu_dispatch_pending = 0;
+        schedule(api, 100u);
+    }
+}
+
+static void step_stop(const FxServiceModule *api)
+{
+    if (runtime.stopped)
+        return;
+    if (runtime.restore_pending && step_restore(api))
+        return;
+    if (runtime.menu_registered) {
+        if (submit_menu_unregister(api))
+            return;
+        schedule(api, 100u);
+        return;
+    }
+    runtime.stopped = 1;
+}
+
+static void reset_session(const FxServiceModule *api)
+{
+    runtime = (nlog_nr_runtime){0};
+    runtime.owner = api->owner;
+    runtime.generation = api->generation;
+    runtime.session_ready = 1;
+}
+
+int fenestra_module_entry(const FxModuleServices *base)
+{
+    if (!base || base->abi != FX_ABI ||
+        base->bytes < (uint32_t)sizeof(FxServiceModule))
+        return FX_ARGUMENT;
+    const FxServiceModule *api = (const FxServiceModule *)base;
+    if (api->service_abi != FX_SERVICE_ABI || !api->exchange)
+        return FX_ARGUMENT;
+    const uint32_t required =
+        FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
+    if ((api->capabilities & required) != required)
+        return FX_CAPABILITY;
+    if (!policy_checked) {
+        if (!policy_self_check())
+            return FX_INTEGRITY;
+        policy_checked = 1;
+    }
+    if (!runtime.session_ready || runtime.owner != api->owner ||
+        runtime.generation != api->generation)
+        reset_session(api);
+
+    if (api->event == FX_EVENT_STOP) {
+        begin_stop();
+    } else if (api->event == FX_EVENT_ACTION) {
+        (void)select_tier(api->event_value);
+    }
+
+    if (runtime.client.pending) {
+        FxServiceReply reply;
+        FxResult taken = fx_sdk_take(&runtime.client, api, &reply);
+        if (taken == FX_BUSY)
+            return 0;
+        if (taken != FX_OK) {
+            runtime.client.pending = 0u;
+            runtime.call = NLOG_NR_CALL_NONE;
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+            return 0;
+        }
+        handle_reply(api, &reply);
+        return 0;
+    }
+    if (runtime.wait_until > api->time_ms)
+        return 0;
+    if (runtime.stopping) {
+        step_stop(api);
+        return 0;
+    }
+    if (mm2_step(&m2, api, &k_m2_spec))
+        return 0;
+    step_normal(api);
     return 0;
 }

@@ -10,7 +10,8 @@
     "src/xmp_meta_core.c"
   ],
   "includes": [
-    "include"
+    "include",
+    "../../include"
   ],
   "required": "0x310000",
   "optional": "0x0",
@@ -28,5 +29,14 @@
     "description": "SDR HEIF、宽幅裁切、RAW 不裁切与 Route B 纯业务策略（默认关闭）",
     "default": false,
     "group": "photo"
+  },
+  "menu": {
+    "id": "phototls.gate",
+    "place": "cat_photo",
+    "order": 10,
+    "title_zh": "照片画幅工具",
+    "title_en": "Photo tools",
+    "help_zh": "调整照片画幅与色调设置",
+    "help_en": "Adjust photo framing and tone"
   }
 }

@@ -29,5 +29,14 @@
     "description": "ProRes 422 档位选择、writer/NCTG 策略、H.265 3:2 录制会话策略与退出恢复（默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "prorctl.grade",
+    "place": "native_video_file",
+    "order": 40,
+    "title_zh": "ProRes 质量",
+    "title_en": "ProRes quality",
+    "help_zh": "选择 ProRes 422 录制档位",
+    "help_en": "Select ProRes 422 tier"
   }
 }

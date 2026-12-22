@@ -28,5 +28,15 @@
     "description": "Fenestra 扩展总开关/功能开关策略与 FXMC 配置格式（默认关闭）",
     "default": false,
     "group": "system"
+  },
+  "always_keep": true,
+  "menu": {
+    "id": "cfgmenu.gate",
+    "place": "native_setup",
+    "order": 120,
+    "title_zh": "Z63 配置菜单",
+    "title_en": "Z63 Config Menu",
+    "help_zh": "查看与管理卡内扩展配置参数",
+    "help_en": "Manage card extension settings"
   }
 }

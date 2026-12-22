@@ -3,6 +3,19 @@
 #include "photo_tools_policy.h"
 #include "photo_tools_protocol.h"
 #include "xmp_meta_core.h"
+#include "m6ga_menu2_toggle.h"
+
+static M6gaMenu2Toggle m2;
+static const M6gaMenu2Spec k_m2_spec = {
+    .row_id = "phototls.gate",
+    .gate_id = "photo_tools",
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .order = 10,
+    .title_zh = u"照片画幅工具",
+    .title_en = u"Photo tools",
+    .help_zh = u"调整照片画幅与色调设置",
+    .help_en = u"Adjust photo framing and tone",
+};
 
 #ifdef FX_FREESTANDING
 #include "fenestra_memory.h"
@@ -37,7 +50,7 @@ static void pt_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     while (i < cap) dst[i++] = 0u;
 }
 
-static FxResult pt_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
+__attribute__((unused)) static FxResult pt_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
     static const uint16_t k_title_zh[] = u"照片画幅工具";
     static const uint16_t k_title_en[] = u"Photo tools";
     static const uint16_t k_opt[] = u"关闭";
@@ -373,9 +386,13 @@ static int submit_status(const FxServiceModule *api)
 
 static int submit_register(const FxServiceModule *api)
 {
-    return stage_wait(api,
-        pt_m2_register(&photo.client, api, photo.menu_binding),
-        PT_PH_REGISTER_REPLY);
+    /* Replaced by self-declared TOGGLE row driven via mm2_step(). */
+    (void)api;
+    photo.menu_handle = 0u;
+    photo.menu_visible = 0u;
+    photo.menu_synced = 1u;
+    photo.phase = PT_PH_ACTIVE;
+    return 0;
 }
 
 static int submit_show(const FxServiceModule *api, uint32_t visible)
@@ -1500,5 +1517,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (photo.stopping)
         return stop_step(api);
+    if (mm2_step(&m2, api, &k_m2_spec))
+        return 0;
     return normal_step(api);
 }

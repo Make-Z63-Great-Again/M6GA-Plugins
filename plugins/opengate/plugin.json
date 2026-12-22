@@ -10,7 +10,8 @@
     "src/opengate_config.c"
   ],
   "includes": [
-    "include"
+    "include",
+    "../../include"
   ],
   "required": "0x310000",
   "optional": "0x0",
@@ -28,5 +29,14 @@
     "description": "N-RAW 4K/6K 与 H.265 3:2 Open Gate 格式/档位策略与 plan 联动（默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "opengate.mode",
+    "place": "native_video_file",
+    "order": 60,
+    "title_zh": "Open Gate 3:2",
+    "title_en": "Open Gate 3:2",
+    "help_zh": "使用完整 3:2 画幅录像",
+    "help_en": "Record full 3:2 sensor area"
   }
 }

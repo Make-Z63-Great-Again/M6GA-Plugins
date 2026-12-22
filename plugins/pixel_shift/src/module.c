@@ -4,6 +4,19 @@
 #include "pixel_shift_file.h"
 #include "pixel_shift_menu.h"
 #include "pixel_shift_policy.h"
+#include "m6ga_menu2_toggle.h"
+
+static M6gaMenu2Toggle m2;
+static const M6gaMenu2Spec k_m2_spec = {
+    .row_id = "pxshift.gate",
+    .gate_id = "pixel_shift_merge",
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .order = 40,
+    .title_zh = u"像素位移合成",
+    .title_en = u"Pixel shift",
+    .help_zh = u"机内合并多张像素位移照片",
+    .help_en = u"In-camera pixel shift merge",
+};
 
 #if defined(FX_FREESTANDING)
 #include "fenestra_memory.h"
@@ -36,7 +49,7 @@ static void px_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     while (i < cap) dst[i++] = 0u;
 }
 
-static FxResult px_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
+__attribute__((unused)) static FxResult px_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
     static const uint16_t k_title_zh[] = u"像素位移合成";
     static const uint16_t k_title_en[] = u"Pixel shift";
     static const uint16_t k_opt[] = u"待机";
@@ -1148,6 +1161,8 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     if (px.stopping)
         return stop_step(api);
+    if (mm2_step(&m2, api, &k_m2_spec))
+        return 0;
     switch (px.op) {
     case PX_OP_OPEN_GATE:
         (void)fx_sdk_open(&px.client, api, FX_Z63_GATE_BINDING,
@@ -1162,7 +1177,10 @@ int fenestra_module_entry(const FxModuleServices *base)
                           FX_Z63_MENU_VERSION);
         break;
     case PX_OP_MENU_REGISTER:
-        (void)px_m2_register(&px.client, api, px.menu_binding);
+        /* Replaced by self-declared TOGGLE row driven via mm2_step(). */
+        px.menu_handle = 0u;
+        px.menu_visible = 0u;
+        px.op = PX_OP_OPEN_PIXEL;
         break;
     case PX_OP_MENU_SHOW:
         (void)px_m2_update(&px.client, api, px.menu_binding,

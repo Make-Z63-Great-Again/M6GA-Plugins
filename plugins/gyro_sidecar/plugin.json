@@ -9,9 +9,10 @@
     "src/gyro_sidecar_policy.c"
   ],
   "includes": [
-    "include"
+    "include",
+    "../../include"
   ],
-  "required": "0x310000",
+  "required": "0x350000",
   "optional": "0x0",
   "feature_id": "org.m6ga.gyro_sidecar",
   "requires": [
@@ -28,5 +29,14 @@
     "description": "录像结束后在视频旁生成 Gyroflow .gcsv 数据（纯业务策略，功能默认关闭）",
     "default": false,
     "group": "video"
+  },
+  "menu": {
+    "id": "gyroside.gate",
+    "place": "cat_system",
+    "order": 10,
+    "title_zh": "陀螺仪导出",
+    "title_en": "Gyro sidecar",
+    "help_zh": "录像同时保存防抖数据文件",
+    "help_en": "Save gyro data alongside video"
   }
 }

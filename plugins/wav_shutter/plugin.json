@@ -11,7 +11,9 @@
     "src/sound_layout.c",
     "src/wav_text.c"
   ],
-  "includes": ["include"],
+  "includes": [
+    "include"
+  ],
   "required": "0x370000",
   "optional": "0x0",
   "feature_id": "wav_shutter",
@@ -28,5 +30,14 @@
     "description": "使用卡上 SND/SHUT1-4.WAV 作为快门声，校验失败或关闭时回退原厂声音",
     "default": false,
     "group": "system"
+  },
+  "menu": {
+    "id": "wavshut.menu",
+    "place": "native_sound_row",
+    "order": 10,
+    "title_zh": "快门声音",
+    "title_en": "Shutter sound",
+    "help_zh": "选择自定义快门提示音",
+    "help_en": "Select custom shutter sound"
   }
 }
