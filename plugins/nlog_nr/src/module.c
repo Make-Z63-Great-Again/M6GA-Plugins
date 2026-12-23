@@ -63,6 +63,7 @@ typedef enum {
     NLOG_NR_CALL_LEVEL_BEFORE_APPLY,
     NLOG_NR_CALL_NR_APPLY,
     NLOG_NR_CALL_LEVEL_VERIFY,
+    NLOG_NR_CALL_LEVEL_BEFORE_RESTORE,
     NLOG_NR_CALL_NR_RESTORE,
     NLOG_NR_CALL_CONFIGURE,
     NLOG_NR_CALL_TAKE_REQUEST
@@ -103,6 +104,8 @@ typedef struct {
     int log_checked;
     int restore_pending;
     int restore_force;
+    int written_valid;      /* written_level is what we put into the camera */
+    uint32_t written_level;
     uint32_t restore_attempts;
     int menu_dispatch_pending;
     uint32_t menu_event;
@@ -394,6 +397,7 @@ static void finish_restore(const FxServiceModule *api)
     runtime.restore_pending = 0;
     runtime.restore_force = 0;
     runtime.restore_attempts = 0u;
+    runtime.written_valid = 0;
     runtime.apply_requested = 0;
     runtime.verify_pending = 0;
     runtime.plan_valid = 0;
@@ -530,7 +534,10 @@ static int step_restore(const FxServiceModule *api)
         schedule(api, NLOG_NR_BUSY_RETRY_MS);
         return 1;
     }
-    if (!submit_nr_restore(api, plan.level)) {
+    /* Look first: the user may have changed the level since we wrote it. */
+    if (runtime.written_valid
+            ? !submit_tone_get(api, NLOG_NR_CALL_LEVEL_BEFORE_RESTORE)
+            : !submit_nr_restore(api, plan.level)) {
         schedule(api, NLOG_NR_BUSY_RETRY_MS);
         return 1;
     }
@@ -550,6 +557,7 @@ static void handle_reply(const FxServiceModule *api,
         done != NLOG_NR_CALL_OPEN_LOG &&
         done != NLOG_NR_CALL_OPEN_NR &&
         done != NLOG_NR_CALL_MENU_UNREGISTER &&
+        done != NLOG_NR_CALL_LEVEL_BEFORE_RESTORE &&
         done != NLOG_NR_CALL_NR_RESTORE) {
         runtime.wait_until = api->time_ms;
         return;
@@ -730,6 +738,7 @@ static void handle_reply(const FxServiceModule *api,
                 runtime.policy.nlog_nr = value;
                 runtime.policy.nlog_nr_selected = 1u;
                 runtime.policy.saved_valid = 0u;
+                runtime.written_valid = 0;
                 runtime.desired_tier = value;
             }
             if (!runtime.desired_valid) {
@@ -790,7 +799,8 @@ static void handle_reply(const FxServiceModule *api,
             if (plan.result == NLOG_NR_OK && plan.read_current) {
                 runtime.plan_tier = plan.tier;
                 runtime.plan_valid = 1;
-                if (!runtime.policy.saved_valid) {
+                if (!runtime.policy.saved_valid ||
+                    (runtime.written_valid && value != runtime.written_level)) {
                     runtime.policy.saved_level = value;
                     runtime.policy.saved_valid = 1u;
                 }
@@ -826,6 +836,8 @@ static void handle_reply(const FxServiceModule *api,
     case NLOG_NR_CALL_NR_APPLY:
         if (reply->result == (uint32_t)FX_OK) {
             runtime.verify_pending = 1;
+            runtime.written_valid = 1;
+            runtime.written_level = runtime.plan_tier;
             if (!submit_tone_get(api, NLOG_NR_CALL_LEVEL_VERIFY))
                 schedule(api, 100u);
         } else if (reply->result == (uint32_t)FX_CAPABILITY ||
@@ -846,6 +858,7 @@ static void handle_reply(const FxServiceModule *api,
             const nlog_nr_result check = nlog_nr_check_write(
                 0, 0, 0u, runtime.plan_tier);
             runtime.plan_valid = 0;
+            runtime.written_valid = 0;
             runtime.apply_requested = 0;
             if (nlog_nr_apply_rollback(check)) {
                 runtime.restore_pending = 1;
@@ -887,6 +900,7 @@ static void handle_reply(const FxServiceModule *api,
                 queue_menu_event(FX_INPUT_ACCEPT, effective);
                 runtime.wait_until = api->time_ms;
             } else if (nlog_nr_apply_rollback(check)) {
+                runtime.written_valid = 0;
                 runtime.plan_valid = 0;
                 runtime.verify_pending = 0;
                 runtime.apply_requested = 0;
@@ -909,6 +923,19 @@ static void handle_reply(const FxServiceModule *api,
             schedule(api, NLOG_NR_BUSY_RETRY_MS);
         }
         break;
+    case NLOG_NR_CALL_LEVEL_BEFORE_RESTORE:
+        if (reply->result == (uint32_t)FX_OK) {
+            if (reply->bytes == 4u && nlog_nr_tier_valid(reply_u32(reply)) &&
+                reply_u32(reply) != runtime.written_level) {
+                nlog_nr_commit_restore(&runtime.policy);
+                finish_restore(api);
+            } else if (!submit_nr_restore(api, runtime.policy.saved_level)) {
+                schedule(api, NLOG_NR_BUSY_RETRY_MS);
+            }
+            break;
+        }
+        /* A refused read counts as a refused restore. */
+        __attribute__((fallthrough));
     case NLOG_NR_CALL_NR_RESTORE:
         if (reply->result == (uint32_t)FX_OK) {
             if (runtime.policy.saved_valid &&

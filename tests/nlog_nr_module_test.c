@@ -141,6 +141,26 @@ int main(void) {
     run(3000u);
     CHECK(level == NLOG_NR_TIER_LOW && writes == 1u);
 
+    /* Changed by hand just before the end, before the next look at it. */
+    start(NLOG_NR_TIER_LOW, NLOG_NR_TIER_HIGH);
+    level = NLOG_NR_TIER_NORMAL;
+    api.event = FX_EVENT_STOP;
+    run(10u);
+    api.event = 0u;
+    run(1000u);
+    CHECK(level == NLOG_NR_TIER_NORMAL && writes == 0u);
+
+    /* The camera refuses the level: the stop gives up instead of hanging. */
+    start(NLOG_NR_TIER_LOW, NLOG_NR_TIER_HIGH);
+    gate_on = 0u;
+    tone_after_gate = 0u;
+    run(3000u);
+    CHECK(writes == 0u);
+    tone_after_gate = 1u;
+    gate_on = 1u;
+    run(3000u);
+    CHECK(level == NLOG_NR_TIER_HIGH && plan.active == 1u);
+
     printf("%s nlog_nr module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
