@@ -13,5 +13,5 @@
   "stock": {
     "fx_z63_wav_stock_play": "0x40e40b2c"
   },
-  "after": "raw_precapture"
+  "after": "photo_log"
 }
