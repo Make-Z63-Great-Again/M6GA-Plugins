@@ -335,6 +335,8 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
     int active = lut && vcl_lut3d_active(lut);
 
     uint16_t cb_lut[33];
+    uint16_t cb_mono[33];
+    uint16_t cb_run_max = 0u;
     for (uint32_t i = 0u; i < 33u; ++i) {
         uint16_t q = 0u;
         if (active) {
@@ -349,6 +351,9 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
             }
         }
         cb_lut[i] = q;
+        if (q > cb_run_max)
+            cb_run_max = q;
+        cb_mono[i] = cb_run_max;
     }
 
     int32_t fit_mat[3][3] = {
@@ -388,9 +393,9 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                         xr, xg, (int64_t)(va_eval_ca_q13(grid[bi]) >> 5),
                     };
                     int64_t z[3] = {
-                        (int64_t)(va_inv_cb_q13(cb_lut, yq[0]) >> 5),
-                        (int64_t)(va_inv_cb_q13(cb_lut, yq[1]) >> 5),
-                        (int64_t)(va_inv_cb_q13(cb_lut, yq[2]) >> 5),
+                        (int64_t)(va_inv_cb_q13(cb_mono, yq[0]) >> 5),
+                        (int64_t)(va_inv_cb_q13(cb_mono, yq[1]) >> 5),
+                        (int64_t)(va_inv_cb_q13(cb_mono, yq[2]) >> 5),
                     };
                     for (uint32_t i = 0u; i < 3u; ++i) {
                         for (uint32_t j = 0u; j < 3u; ++j)
