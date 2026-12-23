@@ -251,6 +251,8 @@ typedef struct {
     uint32_t menu_update_pending;
     uint32_t menu_persist_pending;
     uint64_t menu_retry_at;
+    /* Log, View Assist, then the sub rows: a refused row waits by itself. */
+    uint64_t menu_row_retry_at[2u + VCL_SUB_COUNT];
     uint32_t ui_phase;
     uint32_t ui_next_poll;
     uint32_t ui_dirty;
@@ -1592,6 +1594,23 @@ static void menu_retry(const FxServiceModule *api, uint32_t ms)
     vcl.menu_retry_at = api->time_ms + ms;
 }
 
+static void menu_row_refused(const FxServiceModule *api, uint32_t row,
+                             FxResult result)
+{
+    note_menu_err((int32_t)result);
+    vcl.menu_phase = VCL_MENU_IDLE;
+    vcl.step = VCL_STEP_IDLE;
+    vcl.menu_row_retry_at[row] = api->time_ms + VCL_MENU_RETRY_MS;
+}
+
+static int menu_row_due(const FxServiceModule *api, uint32_t row)
+{
+    int there = row == 0u ? vcl.menu_registered != 0u :
+        row == 1u ? vcl.menu_va_registered != 0u :
+        (vcl.menu_sub_reg_mask & (1u << (row - 2u))) != 0u;
+    return !there && api->time_ms >= vcl.menu_row_retry_at[row];
+}
+
 static int accept_log_choice(uint32_t wanted)
 {
     if (wanted >= VCL_LOG_COUNT)
@@ -1996,8 +2015,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.menu_phase = VCL_MENU_IDLE;
             vcl.step = VCL_STEP_IDLE;
         } else {
-            note_menu_err((int32_t)result);
-            menu_retry(api, VCL_MENU_RETRY_MS);
+            menu_row_refused(api, 0u, result);
         }
         break;
     }
@@ -2012,8 +2030,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.menu_phase = VCL_MENU_IDLE;
             vcl.step = VCL_STEP_IDLE;
         } else {
-            note_menu_err((int32_t)result);
-            menu_retry(api, VCL_MENU_RETRY_MS);
+            menu_row_refused(api, 1u, result);
         }
         break;
     }
@@ -2108,8 +2125,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             }
             note_menu_err(0);
         } else {
-            note_menu_err((int32_t)result);
-            menu_retry(api, VCL_MENU_RETRY_MS);
+            menu_row_refused(api, which < VCL_SUB_COUNT ? 2u + which : 0u, result);
             break;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
@@ -2292,7 +2308,7 @@ static void run_menu_tail(const FxServiceModule *api)
         }
         return;
     }
-    if (!vcl.menu_registered) {
+    if (menu_row_due(api, 0u)) {
         FxZ63Menu2Row row;
         vcl_menu_fill_log(&row, vcl.menu_value);
         if (fx_sdk_z63_menu2_register(&vcl.client, api, vcl.menu_binding,
@@ -2304,7 +2320,7 @@ static void run_menu_tail(const FxServiceModule *api)
         }
         return;
     }
-    if (!vcl.menu_va_registered) {
+    if (menu_row_due(api, 1u)) {
         FxZ63Menu2Row row;
         vcl_menu_fill_va(&row, vcl.menu_va_value);
         if (fx_sdk_z63_menu2_register(&vcl.client, api, vcl.menu_binding,
@@ -2317,7 +2333,7 @@ static void run_menu_tail(const FxServiceModule *api)
         return;
     }
     for (uint32_t i = 0u; i < VCL_SUB_COUNT; ++i) {
-        if (!(vcl.menu_sub_reg_mask & (1u << i))) {
+        if (menu_row_due(api, 2u + i)) {
             FxZ63Menu2Row row;
             vcl_menu_fill_sub(&row, i, menu_sub_current_value(i));
             if (fx_sdk_z63_menu2_register(&vcl.client, api, vcl.menu_binding,
@@ -2373,6 +2389,14 @@ static void run_menu_tail(const FxServiceModule *api)
         return;
     }
     vcl.menu_setup_done = 1u;
+    /* A row that is not there gets its value when it is registered. */
+    if (!vcl.menu_registered)
+        vcl.menu_update_pending = 0u;
+    if (!vcl.menu_va_registered)
+        vcl.menu_va_update_pending = 0u;
+    vcl.menu_sub_upd_mask &= vcl.menu_sub_reg_mask;
+    if (!vcl.menu_sub_handles[VCL_SUB_FILE])
+        vcl.menu_file_list_dirty = 0u;
     if (vcl.menu_update_pending) {
         if (!submit_menu_update(api))
             vcl.menu_retry_at = api->time_ms + 500u;
@@ -2459,6 +2483,8 @@ static void run_menu_tail(const FxServiceModule *api)
             }
         }
     }
+    if (!vcl.menu_registered)
+        return;
     if (fx_sdk_z63_menu2_event(&vcl.client, api, vcl.menu_binding,
                                vcl.menu_handle) == FX_OK) {
         ++vcl.diag_m2_polls;
@@ -3473,8 +3499,10 @@ int fenestra_module_entry(const FxModuleServices *base)
         return 0;
     }
     /* Declare menu rows FIRST so S-Log3/Log3G10 and View Assist appear even
-     * if one of the 6 runtime services is delayed or failing. */
-    if ((!vcl.menu_registered || !vcl.menu_va_registered) &&
+     * if one of the 6 runtime services is delayed or failing. Not in the middle
+     * of an apply cycle, which would start over. */
+    if ((menu_row_due(api, 0u) || menu_row_due(api, 1u)) &&
+        (!vcl.ready || vcl.step == VCL_STEP_IDLE) &&
         api->time_ms >= vcl.menu_retry_at) {
         run_menu_tail(api);
         if (vcl.client.pending)

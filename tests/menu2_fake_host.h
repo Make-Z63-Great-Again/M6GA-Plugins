@@ -17,6 +17,8 @@ typedef struct {
     FxZ63Menu2Row row[FAKE_MENU_ROWS];
     uint8_t live[FAKE_MENU_ROWS];
     uint32_t count, live_count, updates, list_sets, bad_requests;
+    const char *refuse_id;      /* this row is never accepted */
+    uint32_t refused;
     uint32_t press_handle, press_kind, press_value, press_ready;
 } FakeMenu;
 
@@ -58,6 +60,10 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
         FxZ63Menu2Row row;
         if (request->bytes == sizeof(row) && menu->count < FAKE_MENU_ROWS) {
             memcpy(&row, request->data, sizeof(row));
+            if (menu->refuse_id && strcmp(menu->refuse_id, row.id) == 0) {
+                ++menu->refused;
+                return;
+            }
             if (row.size == sizeof(row) && row.version == FX_Z63_MENU2_VERSION &&
                 row.id[0] && !row.id[FX_Z63_MENU2_ID_BYTES - 1u] && row.title_zh[0] &&
                 row.title_en[0] && row.place && row.place < FX_Z63_MENU_PLACE_COUNT &&
