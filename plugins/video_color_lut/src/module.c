@@ -1328,8 +1328,10 @@ static void apply_lut_file_index(uint32_t idx)
     const char (*names)[64] = 0;
     uint32_t count = active_list_source(vcl.requested_type, &names);
     ui_ensure_cfg();
+    /* The whole field: a record with leftovers of a longer name behind the
+     * end is refused, and the choice would never be saved. */
+    zero_bytes(vcl.cfg_state.names[vcl.requested_type], VCL_CFG_NAME_MAX);
     if (idx >= count) {
-        vcl.cfg_state.names[vcl.requested_type][0] = '\0';
         vcl.ui_file_idx[vcl.requested_type] = VCL_LUT3D_FILE_OFF;
         vcl.ui_slots[vcl.requested_type] = VCL_LUT3D_OFF;
     } else {

@@ -833,10 +833,16 @@ int main(void)
               "persisted FXLUT3 carries the new strength and route");
     }
 
+    writes_before = config_write_calls;
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, VCL_LUT3D_OFF);
     check(published_view.lut_selected == 0u &&
           published_view.lut_file_idx == VCL_LUT3D_FILE_OFF,
           "LUT off clears the selected cube");
+    check(config_write_calls == writes_before + 1u &&
+          disk_cfg.names[VCL_LOG_LOG3G10][0] == '\0' &&
+          disk_cfg.strength == VCL_LUT3D_STRENGTH_50,
+          "LUT off is saved to LUT.CFG");
+
 
     uint32_t restores_before = restore_calls;
     gate_on = 0u;
@@ -953,6 +959,19 @@ int main(void)
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG, 1u);
     check(last_photo.enable == 1u && native_va == VCL_VA_ON,
           "still-photo Log with a monitor LUT turns View Assist on first");
+
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    cfg_present = 1u;
+    dir_has_red = 1u;
+    memcpy(disk_cfg.names[VCL_LOG_LOG3G10], "a_longer_name.cube", 19u);
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, 0u);
+    check(config_write_calls == 1u &&
+          text_eq(disk_cfg.names[VCL_LOG_LOG3G10], "red.cube"),
+          "a shorter file name replaces a longer one in LUT.CFG");
 
     /* N-RAW has no Log mode, so no apply cycle runs. The menu still shows what
      * LUT.CFG holds, and a choice is kept without losing the rest of it. */
