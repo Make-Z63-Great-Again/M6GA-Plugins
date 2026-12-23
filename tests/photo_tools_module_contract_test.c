@@ -646,9 +646,12 @@ static void test_stop(void)
     reset_module(1u);
     run_ms(4000u);
     press("phototls.xpan", 1u);
+    uint32_t gate_sets = gate_set_calls, persists = persist_calls;
     stop_now();
     check(restore_calls == 1u && last_routeb.selector == 0u,
           "stop restores the Port state");
+    check(gate_set_calls == gate_sets && persist_calls == persists,
+          "stop leaves the user's switch alone and does not save it as off");
     check(!row_of("phototls.raw")->used && !row_of("phototls.sdr")->used &&
               !row_of("phototls.239")->used && !row_of("phototls.xpan")->used,
           "stop removes the camera page rows");

@@ -126,9 +126,7 @@ enum {
 };
 
 enum {
-    PT_ST_OP_GATE_SET = 1,
-    PT_ST_OP_PERSIST,
-    PT_ST_OP_RESTORE,
+    PT_ST_OP_RESTORE = 1,
     PT_ST_OP_HIDE,
     PT_ST_OP_UNREGISTER,
     PT_ST_OP_CLOSE_TOOLS,
@@ -191,7 +189,6 @@ typedef struct {
     uint32_t stop_op;
     uint32_t stop_inflight;
     uint32_t stop_attempts;
-    uint32_t persist_on_stop;
     uint32_t nrow_handles[PT_NROW_COUNT];
     uint8_t nrow_vis[PT_NROW_COUNT];
     uint32_t nrow_val[PT_NROW_COUNT];
@@ -1441,10 +1438,11 @@ static void start_stop(void)
         return;
     photo.stopping = 1u;
     photo.pending_action = 0u;
-    photo.stop_op = PT_ST_OP_GATE_SET;
+    /* The switch is the user's setting: it stays as it is, and is not saved
+     * as off either. */
+    photo.stop_op = PT_ST_OP_RESTORE;
     photo.stop_inflight = 0u;
     photo.stop_attempts = 0u;
-    photo.persist_on_stop = 0u;
     photo.retry_at = 0u;
 }
 
@@ -1473,15 +1471,6 @@ static void finish_stop_reply(const FxServiceModule *api,
     if (retry)
         return;
     switch (op) {
-    case PT_ST_OP_GATE_SET:
-        photo.gate_on = 0u;
-        photo.persist_on_stop = (reply && reply->result == FX_OK &&
-                                 photo.ready && photo.gate_binding) ? 1u : 0u;
-        photo.stop_op = PT_ST_OP_PERSIST;
-        break;
-    case PT_ST_OP_PERSIST:
-        photo.stop_op = PT_ST_OP_RESTORE;
-        break;
     case PT_ST_OP_RESTORE:
         if (reply && reply->result == FX_OK)
             photo.dirty = 0u;
@@ -1540,39 +1529,6 @@ static int stop_step(const FxServiceModule *api)
     for (guard = 0u; guard < 16u; ++guard) {
         FxResult result = FX_OK;
         switch (photo.stop_op) {
-        case PT_ST_OP_GATE_SET:
-            if (!photo.ready || !photo.gate_on ||
-                !photo.gate_binding) {
-                photo.stop_op = PT_ST_OP_PERSIST;
-                continue;
-            }
-            photo.stop_attempts++;
-            result = fx_sdk_z63_gate_set(
-                &photo.client, api, photo.gate_binding,
-                PT_CATALOG_FEATURE_ID, 0u);
-            if (result == FX_OK) {
-                photo.stop_inflight = PT_ST_OP_GATE_SET;
-                return 0;
-            }
-            photo.gate_on = 0u;
-            photo.persist_on_stop = 0u;
-            photo.stop_op = PT_ST_OP_PERSIST;
-            continue;
-        case PT_ST_OP_PERSIST:
-            if (!photo.persist_on_stop || !photo.ready ||
-                !photo.gate_binding) {
-                photo.stop_op = PT_ST_OP_RESTORE;
-                continue;
-            }
-            photo.stop_attempts++;
-            result = fx_sdk_z63_gate_persist(
-                &photo.client, api, photo.gate_binding);
-            if (result == FX_OK) {
-                photo.stop_inflight = PT_ST_OP_PERSIST;
-                return 0;
-            }
-            photo.stop_op = PT_ST_OP_RESTORE;
-            continue;
         case PT_ST_OP_RESTORE:
             if (!photo.ready || !photo.dirty ||
                 !photo.tools_binding) {
@@ -1773,7 +1729,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         photo.owner = api->owner;
         photo.generation = api->generation;
         photo.phase = PT_PH_ACTIVE;
-        photo.stop_op = PT_ST_OP_GATE_SET;
+        photo.stop_op = PT_ST_OP_RESTORE;
     }
     if (api->event == FX_EVENT_STOP)
         start_stop();
