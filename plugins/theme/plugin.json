@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "theme",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",

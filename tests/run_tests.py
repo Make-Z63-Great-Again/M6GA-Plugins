@@ -1447,6 +1447,9 @@ def main() -> int:
     test_menu2_toggle_sequence()
     test_with_sdk("menu2 toggle: the row follows the saved switch",
                   "menu2_toggle_gate_test.c")
+    test_with_sdk("theme: reading again keeps the waiting choice",
+                  "theme_module_test.c",
+                  ("plugins/theme/include", "plugins/theme/include/common"))
     test_opengate_policy()
     test_desqueeze_policy_host()
     run_module_host_test("compose", "compose_module_contract_test.c")

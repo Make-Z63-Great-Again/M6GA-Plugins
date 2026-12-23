@@ -50,7 +50,7 @@ static void list(void)
     static char names[THEMES_MAX][FXD_NAME_MAX];
     const PortThemeInfo *c = theme_query(&camera) ? 0 : &camera;
     fxh_log_clear();
-    fxh_log("theme 0.3.0\r\n");
+    fxh_log("theme 0.3.1\r\n");
     if (!c) fxh_log("no camera.ui.theme service\r\n");
     fxd_keep = keep;
     const int32_t n = fxd_list("A:\\FENESTRA\\THEMES", FXD_FILES, names, 0, THEMES_MAX);
@@ -156,7 +156,7 @@ static int32_t apply(uint32_t i)
 {
     static uint32_t changes;
     uint32_t left = 0;
-    if (++changes % 8u == 0u) { fxh_log_clear(); fxh_log("theme 0.3.0 (log restarted)\r\n"); }     /* it must not fill up */
+    if (++changes % 8u == 0u) { fxh_log_clear(); fxh_log("theme 0.3.1 (log restarted)\r\n"); }     /* it must not fill up */
     show(i, "应用中...");
     fxh_sleep(1u); fxh_sleep(1u);                             /* so that both rows are on their way */
     fxh_log(i < count ? themes[i].path : "the camera's own look"); fxh_log("\r\n");
@@ -175,6 +175,13 @@ static int32_t apply(uint32_t i)
     show(i, note ? note : saved ? "已应用" : "已应用, 未保存");
     fxh_log_save();
     return q;
+}
+
+/* the row of the theme with this key, `count` when it is gone */
+static uint32_t find(uint32_t key)
+{
+    for (uint32_t i = 0; i < count; ++i) if (themes[i].key == key) return i;
+    return count;
 }
 
 static void body(void)
@@ -204,9 +211,13 @@ static void body(void)
         const uint32_t p0 = fxh_presses(ROW_THEME), p1 = fxh_presses(ROW_READ);
         if (p1 != seen1) {
             char t[40];
-            seen1 = p1; pending = 0;
+            const uint32_t own = sel >= count, key = own ? 0u : themes[sel].key;
+            seen1 = p1;
             list();
-            sel = shown();
+            /* a choice still waiting is kept and applied now; without one, or when its file is gone, show what is on */
+            const uint32_t kept = own ? count : find(key);
+            if (pending && (own || kept < count)) { sel = kept; quiet = 12u; }
+            else { pending = 0; sel = shown(); }
             (void)fxh_num(fxh_put(t, "已读取 风格数 "), count);
             show(sel, camera.abi ? t : failed(TH_NO_SERVICE));
         }
