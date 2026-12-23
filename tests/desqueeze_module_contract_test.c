@@ -168,6 +168,18 @@ int main(void) {
     CHECK(menu.live_count == 1u && shown()->value == 0u && shown()->enabled == 0u);
     CHECK(view_calls == 0u);
 
+    /* STOP gives the picture back and leaves the user's switch alone: any
+     * call that changes or saves it would be counted as unexpected. */
+    restart();
+    gate_on = 1u;
+    run(60u);
+    CHECK(rows != 0u);
+    api.event = FX_EVENT_STOP;
+    run(1u);
+    api.event = 0u;
+    run(20u);
+    CHECK(rows == 0u && clears == 1u && gate_on == 1u && menu.live_count == 0u);
+
     CHECK(menu.bad_requests == 0u && unexpected == 0u);
     printf("SUMMARY %u/%u passed\n", checks - failures, checks);
     return failures ? 1 : 0;

@@ -28,9 +28,7 @@ enum {
     DS_OP_M2_REG,
     DS_OP_M2_UPDATE,
     DS_OP_M2_POLL,
-    DS_OP_GATE_DISABLE,
-    DS_OP_STOP_GATE,
-    DS_OP_STOP_PERSIST,
+    DS_OP_STOP_VIEW,
     DS_OP_STOP_UNREGISTER,
     DS_OP_STOPPED,
 };
@@ -152,8 +150,8 @@ static int queue_ui_choice(const FxServiceModule *api, uint32_t value, uint32_t 
 }
 
 static int is_stop_op(uint32_t op) {
-    return op == DS_OP_STOP_GATE || op == DS_OP_STOP_PERSIST ||
-           op == DS_OP_STOP_UNREGISTER || op == DS_OP_STOPPED;
+    return op == DS_OP_STOP_VIEW || op == DS_OP_STOP_UNREGISTER ||
+           op == DS_OP_STOPPED;
 }
 
 static int evaluate_policy(uint32_t ratio, uint32_t *packed_rows,
@@ -227,11 +225,8 @@ static void start_stop(void) {
     desq.requested_ratio = FX_Z63_DESQ_OFF;
 }
 
-static FxResult submit_gate_set(const FxServiceModule *api, uint32_t on) {
-    return fx_sdk_z63_gate_set(
-        &desq.client, api, desq.gate_binding, FX_Z63_DESQUEEZE_ID, on);
-}
-
+/* Give the picture back, but leave the switch alone: it is the user's setting,
+ * and it has to be as they left it when the plugin runs again. */
 static int submit_stop(const FxServiceModule *api) {
     if (desq.op == DS_OP_STOPPED || desq.op == 0u) {
         desq.stopped = 1u;
@@ -239,19 +234,11 @@ static int submit_stop(const FxServiceModule *api) {
         return 0;
     }
     if (!is_stop_op(desq.op))
-        desq.op = DS_OP_STOP_GATE;
-    if (desq.op == DS_OP_STOP_GATE) {
-        if (desq.gate_binding && desq.gate_on) {
-            (void)submit_gate_set(api, 0u);
-            return 0;
-        }
-        desq.gate_on = 0u;
-        desq.op = DS_OP_STOP_UNREGISTER;
-    }
-    if (desq.op == DS_OP_STOP_PERSIST) {
-        if (desq.gate_binding && desq.ready) {
-            (void)fx_sdk_z63_gate_persist(
-                &desq.client, api, desq.gate_binding);
+        desq.op = DS_OP_STOP_VIEW;
+    if (desq.op == DS_OP_STOP_VIEW) {
+        if (desq.view_binding && desq.published_ratio != FX_Z63_DESQ_OFF) {
+            (void)fx_sdk_z63_desqueeze_clear(
+                &desq.client, api, desq.view_binding);
             return 0;
         }
         desq.op = DS_OP_STOP_UNREGISTER;
@@ -337,11 +324,7 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             } else {
                 desq.op = DS_OP_ACTIVE;
             }
-        } else if (op == DS_OP_STOP_GATE) {
-            desq.gate_on = 0u;
-            desq.op = (desq.ready && desq.gate_binding) ?
-                          DS_OP_STOP_PERSIST : DS_OP_STOP_UNREGISTER;
-        } else if (op == DS_OP_STOP_PERSIST) {
+        } else if (op == DS_OP_STOP_VIEW) {
             desq.op = DS_OP_STOP_UNREGISTER;
         } else if (op == DS_OP_STOP_UNREGISTER) {
             desq.op = DS_OP_STOPPED;
@@ -412,16 +395,8 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             desq.op = DS_OP_ACTIVE;
         }
         break;
-    case DS_OP_GATE_DISABLE:
-        desq.gate_on = 0u;
-        desq.op = DS_OP_ACTIVE;
-        break;
-    case DS_OP_STOP_GATE:
-        desq.gate_on = 0u;
-        desq.op = (desq.ready && desq.gate_binding) ?
-                      DS_OP_STOP_PERSIST : DS_OP_STOP_UNREGISTER;
-        break;
-    case DS_OP_STOP_PERSIST:
+    case DS_OP_STOP_VIEW:
+        desq.published_ratio = FX_Z63_DESQ_OFF;
         desq.op = DS_OP_STOP_UNREGISTER;
         break;
     case DS_OP_STOP_UNREGISTER:
@@ -518,9 +493,6 @@ int fenestra_module_entry(const FxModuleServices *base) {
         break;
     case DS_OP_ACTIVE:
         return submit_active(api);
-    case DS_OP_GATE_DISABLE:
-        (void)submit_gate_set(api, 0u);
-        break;
     default:
         desq.op = DS_OP_OPEN_MENU;
         break;
