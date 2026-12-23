@@ -39,7 +39,7 @@ RAW 不裁切切换、Route B 2.39:1 / 65:24 私有宽幅，以及从 Port 搬�
 
 | `FX_EVENT_ACTION` 值 | 含义 | v2 操作 |
 | ---: | --- | --- |
-| 1 / 2 | SDR JPEG / SDR HEIF | `WRITE_TONE(HLG/SDR)` 写原厂 Tone 键；HEIF 偏好本身只经 `REPORT(SDR_HEIF)` 发布 |
+| 1 / 2 | SDR JPEG / SDR HEIF | 都用 `WRITE_TONE(SDR)` 写原厂 Tone 键（HLG 只能拍 HEIF）；HEIF 偏好本身只经 `REPORT(SDR_HEIF)` 发布 |
 | 3 / 4 / 5 / 6 | FX / DX / 16:9 / 1:1 | `WRITE_AREA(0/1/4/8)` 写原厂画幅键（Port 写 + 回读 + 失败恢复），再 `REPORT` |
 | 7 | 切换 RAW 不裁切 | 纯插件决定：只 `REPORT(RAW_UNCROPPED)`，不写原厂键 |
 | 8 | 恢复原厂状态 | `RESTORE` |

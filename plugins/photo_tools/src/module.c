@@ -711,14 +711,15 @@ static int submit_pending_action(const FxServiceModule *api)
             drop_pending(api);
             return 0;
         }
-        /* SDR HEIF needs tone mode SDR; JPEG restores HLG. The Port writes
-         * the stock tone key with read-back; the selection itself is ours. */
+        /* Both choices sit under the camera's SDR row, so both need tone mode
+         * SDR: in HLG the camera only writes HEIF. The Port writes the stock
+         * tone key with read-back; the selection itself is ours. */
         photo.apply_kind = PT_APPLY_WRITE_TONE;
         photo.apply_value = heif ? 1u : 0u;
         photo.apply_attempts++;
         result = fx_sdk_z63_photo_tools_write_tone(
             &photo.client, api, photo.tools_binding,
-            heif ? PT_TONE_MODE_SDR : PT_TONE_MODE_HLG);
+            PT_TONE_MODE_SDR);
         return stage_wait(api, result, PT_PH_APPLY_REPLY);
     }
 

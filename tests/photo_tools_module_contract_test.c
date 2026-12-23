@@ -484,9 +484,18 @@ static void test_sdr(void)
               value_of("phototls.sdr") == 1u,
           "HEIF sets tone mode SDR and publishes the choice");
     press("phototls.sdr", 0u);
-    check(tone_calls == 2u && last_tone_mode == PT_TONE_MODE_HLG &&
+    check(tone_calls == 2u && last_tone_mode == PT_TONE_MODE_SDR &&
               last_report_flags == 0u && value_of("phototls.sdr") == 0u,
-          "JPEG goes back");
+          "JPEG drops HEIF and stays in tone mode SDR");
+
+    /* After a restart the row already shows JPEG while the camera is in HLG:
+     * choosing JPEG again must still leave HLG. */
+    reset_module(1u);
+    run_ms(4000u);
+    press("phototls.sdr", 0u);
+    check(tone_calls == 1u && last_tone_mode == PT_TONE_MODE_SDR &&
+              value_of("phototls.sdr") == 0u,
+          "JPEG leaves HLG");
 
     reset_module(1u);
     status_now.flags &= ~FX_Z63_PT_F_SDR_PREIMAGE;
