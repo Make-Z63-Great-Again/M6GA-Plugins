@@ -273,7 +273,11 @@ def test_plugin_manifests(release_by_id: dict[str, dict]) -> None:
               f"default={switch.get('default')}")
         asked = int(manifest.get("required", "0"), 16)
         source = "".join(p.read_text(encoding="utf-8-sig") for p in
-                         sorted((plugin_dir / "src").glob("*.c")))
+                         sorted((plugin_dir / "src").glob("*.c")) +
+                         sorted((plugin_dir / "include").glob("*.h")))
+        row_id = manifest.get("menu", {}).get("id")
+        check(f"{tag}: menu id is a row the plugin declares",
+              row_id is None or f'"{row_id}"' in source, f"id={row_id}")
         if tag in ("prores_ctrl", "nraw_tier", "wav_shutter"):
             check(f"{tag}: does not ask for the patch capability",
                   not asked & 0x20000, f"required={asked:#x}")

@@ -29,7 +29,7 @@
     "group": "video"
   },
   "menu": {
-    "id": "desq.mode",
+    "id": "desq.ratio",
     "place": "cat_video",
     "order": 30,
     "title_zh": "变形镜头监看",
