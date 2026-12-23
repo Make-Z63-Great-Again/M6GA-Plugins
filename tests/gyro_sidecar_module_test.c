@@ -1,5 +1,6 @@
 /* gyro_sidecar against stand-ins for the gate, menu, card and motion services:
- * it has to finish its start-up, read the status and follow the switch. */
+ * it has to finish its start-up, read the status, follow the switch and write
+ * one file for each recording the Port hands out. */
 #include "menu2_fake_host.h"
 
 #include <stdio.h>
@@ -26,6 +27,134 @@ static unsigned checks, failures;
             printf("FAIL line %u: %s\n", (unsigned)__LINE__, #expr);      \
         }                                                                 \
     } while (0)
+
+/* Recordings the Port has ready, and the card. */
+typedef struct {
+    char path[64];
+    uint32_t samples, read;
+} Clip;
+typedef struct {
+    char path[64], text[16384];
+    uint32_t bytes, used, open;
+} CardFile;
+static Clip clips[4];
+static CardFile card[8];
+static uint32_t clip_count, clip_first, touched_while_open;
+
+static CardFile *card_find(const char *path) {
+    for (uint32_t i = 0u; i < 8u; ++i)
+        if (card[i].used && strcmp(card[i].path, path) == 0) return &card[i];
+    return 0;
+}
+
+static void clip_add(const char *path, uint32_t samples) {
+    Clip *clip = &clips[clip_count++];
+    memset(clip, 0, sizeof(*clip));
+    (void)snprintf(clip->path, sizeof(clip->path), "%s", path);
+    clip->samples = samples;
+}
+
+static CardFile *card_open(void) {
+    for (uint32_t i = 0u; i < 8u; ++i)
+        if (card[i].used && card[i].open) return &card[i];
+    return 0;
+}
+
+static void clip_answer(const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ63GyroClipRequest wanted;
+    int have = clip_first < clip_count;
+    Clip *clip = &clips[have ? clip_first : 0u];
+    if (q->arg[2] == FX_Z63_GYRO_CLIP_GET) {
+        FxZ63GyroClip out;
+        if (!have) return;
+        memset(&out, 0, sizeof(out));
+        out.id = clip_first + 100u;
+        out.samples = clip->samples;
+        out.start_ticks = 5000u;
+        out.tick_hz = 24000000u;
+        memcpy(out.path, clip->path, sizeof(clip->path));
+        memcpy(a->data, &out, sizeof(out));
+        a->bytes = (uint32_t)sizeof(out);
+        a->value[0] = 1u;
+        return;
+    }
+    memcpy(&wanted, q->data, sizeof(wanted));
+    if (!have || wanted.id != clip_first + 100u) {
+        a->result = (uint32_t)FX_STALE;
+    } else if (q->arg[2] == FX_Z63_GYRO_CLIP_RELEASE) {
+        ++clip_first;
+    } else {
+        uint32_t n = 0u;
+        for (; n < wanted.max_samples && clip->read < clip->samples; ++n) {
+            FxZ63GyroSampleWire wire;
+            memset(&wire, 0, sizeof(wire));
+            wire.ticks = 5000u + clip->read++;
+            wire.v[0] = (int16_t)(clip_first + 1u);
+            memcpy(a->data + n * sizeof(wire), &wire, sizeof(wire));
+        }
+        a->value[0] = n;
+        a->bytes = n * (uint32_t)sizeof(FxZ63GyroSampleWire);
+    }
+}
+
+static void file_answer(const FxServiceRequest *q, FxServiceReply *a) {
+    const char *name = (const char *)q->data;
+    CardFile *file = card_open();
+    if (q->arg[2] == FX_Z63_GYRO_FILE_OPEN) {
+        CardFile *slot = card;
+        while (slot->used) ++slot;
+        if (file) ++touched_while_open;
+        memset(slot, 0, sizeof(*slot));
+        (void)snprintf(slot->path, sizeof(slot->path), "%s", name);
+        slot->used = slot->open = 1u;
+        a->value[0] = 9u;
+    } else if (q->arg[2] == FX_Z63_GYRO_FILE_WRITE) {
+        FxZ63GyroFileWrite write;
+        memcpy(&write, q->data, sizeof(write));
+        if (!file || write.handle != 9u) {
+            a->result = (uint32_t)FX_STALE;
+            return;
+        }
+        CHECK(file->bytes + write.bytes < sizeof(file->text));
+        memcpy(file->text + file->bytes, write.data, write.bytes);
+        file->bytes += write.bytes;
+    } else if (q->arg[2] == FX_Z63_GYRO_FILE_CLOSE) {
+        if (file) file->open = 0u;
+        else a->result = (uint32_t)FX_STALE;
+    } else if (q->arg[2] == FX_Z63_GYRO_FILE_REMOVE) {
+        CardFile *old = card_find(name);
+        if (old && old->open) ++touched_while_open;
+        if (old) old->used = 0u;
+        else a->value[0] = 2u;
+    } else {
+        CardFile *from = card_find(name);
+        const char *to = name + FX_Z63_GYRO_PATH_BYTES;
+        if (!from || card_find(to)) a->value[0] = 3u;
+        else (void)snprintf(from->path, sizeof(from->path), "%s", to);
+    }
+}
+
+/* Rows in the finished file of recording `mark`; 0 if anything in it is wrong. */
+static uint32_t rows_of(const char *path, uint32_t mark) {
+    const CardFile *file = card_find(path);
+    const char *at = file ? strstr(file->text, "t,gx,gy,gz\n") : 0;
+    uint32_t rows = 0u;
+    if (!at || file->open || strncmp(file->text, "GYROFLOW IMU LOG\n", 17u)) return 0u;
+    for (at += 11; *at; ++rows) {
+        char want[64];
+        int n = snprintf(want, sizeof(want), "%u,%u,0,0\n", rows, mark);
+        if (strncmp(at, want, (size_t)n)) return 0u;
+        at += n;
+    }
+    return rows;
+}
+
+static uint32_t unfinished_files(void) {
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < 8u; ++i)
+        n += card[i].used && (card[i].open || strstr(card[i].path, ".tmp"));
+    return n;
+}
 
 static void answer(void) {
     const FxServiceRequest *q = &exchange.request;
@@ -72,8 +201,10 @@ static void answer(void) {
             ++gate_saves;
         }
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == MOTION_BINDING) {
-        ++status_calls;
         a.result = (uint32_t)FX_OK;
+        if (q->arg[2] == FX_Z63_GYRO_STATUS) ++status_calls;
+        else if (q->arg[2] >= FX_Z63_GYRO_CLIP_GET) clip_answer(q, &a);
+        else if (q->arg[2] >= FX_Z63_GYRO_FILE_OPEN) file_answer(q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == CARD_BINDING) {
         a.result = (uint32_t)FX_OK;
     }
@@ -106,6 +237,14 @@ int main(void) {
     gate_on = 1u;
     run(20000u);
     CHECK(card_opens == 1u && motion_opens == 1u && status_calls >= 1u);
+
+    /* Two recordings are ready: each gets its own file, with all its samples. */
+    clip_add("A:\\DCIM\\100NZ6_3\\DSC_0001.~OV", 500u);
+    clip_add("A:\\DCIM\\100NZ6_3\\DSC_0002.~EV", 70u);
+    run(5000u);
+    CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv", 1u) == 500u);
+    CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0002.gcsv", 2u) == 70u);
+    CHECK(clip_first == 2u && !unfinished_files() && !touched_while_open);
 
     /* Off again: the motion service is given back. */
     gate_on = 0u;

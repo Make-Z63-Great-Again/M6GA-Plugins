@@ -8,7 +8,6 @@
 
 enum {
     GW_POLL = 0,
-    GW_PATH,
     GW_REMOVE_TEMP,
     GW_OPEN,
     GW_HEADER,
@@ -18,21 +17,22 @@ enum {
     GW_REMOVE_FINAL,
     GW_RENAME,
     GW_REMOVE_FAILED,
-    GW_PUBLISH,
-    GW_CLIP_DONE
+    GW_RELEASE,
+    GW_PUBLISH
 };
 
 static void reset_clip(GyroClipWriter *w)
 {
     w->step = GW_POLL;
-    w->need_clip = 0u;
+    w->clip_open = 0u;
+    w->next_sample = 0u;
+    w->sample_count = 0u;
     w->failed = 0u;
     w->file_open = 0u;
     w->rows = 0u;
     w->pending_rows = 0u;
     w->batch_bytes = 0u;
     w->header_length = 0u;
-    w->video_path[0] = '\0';
     w->path[0] = '\0';
     w->temp[0] = '\0';
     w->results = gyro_sidecar_clip_results_begin();
@@ -54,23 +54,29 @@ static void note_result(GyroClipWriter *w, uint32_t *slot, uint32_t rc)
     w->last_error = gyro_sidecar_record_io_result(slot, w->last_error, rc);
 }
 
-/* The recording has ended: check what is known about it, then start its file. */
-static void begin_clip(GyroClipWriter *w)
+/* A finished recording: check what is known about it, then start its file. */
+static void begin_clip(GyroClipWriter *w, const FxZ63GyroClip *clip)
 {
-    w->step = GW_POLL;
-    if (!w->need_clip)
-        return;
-    w->path[0] = '\0';
-    if (gyro_sidecar_movie_file(w->video_path))
-        (void)gyro_sidecar_derive_path(w->video_path, w->path,
-                                       sizeof(w->path));
+    reset_clip(w);
+    w->clip = clip->id;
+    w->clip_open = 1u;
+    w->start_ticks = clip->start_ticks;
+    w->tick_hz = clip->tick_hz;
+    w->dropped = clip->dropped;
+    w->step = GW_RELEASE;
+    if (!clip->samples && !clip->dropped)
+        return;    /* the camera started and stopped without recording */
+    ++w->clips_seen;
+    w->last_error = 0u;
+    if (clip->path[0])
+        ++w->paths_seen;
+    if (gyro_sidecar_movie_file(clip->path))
+        (void)gyro_sidecar_derive_path(clip->path, w->path, sizeof(w->path));
     gyro_sidecar_stop_plan plan = gyro_sidecar_plan_stop(
-        w->path, w->status.ring_count, w->status.start_ticks,
-        w->status.tick_hz);
+        w->path, clip->samples, clip->start_ticks, clip->tick_hz);
     if (plan.status != GYRO_SIDECAR_STOP_READY) {
         note_result(w, &w->results.open_rc, (uint32_t)FX_STATE);
         w->failed = 1u;
-        w->step = GW_PUBLISH;
         return;
     }
     memcpy(w->temp, plan.temp, sizeof(w->temp));
@@ -89,12 +95,9 @@ static void fill_publish(const GyroClipWriter *w, FxZ63GyroPublish *publish)
     publish->write_rc = w->results.write_rc;
     publish->close_rc = w->results.close_rc;
     publish->commit_rc = w->results.commit_rc;
-    publish->video_start_events = w->start_events;
-    publish->video_end_events = w->end_events;
-    publish->path_captured = w->status.path_captured;
-    publish->last_movie_state = w->status.movie_state;
-    publish->last_live = w->was_live;
-    publish->route_installed = w->status.route_installed;
+    publish->video_start_events = w->clips_seen;
+    publish->video_end_events = w->clips_seen;
+    publish->path_captured = w->paths_seen;
 }
 
 int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
@@ -105,10 +108,7 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
         return 0;
     switch (w->step) {
     case GW_POLL:
-        result = fx_sdk_z63_gyro_status_v2(client, api, binding);
-        break;
-    case GW_PATH:
-        result = fx_sdk_z63_gyro_video_path(client, api, binding);
+        result = fx_sdk_z63_gyro_clip_get(client, api, binding);
         break;
     case GW_REMOVE_TEMP:
     case GW_REMOVE_FAILED:
@@ -123,8 +123,8 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
                                             w->header, w->header_length);
         break;
     case GW_SAMPLES:
-        result = fx_sdk_z63_gyro_samples(client, api, binding,
-                                         GYRO_WRITER_READ_SAMPLES);
+        result = fx_sdk_z63_gyro_clip_samples(client, api, binding, w->clip,
+                                              GYRO_WRITER_READ_SAMPLES);
         break;
     case GW_BATCH:
         result = fx_sdk_z63_gyro_file_write(client, api, binding, w->fd,
@@ -146,8 +146,8 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
         result = fx_sdk_z63_gyro_publish(client, api, binding, &publish);
         break;
     }
-    case GW_CLIP_DONE:
-        result = fx_sdk_z63_gyro_clip_done(client, api, binding);
+    case GW_RELEASE:
+        result = fx_sdk_z63_gyro_clip_release(client, api, binding, w->clip);
         break;
     default:
         w->step = GW_POLL;
@@ -156,67 +156,58 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
     return result == FX_OK;
 }
 
-static void take_status(GyroClipWriter *w, const FxServiceModule *api,
-                        const FxServiceReply *reply)
+static void take_clip(GyroClipWriter *w, const FxServiceModule *api,
+                      const FxServiceReply *reply)
 {
-    w->retry_at = api->time_ms + GYRO_WRITER_POLL_MS;
-    if (reply->bytes != (uint32_t)sizeof(w->status))
-        return;
-    memcpy(&w->status, reply->data, sizeof(w->status));
-    gyro_sidecar_tick_events events = gyro_sidecar_tick_events_for(
-        w->status.movie_state, w->was_live);
-    w->was_live = events.live;
-    if (events.started) {
-        ++w->start_events;
-        reset_clip(w);
-        w->last_error = 0u;
-    }
-    if (events.ended) {
-        ++w->end_events;
-        w->need_clip = 1u;
-        w->retry_at = 0u;
-    }
-    if (w->status.path_sequence != w->path_sequence) {
-        w->retry_at = 0u;
-        w->step = GW_PATH;
+    FxZ63GyroClip clip;
+    if (!reply->value[0] || reply->bytes != (uint32_t)sizeof(clip)) {
+        w->retry_at = api->time_ms + GYRO_WRITER_POLL_MS;
         return;
     }
-    begin_clip(w);
+    memcpy(&clip, reply->data, sizeof(clip));
+    clip.path[sizeof(clip.path) - 1u] = '\0';
+    begin_clip(w, &clip);
+}
+
+/* Whole rows only, as many as fit. Samples left over start the next batch. */
+static void fill_batch(GyroClipWriter *w)
+{
+    while (w->next_sample < w->sample_count) {
+        const FxZ63GyroSampleWire *sample = &w->samples[w->next_sample];
+        const int16_t axes[6] = {
+            sample->v[0], sample->v[1], sample->v[2], 0, 0, 0,
+        };
+        uint64_t relative = 0u;
+        if (gyro_sidecar_relative_ticks(sample->ticks, w->start_ticks,
+                                        &relative)) {
+            int line = gyro_sidecar_format_row(
+                (char *)w->batch + w->batch_bytes,
+                sizeof(w->batch) - w->batch_bytes, relative, axes);
+            if (line < 0) {
+                w->step = GW_BATCH;
+                return;
+            }
+            w->batch_bytes += (uint32_t)line;
+            ++w->pending_rows;
+        }
+        ++w->next_sample;
+    }
+    w->step = GW_SAMPLES;
 }
 
 static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
 {
-    uint32_t count = reply->bytes / (uint32_t)sizeof(FxZ63GyroSampleWire);
+    uint32_t count = reply->bytes / (uint32_t)sizeof(w->samples[0]);
+    if (count > GYRO_WRITER_READ_SAMPLES)
+        count = GYRO_WRITER_READ_SAMPLES;
+    w->next_sample = 0u;
+    w->sample_count = count;
     if (!count) {
-        w->step = GW_CLOSE;
+        w->step = w->batch_bytes ? GW_BATCH : GW_CLOSE;
         return;
     }
-    w->batch_bytes = 0u;
-    w->pending_rows = 0u;
-    for (uint32_t i = 0u; i < count; ++i) {
-        FxZ63GyroSampleWire sample;
-        uint64_t relative = 0u;
-        memcpy(&sample, reply->data + i * (uint32_t)sizeof(sample),
-               sizeof(sample));
-        if (!gyro_sidecar_relative_ticks(sample.ticks, w->status.start_ticks,
-                                         &relative))
-            continue;
-        const int16_t axes[6] = {
-            sample.v[0], sample.v[1], sample.v[2], 0, 0, 0,
-        };
-        int line = gyro_sidecar_format_row(
-            (char *)w->batch + w->batch_bytes,
-            sizeof(w->batch) - w->batch_bytes, relative, axes);
-        if (line < 0) {
-            note_result(w, &w->results.write_rc, (uint32_t)FX_BOUNDS);
-            w->failed = 1u;
-            w->step = GW_CLOSE;
-            return;
-        }
-        w->batch_bytes += (uint32_t)line;
-        ++w->pending_rows;
-    }
-    w->step = w->batch_bytes ? GW_BATCH : GW_SAMPLES;
+    memcpy(w->samples, reply->data, count * (uint32_t)sizeof(w->samples[0]));
+    fill_batch(w);
 }
 
 void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
@@ -225,21 +216,12 @@ void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
     uint32_t value = (uint32_t)reply->value[0];
     if (reply->result != FX_OK) {
         reset_clip(w);
-        w->was_live = 0u;
         w->retry_at = api->time_ms + GYRO_WRITER_RETRY_MS;
         return;
     }
     switch (w->step) {
     case GW_POLL:
-        take_status(w, api, reply);
-        return;
-    case GW_PATH:
-        if (reply->bytes == GYRO_SIDECAR_MOVIE_PATH_MAX) {
-            memcpy(w->video_path, reply->data, sizeof(w->video_path));
-            w->video_path[sizeof(w->video_path) - 1u] = '\0';
-        }
-        w->path_sequence = value;
-        begin_clip(w);
+        take_clip(w, api, reply);
         return;
     case GW_REMOVE_TEMP:
         w->step = GW_OPEN;
@@ -248,7 +230,7 @@ void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
         if ((int32_t)value < 0) {
             note_result(w, &w->results.open_rc, value);
             w->failed = 1u;
-            w->step = GW_PUBLISH;
+            w->step = GW_RELEASE;
             return;
         }
         w->fd = value;
@@ -264,10 +246,17 @@ void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
             w->step = GW_CLOSE;
             return;
         }
-        if (w->step == GW_BATCH)
-            w->rows += w->pending_rows;
+        if (w->step == GW_HEADER) {
+            w->step = GW_SAMPLES;
+            return;
+        }
+        w->rows += w->pending_rows;
         w->pending_rows = 0u;
-        w->step = GW_SAMPLES;
+        w->batch_bytes = 0u;
+        if (w->sample_count)
+            fill_batch(w);
+        else
+            w->step = GW_CLOSE;
         return;
     case GW_SAMPLES:
         take_samples(w, reply);
@@ -283,13 +272,14 @@ void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
     case GW_RENAME:
         note_result(w, &w->results.commit_rc, value);
         (void)gyro_sidecar_commit_clip(value == 0u, &w->clips_done);
-        w->step = value ? GW_REMOVE_FAILED : GW_PUBLISH;
+        w->step = value ? GW_REMOVE_FAILED : GW_RELEASE;
         return;
     case GW_REMOVE_FAILED:
-        w->step = GW_PUBLISH;
+        w->step = GW_RELEASE;
         return;
-    case GW_PUBLISH:
-        w->step = GW_CLIP_DONE;
+    case GW_RELEASE:
+        w->clip_open = 0u;
+        w->step = GW_PUBLISH;
         return;
     default:
         reset_clip(w);

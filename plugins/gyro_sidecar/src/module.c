@@ -21,7 +21,7 @@ static const M6gaMenu2Spec k_m2_spec = {
  *
  * Policy decisions stay in gyro_sidecar_policy.c. All runtime effects go
  * through copied FxModuleServices requests:
- *   camera.motion.gyro  v1 status, samples and the .gcsv file
+ *   camera.motion.gyro  v1 status, recordings and the .gcsv file
  *   card.files          v1 provider query
  *   z63.menu            v1 row registration/show/dispatch
  *   z63.gate            v1 GET/SET/PERSIST
