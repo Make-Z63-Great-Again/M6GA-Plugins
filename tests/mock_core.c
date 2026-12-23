@@ -227,7 +227,8 @@ static void serve(void)
     ++mock_requests;
     memset(a, 0, sizeof *a);
     FxResult r = FX_ARGUMENT;
-    if (q->operation == FX_S_UI) { CHECK(is(menu, "std")); r = ui(q, a); }
+    if (q->operation == FX_S_QUERY) r = FX_OK;
+    else if (q->operation == FX_S_UI) { CHECK(is(menu, "std")); r = ui(q, a); }
     else if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_OPEN) {
         const char *n = (const char *)q->data;
         int have = is(n, "card.files") ? !is(card, "none") : is(n, "z63.menu") ? is(menu, "v2") : mock_service(n, 0, 0, 0) == FX_OK;

@@ -17,6 +17,8 @@ typedef struct {
     const char *cfg;                     /* file name in A:\FENESTRA\ for the digits; 0 with load and save */
     uint32_t rows, order;                /* 1..FXP_ROWS; FX_PHOTO_ORDER_... */
     uint8_t *window; uint32_t window_bytes;      /* memory for rows of the picture; every picture overwrites it */
+    uint32_t band;                           /* most rows fxp_next gives at a time, 0: as many as fit. The work on one band is one
+                                                run of the module; the Core stops it after 100 ms, and the camera is slow */
     uint32_t (*count)(uint32_t row);     /* how many choices, at most 10 when saved as digits */
     const char *(*label)(uint32_t row);
     const char *(*choice)(uint32_t row, uint32_t value);

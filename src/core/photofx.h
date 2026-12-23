@@ -49,12 +49,15 @@ typedef struct {
     int16_t e[4][3][PFX_MAX], out[3][PFX_MAX];
     uint8_t shine[256];                      /* how much a luma counts as a light source */
     uint8_t keep[256u * 256u];               /* [cr][cb]: how much of the colour stays */
-    uint32_t keep_made;
+    uint32_t keep_made, keep_for, keep_next;
 } PfxWork;
 
 /* with a ring: rows before `end` are in it now */
 static inline void pfx_have(PfxWork *k, uint32_t end) { k->im.end = end; }
 /* 0 when the picture or the settings leave nothing to do */
+/* The table of the colour that stays, `rows` of its 256 rows at a time: again while the answer is 1. pfx_begin makes what
+ * is missing at once, which is too long for a module on the camera (see fxh_breathe). */
+int pfx_keep(PfxWork *k, uint32_t keep, uint32_t rows);
 int pfx_begin(PfxWork *k, const PfxImage *im, const PfxSet *set, uint32_t top);
 /* the next `count` rows, in place; rows below them must still hold the camera's picture */
 void pfx_rows(PfxWork *k, uint32_t count);

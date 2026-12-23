@@ -43,7 +43,10 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
     for (uint32_t r = 0; r < h; r += block) {
         const uint64_t at = (uint64_t)(r % ring) * w;
         const uint32_t n = h - r < block ? h - r : block, next = r + ring;
-        pfx_rows(&memory, n);
+        for (uint32_t i = 0; i < n; i += 4u) {                /* one run of the module may not take long */
+            if (i) fxh_breathe();
+            pfx_rows(&memory, n - i < 4u ? n - i : 4u);
+        }
         if (!fxp_write(r, n, window + at, c + at, w)) break;
         if (next < h) {                                       /* the next block takes the place of the finished one */
             const uint32_t m = h - next < block ? h - next : block;
@@ -56,6 +59,10 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
 
 static int apply(void)
 {
+    while (pfx_keep(&memory, fxp_set[2], 16u)) {
+        fxh_breathe();
+        if (fxh_stopping()) return 1;
+    }
     live = fxp_set[0] | fxp_set[1] << 4 | fxp_set[2] << 8;
     return 1;
 }
@@ -73,7 +80,7 @@ static const char *choice(uint32_t row, uint32_t v)
 
 static void body(void)
 {
-    static const FxpModule m = {.version = "lens-effects 0.3.0", .cfg = "PHOTOFX.CFG", .rows = 3u,
+    static const FxpModule m = {.version = "lens-effects 0.3.1", .cfg = "PHOTOFX.CFG", .rows = 3u,
                                 .order = FX_PHOTO_ORDER_LENS, .window = window,
                                 .window_bytes = sizeof window, .count = count, .label = label, .choice = choice,
                                 .on = on, .apply = apply, .work = work};

@@ -143,21 +143,24 @@ static void expand(PfxWork *k, PfxLevel *l, uint32_t y, int16_t (*out)[PFX_MAX])
 }
 
 /* ---- settings ---- */
-static void keep_table(PfxWork *k, uint32_t keep)
+int pfx_keep(PfxWork *k, uint32_t keep, uint32_t rows)
 {
-    if (k->keep_made == keep) return;
+    if (!keep || keep >= PFX_KEEPS || k->keep_made == keep) return 0;
+    if (k->keep_next >= 256u || k->keep_for != keep) { k->keep_made = 0; k->keep_for = keep; k->keep_next = 0; }
     /* middle of the hue range in the Cb Cr plane (cos, sin), cosine of the angle where it ends and where it is
        full: red 104 (skin is near 135 and goes grey), yellow 164, green 214, blue 333 degrees */
     static const float hue[PFX_KEEPS][4] = {{0}, {-0.2419f, 0.9703f, 0.8910f, 0.9613f}, {-0.9613f, 0.2756f, 0.8480f, 0.9511f},
                                             {-0.8290f, -0.5592f, 0.7431f, 0.8829f}, {0.8910f, -0.4540f, 0.7660f, 0.8988f}};
     const float *q = hue[keep];
-    for (uint32_t r = 0; r < 256; ++r)
-        for (uint32_t b = 0; b < 256; ++b) {
+    for (; rows && k->keep_next < 256u; --rows, ++k->keep_next)
+        for (uint32_t r = k->keep_next, b = 0; b < 256; ++b) {
             float x = (float)b - 128.0f, y = (float)r - 128.0f, m = rootf(x * x + y * y), v = 0;
             if (m > 6.0f) v = smooth(((x * q[0] + y * q[1]) / m - q[2]) / (q[3] - q[2])) * smooth((m - 6.0f) / 14.0f);
             k->keep[r * 256u + b] = (uint8_t)(v * 255.0f + 0.5f);
         }
+    if (k->keep_next < 256u) return 1;
     k->keep_made = keep;
+    return 0;
 }
 
 int pfx_begin(PfxWork *k, const PfxImage *im, const PfxSet *set, uint32_t top)
@@ -187,7 +190,7 @@ int pfx_begin(PfxWork *k, const PfxImage *im, const PfxSet *set, uint32_t top)
     }
     if (set->mist)
         for (uint32_t i = 0; i < 256; ++i) k->shine[i] = (uint8_t)(smooth(((float)i - 120.0f) / 135.0f) * 255.0f + 0.5f);
-    if (set->keep) keep_table(k, set->keep);
+    (void)pfx_keep(k, set->keep, 256u);                                     /* nothing left to do when it was made before */
     if (set->mini) {
         static const float middle[PFX_MINIS] = {0, 0.5f, 0.34f, 0.66f};     /* from the scene's top */
         k->across = top == PFX_RIGHT || top == PFX_LEFT;
