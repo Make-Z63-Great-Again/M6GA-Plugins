@@ -17,6 +17,19 @@
 - 需要 Port 提供 `FX_Z63_GYRO_CLIP_GET/SAMPLES/RELEASE`。旧 Port 会拒绝这些请求，
   插件不写文件。
 
+## 状态记录
+
+`FENESTRA/GYROSTAT.TXT` 记下这次开机以来看到和做了什么，用来查“为什么没有
+`.gcsv`”。插件运行后写一次，每次录像处理完再写一次，录像进行中不写。需要 Port
+提供 `FX_Z63_GYRO_TRACE`，旧 Port 没有这个文件，其他功能不变。写卡连续失败三次后
+不再尝试。
+
+- `port`：功能是否打开、采样点是否接上、当前录像状态。
+- `sensor`：采样点在各个录像状态下执行的次数，`kept` 是留下的样本数。
+- `clip`：最近 4 条录像的样本数、行数、时间跨度、各步写卡结果和视频文件名。
+- `open`：最近 7 次相机新建或打开的文件，`named=1` 表示用作录像名字。
+- `state`：最近 12 次录像状态变化（0 空闲，1 开始，2 录像，3 停止）。
+
 ## 已知限制
 
 - Port 的样本缓冲最多 65535 个。装满后的样本不记录，文件只有前面一段，时间仍然
@@ -32,7 +45,7 @@
 
 插件只保留可在主机独立验证的业务规则：
 
-- **视频与路径**：仅接受 `.mov`（大小写不敏感）与原厂录制临时后缀
+- **视频与路径**：仅接受 `.mov`、`.nev`（大小写不敏感）与原厂录制临时后缀
   `.~OV` / `.~EV` / `.~P4`，路径长度 12..259；从 96 字节路径窗口推导同名
   `.gcsv`（文件名含后缀 < 16、目录/文件名保留原分隔符），再把 `.gcsv`
   换成同目录 `.tmp`。
@@ -73,14 +86,14 @@ seqlock、环形存储区与缓冲、每条录像的名字和起点、卡文件 
 
 ## 清单与入口
 
-- 插件 ID：`gyro_sidecar`；版本：`0.2.0`；开关 `switch.default=false`，
+- 插件 ID：`gyro_sidecar`；版本：`0.3.0`；开关 `switch.default=false`，
   关闭时保持原厂路径。
 - 依赖服务：`camera.motion.gyro`（状态/打开绑定与 hook 状态）、
   `card.files`（`.tmp` 打开/写入/关闭/删除/改名）、`z63.menu`（导出页与
   开关行）、`z63.gate`（功能门控与 APP_READY 准入）。Port 门控 catalog id
   仍为 `gyro_gcsv`。
 - 入口：`src/module.c` 导出 `fenestra_module_entry`，负责开关、菜单和停止；
-  `src/gyro_clip_writer.c` 负责写文件；纯策略在 `src/gyro_sidecar_policy.c`，
+  `src/gyro_clip_writer.c` 负责写文件，`src/gyro_status_record.c` 写状态记录；纯策略在 `src/gyro_sidecar_policy.c`，
   不依赖 SDK 头、无全局状态、无动态内存。
 - 停用方式：保持开关关闭，或不安装 / 将 `gyro_sidecar.wlm` 重命名为
   `.wlm.disabled`。
@@ -103,4 +116,5 @@ seqlock、环形存储区与缓冲、每条录像的名字和起点、卡文件 
 
 已通过 host 测试（含连续录像、写卡失败、Port 忙、写入中途停止和关开关）与脱敏检查。
 模拟器没有陀螺仪和录像流水线，真实采样、录像结束写卡和 Gyroflow 里的效果都还没有
-在真机上确认。本插件只在卡上写 `.tmp` 和 `.gcsv`，不写 Flash/NVM。
+在真机上确认。真机两次录像都没有得到 `.gcsv`（0.2.0），0.3.0 的修改还没有上过真机。
+本插件只在卡上写 `.tmp`、`.gcsv` 和 `GYROSTAT.TXT`，不写 Flash/NVM。

@@ -93,6 +93,26 @@ static void note_result(GyroClipWriter *w, uint32_t *slot, uint32_t rc)
     w->last_error = gyro_sidecar_record_io_result(slot, w->last_error, rc);
 }
 
+static void begin_note(GyroClipWriter *w, const FxZ63GyroClip *clip)
+{
+    memset(&w->note, 0, sizeof(w->note));
+    w->note.samples = clip->samples;
+    w->note.dropped = clip->dropped;
+    memcpy(w->note.path, clip->path, sizeof(w->note.path) - 1u);
+    w->tick_hz = clip->tick_hz;
+    w->last_ticks = 0u;
+}
+
+static void end_note(GyroClipWriter *w)
+{
+    w->note.results = w->results;
+    w->note.rows = w->rows;
+    w->note.span_ms = w->tick_hz >= 1000u ?
+        (uint32_t)(w->last_ticks / (w->tick_hz / 1000u)) : 0u;
+    w->history[w->ended % GYRO_WRITER_HISTORY] = w->note;
+    ++w->ended;
+}
+
 /* A finished recording: check what is known about it, then start its file. */
 static void begin_clip(GyroClipWriter *w, const FxZ63GyroClip *clip)
 {
@@ -100,6 +120,7 @@ static void begin_clip(GyroClipWriter *w, const FxZ63GyroClip *clip)
     w->clip = clip->id;
     w->start_ticks = clip->start_ticks;
     w->step = GW_RELEASE;
+    begin_note(w, clip);
     if (!clip->samples && !clip->dropped)
         return;    /* the camera started and stopped without recording */
     ++w->clips_seen;
@@ -227,6 +248,7 @@ static void fill_batch(GyroClipWriter *w)
             }
             w->batch_bytes += (uint32_t)line;
             ++w->pending_rows;
+            w->last_ticks = relative;
         }
         ++w->next_sample;
     }
@@ -287,6 +309,7 @@ static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
         w->step = GW_RELEASE;
         return;
     case GW_RELEASE:
+        end_note(w);
         w->step = GW_PUBLISH;
         return;
     default:
@@ -367,6 +390,7 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         w->step = GW_RELEASE;
         return;
     case GW_RELEASE:
+        end_note(w);
         w->step = GW_PUBLISH;
         return;
     default:

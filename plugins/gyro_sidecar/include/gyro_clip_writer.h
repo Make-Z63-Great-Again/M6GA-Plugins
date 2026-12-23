@@ -21,6 +21,19 @@
 #define GYRO_WRITER_BUSY_MS 20u
 #define GYRO_WRITER_BUSY_TRIES 50u
 
+#define GYRO_WRITER_HISTORY 4u
+#define GYRO_WRITER_NOTE_PATH 60u
+
+/* What became of one recording. */
+typedef struct {
+    gyro_sidecar_clip_results results;
+    uint32_t samples;
+    uint32_t dropped;
+    uint32_t rows;
+    uint32_t span_ms;    /* from the first to the last sample written */
+    char path[GYRO_WRITER_NOTE_PATH];
+} GyroClipNote;
+
 typedef struct {
     gyro_sidecar_clip_results results;
     uint64_t retry_at;
@@ -41,6 +54,11 @@ typedef struct {
     uint32_t last_error;
     uint32_t clips_seen;
     uint32_t paths_seen;
+    uint32_t ended;             /* recordings dealt with, also empty ones */
+    uint32_t tick_hz;
+    uint64_t last_ticks;        /* of the last row, from the start */
+    GyroClipNote note;          /* the one being dealt with */
+    GyroClipNote history[GYRO_WRITER_HISTORY]; /* number n (from 0) at n % size */
     uint32_t header_length;
     char path[GYRO_SIDECAR_PATH_MAX];
     char temp[GYRO_SIDECAR_PATH_MAX];

@@ -2,6 +2,7 @@
  * it has to finish its start-up, read the status, follow the switch and write
  * one file for each recording the Port hands out. */
 #include "menu2_fake_host.h"
+#include "gyro_status_record.h"
 
 #include <stdio.h>
 
@@ -41,6 +42,9 @@ static Clip clips[4];
 static CardFile card[8];
 static uint32_t clip_count, clip_first, touched_while_open;
 static uint32_t busy_every, motion_calls;
+static FxZ63GyroTrace trace;
+static uint32_t trace_calls, trace_missing;
+#define RECORD "A:\\FENESTRA\\GYROSTAT.TXT"
 
 static void copy_name(char out[64], const char *name) {
     size_t n = strlen(name);
@@ -190,7 +194,10 @@ static void answer(void) {
         }
     } else if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_CLOSE) {
         a.result = (uint32_t)FX_OK;
-        if (q->arg[1] == MOTION_BINDING) ++motion_closes;
+        if (q->arg[1] == MOTION_BINDING) {
+            ++motion_closes;
+            if (card_open()) card_open()->open = 0u;
+        }
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FAKE_MENU_BINDING) {
         fake_menu_call(&menu, q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == GATE_BINDING) {
@@ -211,7 +218,14 @@ static void answer(void) {
         a.result = (uint32_t)FX_OK;
         if (busy_every && ++motion_calls % busy_every == 0u) a.result = (uint32_t)FX_BUSY;
         else if (q->arg[2] == FX_Z63_GYRO_STATUS) ++status_calls;
-        else if (q->arg[2] >= FX_Z63_GYRO_CLIP_GET) clip_answer(q, &a);
+        else if (q->arg[2] == FX_Z63_GYRO_TRACE) {
+            ++trace_calls;
+            if (trace_missing) a.result = (uint32_t)FX_ARGUMENT;
+            else {
+                memcpy(a.data, &trace, sizeof(trace));
+                a.bytes = (uint32_t)sizeof(trace);
+            }
+        } else if (q->arg[2] >= FX_Z63_GYRO_CLIP_GET) clip_answer(q, &a);
         else if (q->arg[2] >= FX_Z63_GYRO_FILE_OPEN) file_answer(q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == CARD_BINDING) {
         a.result = (uint32_t)FX_OK;
@@ -276,6 +290,87 @@ static void test_switch_off_while_writing(void) {
     }
 }
 
+static int record_has(const char *text) {
+    const CardFile *file = card_find(RECORD);
+    return file && !file->open && strstr(file->text, text) != 0;
+}
+
+/* The status record: written when the plugin runs, not while the camera
+ * records, and again once a recording has been dealt with. */
+static void test_status_record(void) {
+    start_with_clip();
+    clip_count = 0u;
+    memset(&trace, 0, sizeof(trace));
+    trace.enabled = trace.app_ready = trace.route_installed = trace.hook_armed = 1u;
+    trace.tick_hz = 24000000u;
+    run(3000u);
+    CHECK(record_has("GYROSTAT 1 ") && record_has("clips ended=0 ") && record_has("states 0\r\n"));
+
+    card_find(RECORD)->used = 0u;
+    run(5000u);
+    CHECK(!card_find(RECORD));    /* nothing new, nothing written */
+
+    trace.movie_state = 2u;
+    trace.state_count = 2u;
+    trace.states[0].ms = 100u;
+    trace.states[0].state = 1u;
+    trace.states[1].ms = 200u;
+    trace.states[1].state = 2u;
+    trace.open_count = 1u;
+    trace.revision = 3u;
+    trace.opens[0].ms = 120u;
+    trace.opens[0].state = 1u;
+    trace.opens[0].flags = 0x301u;
+    trace.opens[0].kind = FX_Z63_GYRO_OPEN_NEW | FX_Z63_GYRO_OPEN_NAMED;
+    strcpy(trace.opens[0].path, "A:\\DCIM\\100NZ6_3\\DSC_0001.NEV");
+    run(5000u);
+    CHECK(!card_find(RECORD));    /* the camera is recording */
+
+    trace.movie_state = 0u;
+    clip_add("A:\\DCIM\\100NZ6_3\\DSC_0001.NEV", 200u);
+    clip_add("", 7u);
+    clip_add("A:\\DCIM\\100NZ6_3\\DSC_0003.MOV", 0u);
+    run(8000u);
+    CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv", 1u) == 200u);
+    CHECK(record_has("clips ended=3 with_samples=2 with_name=1 saved=1\r\n"));
+    CHECK(record_has("clip 1 samples=200 lost=0 rows=200 span_ms=0 open=ok write=ok "
+                     "close=ok rename=ok A:\\DCIM\\100NZ6_3\\DSC_0001.NEV\r\n"));
+    CHECK(record_has("clip 2 samples=7 ") && record_has(" (none)\r\n"));
+    CHECK(record_has("clip 3 samples=0 lost=0 rows=0 "));
+    CHECK(record_has("open ms=120 state=1 flags=00000301 result=00000000 new=1 stream=0 "
+                     "named=1 A:\\DCIM\\100NZ6_3\\DSC_0001.NEV\r\n"));
+    CHECK(record_has("state ms=200 now=2\r\n"));
+    CHECK(!touched_while_open && !unfinished_files());
+
+    /* A Port that cannot answer is asked once, and recordings are still saved. */
+    start_with_clip();
+    trace_missing = 1u;
+    trace_calls = 0u;
+    run(6000u);
+    CHECK(trace_calls == 1u && !card_find(RECORD));
+    CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv", 1u) == 200u);
+    trace_missing = 0u;
+}
+
+/* All lists full with the longest values: whole lines only, no overrun. */
+static void test_longest_record(void) {
+    static GyroClipWriter writer;
+    static char text[GYRO_RECORD_TEXT_MAX + 1u];
+    memset(&writer, 0xff, sizeof(writer));
+    memset(&trace, 0xff, sizeof(trace));
+    writer.ended = trace.open_count = trace.state_count = 4000000000u;
+    for (uint32_t cap = 1u; cap <= GYRO_RECORD_TEXT_MAX; cap += 61u) {
+        memset(text, 'x', sizeof(text));
+        uint32_t n = gyro_record_format(text, cap, &trace, &writer);
+        CHECK(n < cap && !text[n] && text[cap] == 'x');
+        CHECK(!n || text[n - 1u] == '\n');
+    }
+    uint32_t n = gyro_record_format(text, GYRO_RECORD_TEXT_MAX, &trace, &writer);
+    CHECK(n && strstr(text, "states 4000000000"));
+    printf("longest record: %u bytes\n", n);
+    memset(&trace, 0, sizeof(trace));
+}
+
 static void test_busy_port(void) {
     start_with_clip();
     busy_every = 5u;
@@ -329,6 +424,8 @@ int main(void) {
     test_stop_while_writing();
     test_switch_off_while_writing();
     test_busy_port();
+    test_status_record();
+    test_longest_record();
 
     printf("%s gyro_sidecar module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);

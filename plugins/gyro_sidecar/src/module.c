@@ -2,6 +2,7 @@
 #include "fenestra_z63_sdk.h"
 #include "gyro_clip_writer.h"
 #include "gyro_sidecar_policy.h"
+#include "gyro_status_record.h"
 #include "m6ga_menu2_toggle.h"
 
 static M6gaMenu2Toggle m2;
@@ -21,7 +22,7 @@ static const M6gaMenu2Spec k_m2_spec = {
  *
  * Policy decisions stay in gyro_sidecar_policy.c. All runtime effects go
  * through copied FxModuleServices requests:
- *   camera.motion.gyro  v1 status, recordings and the .gcsv file
+ *   camera.motion.gyro  v1 status, recordings, the .gcsv file and the record
  *   card.files          v1 provider query
  *   z63.menu            v1 row registration/show/dispatch
  *   z63.gate            v1 GET/SET/PERSIST
@@ -61,6 +62,7 @@ enum {
     GY_OP_CARD_QUERY,
     GY_OP_MOTION_STATUS,
     GY_OP_WRITER,
+    GY_OP_RECORD,
     GY_OP_CLOSE_MOTION,
     GY_OP_WAIT,
     GY_OP_STOP_WRITER,
@@ -89,6 +91,7 @@ enum {
 typedef struct {
     FxSdkClient client;
     GyroClipWriter writer;
+    GyroStatusRecord record;
     uint32_t writer_turns;
     gyro_sidecar_capture capture;
     gyro_sidecar_clip_results clip_results;
@@ -192,6 +195,7 @@ static void reset_runtime(const FxServiceModule *api)
     gyro_sidecar_capture_init(&gyro.capture);
     gyro.clip_results = gyro_sidecar_clip_results_begin();
     gyro_writer_reset(&gyro.writer);
+    gyro_record_reset(&gyro.record);
     mark_unavailable();
 }
 
@@ -233,6 +237,8 @@ static void apply_disabled(void)
                                  gyro.port_recording || gyro.file_open);
     gyro.enabled = plan.enabled;
     gyro_writer_finish(&gyro.writer, 0);
+    /* The Port closes its file when the feature goes off or the binding closes. */
+    gyro_record_abandon(&gyro.record);
     if (plan.close_recording) {
         gyro_sidecar_stop_plan stop = gyro_sidecar_plan_stop(
             gyro.clip_path, gyro.clip_samples, gyro.clip_origin,
@@ -471,6 +477,11 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
         gyro.op = GY_OP_IDLE;
         gyro_writer_reply(&gyro.writer, api, reply);
         return;
+    case GY_OP_RECORD:
+        gyro.op = GY_OP_IDLE;
+        if (gyro.enabled && gyro.gate_on)
+            gyro_record_reply(&gyro.record, api, &gyro.writer, reply);
+        return;
     case GY_OP_CLOSE_MOTION:
         gyro.motion_binding = 0u;
         gyro.close_motion = 0u;
@@ -677,11 +688,23 @@ static void request_gate(uint32_t on)
 /* The file being written goes on ahead of everything else, up to its turns. */
 static int submit_writer(const FxServiceModule *api)
 {
-    if (!gyro.motion_binding ||
+    if (!gyro.motion_binding || gyro_record_busy(&gyro.record) ||
         (!gyro_writer_busy(&gyro.writer) && (!gyro.enabled || !gyro.gate_on)))
         return 0;
     gyro.op = GY_OP_WRITER;
     if (gyro_writer_submit(&gyro.writer, &gyro.client, api,
+                           gyro.motion_binding))
+        return 1;
+    gyro.op = GY_OP_IDLE;
+    return 0;
+}
+
+/* The status record. One file can be open at a time, so it and the recordings
+ * take turns: neither begins before the other has closed its file. */
+static int submit_record(const FxServiceModule *api)
+{
+    gyro.op = GY_OP_RECORD;
+    if (gyro_record_submit(&gyro.record, &gyro.client, api,
                            gyro.motion_binding))
         return 1;
     gyro.op = GY_OP_IDLE;
@@ -750,7 +773,8 @@ static void submit_idle(const FxServiceModule *api)
             if (submit_motion_status(api) == FX_OK)
                 return;
             gyro.op = GY_OP_IDLE;
-        } else if (!gyro_writer_busy(&gyro.writer) && submit_writer(api)) {
+        } else if (!gyro_writer_busy(&gyro.writer) &&
+                   (submit_record(api) || submit_writer(api))) {
             return;
         }
     }
@@ -884,7 +908,8 @@ int fenestra_module_entry(const FxModuleServices *sdk)
             gyro.op = GY_OP_IDLE;
         /* Without a new request the worker sleeps: while a file is being
          * written the next request goes out at once. */
-        if (!gyro.stopping && !gyro_writer_busy(&gyro.writer))
+        if (!gyro.stopping && !gyro_writer_busy(&gyro.writer) &&
+            !gyro_record_busy(&gyro.record))
             return 0;
     }
 
