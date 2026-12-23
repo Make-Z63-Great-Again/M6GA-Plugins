@@ -18,7 +18,6 @@
 #define CONFIG_TOKEN  UINT64_C(0x4545)
 #define FILE_TOKEN    UINT64_C(0x5555)
 #define GATE_TOKEN    UINT64_C(0x6666)
-#define MENU_TOKEN    UINT64_C(0x7777)
 #define CFG_HANDLE    UINT64_C(0x5151)
 #define LUT_HANDLE    UINT64_C(0x5252)
 #define DIR_HANDLE    UINT64_C(0x5353)
@@ -80,7 +79,6 @@ static uint32_t photo_publish_calls;
 static FxZ63PhotoLogCache last_photo;
 static uint32_t display_clear_calls;
 static uint32_t gate_on;
-static uint32_t menu_rows;
 static uint32_t gate_set_calls;
 static uint32_t gate_persist_calls;
 static uint32_t max_request_bytes;
@@ -175,7 +173,6 @@ static void reset_module(void)
     gate_on = 0u;
     gate_set_calls = 0u;
     gate_persist_calls = 0u;
-    menu_rows = 0u;
     max_request_bytes = 0u;
 }
 
@@ -290,12 +287,6 @@ static void respond(const FxServiceRequest *request)
         } else if (text_eq(name, FX_Z63_FILE_BINDING)) {
             reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
             reply.value[0] = app_ready ? FILE_TOKEN : 0u;
-        } else if (text_eq(name, FX_Z63_MENU_BINDING)) {
-            /* the menu answers before APP_READY; the module declares rows first */
-            reply.result = FX_OK;
-            reply.value[0] = MENU_TOKEN;
-            reply.value[1] = FX_BIND_DEVICE;
-            reply.value[2] = FX_CALL_DEVICE;
         } else if (text_eq(name, FX_Z63_GATE_BINDING)) {
             reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
             reply.value[0] = app_ready ? GATE_TOKEN : 0u;
@@ -406,12 +397,6 @@ static void respond(const FxServiceRequest *request)
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == PHOTO_TOKEN) {
-        if (request->arg[2] == FX_Z63_VIDEO_PHOTO_LOG_PUBLISH &&
-            request->bytes == sizeof(FxZ63PhotoLogCache)) {
-            reply.result = FX_OK;
-            exchange.reply = reply;
-            return;
-        }
         if (request->arg[2] == FX_Z63_VIDEO_PHOTO_LOG_CLEAR &&
             request->bytes == 0u) {
             ++photo_clear_calls;
@@ -446,16 +431,6 @@ static void respond(const FxServiceRequest *request)
         } else {
             reply.result = FX_ARGUMENT;
         }
-        exchange.reply = reply;
-        return;
-    }
-    if (request->operation == FX_S_PLATFORM &&
-        request->arg[0] == FX_BIND_CALL &&
-        request->arg[1] == MENU_TOKEN) {
-        uint32_t op = (uint32_t)request->arg[2] & 0xffu;
-        if (op == FX_Z63_MENU2_REGISTER)
-            reply.value[0] = ++menu_rows;
-        reply.result = op == FX_Z63_MENU2_EVENT ? FX_EMPTY : FX_OK;
         exchange.reply = reply;
         return;
     }

@@ -26,7 +26,6 @@
 #define VCL_LUT_READ_CHUNK \
     (FX_SERVICE_BYTES - (uint32_t)sizeof(FxFileRequest))
 #define VCL_LUT_BULK_BYTES 16384u
-#define VCL_GATE_READ_MS 2000u
 #define VCL_MENU_RETRY_MS 1000u
 #define VCL_FEATURE_CODE 14u
 
@@ -285,7 +284,6 @@ typedef struct {
     uint32_t stock_tone_target;
     uint32_t stock_tone_pending;
     uint64_t gate_poll_at;
-    uint64_t gate_read_at;
     uint32_t ui_file_idx[VCL_LOG_COUNT];
     uint32_t ui_slots[VCL_LOG_COUNT];
     uint32_t ui_page;
@@ -3573,19 +3571,6 @@ int fenestra_module_entry(const FxModuleServices *base)
         run_menu_tail(api);
         if (vcl.client.pending)
             return 0;
-    }
-    /* The switch can also be changed outside this module. Read it back now
-     * and then, or the Log curves would stay published after it went off. */
-    if (vcl.gate_binding && vcl.gate_code &&
-        api->time_ms >= vcl.gate_read_at &&
-        api->time_ms >= vcl.menu_retry_at) {
-        vcl.gate_read_at = api->time_ms + VCL_GATE_READ_MS;
-        if (fx_sdk_z63_gate_get(&vcl.client, api, vcl.gate_binding,
-                                vcl.gate_code) == FX_OK) {
-            vcl.menu_phase = VCL_MENU_GET;
-            vcl.step = VCL_STEP_MENU_WAIT;
-            return 0;
-        }
     }
     if (vcl.ui_poll_due) {
         vcl.ui_poll_due = 0u;
