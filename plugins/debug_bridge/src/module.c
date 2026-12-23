@@ -427,7 +427,7 @@ static void submit_ui(const FxServiceModule *api) {
         control.kind = FX_UI_DIALOG;
         control.flags |= FX_UI_ENABLED;
         text_copy(control.label, sizeof(control.label), "Debug trigger state");
-        text_copy(control.text, sizeof(control.text), "Plan A on-card protocol");
+        text_copy(control.text, sizeof(control.text), "USB host can read memory and press keys");
     }
     pending = PENDING_UI;
     (void)fx_sdk_ui(&client, api, &control);

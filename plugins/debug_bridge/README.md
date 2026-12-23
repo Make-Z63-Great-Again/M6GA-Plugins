@@ -19,6 +19,15 @@ opens a Flash/NOR/NAND/NVM path, and has no host-triggerable enable path. Card
 writes still require the Port's separate menu-gated write permission and
 SHA-256 verification with atomic replacement under `A:\FENESTRA\`.
 
+## What a connected computer can do
+
+While USB debug is enabled, the computer on the USB cable can read camera
+memory, registers and logs, press camera keys and touch the menus, change
+plugin switches, and read, write and delete files under `A:\FENESTRA\` (within
+the limits above). There is no password: any program on that computer can do
+it. Enable it only for debugging, with a computer you trust, and disable it
+afterwards.
+
 ## Menu
 
 | id | control | label |
