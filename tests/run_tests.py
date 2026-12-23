@@ -1460,6 +1460,7 @@ def main() -> int:
     run_module_host_test("wav_shutter", "wav_shutter_module_test.c")
     run_module_host_test("battery_guard", "battery_guard_module_test.c")
     run_module_host_test("fn3", "fn3_module_test.c", ("tests/stubs/fn3",))
+    run_module_host_test("nlog_nr", "nlog_nr_module_test.c")
     test_service_contracts()
     test_policy_hosts()
     test_raw_precapture_module_contract()

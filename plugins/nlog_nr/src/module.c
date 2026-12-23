@@ -722,6 +722,16 @@ static void handle_reply(const FxServiceModule *api,
             const uint32_t value = reply_u32(reply);
             runtime.native_level = value;
             runtime.native_valid = nlog_nr_tier_valid(value);
+            if (runtime.desired_valid && runtime.native_valid &&
+                !runtime.apply_requested && value != runtime.desired_tier) {
+                /* Nothing of ours is waiting, so the user changed the level
+                 * in the camera. Take it over; there is no old value left
+                 * that should come back later. */
+                runtime.policy.nlog_nr = value;
+                runtime.policy.nlog_nr_selected = 1u;
+                runtime.policy.saved_valid = 0u;
+                runtime.desired_tier = value;
+            }
             if (!runtime.desired_valid) {
                 (void)nlog_nr_seed_from_native(
                     &runtime.policy, runtime.native_valid, value);
