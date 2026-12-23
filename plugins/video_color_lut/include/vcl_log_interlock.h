@@ -24,21 +24,18 @@ int vcl_log_tone_gate(uint32_t file_type, uint32_t tone);
 uint32_t vcl_log_expected_tone(uint32_t file_type, uint32_t log_type);
 
 /* Matrix:
- *   SDR / HLG / other codecs : custom Log off, custom View Assist off, icon off.
+ *   SDR / HLG / other codecs : custom Log off, custom View Assist off.
  *   tone 2 + N-Log           : stock N-Log View Assist (no custom table).
  *   tone 2 + S-Log3/Log3G10  : custom curves; View Assist tables only when VA is On.
  * The curve producer selects S-Log3/Log3G10 by log_type; no tone 3 key exists.
  */
 int vcl_log_custom_allowed(uint32_t file_type, uint32_t tone, uint32_t log_type);
 
-/* Log display selection: returns the active Log type (1/2) for labels/icons,
+/* Log display selection: returns the active Log type (1/2) for labels,
  * or 0 when the interlock hides custom Log. */
 uint32_t vcl_log_selected_type(uint32_t phase_ready, int log_type_ok,
                                uint32_t log_type, uint32_t file_type,
                                int tone_ok, uint32_t tone);
-
-/* 0x7015/0x7016 S-Log3 fill/outline, 0x7017/0x7018 Log3G10 fill/outline. */
-uint32_t vcl_log_fill_id(uint32_t selected_type);
 
 /* Replace the stock "N-Log" label in the Log row with the selected Log name. */
 const char *vcl_log_label_override(const char *stock_label, uint32_t slot,

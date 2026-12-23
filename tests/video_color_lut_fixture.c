@@ -622,9 +622,6 @@ static void test_interlock(void)
                                 VCL_LOG_TONE_NLOG) == 0u);
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_SLOG3, 2u, 1,
                                 VCL_LOG_TONE_NLOG) == 0u);
-    CHECK(vcl_log_fill_id(0u) == 0u);
-    CHECK(vcl_log_fill_id(VCL_LOG_SLOG3) == 0x7015u);
-    CHECK(vcl_log_fill_id(VCL_LOG_LOG3G10) == 0x7017u);
 
     CHECK(strcmp(vcl_log_label_override("N-Log", 2u, 70u, VCL_LOG_SLOG3),
                  "S-Log3") == 0);

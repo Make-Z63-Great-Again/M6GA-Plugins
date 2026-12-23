@@ -420,7 +420,6 @@ static void respond(const FxServiceRequest *request)
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == DISPLAY_TOKEN) {
         if (request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_CONFIG ||
-            request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_ASSET ||
             request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_COMMIT) {
             reply.result = FX_OK;
             exchange.reply = reply;
@@ -887,7 +886,8 @@ int main(void)
     display_clear_calls = 0u;
     restores_before = restore_calls;
     gate_on = 0u;
-    drive(24u);
+    /* The gate is polled every few steps, so allow one full poll cycle. */
+    drive(60u);
     check(restore_calls > restores_before &&
           photo_clear_calls == 0u && display_clear_calls == 0u,
           "failed color restore blocks photo and display cleanup");

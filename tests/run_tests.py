@@ -50,9 +50,6 @@ EXPECTED_SERVICES = {
     "photo_tools": {"camera.photo.tools", "z63.menu", "z63.gate"},
     "cfgmenu": {"z63.gate", "z63.menu"},
     "dehaze": {"z63.dehaze", "z63.gate", "z63.menu"},
-    "nlog_nr": {
-        "z63.tone", "z63.log_curve", "z63.menu", "z63.gate", "z63.nlog_nr",
-    },
     "gyro_sidecar": {
         "camera.motion.gyro", "card.files", "z63.menu", "z63.gate",
     },
@@ -140,24 +137,6 @@ HOST_TESTS = {
         "harness": "dehaze_policy_test.c",
         "flags": ("-Wconversion", "-Wshadow"),
     },
-    "nlog_nr": {
-        "sources": ("src/nlog_nr_policy.c",),
-        "harness": "nlog_nr_policy_test.c",
-        "flags": ("-Wconversion", "-Wshadow"),
-        "summary": re.compile(
-            r"nlog_nr host tests: (?P<passed>\d+)/(?P<total>\d+) passed"),
-        "minimum": 180,
-    },
-    "blacklevel": {
-        "sources": ("src/blacklevel_policy.c",),
-        "harness": "blacklevel_policy_test.c",
-        "flags": ("-Wconversion", "-Wshadow"),
-    },
-    "raw_precapture": {
-        "sources": ("src/raw_pc_ring.c", "src/raw_pc_policy.c"),
-        "harness": "raw_pc_policy_test.c",
-        "flags": (),
-    },
     "gyro_sidecar": {
         "sources": ("src/gyro_sidecar_policy.c",),
         "harness": "gyro_sidecar_policy_test.c",
@@ -189,11 +168,6 @@ MENU_V2_TESTS = {
         "source": "src/menu.c",
         "harness": "video_color_lut_menu_v2_test.c",
         "prefix": "PASS video_color_lut menu v2: ",
-    },
-    "prores_ctrl": {
-        "source": "src/menu.c",
-        "harness": "prores_ctrl_menu_v2_test.c",
-        "prefix": "PASS prores_ctrl menu v2: ",
     },
 }
 
@@ -278,7 +252,7 @@ def test_plugin_manifests(release_by_id: dict[str, dict]) -> None:
         row_id = manifest.get("menu", {}).get("id")
         check(f"{tag}: menu id is a row the plugin declares",
               row_id is None or f'"{row_id}"' in source, f"id={row_id}")
-        if tag in ("prores_ctrl", "nraw_tier", "wav_shutter"):
+        if tag in ("nraw_tier", "wav_shutter"):
             check(f"{tag}: does not ask for the patch capability",
                   not asked & 0x20000, f"required={asked:#x}")
             check(f"{tag}: asks for files only when it opens them",
@@ -427,204 +401,6 @@ def test_video_color_lut_host() -> None:
         if match:
             check("video_color_lut host check count", int(match.group(2)) >= 500,
                   f"{match.group(2)} checks")
-
-
-def test_h265_quality_policy() -> None:
-    compiler = find_c_compiler()
-    check("h265_quality: C compiler available", compiler is not None)
-    if compiler is None:
-        return
-    plugin = ROOT / "plugins" / "h265_quality"
-    with tempfile.TemporaryDirectory(prefix="m6ga-h265-") as temporary:
-        binary = Path(temporary) / (
-            "h265_quality_policy_test.exe" if os.name == "nt"
-            else "h265_quality_policy_test"
-        )
-        command = [
-            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-Wconversion", "-Wshadow",
-            "-I", str(plugin / "include"),
-            str(plugin / "src" / "h265_quality_policy.c"),
-            str(ROOT / "tests" / "h265_quality_policy_test.c"),
-            "-o", str(binary),
-        ]
-        built = subprocess.run(command, cwd=ROOT, capture_output=True,
-                               text=True, timeout=120)
-        check("h265_quality: policy test builds", built.returncode == 0,
-              (built.stdout + built.stderr).strip())
-        if built.returncode != 0:
-            return
-        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
-                                text=True, timeout=30)
-        output = (result.stdout + result.stderr).strip()
-        summary = output.splitlines()[-1] if output else ""
-        check("h265_quality: policy unit test", result.returncode == 0, summary)
-
-
-def test_h265_quality_module() -> None:
-    compiler = find_c_compiler()
-    sdk_dir = os.environ.get("FENESTRA_SDK_DIR")
-    if not sdk_dir:
-        print("[SKIP] h265_quality: module host test "
-              "(set FENESTRA_SDK_DIR to an exported SDK)")
-        return
-    check("h265_quality: C compiler available", compiler is not None)
-    if compiler is None:
-        return
-    plugin = ROOT / "plugins" / "h265_quality"
-    sdk_include = Path(sdk_dir) / "include"
-    check("h265_quality: SDK include available",
-          (sdk_include / "fenestra_sdk.h").is_file())
-    if not (sdk_include / "fenestra_sdk.h").is_file():
-        return
-    with tempfile.TemporaryDirectory(prefix="m6ga-h265-module-") as temporary:
-        binary = Path(temporary) / (
-            "h265_quality_module_test.exe" if os.name == "nt"
-            else "h265_quality_module_test"
-        )
-        command = [
-            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-Wconversion", "-Wshadow",
-            "-I", str(sdk_include), "-I", str(plugin / "include"),
-            str(plugin / "src" / "module.c"),
-            str(plugin / "src" / "h265_quality_policy.c"),
-            str(ROOT / "tests" / "h265_quality_module_test.c"),
-            "-o", str(binary),
-        ]
-        built = subprocess.run(command, cwd=ROOT, capture_output=True,
-                               text=True, timeout=120)
-        check("h265_quality: module host test builds", built.returncode == 0,
-              (built.stdout + built.stderr).strip()[:400])
-        if built.returncode != 0:
-            return
-        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
-                                text=True, timeout=30)
-        output = (result.stdout + result.stderr).strip()
-        summary = output.splitlines()[-1] if output else ""
-        check("h265_quality: module runtime wiring", result.returncode == 0,
-              summary)
-
-
-def test_prores_policy_host() -> None:
-    compiler = find_c_compiler()
-    check("prores_ctrl: host C compiler available", compiler is not None)
-    if compiler is None:
-        return
-    env = os.environ.copy()
-    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
-    plugin_dir = ROOT / "plugins" / "prores_ctrl"
-    with tempfile.TemporaryDirectory(prefix="m6ga-prores-ctrl-") as temporary:
-        binary = Path(temporary) / (
-            "prc_policy_test.exe" if os.name == "nt" else "prc_policy_test")
-        command = [
-            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-Wconversion", "-Wshadow",
-            "-I", str(plugin_dir / "include"),
-            str(plugin_dir / "src" / "prc_policy.c"),
-            str(ROOT / "tests" / "prc_policy_test.c"),
-            "-o", str(binary),
-        ]
-        built = subprocess.run(command, capture_output=True, text=True, env=env)
-        detail = (built.stdout + built.stderr).strip()
-        check("prores_ctrl: host unit test builds", built.returncode == 0,
-              detail[:400])
-        if built.returncode != 0:
-            return
-        result = subprocess.run([str(binary)], capture_output=True, text=True,
-                                env=env)
-        output = (result.stdout + result.stderr).strip()
-        check("prores_ctrl: host unit tests pass", result.returncode == 0,
-              output.splitlines()[-1] if output else "")
-
-
-def test_prores_record_policy_host() -> None:
-    compiler = find_c_compiler()
-    check("prores_ctrl: record policy compiler available", compiler is not None)
-    if compiler is None:
-        return
-    env = os.environ.copy()
-    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
-    plugin_dir = ROOT / "plugins" / "prores_ctrl"
-    with tempfile.TemporaryDirectory(prefix="m6ga-prores-record-") as temporary:
-        binary = Path(temporary) / (
-            "prc_record_policy_test.exe" if os.name == "nt"
-            else "prc_record_policy_test")
-        command = [
-            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-Wconversion", "-Wshadow",
-            "-I", str(plugin_dir / "include"),
-            str(plugin_dir / "src" / "prc_record_policy.c"),
-            str(ROOT / "tests" / "prc_record_policy_test.c"),
-            "-o", str(binary),
-        ]
-        built = subprocess.run(command, capture_output=True, text=True, env=env)
-        detail = (built.stdout + built.stderr).strip()
-        check("prores_ctrl: record policy test builds", built.returncode == 0,
-              detail[:400])
-        if built.returncode != 0:
-            return
-        result = subprocess.run([str(binary)], capture_output=True, text=True,
-                                env=env)
-        output = (result.stdout + result.stderr).strip()
-        check("prores_ctrl: record policy tests pass", result.returncode == 0,
-              output.splitlines()[-1] if output else "")
-
-
-def test_prores_module_contract() -> None:
-    plugin_dir = ROOT / "plugins" / "prores_ctrl"
-    manifest = load_json(plugin_dir / "plugin.json")
-    if manifest is None:
-        return
-    expected_services = {"z63.prores", "camera.video.record_session", "z63.menu"}
-    check("prores_ctrl: requires prores and record_session",
-          set(manifest.get("requires", [])) == expected_services,
-          f"requires={manifest.get('requires')}")
-    module = plugin_dir / "src" / "module.c"
-    module_text = module.read_text(encoding="utf-8") if module.is_file() else ""
-    required_tokens = (
-        "FX_Z63_PRO_RES_BINDING", "FX_Z63_PRO_RES_VERSION",
-        "fx_sdk_z63_prores_status", "fx_sdk_z63_prores_policy",
-        "fx_sdk_z63_prores_apply", "fx_sdk_z63_prores_restore",
-        "FX_Z63_RECORD_BINDING", "FX_Z63_RECORD_VERSION",
-        "fx_sdk_z63_record_status", "fx_sdk_z63_record_policy",
-        "prc_record_policy_config",
-        "fx_sdk_z63_menu2_register", "fx_sdk_z63_menu2_update",
-        "fx_sdk_z63_menu2_event", "prc_menu_fill_grade",
-        "prc_menu_update_grade",
-        "prc_policy_config",
-        "prc_menu_select", "prc_plan_apply",
-        "prc_plan_restore", "prc_read_row", "prc_commit_apply",
-        "prc_fail_apply", "prc_commit_restore", "FX_EVENT_STOP",
-    )
-    missing = [token for token in required_tokens if token not in module_text]
-    check("prores_ctrl: module wires v2 service, UI and policy",
-          not missing, f"missing={missing}")
-    stale = [token for token in (
-        "FX_Z63_GATE_BINDING", "fx_sdk_z63_gate", "fx_sdk_z63_gate_set",
-    ) if token in module_text]
-    check("prores_ctrl: module never forces the gate",
-          not stale, f"stale={stale}")
-    check("prores_ctrl: module does not force the feature on",
-          "gate_set" not in module_text)
-    check("prores_ctrl: module performs no direct card I/O",
-          not any(token in module_text for token in
-                  ("card.files", "fx_sdk_z63_file", "fx_card_boot_")))
-
-    sdk_value = os.environ.get("FENESTRA_SDK_DIR") or os.environ.get(
-        "FENESTRA_SDK")
-    if not sdk_value:
-        return
-    sdk = Path(sdk_value)
-    check("prores_ctrl: SDK headers available",
-          (sdk / "include" / "fenestra_sdk.h").is_file(), str(sdk))
-    check("prores_ctrl: SDK publishes the native video file-type place",
-          "FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE" in
-          (sdk / "include" / "fenestra_z63_sdk.h").read_text(
-              encoding="utf-8", errors="replace"))
-    # tests/prores_ctrl_module_test.c still drives the pre-menu-v2 fx_sdk_ui
-    # page state machine and no longer matches module.c; it is not run here.
-    # The plugin's menu contract is covered by test_menu_v2_contracts() and
-    # the Port-side stock page pick by tests/z63_prores_fixture.c.
 
 
 def test_r3d_ne_policy_host() -> None:
@@ -813,82 +589,6 @@ def test_with_sdk(name: str, source: str, includes: tuple[str, ...] = (),
         check(name, run.returncode == 0, run.stdout.strip()[-400:])
 
 
-def test_opengate_policy() -> None:
-    compiler = find_c_compiler()
-    check("opengate: C compiler available", compiler is not None)
-    if compiler is None:
-        return
-    plugin = ROOT / "plugins" / "opengate"
-    with tempfile.TemporaryDirectory(prefix="m6ga-opengate-") as temporary:
-        binary = Path(temporary) / (
-            "opengate_policy_test.exe" if os.name == "nt"
-            else "opengate_policy_test"
-        )
-        command = [
-            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-Wconversion", "-Wshadow",
-            "-I", str(plugin / "include"),
-            str(plugin / "src" / "opengate_policy.c"),
-            str(ROOT / "tests" / "opengate_policy_test.c"),
-            "-o", str(binary),
-        ]
-        built = subprocess.run(command, cwd=ROOT, capture_output=True,
-                               text=True, timeout=120)
-        check("opengate: policy test builds", built.returncode == 0,
-              (built.stdout + built.stderr).strip())
-        if built.returncode != 0:
-            return
-        result = subprocess.run([str(binary)], cwd=ROOT, capture_output=True,
-                                text=True, timeout=30)
-        output = (result.stdout + result.stderr).strip()
-        summary = output.splitlines()[-1] if output else ""
-        check("opengate: policy unit test", result.returncode == 0, summary)
-
-
-def test_desqueeze_policy_host() -> None:
-    compiler = find_c_compiler()
-    check("desqueeze: host C compiler available", compiler is not None)
-    if compiler is None:
-        return
-    env = os.environ.copy()
-    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
-    plugin_dir = ROOT / "plugins" / "desqueeze"
-    with tempfile.TemporaryDirectory(prefix="m6ga-desqueeze-") as temporary:
-        exe = Path(temporary) / (
-            "desqueeze_policy_test.exe" if os.name == "nt"
-            else "desqueeze_policy_test"
-        )
-        command = [
-            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-Wconversion", "-Wshadow",
-            "-I", str(plugin_dir / "include"),
-            str(plugin_dir / "src" / "desqueeze_policy.c"),
-            str(ROOT / "tests" / "desqueeze_policy_test.c"),
-            "-o", str(exe),
-        ]
-        built = subprocess.run(command, capture_output=True, text=True,
-                               env=env, timeout=120)
-        detail = (built.stdout + built.stderr).strip()
-        check("desqueeze: policy host tests compile", built.returncode == 0,
-              detail[:400])
-        if built.returncode != 0:
-            return
-        result = subprocess.run([str(exe)], capture_output=True, text=True,
-                                env=env, timeout=30)
-        lines = (result.stdout + result.stderr).splitlines()
-        passed = sum(1 for line in lines if line.startswith("PASS "))
-        failed_lines = [line for line in lines if line.startswith("FAIL ")]
-        ok = result.returncode == 0 and passed > 0 and not failed_lines
-        summary = f"{passed}/{passed + len(failed_lines)} cases"
-        if not ok:
-            first = (
-                failed_lines[0] if failed_lines
-                else (result.stderr.strip() or f"exit {result.returncode}")
-            )
-            summary += f"; {first}"
-        check("desqueeze: policy host tests", ok, summary)
-
-
 def run_module_host_test(plugin_id: str, test_name: str,
                          includes: tuple[str, ...] = ()) -> None:
     """Build one plugin with a host test of its service calls, and run it."""
@@ -1052,51 +752,6 @@ def test_policy_hosts() -> None:
             check(f"{plugin}: policy host tests", ok, detail)
 
 
-def test_raw_precapture_module_contract() -> None:
-    sdk = os.environ.get("FENESTRA_SDK_DIR")
-    if not sdk:
-        return
-    include = Path(sdk) / "include"
-    compiler = find_c_compiler()
-    check("raw_precapture: module contract compiler available",
-          compiler is not None and (include / "fenestra_sdk.h").is_file())
-    if compiler is None or not (include / "fenestra_sdk.h").is_file():
-        return
-    plugin = ROOT / "plugins" / "raw_precapture"
-    with tempfile.TemporaryDirectory(prefix="raw-precapture-module-") as temporary:
-        exe = Path(temporary) / (
-            "raw_precapture_module_contract_test.exe" if os.name == "nt"
-            else "raw_precapture_module_contract_test"
-        )
-        command = [
-            compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-Wconversion", "-Wshadow",
-            "-I", str(include), "-I", str(plugin / "include"),
-            "-I", str(ROOT / "include"),
-            str(plugin / "src" / "module.c"),
-            str(plugin / "src" / "raw_pc_ring.c"),
-            str(plugin / "src" / "raw_pc_policy.c"),
-            str(ROOT / "tests" / "raw_precapture_module_contract_test.c"),
-            "-o", str(exe),
-        ]
-        built = subprocess.run(command, capture_output=True, text=True,
-                               timeout=120)
-        detail = (built.stdout + built.stderr).strip()
-        check("raw_precapture: module contract test builds",
-              built.returncode == 0, detail[-400:])
-        if built.returncode != 0:
-            return
-        result = subprocess.run([str(exe)], capture_output=True, text=True,
-                                timeout=30)
-        lines = (result.stdout + result.stderr).splitlines()
-        passed = sum(1 for line in lines if line.startswith("PASS "))
-        failed_lines = [line for line in lines if line.startswith("FAIL ")]
-        summary = f"{passed}/{passed + len(failed_lines)} cases"
-        check("raw_precapture: module service contract",
-              result.returncode == 0 and passed > 0 and not failed_lines,
-              summary)
-
-
 def test_menu_v2_contracts() -> None:
     compiler = find_c_compiler()
     check("menu v2 host C compiler available", compiler is not None)
@@ -1114,7 +769,6 @@ def test_menu_v2_contracts() -> None:
               "fx_sdk_z63_menu2_event" in module_text)
         include_name = {
             "cfgmenu": "cfgmenu_menu.h",
-            "prores_ctrl": "prc_menu.h",
         }.get(plugin, "vcl_menu.h")
         check(f"{plugin}: module uses its menu descriptor",
               include_name in module_text)
@@ -1419,23 +1073,6 @@ def test_noise_filter_policy_host() -> None:
               (result.stdout + result.stderr).strip())
 
 
-def test_log_icons() -> None:
-    plugin = ROOT / "plugins" / "video_color_lut"
-    with tempfile.TemporaryDirectory(prefix="m6ga-log-icons-") as tmp:
-        header = Path(tmp) / "vcl_log_png.h"
-        built = subprocess.run(
-            [sys.executable, "-B",
-             str(plugin / "tools" / "make_log_icons.py"),
-             "--out", str(Path(tmp) / "png"),
-             "--header", str(header)],
-            cwd=ROOT, capture_output=True, text=True, timeout=120)
-        same = (built.returncode == 0 and header.exists() and
-                header.read_bytes() ==
-                (plugin / "include" / "vcl_log_png.h").read_bytes())
-        check("video_color_lut: Log display icons regenerate from geometry",
-              same, (built.stdout + built.stderr).strip()[:200])
-
-
 def test_public_export_gate() -> None:
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "tools" / "check_public_export.py")],
@@ -1452,11 +1089,6 @@ def main() -> int:
     test_no_route_assembler()
     test_video_color_lut_contract()
     test_video_color_lut_host()
-    test_h265_quality_policy()
-    test_h265_quality_module()
-    test_prores_policy_host()
-    test_prores_record_policy_host()
-    test_prores_module_contract()
     test_r3d_ne_policy_host()
     test_nraw_tier_policy_host()
     test_nraw_tier_module_host()
@@ -1466,14 +1098,10 @@ def main() -> int:
     test_with_sdk("theme: reading again keeps the waiting choice",
                   "theme_module_test.c",
                   ("plugins/theme/include", "plugins/theme/include/common"))
-    test_opengate_policy()
-    test_desqueeze_policy_host()
     run_module_host_test("compose", "compose_module_contract_test.c")
-    run_module_host_test("desqueeze", "desqueeze_module_contract_test.c")
     run_module_host_test("wav_shutter", "wav_shutter_module_test.c")
     run_module_host_test("battery_guard", "battery_guard_module_test.c")
     run_module_host_test("fn3", "fn3_module_test.c", ("tests/stubs/fn3",))
-    run_module_host_test("nlog_nr", "nlog_nr_module_test.c")
     run_module_host_test("photo_enhance", "photo_enhance_module_test.c")
     run_module_host_test("pixel_shift", "pixel_shift_module_test.c")
     run_module_host_test("debug_bridge", "debug_bridge_module_test.c")
@@ -1485,7 +1113,6 @@ def main() -> int:
                          ("tests/fixtures",))
     test_service_contracts()
     test_policy_hosts()
-    test_raw_precapture_module_contract()
     test_menu_v2_contracts()
     test_photo_tools_module_contract()
     test_menu_module_contracts()
@@ -1493,7 +1120,6 @@ def main() -> int:
     test_ai_model_switch_policy_host()
     test_zh_font_policy_host()
     test_noise_filter_policy_host()
-    test_log_icons()
     test_public_export_gate()
     print()
     if failures:

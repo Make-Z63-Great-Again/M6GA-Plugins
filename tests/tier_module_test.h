@@ -1,5 +1,5 @@
 /* Shared driver for plugins that offer one group of tier rows on their own
- * page (h265_quality, nraw_tier): service first, then menu v2. */
+ * page (nraw_tier): service first, then menu v2. */
 #ifndef M6GA_TEST_TIER_MODULE_H
 #define M6GA_TEST_TIER_MODULE_H
 

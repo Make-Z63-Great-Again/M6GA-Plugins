@@ -55,11 +55,6 @@ uint32_t vcl_log_selected_type(uint32_t phase_ready, int log_type_ok,
     return log_type;
 }
 
-uint32_t vcl_log_fill_id(uint32_t selected_type)
-{
-    return selected_type ? 0x7013u + 2u * selected_type : 0u;
-}
-
 const char *vcl_log_label_override(const char *stock_label, uint32_t slot,
                                    uint32_t group, uint32_t selected_type)
 {

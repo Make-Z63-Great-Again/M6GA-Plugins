@@ -15,12 +15,17 @@
   generation 的原子提交、恢复与状态查询；不跨 ABI 传地址或回调。
 - `camera.video.tone` v1：白名单 DSID 键的读写与 generation 校验。
 - `camera.video.photo_log` v1：清理照片 Log 缓存。
-- `camera.video.log_display` v1：清理 Log 显示缓存。
+- `camera.video.log_display` v2：发布和清理菜单里的 Log 名称（取景画面上的图标是相机自己的）。
 - `camera.card.config` v1：把读到的旧版 FXLUT1/FXLUT2 配置经校验后迁移写回
   `LUT.CFG`（仅 `camera.card.config` 写路径，APP_READY 后才绑定）。
 - `z63.file`：只读流式打开/读取/关闭 `LUT.CFG` 与 `LUTS\...\*.cube`；
   目录列表仅用于插件侧 LUTS 文件夹扫描（相对路径、APP_READY 门控）。
 - `z63.menu` / `z63.gate`：自声明菜单 v2 行，读写并持久化旧功能码 14。
+
+## 看 S-Log3 / Log3G10 画面
+
+相机的 View Assist 只认 N-Log。用 S-Log3 或 Log3G10 时请关掉 View Assist（看灰片），
+或把对应曲线的 `.cube` 放进 `LUTS\SLOG3`、`LUTS\LOG3G10`，路线选“监看”。
 
 ## 模块划分
 
@@ -34,7 +39,7 @@
 - `src/log_curves.c` / `include/vcl_log_curves.h`：Log3G10 / S-Log3 229 点 Q15
   曲线数据、曲线选择与 16 字节名称块、33 点 View Assist 显示曲线推导。
 - `src/log_interlock.c` / `include/vcl_log_interlock.h`：tone×file 互锁矩阵、
-  期望 tone、选中 Log 类型与图标/标签选择。
+  期望 tone、选中 Log 类型与标签选择。
 - `src/view_assist_policy.c` / `include/vcl_view_assist.h`：View Assist 激活条件、
   自定义 LUT 是否允许、强度/类型默认值、矩阵/curveA/curveB 表选择、cache
   失效字节策略，以及固定 280 字节 View Assist 记录生成（矩阵、curve A 解码、

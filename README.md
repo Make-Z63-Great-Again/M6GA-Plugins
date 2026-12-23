@@ -11,3 +11,9 @@
 - 安装时，按匹配的 BOOT 和 Port 选择目录。当前 [C2.01 发布包](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra/releases/tag/v0.1.0-c98c21e) 使用卡根目录下的 `FENESTRA/`。Native 扩展需先确认对应版本的框架支持。
 
 插件编译可以独立进行。真机验证需要匹配的 BOOT、Port 和机身固件。
+
+## 许可证
+
+本仓库的代码按 [PolyForm Noncommercial 1.0.0](LICENSE) 提供，摄影用途的额外许可见 [EXCEPTIONS.md](EXCEPTIONS.md)，署名声明见 [NOTICE](NOTICE)。与 Fenestra 主线一致。
+
+黑电平修正、变形还原、H.265 码率档、N-Log 降噪、RAW 预拍、Open Gate 和 ProRes 422 档位七个插件在首次发布前拿掉，对应的 Port 服务也已移除。

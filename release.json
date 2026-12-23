@@ -35,16 +35,6 @@
       "source_dir": "plugins/battery_guard"
     },
     {
-      "id": "blacklevel",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "camera.sensor.black_level",
-        "z63.menu"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/blacklevel"
-    },
-    {
       "id": "burst_c40",
       "version": "0.1.1",
       "required_sdk_services": [
@@ -97,17 +87,6 @@
       "source_dir": "plugins/dehaze"
     },
     {
-      "id": "desqueeze",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "z63.menu",
-        "z63.gate",
-        "camera.video.desqueeze"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/desqueeze"
-    },
-    {
       "id": "fn3",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -130,29 +109,6 @@
       "source_dir": "plugins/gyro_sidecar"
     },
     {
-      "id": "h265_quality",
-      "version": "0.2.0",
-      "required_sdk_services": [
-        "camera.video.quality",
-        "z63.menu"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/h265_quality"
-    },
-    {
-      "id": "nlog_nr",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "z63.tone",
-        "z63.log_curve",
-        "z63.menu",
-        "z63.gate",
-        "z63.nlog_nr"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/nlog_nr"
-    },
-    {
       "id": "noise_filter",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -172,17 +128,6 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/nraw_tier"
-    },
-    {
-      "id": "opengate",
-      "version": "0.2.0",
-      "required_sdk_services": [
-        "z63.opengate",
-        "z63.menu",
-        "z63.gate"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/opengate"
     },
     {
       "id": "photo_enhance",
@@ -218,17 +163,6 @@
       "source_dir": "plugins/pixel_shift"
     },
     {
-      "id": "prores_ctrl",
-      "version": "0.3.0",
-      "required_sdk_services": [
-        "z63.prores",
-        "camera.video.record_session",
-        "z63.menu"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/prores_ctrl"
-    },
-    {
       "id": "r3d_ne",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -238,17 +172,6 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/r3d_ne"
-    },
-    {
-      "id": "raw_precapture",
-      "version": "0.1.0",
-      "required_sdk_services": [
-        "z63.raw.precapture",
-        "z63.gate",
-        "z63.menu"
-      ],
-      "default_state": "disabled",
-      "source_dir": "plugins/raw_precapture"
     },
     {
       "id": "safe_format",
@@ -274,7 +197,7 @@
     },
     {
       "id": "video_color_lut",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "required_sdk_services": [
         "camera.video.color",
         "camera.video.tone",
