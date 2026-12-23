@@ -26,8 +26,9 @@ static const M6gaMenu2Spec k_m2_spec = {
  *   z63.gate            v1 GET/SET/PERSIST
  *
  * A successful z63.gate GET is the APP_READY observation. Card calls and
- * gate persistence are withheld until then. Disable and unload force the
- * feature gate off so the Port rolls back to stock operation.
+ * gate persistence are withheld until then. On unload the bindings are closed,
+ * so the Port rolls back to stock operation; the switch stays as the user set
+ * it and is not saved as off.
  */
 
 #define GYRO_FEATURE_ID 5u
@@ -57,8 +58,6 @@ enum {
     GY_OP_MOTION_STATUS,
     GY_OP_CLOSE_MOTION,
     GY_OP_WAIT,
-    GY_OP_STOP_GATE_SET,
-    GY_OP_STOP_PERSIST,
     GY_OP_STOP_MENU,
     GY_OP_STOP_HIDE,
     GY_OP_STOP_UNREGISTER,
@@ -70,9 +69,7 @@ enum {
 };
 
 enum {
-    GY_STOP_GATE_SET = 1,
-    GY_STOP_PERSIST,
-    GY_STOP_MENU,
+    GY_STOP_MENU = 1,
     GY_STOP_HIDE,
     GY_STOP_UNREGISTER,
     GY_STOP_CLOSE_MOTION,
@@ -114,7 +111,6 @@ typedef struct {
     uint32_t enabled;
     uint32_t stopping;
     uint32_t stopped;
-    uint32_t stop_persist_needed;
     uint32_t close_motion;
     uint32_t card_checked;
     uint32_t card_available;
@@ -268,7 +264,7 @@ static void handle_open_reply(const FxServiceReply *reply, uint64_t *binding,
 
 static int is_stop_operation(uint32_t op)
 {
-    return op >= GY_OP_STOP_GATE_SET && op <= GY_OP_STOP_CLOSE_GATE;
+    return op >= GY_OP_STOP_MENU && op <= GY_OP_STOP_CLOSE_GATE;
 }
 
 static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
@@ -464,23 +460,6 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
         gyro.status_delay = 0u;
         gyro.op = GY_OP_IDLE;
         return;
-    case GY_OP_STOP_GATE_SET:
-        if (reply->result == FX_OK) {
-            gyro.stop_persist_needed =
-                gyro.ready && gyro.gate_binding ? 1u : 0u;
-            gyro.gate_on = 0u;
-            gyro.pending_gate_set = 0u;
-            apply_disabled();
-        } else {
-            gyro.stop_persist_needed = 0u;
-        }
-        gyro.stop_step = GY_STOP_PERSIST;
-        gyro.op = GY_OP_IDLE;
-        return;
-    case GY_OP_STOP_PERSIST:
-        gyro.stop_step = GY_STOP_MENU;
-        gyro.op = GY_OP_IDLE;
-        return;
     case GY_OP_STOP_MENU:
         gyro.stop_step = GY_STOP_HIDE;
         gyro.op = GY_OP_IDLE;
@@ -562,29 +541,6 @@ static void submit_stop(const FxServiceModule *api)
         return;
     for (;;) {
         switch (gyro.stop_step) {
-        case GY_STOP_GATE_SET:
-            if (gyro.gate_binding && gyro.gate_on) {
-                gyro.gate_set_value = 0u;
-                gyro.op = GY_OP_STOP_GATE_SET;
-                if (fx_sdk_z63_gate_set(
-                        &gyro.client, api, gyro.gate_binding,
-                        GYRO_FEATURE_ID, 0u) == FX_OK)
-                    return;
-                gyro.op = GY_OP_IDLE;
-            }
-            gyro.stop_step = GY_STOP_PERSIST;
-            break;
-        case GY_STOP_PERSIST:
-            if (gyro.stop_persist_needed && gyro.gate_binding &&
-                gyro.ready) {
-                gyro.op = GY_OP_STOP_PERSIST;
-                if (fx_sdk_z63_gate_persist(
-                        &gyro.client, api, gyro.gate_binding) == FX_OK)
-                    return;
-                gyro.op = GY_OP_IDLE;
-            }
-            gyro.stop_step = GY_STOP_MENU;
-            break;
         case GY_STOP_MENU:
             if (gyro.menu_binding && gyro.menu_handle) {
                 gyro.op = GY_OP_STOP_MENU;
@@ -825,10 +781,9 @@ int fenestra_module_entry(const FxModuleServices *sdk)
         if (!gyro.stopping) {
             gyro.stopping = 1u;
             gyro.pending_gate_set = 0u;
+            apply_disabled();
             gyro.close_motion = 0u;
-            gyro.stop_step = GY_STOP_GATE_SET;
-            gyro.stop_persist_needed =
-                gyro.ready && gyro.gate_on && gyro.gate_binding ? 1u : 0u;
+            gyro.stop_step = GY_STOP_MENU;
             if (gyro.op != GY_OP_IDLE && !is_stop_operation(gyro.op))
                 gyro.op = GY_OP_IDLE;
         }

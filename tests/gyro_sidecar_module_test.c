@@ -112,6 +112,16 @@ int main(void) {
     run(5000u);
     CHECK(motion_closes == 1u);
 
+    /* STOP closes the services and leaves the user's switch alone. */
+    gate_on = 1u;
+    run(20000u);
+    CHECK(motion_opens == 2u);
+    api.event = FX_EVENT_STOP;
+    run(10u);
+    api.event = 0u;
+    run(1000u);
+    CHECK(motion_closes == 2u && gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
+
     printf("%s gyro_sidecar module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
