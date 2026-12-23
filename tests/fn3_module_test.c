@@ -1,5 +1,6 @@
 /* fn3 against a stand-in for camera.controls.fn3 with a small fake memory:
- * what an install writes, in which order, and that a rollback undoes it. */
+ * what an install writes, in which order, and that a rollback undoes it;
+ * and which camera settings a saved file changes. */
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "fn3_policy.h"
@@ -22,7 +23,7 @@ int fenestra_module_entry(const FxModuleServices *base);
 static FxServiceModule api;
 static FxServiceExchange exchange;
 static uint32_t memory[0x800u / 4u];
-static uint32_t settings[3], settings_sets;
+static uint32_t settings[3], settings_sets, settings_get_fails;
 static uint32_t report_enabled, hook_refused, request, acked;
 static uint32_t entry_before_hook, page_before_hook;
 static uint8_t card[64];
@@ -113,6 +114,7 @@ static FxResult fn3_call(const FxServiceRequest *q, FxServiceReply *a) {
         a->bytes = card_bytes;
         return FX_OK;
     case FX_Z63_FN3_SETTINGS_GET:
+        if (settings_get_fails) return FX_STATE;
         for (uint32_t i = 0u; i < 3u; ++i) a->value[i] = settings[i];
         return FX_OK;
     case FX_Z63_FN3_SETTINGS_SET:
@@ -224,6 +226,27 @@ int main(void) {
     CHECK(*word(ENTRY_SITE) == 0x55555555u && *word(PAGE) == 0x700u);
     CHECK(report_enabled == 0u && settings_sets == 1u);
     hook_refused = 0u;
+
+    /* Only the first key was ever set. The other two keep what the camera has. */
+    stock_memory();
+    settings[0] = 11u; settings[1] = 12u; settings[2] = 13u;
+    save_card(1u, 41u, 0u, 0u);
+    ask(FX_Z63_CB_FN3_BOOT);
+    CHECK(settings_sets == 2u && report_enabled == 1u);
+    CHECK(settings[0] == 41u && settings[1] == 12u && settings[2] == 13u);
+
+    /* The current values cannot be read: write nothing rather than zeros. */
+    settings[0] = 11u;
+    settings_get_fails = 1u;
+    ask(FX_Z63_CB_FN3_ARM);
+    CHECK(settings_sets == 2u && settings[0] == 11u && settings[1] == 12u);
+    CHECK(report_enabled == 0u);
+    settings_get_fails = 0u;
+
+    /* All three saved: all three are restored. */
+    save_card(7u, 31u, 32u, 33u);
+    ask(FX_Z63_CB_FN3_ARM);
+    CHECK(settings[0] == 31u && settings[1] == 32u && settings[2] == 33u);
 
     printf("%s fn3 module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);

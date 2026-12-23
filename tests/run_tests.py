@@ -895,6 +895,8 @@ def run_module_host_test(plugin_id: str, test_name: str,
             compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-Wconversion", "-Wshadow",
             "-I", str(Path(sdk_dir) / "include"), "-I", str(plugin / "include"),
+            "-I", str(ROOT / "include"),
+            *(item for path in includes for item in ("-I", str(ROOT / path))),
             *(str(path) for path in sorted((plugin / "src").glob("*.c"))),
             str(ROOT / "tests" / test_name), "-o", str(binary),
         ]
@@ -1457,6 +1459,7 @@ def main() -> int:
     run_module_host_test("desqueeze", "desqueeze_module_contract_test.c")
     run_module_host_test("wav_shutter", "wav_shutter_module_test.c")
     run_module_host_test("battery_guard", "battery_guard_module_test.c")
+    run_module_host_test("fn3", "fn3_module_test.c", ("tests/stubs/fn3",))
     test_service_contracts()
     test_policy_hosts()
     test_raw_precapture_module_contract()

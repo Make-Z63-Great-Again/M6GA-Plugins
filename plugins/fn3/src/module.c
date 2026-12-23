@@ -49,6 +49,7 @@ typedef struct {
     uint32_t stock_ok, ours_ok, zero, same, i, j, k, count, chunk, result;
     int32_t first_error, install_error;
     uint32_t rollback_after_install;
+    uint32_t restore_values[3];
     uint32_t last_settings[3], pending_settings[3], settings_seen, have_cfg;
     uint64_t next_settings_ms;
     FxZ63Fn3Patch patches[32];
@@ -557,9 +558,24 @@ static int work_step(const FxServiceModule *api)
         if (!g.first_error && g.state >= 0 && g.action_enabled &&
             g.cfg_valid && g.cfg.valid_mask) {
             g.cfg_restoring = 1u;
-            CO_CALL(g.work_line,
-                    fx_sdk_z63_fn3_settings_set(&g.client, api, g.fn3_binding,
-                                                k_keys, g.cfg.values));
+            for (g.i = 0u; g.i < 3u; ++g.i)
+                g.restore_values[g.i] = g.cfg.values[g.i];
+            if ((g.cfg.valid_mask & 7u) != 7u) {
+                /* SET writes all three keys. One the user never chose has 0 in
+                 * the file and must keep the value the camera has now. */
+                CO_CALL(g.work_line,
+                        fx_sdk_z63_fn3_settings_get(&g.client, api,
+                                                    g.fn3_binding, k_keys));
+                for (g.i = 0u; g.i < 3u; ++g.i)
+                    if (!(g.cfg.valid_mask & (UINT32_C(1) << g.i)))
+                        g.restore_values[g.i] = (uint32_t)g.reply.value[g.i];
+            } else {
+                g.reply.result = (uint32_t)FX_OK;
+            }
+            if (g.reply.result == FX_OK)
+                CO_CALL(g.work_line,
+                        fx_sdk_z63_fn3_settings_set(&g.client, api, g.fn3_binding,
+                                                    k_keys, g.restore_values));
             g.cfg_restoring = 0u;
             if (g.reply.result == FX_OK) {
                 set_state(FN3_ON);
