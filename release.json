@@ -119,7 +119,7 @@
     },
     {
       "id": "gyro_sidecar",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "required_sdk_services": [
         "camera.motion.gyro",
         "card.files",

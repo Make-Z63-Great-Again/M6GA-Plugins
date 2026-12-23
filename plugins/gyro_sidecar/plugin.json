@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "gyro_sidecar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
@@ -27,7 +27,7 @@
   "switch": {
     "id": "gyro_sidecar",
     "name_zh": "陀螺仪导出",
-    "description": "录像结束后在视频旁生成 Gyroflow .gcsv 数据（纯业务策略，功能默认关闭）",
+    "description": "录像结束后在视频旁生成 Gyroflow .gcsv 数据（默认关闭）",
     "default": false,
     "group": "video"
   },

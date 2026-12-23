@@ -1,8 +1,28 @@
 # gyro_sidecar
 
-Z6III C2.01 陀螺仪 `.gcsv` sidecar 与状态页的纯业务策略切片（阶段 3 迁移；
-默认关闭）。插件 ID 为 `gyro_sidecar`，对应原 Port 门控 / WLM 功能名
-`gyro_gcsv`、绑定 `camera.motion.gyro` 与菜单 `shooting.display.gyro_gcsv`。
+录像结束后，在视频旁边写一个同名的 Gyroflow `.gcsv` 文件（默认关闭）。插件 ID
+为 `gyro_sidecar`，对应 Port 功能名 `gyro_gcsv`、绑定 `camera.motion.gyro`，
+菜单行为 `gyroside.gate`。
+
+## 写文件的过程
+
+- 每条录像的名字、起点时间和样本由 Port 分开保存，最多 8 条。插件逐条取出：
+  先写 `.tmp`，写完关闭，再改名为 `.gcsv`。上一条还在写的时候可以开始下一条。
+- 录像进行中不写本条的数据，只在录像结束后写。上一条没写完时又开始录，写入会
+  和新的录像同时进行。
+- 请求失败时先关闭文件，再删掉 `.tmp`，然后继续下一条。Port 一时忙则稍后重试，
+  不丢数据。
+- 写到一半时关机或关掉开关：已写入的行保留，成为较短的 `.gcsv`；一行都没有则
+  删除。没写的部分不保留。
+- 需要 Port 提供 `FX_Z63_GYRO_CLIP_GET/SAMPLES/RELEASE`。旧 Port 会拒绝这些请求，
+  插件不写文件。
+
+## 已知限制
+
+- Port 的样本缓冲最多 65535 个。装满后的样本不记录，文件只有前面一段，时间仍然
+  正确。
+- 采样率、单位比例（`gscale,0.001`）和轴向没有在真机上量过，没有加速度数据。
+- 一条录像有多个文件（副卡、代理、分段）时，用第一个打开的视频文件命名。
 
 ## 来源与边界
 
@@ -47,24 +67,23 @@ Z6III C2.01 陀螺仪 `.gcsv` sidecar 与状态页的纯业务策略切片（阶
 
 Port 侧继续独占：固定固件地址、e-VR msg10 hook 与 6 轴采样读取、
 `*_routes.S` / veneer 安装与写码、`APP_READY` 信号、原子状态槽与路径
-seqlock、环形存储区与缓冲、卡文件 open/write/close/remove/rename、
+seqlock、环形存储区与缓冲、每条录像的名字和起点、卡文件 open/write/close/remove/rename、
 诊断快照、菜单/门控持久化与 `gyro_gcsv` catalog 开关。本目录不含任何
 裸地址、路由汇编、cave 或直接 I/O，不写卡、Flash 或 NVM。
 
 ## 清单与入口
 
-- 插件 ID：`gyro_sidecar`；版本：`0.1.0`；开关 `switch.default=false`，
+- 插件 ID：`gyro_sidecar`；版本：`0.2.0`；开关 `switch.default=false`，
   关闭时保持原厂路径。
 - 依赖服务：`camera.motion.gyro`（状态/打开绑定与 hook 状态）、
   `card.files`（`.tmp` 打开/写入/关闭/删除/改名）、`z63.menu`（导出页与
   开关行）、`z63.gate`（功能门控与 APP_READY 准入）。Port 门控 catalog id
   仍为 `gyro_gcsv`。
-- 入口：`src/module.c` 导出 `fenestra_module_entry`（占位，返回 0）；
-  纯策略在 `include/gyro_sidecar_policy.h` 与 `src/gyro_sidecar_policy.c`，
+- 入口：`src/module.c` 导出 `fenestra_module_entry`，负责开关、菜单和停止；
+  `src/gyro_clip_writer.c` 负责写文件；纯策略在 `src/gyro_sidecar_policy.c`，
   不依赖 SDK 头、无全局状态、无动态内存。
 - 停用方式：保持开关关闭，或不安装 / 将 `gyro_sidecar.wlm` 重命名为
-  `.wlm.disabled`。后续 SDK 接入需 `export_sdk` 暴露上述四个服务绑定与
-  页面/门控符号。
+  `.wlm.disabled`。
 
 ## 构建与验证
 
@@ -83,6 +102,6 @@ seqlock、环形存储区与缓冲、卡文件 open/write/close/remove/rename、
 
 ## 验收边界
 
-当前仅通过 host 单元测试、清单校验与脱敏检查；未针对 SDK 编译 WLM、
-未跑 QEMU、未上真机，未验证真实 e-VR 采样、录像结束写卡、菜单接线或
-持久化。本仓库不写卡、不写 Flash/NVM。
+已通过 host 测试（含连续录像、写卡失败、Port 忙、写入中途停止和关开关）与脱敏检查。
+模拟器没有陀螺仪和录像流水线，真实采样、录像结束写卡和 Gyroflow 里的效果都还没有
+在真机上确认。本插件只在卡上写 `.tmp` 和 `.gcsv`，不写 Flash/NVM。
