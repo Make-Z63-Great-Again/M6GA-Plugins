@@ -1,5 +1,6 @@
 ﻿#include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "gyro_clip_writer.h"
 #include "gyro_sidecar_policy.h"
 #include "m6ga_menu2_toggle.h"
 
@@ -20,7 +21,7 @@ static const M6gaMenu2Spec k_m2_spec = {
  *
  * Policy decisions stay in gyro_sidecar_policy.c. All runtime effects go
  * through copied FxModuleServices requests:
- *   camera.motion.gyro  v1 status
+ *   camera.motion.gyro  v1 status, samples and the .gcsv file
  *   card.files          v1 provider query
  *   z63.menu            v1 row registration/show/dispatch
  *   z63.gate            v1 GET/SET/PERSIST
@@ -38,6 +39,9 @@ static const M6gaMenu2Spec k_m2_spec = {
 #define GYRO_CARD_VERSION 1u
 #define GYRO_MOTION_STATUS_OP 0u
 #define GYRO_BUSY_RETRY_MS 33u
+/* A clip takes thousands of requests: the switch and the menu get a turn
+ * after this many. */
+#define GYRO_WRITER_TURNS 16u
 
 _Static_assert(FX_Z63_MENU_VERSION == 1u, "gyro menu ABI");
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "gyro gate ABI");
@@ -56,6 +60,7 @@ enum {
     GY_OP_GATE_SET,
     GY_OP_CARD_QUERY,
     GY_OP_MOTION_STATUS,
+    GY_OP_WRITER,
     GY_OP_CLOSE_MOTION,
     GY_OP_WAIT,
     GY_OP_STOP_MENU,
@@ -81,6 +86,8 @@ enum {
 
 typedef struct {
     FxSdkClient client;
+    GyroClipWriter writer;
+    uint32_t writer_turns;
     gyro_sidecar_capture capture;
     gyro_sidecar_clip_results clip_results;
     char clip_path[GYRO_SIDECAR_PATH_MAX];
@@ -182,6 +189,7 @@ static void reset_runtime(const FxServiceModule *api)
     gyro.menu_sent = UINT32_MAX;
     gyro_sidecar_capture_init(&gyro.capture);
     gyro.clip_results = gyro_sidecar_clip_results_begin();
+    gyro_writer_reset(&gyro.writer);
     mark_unavailable();
 }
 
@@ -200,6 +208,7 @@ static void apply_enabled(void)
     if (!plan.enabled)
         return;
     gyro.enabled = plan.enabled;
+    gyro_writer_reset(&gyro.writer);
     if (plan.reset_capture)
         gyro_sidecar_capture_reset(&gyro.capture);
     if (plan.clear_path) {
@@ -221,6 +230,7 @@ static void apply_disabled(void)
         gyro_sidecar_plan_enable(0, gyro.ready, gyro.enabled,
                                  gyro.port_recording || gyro.file_open);
     gyro.enabled = plan.enabled;
+    gyro_writer_reset(&gyro.writer);
     if (plan.close_recording) {
         gyro_sidecar_stop_plan stop = gyro_sidecar_plan_stop(
             gyro.clip_path, gyro.clip_samples, gyro.clip_origin,
@@ -454,6 +464,10 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
         gyro.op = GY_OP_IDLE;
         return;
     }
+    case GY_OP_WRITER:
+        gyro.op = GY_OP_IDLE;
+        gyro_writer_reply(&gyro.writer, api, reply);
+        return;
     case GY_OP_CLOSE_MOTION:
         gyro.motion_binding = 0u;
         gyro.close_motion = 0u;
@@ -647,6 +661,29 @@ static void request_gate(uint32_t on)
     }
 }
 
+/* The file being written goes on ahead of everything else, up to its turns. */
+static int submit_writer(const FxServiceModule *api)
+{
+    if (!gyro.motion_binding || !gyro.enabled || !gyro.gate_on)
+        return 0;
+    gyro.op = GY_OP_WRITER;
+    if (gyro_writer_submit(&gyro.writer, &gyro.client, api,
+                           gyro.motion_binding))
+        return 1;
+    gyro.op = GY_OP_IDLE;
+    return 0;
+}
+
+static int writer_has_turn(void)
+{
+    if (!gyro_writer_busy(&gyro.writer))
+        return 0;
+    if (++gyro.writer_turns < GYRO_WRITER_TURNS)
+        return 1;
+    gyro.writer_turns = 0u;
+    return 0;
+}
+
 static void submit_idle(const FxServiceModule *api)
 {
     uint32_t now = now_ms(api);
@@ -698,6 +735,8 @@ static void submit_idle(const FxServiceModule *api)
             if (submit_motion_status(api) == FX_OK)
                 return;
             gyro.op = GY_OP_IDLE;
+        } else if (!gyro_writer_busy(&gyro.writer) && submit_writer(api)) {
+            return;
         }
     }
     if (gyro.ready && gyro.gate_binding) {
@@ -817,13 +856,20 @@ int fenestra_module_entry(const FxModuleServices *sdk)
         if (gyro.stopping && !gyro.stopped &&
             !is_stop_operation(gyro.op))
             gyro.op = GY_OP_IDLE;
-        return 0;
+        /* Without a new request the worker sleeps: while a file is being
+         * written the next request goes out at once. */
+        if (gyro.stopping || !gyro_writer_busy(&gyro.writer))
+            return 0;
     }
 
     if (gyro.stopping && !gyro.stopped) {
         submit_stop(api);
         return 0;
     }
+
+    if (gyro.op == GY_OP_IDLE && !m2.client.pending && writer_has_turn() &&
+        submit_writer(api))
+        return 0;
 
     if (mm2_step(&m2, &gyro.client, api, &k_m2_spec))
         return 0;

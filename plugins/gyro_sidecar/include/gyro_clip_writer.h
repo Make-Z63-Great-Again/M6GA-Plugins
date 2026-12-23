@@ -1,0 +1,53 @@
+#ifndef M6GA_GYRO_CLIP_WRITER_H
+#define M6GA_GYRO_CLIP_WRITER_H
+
+/*
+ * Writes one Gyroflow .gcsv file next to each finished recording. Every step is
+ * one copied request to camera.motion.gyro; the module submits it and hands the
+ * reply back, so nothing here waits.
+ */
+
+#include "fenestra_sdk.h"
+#include "fenestra_z63_sdk.h"
+#include "gyro_sidecar_policy.h"
+
+#define GYRO_WRITER_READ_SAMPLES 12u
+#define GYRO_WRITER_POLL_MS 200u
+#define GYRO_WRITER_RETRY_MS 250u
+
+typedef struct {
+    FxZ63GyroStatus status;
+    gyro_sidecar_clip_results results;
+    uint64_t retry_at;
+    uint32_t step;
+    uint32_t was_live;
+    uint32_t need_clip;
+    uint32_t path_sequence;
+    uint32_t fd;
+    uint32_t file_open;
+    uint32_t failed;
+    uint32_t rows;
+    uint32_t pending_rows;
+    uint32_t batch_bytes;
+    uint32_t clips_done;
+    uint32_t last_error;
+    uint32_t start_events;
+    uint32_t end_events;
+    uint32_t header_length;
+    char video_path[GYRO_SIDECAR_MOVIE_PATH_MAX];
+    char path[GYRO_SIDECAR_PATH_MAX];
+    char temp[GYRO_SIDECAR_PATH_MAX];
+    char header[GYRO_SIDECAR_HEADER_MAX];
+    uint8_t batch[FX_Z63_GYRO_WRITE_BYTES];
+} GyroClipWriter;
+
+void gyro_writer_reset(GyroClipWriter *w);
+/* 1 while a clip is being written. */
+int gyro_writer_busy(const GyroClipWriter *w);
+/* Submits the next request. 1 when one was submitted, 0 when nothing is due. */
+int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
+                       const FxServiceModule *api, uint64_t binding);
+void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
+                       const FxServiceReply *reply);
+
+#endif

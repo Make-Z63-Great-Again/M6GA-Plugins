@@ -6,7 +6,8 @@
   "target": "portable",
   "entry": "src/module.c",
   "sources": [
-    "src/gyro_sidecar_policy.c"
+    "src/gyro_sidecar_policy.c",
+    "src/gyro_clip_writer.c"
   ],
   "includes": [
     "include",
