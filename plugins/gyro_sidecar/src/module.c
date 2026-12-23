@@ -10,9 +10,9 @@ static const M6gaMenu2Spec k_m2_spec = {
     .gate_id = "gyro_gcsv",
     .place = FX_Z63_MENU_PLACE_CAT_SYSTEM,
     .order = 10,
-    .title_zh = u"陀螺仪导出",
+    .title_zh = u"动作数据导出",
     .title_en = u"Gyro sidecar",
-    .help_zh = u"录像同时保存防抖数据文件",
+    .help_zh = u"录像时另存机身转动数据",
     .help_en = u"Save gyro data alongside video",
 };
 
