@@ -24,11 +24,10 @@ enum {
 static void reset_clip(GyroClipWriter *w)
 {
     w->step = GW_POLL;
-    w->clip_open = 0u;
+    w->busy_tries = 0u;
     w->next_sample = 0u;
     w->sample_count = 0u;
     w->failed = 0u;
-    w->file_open = 0u;
     w->rows = 0u;
     w->pending_rows = 0u;
     w->batch_bytes = 0u;
@@ -49,6 +48,46 @@ int gyro_writer_busy(const GyroClipWriter *w)
     return w->step != GW_POLL;
 }
 
+/* From wherever the clip is, go to the step that leaves no file open and no
+ * temporary file behind. Steps from the close on are simply finished: doing
+ * one twice because its reply was lost does no harm. */
+static void apply_finish(GyroClipWriter *w)
+{
+    switch (w->step) {
+    case GW_OPEN:
+    case GW_HEADER:
+    case GW_SAMPLES:
+    case GW_BATCH:
+        w->failed = w->rows == 0u;
+        w->step = GW_CLOSE;
+        return;
+    case GW_CLOSE:
+    case GW_REMOVE_FINAL:
+    case GW_RENAME:
+    case GW_REMOVE_FAILED:
+        return;
+    default:
+        w->step = GW_POLL;
+        return;
+    }
+}
+
+void gyro_writer_finish(GyroClipWriter *w, int reply_lost)
+{
+    w->ending = 1u;
+    w->retry_at = 0u;
+    if (reply_lost)
+        w->in_flight = 0u;
+    if (!w->in_flight)
+        apply_finish(w);
+}
+
+void gyro_writer_start(GyroClipWriter *w)
+{
+    w->ending = 0u;
+    w->retry_at = 0u;
+}
+
 static void note_result(GyroClipWriter *w, uint32_t *slot, uint32_t rc)
 {
     w->last_error = gyro_sidecar_record_io_result(slot, w->last_error, rc);
@@ -59,10 +98,7 @@ static void begin_clip(GyroClipWriter *w, const FxZ63GyroClip *clip)
 {
     reset_clip(w);
     w->clip = clip->id;
-    w->clip_open = 1u;
     w->start_ticks = clip->start_ticks;
-    w->tick_hz = clip->tick_hz;
-    w->dropped = clip->dropped;
     w->step = GW_RELEASE;
     if (!clip->samples && !clip->dropped)
         return;    /* the camera started and stopped without recording */
@@ -104,7 +140,7 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
                        const FxServiceModule *api, uint64_t binding)
 {
     FxResult result = FX_STATE;
-    if (api->time_ms < w->retry_at)
+    if (api->time_ms < w->retry_at || (w->ending && w->step == GW_POLL))
         return 0;
     switch (w->step) {
     case GW_POLL:
@@ -131,7 +167,8 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
                                             w->batch, w->batch_bytes);
         break;
     case GW_CLOSE:
-        result = fx_sdk_z63_gyro_file_close(client, api, binding, w->fd);
+        result = fx_sdk_z63_gyro_file_close(client, api, binding,
+                                            FX_Z63_GYRO_HANDLE_ANY);
         break;
     case GW_REMOVE_FINAL:
         result = fx_sdk_z63_gyro_file_remove(client, api, binding, w->path);
@@ -153,6 +190,7 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
         w->step = GW_POLL;
         return 0;
     }
+    w->in_flight = result == FX_OK;
     return result == FX_OK;
 }
 
@@ -210,13 +248,66 @@ static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
     fill_batch(w);
 }
 
-void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
+/* The Port refused the request. The clip is given up, but never with its file
+ * left open. STALE means the Port closed it, as it does when the user switches
+ * the feature off: what was written by then stays. */
+static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
+                         uint32_t result)
+{
+    switch (w->step) {
+    case GW_POLL:
+        w->retry_at = api->time_ms + GYRO_WRITER_RETRY_MS;
+        return;
+    case GW_REMOVE_TEMP:
+        w->step = GW_OPEN;
+        return;
+    case GW_OPEN:
+        note_result(w, &w->results.open_rc, result);
+        w->failed = 1u;
+        w->step = GW_CLOSE;
+        return;
+    case GW_HEADER:
+    case GW_SAMPLES:
+    case GW_BATCH:
+        note_result(w, &w->results.write_rc, result);
+        w->failed = result != (uint32_t)FX_STALE || w->rows == 0u;
+        w->step = GW_CLOSE;
+        return;
+    case GW_CLOSE:
+        w->step = w->failed ? GW_REMOVE_FAILED : GW_REMOVE_FINAL;
+        return;
+    case GW_REMOVE_FINAL:
+        w->step = GW_RENAME;
+        return;
+    case GW_RENAME:
+        note_result(w, &w->results.commit_rc, result);
+        w->step = GW_REMOVE_FAILED;
+        return;
+    case GW_REMOVE_FAILED:
+        w->step = GW_RELEASE;
+        return;
+    case GW_RELEASE:
+        w->step = GW_PUBLISH;
+        return;
+    default:
+        reset_clip(w);
+        return;
+    }
+}
+
+static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
                        const FxServiceReply *reply)
 {
     uint32_t value = (uint32_t)reply->value[0];
+    if (reply->result == (uint32_t)FX_BUSY && w->step != GW_POLL &&
+        w->busy_tries < GYRO_WRITER_BUSY_TRIES) {
+        ++w->busy_tries;
+        w->retry_at = api->time_ms + GYRO_WRITER_BUSY_MS;
+        return;
+    }
+    w->busy_tries = 0u;
     if (reply->result != FX_OK) {
-        reset_clip(w);
-        w->retry_at = api->time_ms + GYRO_WRITER_RETRY_MS;
+        take_refusal(w, api, reply->result);
         return;
     }
     switch (w->step) {
@@ -234,7 +325,6 @@ void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
             return;
         }
         w->fd = value;
-        w->file_open = 1u;
         note_result(w, &w->results.open_rc, 0u);
         w->step = GW_HEADER;
         return;
@@ -262,7 +352,6 @@ void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
         take_samples(w, reply);
         return;
     case GW_CLOSE:
-        w->file_open = 0u;
         note_result(w, &w->results.close_rc, value);
         w->step = w->failed || value ? GW_REMOVE_FAILED : GW_REMOVE_FINAL;
         return;
@@ -278,11 +367,19 @@ void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
         w->step = GW_RELEASE;
         return;
     case GW_RELEASE:
-        w->clip_open = 0u;
         w->step = GW_PUBLISH;
         return;
     default:
         reset_clip(w);
         return;
     }
+}
+
+void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
+                       const FxServiceReply *reply)
+{
+    w->in_flight = 0u;
+    take_reply(w, api, reply);
+    if (w->ending)
+        apply_finish(w);
 }

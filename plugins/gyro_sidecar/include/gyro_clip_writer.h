@@ -18,20 +18,21 @@
 #define GYRO_WRITER_READ_SAMPLES 48u
 #define GYRO_WRITER_POLL_MS 200u
 #define GYRO_WRITER_RETRY_MS 250u
+#define GYRO_WRITER_BUSY_MS 20u
+#define GYRO_WRITER_BUSY_TRIES 50u
 
 typedef struct {
     gyro_sidecar_clip_results results;
     uint64_t retry_at;
     uint32_t step;
     uint32_t clip;
-    uint32_t clip_open;
-    uint32_t tick_hz;
-    uint32_t dropped;
+    uint32_t in_flight;
+    uint32_t busy_tries;
+    uint32_t ending;
     uint64_t start_ticks;
     uint32_t next_sample;
     uint32_t sample_count;
     uint32_t fd;
-    uint32_t file_open;
     uint32_t failed;
     uint32_t rows;
     uint32_t pending_rows;
@@ -56,5 +57,11 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
                        const FxServiceModule *api, uint64_t binding);
 void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
                        const FxServiceReply *reply);
+/* Close the file and stop. Rows already on the card stay, as a shorter .gcsv;
+ * a file without rows is removed. Go on submitting until it is no longer busy.
+ * reply_lost: the reply to the request in flight will never come. */
+void gyro_writer_finish(GyroClipWriter *w, int reply_lost);
+/* Write files again. One that is being closed is still closed first. */
+void gyro_writer_start(GyroClipWriter *w);
 
 #endif

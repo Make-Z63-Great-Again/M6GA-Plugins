@@ -63,6 +63,7 @@ enum {
     GY_OP_WRITER,
     GY_OP_CLOSE_MOTION,
     GY_OP_WAIT,
+    GY_OP_STOP_WRITER,
     GY_OP_STOP_MENU,
     GY_OP_STOP_HIDE,
     GY_OP_STOP_UNREGISTER,
@@ -74,7 +75,8 @@ enum {
 };
 
 enum {
-    GY_STOP_MENU = 1,
+    GY_STOP_WRITER = 1,
+    GY_STOP_MENU,
     GY_STOP_HIDE,
     GY_STOP_UNREGISTER,
     GY_STOP_CLOSE_MOTION,
@@ -208,7 +210,7 @@ static void apply_enabled(void)
     if (!plan.enabled)
         return;
     gyro.enabled = plan.enabled;
-    gyro_writer_reset(&gyro.writer);
+    gyro_writer_start(&gyro.writer);
     if (plan.reset_capture)
         gyro_sidecar_capture_reset(&gyro.capture);
     if (plan.clear_path) {
@@ -230,7 +232,7 @@ static void apply_disabled(void)
         gyro_sidecar_plan_enable(0, gyro.ready, gyro.enabled,
                                  gyro.port_recording || gyro.file_open);
     gyro.enabled = plan.enabled;
-    gyro_writer_reset(&gyro.writer);
+    gyro_writer_finish(&gyro.writer, 0);
     if (plan.close_recording) {
         gyro_sidecar_stop_plan stop = gyro_sidecar_plan_stop(
             gyro.clip_path, gyro.clip_samples, gyro.clip_origin,
@@ -274,7 +276,7 @@ static void handle_open_reply(const FxServiceReply *reply, uint64_t *binding,
 
 static int is_stop_operation(uint32_t op)
 {
-    return op >= GY_OP_STOP_MENU && op <= GY_OP_STOP_CLOSE_GATE;
+    return op >= GY_OP_STOP_WRITER && op <= GY_OP_STOP_CLOSE_GATE;
 }
 
 static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
@@ -465,6 +467,7 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
         return;
     }
     case GY_OP_WRITER:
+    case GY_OP_STOP_WRITER:
         gyro.op = GY_OP_IDLE;
         gyro_writer_reply(&gyro.writer, api, reply);
         return;
@@ -555,6 +558,16 @@ static void submit_stop(const FxServiceModule *api)
         return;
     for (;;) {
         switch (gyro.stop_step) {
+        case GY_STOP_WRITER:
+            if (gyro.motion_binding && gyro_writer_busy(&gyro.writer)) {
+                gyro.op = GY_OP_STOP_WRITER;
+                if (!gyro_writer_submit(&gyro.writer, &gyro.client, api,
+                                        gyro.motion_binding))
+                    gyro.op = GY_OP_IDLE;
+                return;
+            }
+            gyro.stop_step = GY_STOP_MENU;
+            break;
         case GY_STOP_MENU:
             if (gyro.menu_binding && gyro.menu_handle) {
                 gyro.op = GY_OP_STOP_MENU;
@@ -664,7 +677,8 @@ static void request_gate(uint32_t on)
 /* The file being written goes on ahead of everything else, up to its turns. */
 static int submit_writer(const FxServiceModule *api)
 {
-    if (!gyro.motion_binding || !gyro.enabled || !gyro.gate_on)
+    if (!gyro.motion_binding ||
+        (!gyro_writer_busy(&gyro.writer) && (!gyro.enabled || !gyro.gate_on)))
         return 0;
     gyro.op = GY_OP_WRITER;
     if (gyro_writer_submit(&gyro.writer, &gyro.client, api,
@@ -695,7 +709,8 @@ static void submit_idle(const FxServiceModule *api)
             return;
         gyro.op = GY_OP_IDLE;
     }
-    if (gyro.close_motion) {
+    if (gyro.close_motion &&
+        !(gyro.motion_binding && gyro_writer_busy(&gyro.writer))) {
         if (gyro.motion_binding) {
             gyro.op = GY_OP_CLOSE_MOTION;
             if (submit_close(api, gyro.motion_binding) == FX_OK)
@@ -822,7 +837,18 @@ int fenestra_module_entry(const FxModuleServices *sdk)
             gyro.pending_gate_set = 0u;
             apply_disabled();
             gyro.close_motion = 0u;
-            gyro.stop_step = GY_STOP_MENU;
+            gyro.stop_step = GY_STOP_WRITER;
+            /* The Port wipes the reply to the last request when it stops a
+             * plugin. Waiting for it would use up the time left. */
+            m2.client.pending = 0u;
+            if (gyro.client.pending &&
+                api->exchange->reply.sequence != gyro.client.pending) {
+                gyro.client.pending = 0u;
+                gyro_writer_finish(&gyro.writer, 1);
+                gyro.op = GY_OP_IDLE;
+            } else if (gyro.op == GY_OP_WRITER && gyro.client.pending) {
+                gyro.op = GY_OP_STOP_WRITER;
+            }
             if (gyro.op != GY_OP_IDLE && !is_stop_operation(gyro.op))
                 gyro.op = GY_OP_IDLE;
         }
@@ -858,7 +884,7 @@ int fenestra_module_entry(const FxModuleServices *sdk)
             gyro.op = GY_OP_IDLE;
         /* Without a new request the worker sleeps: while a file is being
          * written the next request goes out at once. */
-        if (gyro.stopping || !gyro_writer_busy(&gyro.writer))
+        if (!gyro.stopping && !gyro_writer_busy(&gyro.writer))
             return 0;
     }
 

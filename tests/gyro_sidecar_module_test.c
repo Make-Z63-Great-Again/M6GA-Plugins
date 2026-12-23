@@ -40,6 +40,13 @@ typedef struct {
 static Clip clips[4];
 static CardFile card[8];
 static uint32_t clip_count, clip_first, touched_while_open;
+static uint32_t busy_every, motion_calls;
+
+static void copy_name(char out[64], const char *name) {
+    size_t n = strlen(name);
+    CHECK(n < 64u);
+    memcpy(out, name, n < 64u ? n + 1u : 0u);
+}
 
 static CardFile *card_find(const char *path) {
     for (uint32_t i = 0u; i < 8u; ++i)
@@ -50,7 +57,7 @@ static CardFile *card_find(const char *path) {
 static void clip_add(const char *path, uint32_t samples) {
     Clip *clip = &clips[clip_count++];
     memset(clip, 0, sizeof(*clip));
-    (void)snprintf(clip->path, sizeof(clip->path), "%s", path);
+    copy_name(clip->path, path);
     clip->samples = samples;
 }
 
@@ -105,7 +112,7 @@ static void file_answer(const FxServiceRequest *q, FxServiceReply *a) {
         while (slot->used) ++slot;
         if (file) ++touched_while_open;
         memset(slot, 0, sizeof(*slot));
-        (void)snprintf(slot->path, sizeof(slot->path), "%s", name);
+        copy_name(slot->path, name);
         slot->used = slot->open = 1u;
         a->value[0] = 9u;
     } else if (q->arg[2] == FX_Z63_GYRO_FILE_WRITE) {
@@ -130,7 +137,7 @@ static void file_answer(const FxServiceRequest *q, FxServiceReply *a) {
         CardFile *from = card_find(name);
         const char *to = name + FX_Z63_GYRO_PATH_BYTES;
         if (!from || card_find(to)) a->value[0] = 3u;
-        else (void)snprintf(from->path, sizeof(from->path), "%s", to);
+        else copy_name(from->path, to);
     }
 }
 
@@ -202,7 +209,8 @@ static void answer(void) {
         }
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == MOTION_BINDING) {
         a.result = (uint32_t)FX_OK;
-        if (q->arg[2] == FX_Z63_GYRO_STATUS) ++status_calls;
+        if (busy_every && ++motion_calls % busy_every == 0u) a.result = (uint32_t)FX_BUSY;
+        else if (q->arg[2] == FX_Z63_GYRO_STATUS) ++status_calls;
         else if (q->arg[2] >= FX_Z63_GYRO_CLIP_GET) clip_answer(q, &a);
         else if (q->arg[2] >= FX_Z63_GYRO_FILE_OPEN) file_answer(q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == CARD_BINDING) {
@@ -217,6 +225,63 @@ static void run(uint32_t ms) {
         answer();
         api.time_ms += 10u;
     }
+}
+
+/* A new run of the plugin with one recording of 200 samples ready. */
+static void start_with_clip(void) {
+    memset(&exchange, 0, sizeof(exchange));
+    memset(&menu, 0, sizeof(menu));
+    memset(card, 0, sizeof(card));
+    clip_first = clip_count = touched_while_open = motion_calls = 0u;
+    ++api.generation;
+    api.event = 0u;
+    gate_on = 1u;
+    clip_add("A:\\DCIM\\100NZ6_3\\DSC_0001.~OV", 200u);
+}
+
+/* What may be on the card: nothing, or a file whose rows are all right. */
+static int card_is_clean(void) {
+    return !unfinished_files() && !touched_while_open &&
+        (!card_find("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv") ||
+         rows_of("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv", 1u));
+}
+
+/* Stop the plugin after each number of calls. The Port wipes the last reply
+ * and leaves it 16 calls. */
+static void test_stop_while_writing(void) {
+    uint32_t kept = 0u;
+    for (uint32_t calls = 1u; calls < 160u; ++calls) {
+        start_with_clip();
+        run(calls * 10u);
+        api.event = FX_EVENT_STOP;
+        memset(&exchange.reply, 0, sizeof(exchange.reply));
+        run(160u);
+        CHECK(card_is_clean());
+        kept += card_find("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv") != 0;
+    }
+    CHECK(kept > 0u);
+}
+
+/* The user switches the feature off after each number of calls: the Port
+ * closes the file and forgets the recording by itself. */
+static void test_switch_off_while_writing(void) {
+    for (uint32_t calls = 1u; calls < 160u; ++calls) {
+        start_with_clip();
+        run(calls * 10u);
+        gate_on = 0u;
+        clip_first = clip_count;
+        if (card_open()) card_open()->open = 0u;
+        run(2000u);
+        CHECK(card_is_clean());
+    }
+}
+
+static void test_busy_port(void) {
+    start_with_clip();
+    busy_every = 5u;
+    run(9000u);
+    busy_every = 0u;
+    CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv", 1u) == 200u && card_is_clean());
 }
 
 int main(void) {
@@ -260,6 +325,10 @@ int main(void) {
     api.event = 0u;
     run(1000u);
     CHECK(motion_closes == 2u && gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
+
+    test_stop_while_writing();
+    test_switch_off_while_writing();
+    test_busy_port();
 
     printf("%s gyro_sidecar module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);
