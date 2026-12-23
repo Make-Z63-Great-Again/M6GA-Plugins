@@ -192,7 +192,7 @@ static void save(void)
 static void body(void)
 {
     static const FxpModule m = {
-        .version = "photo-lut 0.2.1", .rows = 3u, .order = FX_PHOTO_ORDER_LUT, .window = ROWS_AT,
+        .version = "photo-lut 0.2.2", .rows = 3u, .order = FX_PHOTO_ORDER_LUT, .window = ROWS_AT,
         .window_bytes = WINDOW, .band = 4u, .count = choices, .label = label, .choice = choice, .on = on, .apply = apply, .work = work,
         .trouble = trouble, .load = load, .save = save, .pressed = pressed};
     fxp_main(&m);

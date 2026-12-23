@@ -64,7 +64,7 @@
 
 - 只处理 8 位 JPEG。HEIF 和 HLG 照片会原样保留。
 - N-Log LUT 按“全范围 N-Log 码值”查表。照片里的 N-Log 是否正好对应这个范围，还没有真机证据。
-- 取景画面不会变。处理在 CPU 上进行，高速连拍时建议关闭。
+- 取景画面不会变。处理在 CPU 上进行，单张要几秒。用新版 Port 时，连拍的照片不处理，状态行显示“连拍时不处理”；旧版 Port 会让连拍的每张都排队等待，相机看起来像卡死，请先关闭再连拍。
 - 如果颜色明显不对（例如红蓝对调），把 `PHOTOLUT.CFG` 第一行末尾加上 `C`（例如 `S0L0C`）后重启。
 
 ### 工作原理
@@ -153,7 +153,7 @@ LUTs listed per folder; other files do not count. The list is read at power-on. 
 
 - 8 bit JPEG only; HEIF and HLG photos are left as they are. The live view does not change.
 - N-Log LUTs are read with full range N-Log code values; there is no camera evidence yet that photos match that exactly.
-- It runs on the CPU. Switch it off for fast bursts.
+- It runs on the CPU. One photo takes seconds. With a current Port, photos of a burst are left as they are (status 连拍时不处理). With an older Port every photo of a burst waits in line and the camera seems to hang: switch it off before a burst.
 - If colours are clearly wrong (red and blue swapped), add `C` to the first line of `PHOTOLUT.CFG` (`S0L0C`) and restart.
 
 ### How it works

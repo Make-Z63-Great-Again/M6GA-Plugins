@@ -74,7 +74,8 @@ typedef struct {
 #define FX_PHOTO_LOG     1u              /* developed as N-Log by "camera.photo.log" */
 #define FX_PHOTO_CHANGED 2u              /* an earlier module changed it */
 /* FxPhotoPicture.refused: the Port cannot offer this picture */
-enum { FX_PHOTO_FORMAT = 1, FX_PHOTO_SIZE = 2, FX_PHOTO_MEMORY = 3 };
+enum { FX_PHOTO_FORMAT = 1, FX_PHOTO_SIZE = 2, FX_PHOTO_MEMORY = 3,
+       FX_PHOTO_BURST = 4 /* one of a fast series: the camera must not wait for each of them */ };
 /* FxPhotoPicture.posture: how the camera is held when the picture is finished */
 enum { FX_PHOTO_LEVEL = 0, FX_PHOTO_TURN_LEFT = 1 /* upright after a quarter turn counter-clockwise */,
        FX_PHOTO_TURN_RIGHT = 2, FX_PHOTO_UPSIDE_DOWN = 3, FX_PHOTO_POSTURE_UNKNOWN = 255 };
