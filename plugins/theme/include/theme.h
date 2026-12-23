@@ -1,6 +1,6 @@
 /* The theme loader's own parts: theme_file.c reads and checks a theme file (.Z6T, made by pc/z6theme.py),
  * theme_send.c hands its contents to the Port's "camera.ui.theme" service, module.c holds menu and settings.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #ifndef THEME_H
 #define THEME_H
 #include <stdint.h>

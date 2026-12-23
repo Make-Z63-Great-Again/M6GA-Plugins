@@ -1,7 +1,7 @@
 /* The wire form of "z63.menu" version 2 (rows a plugin declares by value), as the Z6III Port defines it. Kept here
  * so the plugin also builds with an SDK that has no Z6III header; other Ports answer the open with an error and
  * the host uses the standard page instead.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #ifndef FXH_MENU2_H
 #define FXH_MENU2_H
 #include <stdint.h>

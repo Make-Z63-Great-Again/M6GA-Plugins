@@ -1,5 +1,5 @@
 /* Folder listing through "card.files" (implemented in the portable fxhost.c).
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #ifndef FXDIR_H
 #define FXDIR_H
 #include <stdint.h>

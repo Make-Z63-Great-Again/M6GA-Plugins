@@ -15,7 +15,7 @@ Z6III C2.01 照片去雾的纯业务策略插件（阶段 3 拆出；WLM 入口�
 只迁移业务决策：强度档位、arm/select/rollback 状态机、写入回读错误映射、
 失败回滚、菜单点击与显示规则、诊断字段。五个原厂窗口、Picture Control
 setter 前像、真实设置读写原语和 `z63.dehaze` 服务封装全部留在 Port 侧。
-原始实现按 CC BY-NC-SA 4.0 提供，摄影例外见上游 `EXCEPTIONS.md`。
+许可证见仓库根目录的 `LICENSE`（PolyForm Noncommercial 1.0.0）和 `EXCEPTIONS.md`。
 
 ## 目标与依赖
 

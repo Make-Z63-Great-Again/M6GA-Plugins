@@ -1,5 +1,5 @@
 /* See fxhost.h (portable host).
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #include "fxhost.h"
 #include "menu2.h"
 #include "fxhost_config.h"                               /* this plugin's stack, memory and log sizes */

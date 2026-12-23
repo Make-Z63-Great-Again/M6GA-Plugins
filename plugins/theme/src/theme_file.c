@@ -1,7 +1,7 @@
 /* Reading and checking a theme file (.Z6T). The whole file is checked before anything is sent to the Port. It is read
  * in pieces, so its size does not matter to the module's memory. What only the camera can tell (icon sizes, screens,
  * font format) is left to the Port.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
  * File: header; icon directory; icon data (PNG files); then the sections COLR, FONT, LAYT, BKGD, each with a header
  * {magic, count, CRC-32, bytes}. pc/z6theme.py describes and writes them. */

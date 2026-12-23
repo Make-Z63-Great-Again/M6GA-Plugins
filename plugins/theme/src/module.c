@@ -1,5 +1,5 @@
 /* Interface themes for the camera, a portable Fenestra module (theme.wlm).
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
  * Lists A:\FENESTRA\THEMES\*.Z6T, checks the chosen file and hands its icons, colours, fonts, layout and menu picture
  * to the Port's "camera.ui.theme" service (include/port_ui_theme.h), which changes the camera's interface and puts

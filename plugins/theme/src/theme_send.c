@@ -1,6 +1,6 @@
 /* Handing a checked theme to the Port ("camera.ui.theme", include/port_ui_theme.h): one transaction, the larger items
  * straight from the read buffer in pieces.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #include "theme.h"
 
 static uint64_t service, transaction, answer0;

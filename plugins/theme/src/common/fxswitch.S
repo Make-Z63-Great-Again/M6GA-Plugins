@@ -1,6 +1,6 @@
 /* void fxh_switch(void **save, void *load): save the callee-saved registers on this stack, continue on the other.
  * d8..d15 only in a plugin built with SIMD (FXH_SIMD): the unit is closed to other modules.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #include "fxhost_config.h"
     .section .text.fxh_switch, "ax"
     .global fxh_switch

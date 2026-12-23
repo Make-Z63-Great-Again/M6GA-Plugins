@@ -1,5 +1,5 @@
 /* Portable (EL0) host for our plugins: the same calls the native host offers, on named Fenestra services only.
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission
  * (EXCEPTIONS.md). Built on the Fenestra SDK interfaces; see NOTICE.
  *
  * A portable module's entry is called again and again and may submit one request per call. The plugin body is

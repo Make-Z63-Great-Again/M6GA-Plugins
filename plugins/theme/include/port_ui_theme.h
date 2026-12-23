@@ -1,6 +1,6 @@
 /* "camera.ui.theme" version 1: replacing parts of the camera's own user interface. A service a Port offers to
  * portable modules; no Port has it yet (docs/PORT_SERVICE.md names the native code it can be made from).
- * SPDX-License-Identifier: CC-BY-NC-SA-4.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
+ * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
  * The plugin decides what the interface shall look like and hands over finished replacements. The Port owns every
  * firmware table, variable, hook and code page, compares each replacement with the camera's original, and puts the

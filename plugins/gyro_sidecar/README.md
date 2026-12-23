@@ -97,8 +97,7 @@ seqlock、环形存储区与缓冲、每条录像的名字和起点、卡文件 
 
 ## 来源与许可
 
-原实现随 M6GA-Fenestra 按 CC BY-NC-SA 4.0 提供，摄影例外见上游
-`EXCEPTIONS.md`。
+许可证见仓库根目录的 `LICENSE`（PolyForm Noncommercial 1.0.0）和 `EXCEPTIONS.md`。
 
 ## 验收边界
 
