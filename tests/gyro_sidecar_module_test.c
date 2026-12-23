@@ -333,7 +333,7 @@ static void test_status_record(void) {
     run(8000u);
     CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv", 1u) == 200u);
     CHECK(record_has("clips ended=3 with_samples=2 with_name=1 saved=1\r\n"));
-    CHECK(record_has("clip 1 samples=200 lost=0 rows=200 span_ms=0 open=ok write=ok "
+    CHECK(record_has("clip 1 samples=200 lost=0 rows=200 span_ms=0 per_s=0 open=ok write=ok "
                      "close=ok rename=ok A:\\DCIM\\100NZ6_3\\DSC_0001.NEV\r\n"));
     CHECK(record_has("clip 2 samples=7 ") && record_has(" (none)\r\n"));
     CHECK(record_has("clip 3 samples=0 lost=0 rows=0 "));

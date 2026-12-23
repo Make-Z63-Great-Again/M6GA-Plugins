@@ -128,6 +128,9 @@ uint32_t gyro_record_format(char *out, uint32_t cap, const FxZ63GyroTrace *trace
         put_number(&t, " lost=", clip->dropped);
         put_number(&t, " rows=", clip->rows);
         put_number(&t, " span_ms=", clip->span_ms);
+        put_number(&t, " per_s=", clip->rows < 2u || !clip->span_ms ? 0u :
+                   (uint32_t)(((uint64_t)(clip->rows - 1u) * 1000u + clip->span_ms / 2u) /
+                              clip->span_ms));
         put_result(&t, " open=", clip->results.open_rc);
         put_result(&t, " write=", clip->results.write_rc);
         put_result(&t, " close=", clip->results.close_rc);
