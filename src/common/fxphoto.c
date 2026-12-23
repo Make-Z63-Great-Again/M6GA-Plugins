@@ -102,6 +102,7 @@ static void on_picture(void)
         s->cut = lost;
         if (lost) s->changed = 0u;
         if (s->changed) { last_ms = s->ms; ++done; }
+        refused = 0u;
         last_cut = !lost ? 0u : wrote ? 2u : 1u;
     } else refused = now.refused;
     ++seen;
@@ -172,6 +173,7 @@ static void show(int memory)
     else if (registered == FX_BUSY) fxh_row(row, "状态: 稍后自动重试");      /* the loop below does */
     else if (registered == FX_BUDGET) fxh_row(row, "状态: 名额已满, 未安装");
     else if (registered != FX_OK) fxh_row(row, "状态: 已被占用, 未安装");
+    else if (refused == FX_PHOTO_BURST) fxh_row(row, "状态: 连拍时不处理");
     else if (last_cut) fxh_row(row, last_cut == 2u ? "状态: 超时, 只处理一部分" : "状态: 超时, 照片未改动");
     else if (!done) fxh_row(row, refused == FX_PHOTO_FORMAT ? "状态: 此格式不处理" : refused == FX_PHOTO_SIZE ? "状态: 此尺寸不处理" :
                                  refused ? "状态: 照片无法读取" : seen ? "状态: 照片未改动" : "状态: 等待拍摄");

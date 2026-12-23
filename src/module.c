@@ -80,7 +80,7 @@ static const char *choice(uint32_t row, uint32_t v)
 
 static void body(void)
 {
-    static const FxpModule m = {.version = "lens-effects 0.3.1", .cfg = "PHOTOFX.CFG", .rows = 3u,
+    static const FxpModule m = {.version = "lens-effects 0.3.2", .cfg = "PHOTOFX.CFG", .rows = 3u,
                                 .order = FX_PHOTO_ORDER_LENS, .window = window,
                                 .window_bytes = sizeof window, .count = count, .label = label, .choice = choice,
                                 .on = on, .apply = apply, .work = work};

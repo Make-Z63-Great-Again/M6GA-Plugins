@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "photofx",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",

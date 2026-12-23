@@ -53,7 +53,7 @@
 ### 目前的限制
 
 - 只处理 8 位 JPEG。HEIF 和其他 10 位格式会原样保留，状态行显示"此格式不处理"。
-- 处理在 CPU 上进行，会增加每张照片的保存时间。高速连拍时建议关闭。
+- 处理在 CPU 上进行，会增加每张照片的保存时间。单张要几秒。用新版 Port 时，连拍的照片不处理，状态行显示“连拍时不处理”；旧版 Port 会让连拍的每张都排队等待，相机看起来像卡死，请先关闭再连拍。
 - 色度平面里 Cb、Cr 的先后还没有真机证据；如果留色选红却留下了蓝，请看上面的 `C`。
 - 微缩方向取自处理那一刻的机身方向。拍完立刻转动相机，方向可能不对。
 
@@ -145,7 +145,7 @@ Files: `PHOTOFX.CFG` (three digits; a fourth character `C` swaps the chroma orde
 ### Limits
 
 - 8 bit JPEG only; HEIF and other 10 bit pictures are left as they are.
-- It runs on the CPU, so saving each photo takes longer. Switch it off for fast bursts.
+- It runs on the CPU, so saving each photo takes longer. One photo takes seconds. With a current Port, photos of a burst are left as they are (status 连拍时不处理). With an older Port every photo of a burst waits in line and the camera seems to hang: switch it off before a burst.
 - The order of Cb and Cr in memory has no camera evidence yet; if red is chosen and blue stays, try the `C` above.
 - The band follows the camera's posture at the moment of processing, not of the exposure.
 
