@@ -75,6 +75,7 @@ static void publish_status_text(const char *text)
 #define MAIN_WAIT_UI() do { \
     (g.main_line) = __LINE__; \
     if (!ui_step(api)) return 0; \
+    __attribute__((fallthrough)); \
     case __LINE__: \
     if (!ui_step(api)) return 0; \
 } while (0)
@@ -214,7 +215,7 @@ static void start_action(uint32_t mode, uint32_t subject, uint32_t slot,
 
 static int action_step(const FxServiceModule *api)
 {
-    if (!g.action_active) return 1;
+    if (!g.action_active) return 0;
     AI_TAKE();
     AI_START(g.action_line)
     ai_copy_specs(g.specs);
@@ -276,9 +277,12 @@ done:
     g.action_active = 0u;
     g.action_line = 0u;
     g.ui_dirty = 1u;
-    return 1;
+    /* main_step goes on where it started this action and looks at g.reply. */
+    zero_bytes(&g.reply, (uint32_t)sizeof(g.reply));
+    /* Anything but 0 from the entry stops the plugin for good. */
+    return 0;
     AI_END()
-    return 1;
+    return 0;
 }
 
 static int main_step(const FxServiceModule *api)
