@@ -31,6 +31,7 @@ static FxServiceExchange exchange;
 static FakeMenu menu;
 static uint32_t generation = 1u;
 static uint32_t app_ready;
+static uint32_t photo_late;     /* this service opens later than the rest */
 static uint32_t file_type = VCL_LOG_FILE_H265_10;
 static uint32_t current_tone = VCL_LOG_TONE_SDR;
 static uint32_t saved_tone = VCL_LOG_TONE_SDR;
@@ -122,6 +123,7 @@ static void reset_module(void)
                        FX_SDK_MENU;
     api.exchange = &exchange;
     app_ready = 0u;
+    photo_late = 0u;
     file_type = VCL_LOG_FILE_H265_10;
     current_tone = VCL_LOG_TONE_SDR;
     saved_tone = VCL_LOG_TONE_SDR;
@@ -270,8 +272,8 @@ static void respond(const FxServiceRequest *request)
             reply.value[1] = FX_BIND_DEVICE;
             reply.value[2] = FX_CALL_DEVICE;
         } else if (text_eq(name, FX_Z63_VIDEO_PHOTO_LOG_BINDING)) {
-            reply.result = app_ready ? FX_OK : FX_INTERRUPTED;
-            reply.value[0] = app_ready ? PHOTO_TOKEN : 0u;
+            reply.result = app_ready && !photo_late ? FX_OK : FX_INTERRUPTED;
+            reply.value[0] = app_ready && !photo_late ? PHOTO_TOKEN : 0u;
             reply.value[1] = FX_BIND_DEVICE;
             reply.value[2] = FX_CALL_DEVICE;
         } else if (text_eq(name, FX_Z63_VIDEO_LOG_DISPLAY_BINDING)) {
@@ -965,12 +967,11 @@ int main(void)
     app_ready = 1u;
     cfg_present = 1u;
     dir_has_red = 1u;
-    memcpy(disk_cfg.names[VCL_LOG_LOG3G10], "a_longer_name.cube", 19u);
+    memcpy(disk_cfg.names[VCL_LOG_NLOG], "a_longer_name.cube", 19u);
     boot_ready();
-    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, 0u);
     check(config_write_calls == 1u &&
-          text_eq(disk_cfg.names[VCL_LOG_LOG3G10], "red.cube"),
+          text_eq(disk_cfg.names[VCL_LOG_NLOG], "red.cube"),
           "a shorter file name replaces a longer one in LUT.CFG");
 
     /* N-RAW has no Log mode, so no apply cycle runs. The menu still shows what
@@ -1003,6 +1004,45 @@ int main(void)
     check(published_view.lut_photo_log == 1u && curve_stage_calls == 0u &&
           commit_calls == 0u && last_photo.enable == 0u,
           "the choice shows at once and touches no Log curve in N-RAW");
+
+    /* The file row is up before the services are: a choice made that early
+     * waits for LUT.CFG and must not replace the rest of it. */
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    photo_late = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    cfg_present = 1u;
+    disk_cfg.strength = VCL_LUT3D_STRENGTH_50;
+    memcpy(disk_cfg.names[VCL_LOG_NLOG], "gone.cube", 10u);
+    memcpy(disk_cfg.names[VCL_LOG_SLOG3], "keep.cube", 10u);
+    drive(60u);
+    check(fake_menu_press(&menu, "videocol.file", 0u),
+          "file row is there while a service is late");
+    drive(60u);
+    check(config_write_calls == 0u && !menu.press_ready,
+          "an early file choice is taken but not saved yet");
+    photo_late = 0u;
+    drive(200u);
+    check(config_write_calls >= 1u &&
+          disk_cfg.names[VCL_LOG_NLOG][0] == '\0' &&
+          disk_cfg.strength == VCL_LUT3D_STRENGTH_50 &&
+          text_eq(disk_cfg.names[VCL_LOG_SLOG3], "keep.cube"),
+          "an early file choice is saved, the rest of LUT.CFG is kept");
+
+    /* Switched off, the row changes nothing and shows the kept choice again. */
+    gate_on = 0u;
+    drive(100u);
+    {
+        uint32_t writes = config_write_calls, lists = menu.list_sets;
+        check(fake_menu_press(&menu, "videocol.file", 1u),
+              "file row is there while the switch is off");
+        drive(100u);
+        gate_on = 1u;
+        drive(200u);
+        check(config_write_calls == writes && menu.list_sets > lists,
+              "a file choice with the switch off changes nothing");
+    }
 
     check(max_request_bytes <= FX_SERVICE_BYTES && max_request_bytes > 0u,
           "every request stayed inside the fixed exchange payload");

@@ -259,6 +259,8 @@ typedef struct {
     uint32_t ui_pending_arg;
     uint32_t ui_select_lut_pending;
     uint32_t ui_select_lut_arg;
+    uint32_t ui_select_file_pending;    /* the same, from the menu's file list */
+    uint32_t ui_select_file_idx;
     uint32_t ui_scan_wanted;
     uint32_t ui_scan_log;
     uint32_t ui_poll_due;
@@ -1365,6 +1367,51 @@ static void apply_lut_selection(uint32_t arg)
     apply_lut_file_index(vcl.ui_page * VCL_LUT3D_SLOTS + arg);
 }
 
+static void drop_pending_lut(void)
+{
+    vcl.ui_select_lut_pending = 0u;
+    vcl.ui_select_file_pending = 0u;
+}
+
+/* LUT.CFG has been looked at: now a choice made before that can go in. */
+static void take_pending_lut(void)
+{
+    if (vcl.ui_select_lut_pending) {
+        vcl.ui_select_lut_pending = 0u;
+        apply_lut_selection(vcl.ui_select_lut_arg);
+    }
+    if (vcl.ui_select_file_pending) {
+        uint32_t idx = vcl.ui_select_file_idx;
+        vcl.ui_select_file_pending = 0u;
+        /* The list can be empty again by now; that is not "no LUT". */
+        if (idx == UINT32_MAX || idx < active_list_source(vcl.requested_type, 0))
+            apply_lut_file_index(idx);
+    }
+}
+
+/* A file picked in the menu list, UINT32_MAX for none. */
+static void choose_lut_file(uint32_t idx)
+{
+    if (!vcl.legacy_gate_on) {
+        vcl.diag_rej = 1u; /* gate_off */
+        vcl.diag_dirty = 1u;
+        vcl.menu_file_list_dirty = 1u;  /* show the kept choice again */
+        vcl.menu_file_list_offset = 0u;
+        return;
+    }
+    if (!vcl.cfg_read) {
+        /* Not before LUT.CFG was read: the record would start from defaults
+         * and the save would replace every other choice in the file. */
+        vcl.ui_select_file_pending = 1u;
+        vcl.ui_select_file_idx = idx;
+        vcl.cycle_requested = 1u;
+        vcl.ui_dirty = 1u;
+        return;
+    }
+    apply_lut_file_index(idx);
+    begin_reconcile();
+}
+
 static void fail_to_stock(int32_t log_err, int32_t lut_err)
 {
     if (log_err)
@@ -1565,6 +1612,7 @@ static int accept_log_choice(uint32_t wanted)
     vcl.menu_value = wanted;
     vcl.ui_dirty = 1u;
     if (switching || !wanted_armed) {
+        drop_pending_lut();     /* it named a file in the other Log's list */
         /* Preserve the parsed 17^3 RAM cache across Log switches so returning
          * to the same Log + .cube skips SD card read and re-parse entirely. */
         vcl.lut_ready = 0u;
@@ -1754,7 +1802,7 @@ static void handle_ui_command(const FxServiceModule *api,
         request_cleanup(1);
         vcl.cycle_requested = 0u;
         vcl.ui_save_wanted = 0u;
-        vcl.ui_select_lut_pending = 0u;
+        drop_pending_lut();
         if (vcl.legacy_gate_on)
             vcl.gate_off_after_cleanup = 1u;
         ui_reset_all_state();
@@ -1764,7 +1812,7 @@ static void handle_ui_command(const FxServiceModule *api,
             break;
         vcl.cycle_requested = 0u;
         vcl.ui_save_wanted = 0u;
-        vcl.ui_select_lut_pending = 0u;
+        drop_pending_lut();
         vcl.ui_scan_wanted = 0u;
         vcl.stock_tone_target = arg;
         vcl.stock_tone_pending = 1u;
@@ -1844,7 +1892,7 @@ static void gate_off_cleanup(const FxServiceModule *api)
     vcl.menu_phase = VCL_MENU_IDLE;
     vcl.cycle_requested = 0u;
     vcl.ui_save_wanted = 0u;
-    vcl.ui_select_lut_pending = 0u;
+    drop_pending_lut();
     vcl.ui_scan_wanted = 0u;
     vcl.gate_off_after_cleanup = 0u;
     vcl.stock_tone_pending = 0u;
@@ -2114,8 +2162,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             FxZ63VideoColorCommand cmd = {0u, 0u, 0u, 0u};
             if (which == VCL_SUB_FILE &&
                 event.event == FX_Z63_MENU2_CONTROL_LIST) {
-                apply_lut_file_index(event.value == 0u ? UINT32_MAX : (event.value - 1u));
-                begin_reconcile();
+                choose_lut_file(event.value == 0u ? UINT32_MAX : (event.value - 1u));
             } else if (which == VCL_SUB_STRENGTH &&
                        event.event == FX_Z63_MENU2_CONTROL_CHOICE &&
                        event.value < 4u) {
@@ -2746,10 +2793,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.cfg_valid = 0u;
             vcl.cfg_read = 1u;
             ui_apply_pending_cfg();
-            if (vcl.ui_select_lut_pending) {
-                vcl.ui_select_lut_pending = 0u;
-                apply_lut_selection(vcl.ui_select_lut_arg);
-            }
+            take_pending_lut();
             cfg_done();
         }
         break;
@@ -2801,10 +2845,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;
         vcl.cfg_read = 1u;
-        if (vcl.ui_select_lut_pending) {
-            vcl.ui_select_lut_pending = 0u;
-            apply_lut_selection(vcl.ui_select_lut_arg);
-        }
+        take_pending_lut();
         if (vcl.cfg_migrate) {
             vcl.step = VCL_STEP_CFG_MIGRATE;
         } else {
