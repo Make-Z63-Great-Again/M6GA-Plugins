@@ -78,6 +78,20 @@ def validate_sdk_dir() -> Path | None:
     return sdk_dir
 
 
+def add_menu_fields(path: Path, manifest: dict) -> None:
+    """Copy the fields the boot package tool reads but the SDK builder does not know.
+
+    Without them the camera packs a switched-off plugin away after the first
+    start and has no menu row left to switch it on again.
+    """
+    built = load_json(path)
+    for field in ("switch", "menu", "always_keep"):
+        if manifest.get(field) is not None:
+            built[field] = manifest[field]
+    path.write_text(json.dumps(built, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8", newline="\n")
+
+
 def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
     import subprocess
 
@@ -102,7 +116,11 @@ def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
     for svc in manifest.get("provides", []):
         cmd += ["--provides", svc]
     print("build: " + " ".join(cmd))
-    return subprocess.run(cmd).returncode
+    status = subprocess.run(cmd).returncode
+    if status == 0:
+        add_menu_fields(ROOT / "build" / manifest["id"] / f"{manifest['id']}.manifest.json",
+                        manifest)
+    return status
 
 
 def main() -> int:
