@@ -53,6 +53,9 @@ static void test_movie_file(void)
     CHECK(gyro_sidecar_movie_file(
         "A:\\DCIM\\153_JXCZ\\DSC_3114.MoV"));
     CHECK(gyro_sidecar_movie_file("A:\\abcde.mov"));
+    CHECK(gyro_sidecar_movie_file("A:\\DCIM\\100NZ6_3\\DSC_0432.NEV"));
+    CHECK(gyro_sidecar_movie_file("A:\\DCIM\\100NZ6_3\\DSC_0432.nev"));
+    CHECK(!gyro_sidecar_movie_file("A:\\DCIM\\100NZ6_3\\DSC_0432.NEF"));
     CHECK(!gyro_sidecar_movie_file("A:\\abcd.mov"));
     CHECK(!gyro_sidecar_movie_file(""));
     CHECK(!gyro_sidecar_movie_file(NULL));
