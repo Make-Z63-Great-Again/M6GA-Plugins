@@ -47,6 +47,13 @@ static uint32_t last_report_flags, last_report_area, last_report_custom;
 static FxZ63PhotoToolsRouteB last_routeb;
 static uint32_t xmp_received, xmp_committed_aspect, xmp_bad;
 static char xmp_first[17];
+
+/* What the Port does when no wide crop is in force any more. */
+static void xmp_clear(void)
+{
+    xmp_received = 0u;
+    xmp_committed_aspect = 0u;
+}
 static uint32_t bad_requests, closed_tools, closed_menu, closed_gate;
 static FxResult tools_status_result, tone_result, area_result, restore_result;
 static FxResult report_result, routeb_result, xmp_result;
@@ -149,6 +156,8 @@ static void respond_tools(const FxServiceRequest *request,
         last_report_flags = report.flags;
         last_report_area = report.image_area;
         last_report_custom = report.selected_custom;
+        if (!(report.flags & FX_Z63_PT_R_RAW_UNCROPPED) || !report.selected_custom)
+            xmp_clear();
         reply->result = (uint32_t)report_result;
         return;
     }
@@ -162,6 +171,7 @@ static void respond_tools(const FxServiceRequest *request,
         if (config.selector == 0u) {
             last_routeb = config;
             reply->result = (uint32_t)routeb_result;
+            if (routeb_result == FX_OK) xmp_clear();
             return;
         }
         /* Port geometry checks: FX-width crop, even y, 8-aligned height,
@@ -192,6 +202,7 @@ static void respond_tools(const FxServiceRequest *request,
             last_report_flags = 0u;
             last_report_custom = 0u;
             memset(&last_routeb, 0, sizeof(last_routeb));
+            xmp_clear();
         }
         return;
     }
@@ -229,7 +240,6 @@ static void respond_tools(const FxServiceRequest *request,
             strcmp(xmp_first, "<?xpacket begin=") != 0)
             return;
         xmp_committed_aspect = commit.aspect;
-        xmp_received = 0u;
         reply->result = (uint32_t)xmp_result;
         return;
     }
@@ -577,6 +587,24 @@ static void test_wide(void)
           "a crop that could not be withdrawn is still shown as on");
 }
 
+/* With RAW uncropped on, the Port keeps the packet over a REPORT. */
+static void test_wide_switch_with_raw(void)
+{
+    reset_module(1u);
+    run_ms(4000u);
+    press("phototls.raw", 1u);
+    press("phototls.239", 1u);
+    check((last_report_flags & PT_REPORT_F_RAW_UNCROPPED) &&
+              xmp_committed_aspect == XMP_META_ASPECT_239_100,
+          "RAW uncropped and 2.39:1 together upload the 2.39:1 packet");
+    press("phototls.xpan", 1u);
+    check(last_routeb.selector == FX_Z63_PHOTO_TOOLS_AREA_6524 && xmp_bad == 0u &&
+              xmp_committed_aspect == XMP_META_ASPECT_65_24,
+          "changing to 65:24 replaces the packet as well");
+    check(value_of("phototls.239") == 0u && value_of("phototls.xpan") == 1u,
+          "only the new row is on");
+}
+
 static void test_refusals(void)
 {
     reset_module(1u);
@@ -668,6 +696,7 @@ int main(void)
     test_rows_and_raw();
     test_sdr();
     test_wide();
+    test_wide_switch_with_raw();
     test_refusals();
     test_switch_off();
     test_stop();

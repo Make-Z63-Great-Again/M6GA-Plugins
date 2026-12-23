@@ -123,6 +123,7 @@ enum {
     PT_APPLY_WRITE_TONE,
     PT_APPLY_WRITE_AREA,
     PT_APPLY_WIDE_SELECT,
+    PT_APPLY_WIDE_WITHDRAW,     /* one wide crop before the other */
 };
 
 enum {
@@ -775,6 +776,19 @@ static int submit_pending_action(const FxServiceModule *api)
             drop_pending(api);
             return 0;
         }
+        if (pt_wide_area(photo.selected_custom) &&
+            photo.selected_custom != area) {
+            /* Take the other crop back first. The Port keeps its XMP packet
+             * until then and refuses a new one, so the NEF would name the
+             * old crop. */
+            FxZ63PhotoToolsRouteB none = {0};
+            photo.apply_kind = PT_APPLY_WIDE_WITHDRAW;
+            photo.apply_attempts++;
+            return stage_wait(api,
+                fx_sdk_z63_photo_tools_routeb_config(
+                    &photo.client, api, photo.tools_binding, &none),
+                PT_PH_ROUTEB_REPLY);
+        }
         state.selected_custom = area;
         if (pt_routeb_config_build(&state, &config) != PT_OK ||
             config.selector == 0u) {
@@ -1049,6 +1063,17 @@ static int finish_routeb(const FxServiceModule *api,
     FxResult result = (FxResult)reply->result;
     if (result != FX_OK)
         return apply_failed(api, result);
+    if (photo.apply_kind == PT_APPLY_WIDE_WITHDRAW) {
+        /* The action is still pending and now selects the new crop. */
+        photo.selected_custom = 0u;
+        photo.apply_kind = PT_APPLY_NONE;
+        photo.apply_attempts = 0u;
+        photo.dirty = 1u;
+        photo.report_dirty = 1u;
+        photo.xmp_active = 0u;
+        photo.xmp_total = 0u;
+        return 0;
+    }
     /* The Port accepted and published the geometry; the selector is ours. */
     photo.selected_custom = photo.apply_value;
     photo.apply_kind = PT_APPLY_NONE;
@@ -1171,6 +1196,8 @@ static int finish_report(const FxServiceModule *api,
     photo.selected_custom = 0u;
     photo.sdr_heif = 0u;
     photo.raw_uncropped = 0u;
+    photo.xmp_active = 0u;
+    photo.xmp_total = 0u;
     photo.status_valid = 0u;
     schedule_retry(api, PT_RETRY_MS);
     return 0;
@@ -1186,6 +1213,8 @@ static int finish_restore(const FxServiceModule *api,
         photo.sdr_heif = 0u;
         photo.raw_uncropped = 0u;
         photo.selected_custom = 0u;
+        photo.xmp_active = 0u;
+        photo.xmp_total = 0u;
         photo.report_dirty = 0u;
         photo.dirty = 0u;
         photo.need_restore = 0u;
