@@ -222,6 +222,7 @@ int main(void) {
     ask(FX_Z63_CB_FN3_BOOT);
     CHECK(*word(HOOK) == HOOK_STOCK && *word(PATCH_SITE) == 0x33333333u);
     CHECK(*word(ENTRY_SITE) == 0x55555555u && *word(PAGE) == 0x700u);
+    CHECK(report_enabled == 0u && settings_sets == 1u);
     hook_refused = 0u;
 
     printf("%s fn3 module: %u checks, %u failures\n",

@@ -47,7 +47,7 @@ typedef struct {
     uint32_t inspect_done, install_done, rollback_done;
     uint32_t inspect_state, hooks_live, tables_stock, table_stock_ok, pages_closed, cave_literal;
     uint32_t stock_ok, ours_ok, zero, same, i, j, k, count, chunk, result;
-    int32_t first_error;
+    int32_t first_error, install_error;
     uint32_t rollback_after_install;
     uint32_t last_settings[3], pending_settings[3], settings_seen, have_cfg;
     uint64_t next_settings_ms;
@@ -540,16 +540,17 @@ static int work_step(const FxServiceModule *api)
             clear_install();
             WORK_WAIT(g.work_line, install_step, api);
             if (g.first_error) {
-                int32_t failure = g.first_error;
-                set_state(failure);
+                /* Kept in g: a local is lost while the rollback waits. */
+                g.install_error = g.first_error;
+                set_state(g.install_error);
                 g.applied = 0u;
                 if (g.rollback_after_install) {
                     clear_inspect();
                     WORK_WAIT(g.work_line, inspect_step, api);
                     clear_rollback();
                     WORK_WAIT(g.work_line, rollback_step, api);
-                    g.first_error = failure;
-                    set_state(failure);
+                    g.first_error = g.install_error;
+                    set_state(g.install_error);
                 }
             }
         }
