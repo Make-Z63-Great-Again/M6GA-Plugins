@@ -143,6 +143,14 @@ int main(void) {
     run(3000u);
     CHECK(statuses > 2u);
 
+    /* STOP closes the service and leaves the user's switch alone. */
+    api.event = FX_EVENT_STOP;
+    run(10u);
+    api.event = 0u;
+    run(1000u);
+    CHECK(pixel_closes == 2u && scan_ends >= 1u);
+    CHECK(gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
+
     printf("%s pixel_shift module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;

@@ -114,8 +114,6 @@ enum {
     PX_OP_STOP_CANCEL,
     PX_OP_STOP_SCAN,
     PX_OP_STOP_SELECT,
-    PX_OP_STOP_GATE,
-    PX_OP_STOP_PERSIST,
     PX_OP_STOP_DISPATCH,
     PX_OP_STOP_HIDE,
     PX_OP_STOP_UNREGISTER,
@@ -882,14 +880,6 @@ static void finish_reply(const FxServiceModule *api,
         break;
     case PX_OP_STOP_SELECT:
         px.stop_select_done = 1u;
-        px.op = PX_OP_STOP_GATE;
-        break;
-    case PX_OP_STOP_GATE:
-        px.gate_on = 0u;
-        px.op = (px.ready && px.gate_binding) ? PX_OP_STOP_PERSIST
-                                              : PX_OP_STOP_DISPATCH;
-        break;
-    case PX_OP_STOP_PERSIST:
         px.op = PX_OP_STOP_DISPATCH;
         break;
     case PX_OP_STOP_DISPATCH:
@@ -964,23 +954,8 @@ static int stop_step(const FxServiceModule *api)
                     return 0;
             }
             px.stop_select_done = 1u;
-            px.op = PX_OP_STOP_GATE;
-            break;
-        case PX_OP_STOP_GATE:
-            if (px.gate_binding && px.gate_on) {
-                if (fx_sdk_z63_gate_set(&px.client, api, px.gate_binding,
-                                        PXM_FEATURE_ID, 0u) == FX_OK)
-                    return 0;
-                px.gate_on = 0u;
-            }
-            px.op = PX_OP_STOP_DISPATCH;
-            break;
-        case PX_OP_STOP_PERSIST:
-            if (px.gate_binding && px.ready) {
-                if (fx_sdk_z63_gate_persist(&px.client, api,
-                                            px.gate_binding) == FX_OK)
-                    return 0;
-            }
+            /* The switch is the user's setting: it stays as it is and is not
+             * saved as off. */
             px.op = PX_OP_STOP_DISPATCH;
             break;
         case PX_OP_STOP_DISPATCH:
