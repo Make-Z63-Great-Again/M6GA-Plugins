@@ -303,6 +303,9 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
                 plan.retry_at_ms : now + GYRO_SIDECAR_OPEN_RETRY_MS;
         }
         gyro.op = gyro.after_motion_op;
+        /* Both services have been asked for. From here on the idle step runs,
+         * which reads the motion status and follows the switch. */
+        gyro.setup_done = 1u;
         return;
     }
     case GY_OP_GATE_GET:
