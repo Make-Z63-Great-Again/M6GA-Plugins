@@ -171,6 +171,8 @@ typedef struct {
 
     uint32_t gate_on;
     uint32_t observation_valid;
+    uint32_t rows_ran;                  /* the last idle step went to the rows */
+    uint32_t action_checked;            /* camera setting read since the press */
     uint32_t status_valid;
     uint32_t menu_allowed;
     uint32_t env_flags;
@@ -543,6 +545,7 @@ static void handle_row_event(const FxServiceReply *reply)
     rt.row_shown[row] = PE_ROW_UNKNOWN;
     rt.action_dark = row == PE_ROW_DARK ? 1u : 0u;
     rt.action_level = ev.value;
+    rt.action_checked = 0u;
     rt.action_pending = 1u;
 }
 
@@ -982,6 +985,13 @@ static int step_normal(const FxServiceModule *api)
                                 0u, 1u);
         return 0;
     }
+    if (rt.action_pending && !rt.action_checked) {
+        /* What the level replaces is what the camera has now, not what the
+         * last poll saw. */
+        rt.action_checked = 1u;
+        (void)submit_status(api);
+        return 0;
+    }
     if (rt.action_pending) {
         uint32_t preimage =
             (rt.env_flags & FX_Z63_PHOTO_ENHANCE_FLAG_PREIMAGE) != 0u;
@@ -1013,8 +1023,13 @@ static int step_normal(const FxServiceModule *api)
         (void)start_transaction(api, next_f, next_d, 1u, 0u);
         return 0;
     }
-    if (rows_step(api))
+    /* The row poll is due on every step when the steps are far apart; it must
+     * not keep the switch and the camera setting from being read. */
+    if (!rt.rows_ran && rows_step(api)) {
+        rt.rows_ran = 1u;
         return 0;
+    }
+    rt.rows_ran = 0u;
     if (rt.gate_poll_ticks)
         --rt.gate_poll_ticks;
     if (rt.status_poll_ticks) {

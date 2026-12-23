@@ -24,6 +24,7 @@ static uint32_t own;                    /* Port side: setting before the first w
 static uint8_t card[PE_ENHANCE_CFG_BYTES];
 static uint32_t card_bytes;
 static FxZ63PhotoEnhanceReport last;
+static uint32_t step_ms = 10u;          /* time between two calls of the module */
 static unsigned checks, failures;
 
 #define CHECK(expr)                                                       \
@@ -115,10 +116,10 @@ static void answer(void) {
 }
 
 static void run(uint32_t ms) {
-    for (uint32_t i = 0u; i < ms; i += 10u) {
+    for (uint32_t i = 0u; i < ms; i += step_ms) {
         CHECK(fenestra_module_entry(&api.base) == 0);
         answer();
-        api.time_ms += 10u;
+        api.time_ms += step_ms;
     }
 }
 
@@ -238,6 +239,24 @@ int main(void) {
     CHECK(fake_menu_press(&menu, SMOOTH, PE_FLICKER_SMOOTH_HIGH));
     run(1000u);
     CHECK(writes == 0u && shows(SMOOTH, PE_FLICKER_SMOOTH_OFF, 1u, 0u));
+
+    /* Calls far apart: the camera setting and the switch are still read. */
+    card_bytes = 0u;
+    step_ms = 200u;
+    boot(1u, 1u);
+    run(30000u);
+    smoothing = 0u;
+    run(200u);
+    CHECK(fake_menu_press(&menu, SMOOTH, PE_FLICKER_SMOOTH_LOW));
+    run(8000u);
+    CHECK(smoothing == 1u && last.flicker_limit_q8 == 86u);
+    CHECK(fake_menu_press(&menu, SMOOTH, PE_FLICKER_SMOOTH_OFF));
+    run(8000u);
+    CHECK(smoothing == 0u);
+    gate_on = 0u;
+    port_reset();
+    run(10000u);
+    CHECK(shows(SMOOTH, PE_FLICKER_SMOOTH_OFF, 0u, 1u));
     CHECK(menu.bad_requests == 0u);
 
     printf("photo_enhance module: %u checks, %u failed\n", checks, failures);
