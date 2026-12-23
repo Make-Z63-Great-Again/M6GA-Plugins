@@ -5,7 +5,7 @@ ProRes 422 档位、writer 策略与 H.265 3:2 录制会话策略的 portable AB
 在 `module.c`；固件地址、原厂 getter/setter、NCTG 指针与回滚原语留在
 M6GA-Fenestra Port。
 
-- 插件 ID：`prores_ctrl`（`required=0x370000`，默认关闭 `switch.default=false`）。
+- 插件 ID：`prores_ctrl`（`required=0x310000`，默认关闭 `switch.default=false`）。
 - fid：`feature_id=org.m6ga.prores_ctrl`，`switch.id=prores_ctrl`，分组 `video`。
 - 服务：依赖 `z63.prores` v2（STATUS / POLICY / APPLY / RESTORE）、
   `camera.video.record_session` v2（STATUS / POLICY）与 `z63.menu` v2（自声明菜单行）；
@@ -95,7 +95,7 @@ BEGIN/STOP，也不改变当前格式或档位。只有用户在插件页面选�
   决策函数（选择、writer/几何/stop/rate/NCTG 重写）。
 - `src/module.c`：`fx_sdk_*` 异步服务与 z63.menu v2 状态机。
 - `include/prc_menu.h` / `src/menu.c`：原生文件类型页行的纯描述符构造（无服务调用）。
-- `plugin.json` / `release.json`：0.3.0、`required=0x370000`、依赖
+- `plugin.json` / `release.json`：0.3.0、`required=0x310000`、依赖
   `z63.prores`、`camera.video.record_session` 与 `z63.menu`、默认关闭，两处一致。
 - `tests/run_tests.py`：验证清单/发布版本与服务一致、无裸地址、无路由汇编，
   编译运行 `prc_policy_test.c`、`prc_record_policy_test.c`、`prores_ctrl_menu_v2_test.c`。

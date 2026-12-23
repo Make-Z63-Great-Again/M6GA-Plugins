@@ -271,6 +271,15 @@ def test_plugin_manifests(release_by_id: dict[str, dict]) -> None:
         switch = manifest.get("switch", {})
         check(f"{tag}: default off", switch.get("default") is False,
               f"default={switch.get('default')}")
+        asked = int(manifest.get("required", "0"), 16)
+        source = "".join(p.read_text(encoding="utf-8-sig") for p in
+                         sorted((plugin_dir / "src").glob("*.c")))
+        if tag in ("prores_ctrl", "nraw_tier", "wav_shutter"):
+            check(f"{tag}: does not ask for the patch capability",
+                  not asked & 0x20000, f"required={asked:#x}")
+            check(f"{tag}: asks for files only when it opens them",
+                  bool(asked & 0x40000) == ("fx_sdk_z63_file_open" in source),
+                  f"required={asked:#x}")
         release_entry = release_by_id.get(plugin_dir.name)
         if release_entry is not None:
             check(f"{tag}: release/manifest version match",

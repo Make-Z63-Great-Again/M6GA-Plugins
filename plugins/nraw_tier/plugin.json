@@ -11,13 +11,11 @@
   "includes": [
     "include"
   ],
-  "required": "0x370000",
+  "required": "0x310000",
   "optional": "0x0",
   "feature_id": "org.m6ga.nraw_tier",
   "requires": [
     "camera.video.codec_nraw",
-    "camera.sensor.window",
-    "card.files",
     "z63.menu"
   ],
   "provides": [],
