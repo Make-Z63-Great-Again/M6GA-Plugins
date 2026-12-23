@@ -96,12 +96,11 @@ _Static_assert(sizeof(FxZ63PixelShiftStatus) == 36u,
 _Static_assert(sizeof(FxZ63PixelShiftScanEntry) == 160u,
                "pixel_shift scan entry ABI");
 
+#define PX_RETRY_MS 1000u
+
 enum {
     PX_OP_OPEN_GATE = 1,
     PX_OP_GATE_GET,
-    PX_OP_OPEN_MENU,
-    PX_OP_MENU_REGISTER,
-    PX_OP_MENU_SHOW,
     PX_OP_OPEN_PIXEL,
     PX_OP_SCAN_BEGIN,
     PX_OP_SCAN_NEXT,
@@ -112,7 +111,6 @@ enum {
     PX_OP_DISPATCH,
     PX_OP_ACTIVE,
     PX_OP_CLOSE_PIXEL,
-    PX_OP_FAIL_CLOSED,
     PX_OP_STOP_CANCEL,
     PX_OP_STOP_SCAN,
     PX_OP_STOP_SELECT,
@@ -130,7 +128,7 @@ enum {
 typedef struct {
     FxSdkClient client;
     uint32_t owner, generation;
-    uint32_t op, ready, setup_done, stopping, stopped;
+    uint32_t op, ready, stopping, stopped;
     uint32_t gate_on, need_scan, scanned, status_valid;
     uint32_t menu_handle, menu_visible;
     uint32_t menu_value, menu_value_valid, dispatch_value;
@@ -147,6 +145,7 @@ typedef struct {
 
     uint32_t pending_kind, pending_index, pending_group, pending_mask;
     uint32_t stop_select_done;
+    uint64_t retry_at;
 } PxRuntime;
 
 static PxRuntime px;
@@ -447,6 +446,8 @@ static void fail_to_stock(const FxServiceModule *api)
     px.busy = 0u;
     px.merge_unsupported = 0u;
     px.requested_action = 0u;
+    /* Without this a missing card would be scanned without a pause. */
+    px.retry_at = api->time_ms + PX_RETRY_MS;
     if (!maybe_dispatch(api))
         px.op = PX_OP_ACTIVE;
 }
@@ -730,18 +731,13 @@ static void finish_reply(const FxServiceModule *api,
         }
         break;
     case PX_OP_GATE_GET:
-        if (!px.setup_done) {
-            if (result == FX_OK) {
-                px.ready = 1u;
-                px.gate_on = reply->value[0] ? 1u : 0u;
-                px.op = PX_OP_OPEN_MENU;
-            }
-            break;
-        }
+        /* The menu row is declared by mm2_step(); this only follows the
+         * switch and never changes it. */
         if (result != FX_OK) {
             fail_to_stock(api);
             break;
         }
+        px.ready = 1u;
         if (!reply->value[0]) {
             clear_local_state();
             if (px.pixel_binding && !px.stopping) {
@@ -788,56 +784,6 @@ static void finish_reply(const FxServiceModule *api,
     case PX_OP_CLOSE_PIXEL:
         px.pixel_binding = 0u;
         settle(api);
-        break;
-    case PX_OP_OPEN_MENU:
-        if (result == FX_OK && reply->value[0]) {
-            px.menu_binding = reply->value[0];
-            px.op = PX_OP_MENU_REGISTER;
-        }
-        break;
-    case PX_OP_MENU_REGISTER:
-        if (result == FX_OK && reply->value[0]) {
-            px.menu_handle = (uint32_t)reply->value[0];
-            px.op = PX_OP_MENU_SHOW;
-        } else if (result == FX_STATE) {
-            px.menu_handle = 0u;
-            px.setup_done = 1u;
-            if (px.gate_on && px.gate_binding && !px.stopping &&
-                fx_sdk_z63_gate_set(&px.client, api, px.gate_binding,
-                                    PXM_FEATURE_ID, 0u) == FX_OK) {
-                px.op = PX_OP_FAIL_CLOSED;
-            } else {
-                px.gate_on = 0u;
-                px.op = PX_OP_ACTIVE;
-            }
-        }
-        break;
-    case PX_OP_MENU_SHOW:
-        if (result == FX_OK) {
-            px.menu_visible = 1u;
-            px.setup_done = 1u;
-            px.op = PX_OP_GATE_GET;
-        } else if (result == FX_STALE) {
-            px.menu_handle = 0u;
-            px.menu_visible = 0u;
-            px.op = PX_OP_MENU_REGISTER;
-        } else {
-            px.menu_visible = 0u;
-            px.setup_done = 1u;
-            if (px.gate_on && px.gate_binding && !px.stopping &&
-                fx_sdk_z63_gate_set(&px.client, api, px.gate_binding,
-                                    PXM_FEATURE_ID, 0u) == FX_OK) {
-                px.op = PX_OP_FAIL_CLOSED;
-            } else {
-                px.gate_on = 0u;
-                px.op = PX_OP_ACTIVE;
-            }
-        }
-        break;
-    case PX_OP_FAIL_CLOSED:
-        px.gate_on = 0u;
-        px.status_valid = 0u;
-        px.op = PX_OP_ACTIVE;
         break;
     case PX_OP_SCAN_BEGIN:
         if (result == FX_OK &&
@@ -919,7 +865,7 @@ static void finish_reply(const FxServiceModule *api,
             px.menu_handle = 0u;
             px.menu_visible = 0u;
             px.menu_value_valid = 0u;
-            px.op = px.stopping ? PX_OP_STOP_HIDE : PX_OP_MENU_REGISTER;
+            px.op = px.stopping ? PX_OP_STOP_HIDE : PX_OP_GATE_GET;
         } else {
             px.menu_value_valid = 0u;
             px.op = px.stopping ? PX_OP_STOP_HIDE : PX_OP_GATE_GET;
@@ -1165,6 +1111,8 @@ int fenestra_module_entry(const FxModuleServices *base)
         return stop_step(api);
     if (mm2_step(&m2, &px.client, api, &k_m2_spec))
         return 0;
+    if (api->time_ms < px.retry_at)
+        return 0;
     switch (px.op) {
     case PX_OP_OPEN_GATE:
         (void)fx_sdk_open(&px.client, api, FX_Z63_GATE_BINDING,
@@ -1173,20 +1121,6 @@ int fenestra_module_entry(const FxModuleServices *base)
     case PX_OP_GATE_GET:
         (void)fx_sdk_z63_gate_get(&px.client, api, px.gate_binding,
                                   PXM_FEATURE_ID);
-        break;
-    case PX_OP_OPEN_MENU:
-        (void)fx_sdk_open(&px.client, api, FX_Z63_MENU_BINDING,
-                          FX_Z63_MENU_VERSION);
-        break;
-    case PX_OP_MENU_REGISTER:
-        /* Replaced by self-declared TOGGLE row driven via mm2_step(). */
-        px.menu_handle = 0u;
-        px.menu_visible = 0u;
-        px.op = PX_OP_OPEN_PIXEL;
-        break;
-    case PX_OP_MENU_SHOW:
-        (void)px_m2_update(&px.client, api, px.menu_binding,
-                           px.menu_handle, 1u, px.run_active ? 1u : 0u);
         break;
     case PX_OP_OPEN_PIXEL:
         (void)fx_sdk_open(&px.client, api, FX_Z63_PIXEL_SHIFT_BINDING,
@@ -1216,10 +1150,6 @@ int fenestra_module_entry(const FxModuleServices *base)
     case PX_OP_CLOSE_PIXEL:
         (void)fx_sdk_platform(&px.client, api, FX_BIND_CLOSE,
                               px.pixel_binding, 0u, 0u, 0, 0u);
-        break;
-    case PX_OP_FAIL_CLOSED:
-        (void)fx_sdk_z63_gate_set(&px.client, api, px.gate_binding,
-                                  PXM_FEATURE_ID, 0u);
         break;
     default:
         px.op = PX_OP_ACTIVE;
