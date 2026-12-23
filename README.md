@@ -6,7 +6,7 @@
 
 在相机把照片压缩成 JPEG 之前，直接在机内加上胶片色调、胶片颗粒和去雾。RAW 数据不在处理范围内。
 
-> 状态：0.3.2 便携版。0.3.0 在相机上第一次打开选项时会被 Port 停掉（一次算完噪点花纹，超过模块单次运行 100 毫秒的上限），0.3.1 改成分段计算，2026-12-23 在相机上能处理照片（只开颗粒时一张 4.4 秒），但连拍时照片排队，相机像卡死。0.3.2 配合新版 Port 不处理连拍，还没有在相机上重测。需要的 Port 见“便携版”。原生版 0.2.0 保留在分支 `dev-filmlook`，也还没有在真机上测过。
+> 状态：0.3.2 便携版。0.3.0 在相机上第一次打开选项时会被 Port 停掉（一次算完噪点花纹，超过模块单次运行 100 毫秒的上限），0.3.1 改成分段计算，2026-12-23 在相机上能处理照片（只开颗粒时一张 4.4 秒），但连拍时照片排队，相机像卡死。0.3.2 配合新版 Port 不处理连拍，2026-12-24 在相机上测过：单张从拍摄到存完 4.5 到 6.5 秒，连拍 22 张全部存下，没有卡住。需要的 Port 见“便携版”。原生版 0.2.0 保留在分支 `dev-filmlook`，也还没有在真机上测过。
 
 ### 便携版（`dev-filmlook-portable` 分支）
 
@@ -84,7 +84,7 @@ clang -O2 -Isrc/core tests/film_pc.c src/core/film.c -o film_pc     # film_pc �
 Adds a film colour look, film grain and haze removal inside the camera, just before a photo is compressed to
 JPEG. The raw data is not part of it.
 
-> Status: 0.3.2, portable. On the camera 0.3.0 was stopped by the Port when an option was first switched on: it made the grain tiles in one go, longer than the 100 ms a module may run at a time. 0.3.1 makes them in parts; on the camera (2026-12-23) it worked on photos (4.4 s each with grain only), but a burst waited in line and the camera seemed to hang. 0.3.2 with a current Port leaves bursts alone and has not been tested on a camera. For the Port it needs see "Portable version". The native version 0.2.0 stays on
+> Status: 0.3.2, portable. On the camera 0.3.0 was stopped by the Port when an option was first switched on: it made the grain tiles in one go, longer than the 100 ms a module may run at a time. 0.3.1 makes them in parts; on the camera (2026-12-23) it worked on photos (4.4 s each with grain only), but a burst waited in line and the camera seemed to hang. 0.3.2 with a current Port leaves bursts alone; tested on a camera on 2026-12-24: a single photo is saved 4.5 to 6.5 s after the shot, a burst of 22 was saved completely, no hang. For the Port it needs see "Portable version". The native version 0.2.0 stays on
 > branch `dev-filmlook`; it has not been tested on a real camera either.
 
 ### Portable version (branch `dev-filmlook-portable`)
