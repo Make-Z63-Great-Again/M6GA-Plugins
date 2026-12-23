@@ -46,7 +46,7 @@
     },
     {
       "id": "burst_c40",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "required_sdk_services": [
         "z63.menu",
         "z63.gate"

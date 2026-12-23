@@ -773,6 +773,33 @@ def test_menu2_toggle_sequence() -> None:
               run.returncode == 0, run.stdout.strip())
 
 
+def test_with_sdk(name: str, source: str, includes: tuple[str, ...] = (),
+                  flags: tuple[str, ...] = ()) -> None:
+    sdk = find_nraw_sdk()
+    if sdk is None:
+        print(f"[SKIP] {name} (FENESTRA_SDK_DIR not set)")
+        return
+    compiler = find_c_compiler()
+    check(f"{name}: C compiler available", compiler is not None)
+    if compiler is None:
+        return
+    with tempfile.TemporaryDirectory(prefix="m6ga-sdk-test-") as tmp:
+        exe = Path(tmp) / ("test.exe" if os.name == "nt" else "test")
+        built = subprocess.run(
+            [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
+             "-I", str(sdk / "include"), "-I", str(ROOT / "include"),
+             *[arg for rel in includes for arg in ("-I", str(ROOT / rel))],
+             str(ROOT / "tests" / source), "-o", str(exe)],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+        detail = (built.stdout + built.stderr).strip()
+        check(f"{name}: builds", built.returncode == 0, detail[-400:])
+        if built.returncode != 0:
+            return
+        run = subprocess.run([str(exe)], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=60)
+        check(name, run.returncode == 0, run.stdout.strip()[-400:])
+
+
 def test_opengate_policy() -> None:
     compiler = find_c_compiler()
     check("opengate: C compiler available", compiler is not None)
@@ -1418,6 +1445,8 @@ def main() -> int:
     test_nraw_tier_policy_host()
     test_nraw_tier_module_host()
     test_menu2_toggle_sequence()
+    test_with_sdk("menu2 toggle: the row follows the saved switch",
+                  "menu2_toggle_gate_test.c")
     test_opengate_policy()
     test_desqueeze_policy_host()
     run_module_host_test("compose", "compose_module_contract_test.c")

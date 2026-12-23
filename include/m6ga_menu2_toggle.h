@@ -22,6 +22,10 @@ enum {
     MM2_PERSIST,
 };
 
+/* The switch can change without this row: the saved state is compared after
+ * boot, and other menus and tools can set it. */
+#define MM2_GATE_POLL_MS 2000u
+
 typedef struct {
     const char *row_id;
     const char *gate_id;
@@ -54,6 +58,7 @@ typedef struct {
     uint8_t persist_after_update;
     uint64_t retry_at;
     uint64_t next_poll_at;
+    uint64_t gate_poll_at;
 } M6gaMenu2Toggle;
 
 static inline void mm2_zero(void *p, uint32_t n) {
@@ -175,10 +180,13 @@ static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
         }
         case MM2_GET:
         case MM2_RESYNC_GET:
+            m->gate_poll_at = api->time_ms + MM2_GATE_POLL_MS;
             if (res == FX_OK && reply.value[0] <= 1u) {
+                const uint32_t was = m->gate_value;
                 m->gate_value = (uint32_t)reply.value[0];
                 m->value_ready = 1u;
-                if (done == MM2_RESYNC_GET) {
+                if (done == MM2_RESYNC_GET ||
+                    (m->row_registered && m->gate_value != was)) {
                     m->update_pending = 1u;
                     m->persist_after_update = 0u;
                 }
@@ -305,6 +313,13 @@ static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
         }
         m->retry_at = api->time_ms + 250u;
         return 0;
+    }
+    if (api->time_ms >= m->gate_poll_at) {
+        if (fx_sdk_z63_gate_get(&m->client, api, m->gate_binding, m->feature_code) == FX_OK) {
+            m->task = MM2_GET;
+            return 1;
+        }
+        m->gate_poll_at = api->time_ms + 250u;
     }
     if (api->time_ms >= m->next_poll_at) {
         if (fx_sdk_z63_menu2_event(&m->client, api, m->menu_binding, m->menu_handle) == FX_OK) {
