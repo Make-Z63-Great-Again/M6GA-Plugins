@@ -17,8 +17,9 @@
 
 static FilmTables tables __attribute__((aligned(16)));
 static FilmWork memory __attribute__((aligned(16)));
+#define GRAIN_ROWS 16u                   /* of 640 */
 static uint32_t live, made;              /* something is switched on; the grain tiles are made */
-static uint8_t window[16u * 6048u * 2u]; /* 16 rows of the camera's largest picture */
+static uint8_t window[4u * 6048u * 2u];  /* 4 rows of the camera's largest picture: one band, see fxphoto.h */
 
 /* reads every 8th row; 1 when there is haze to remove */
 static int measure(const FilmImage *im, FilmAir *air)
@@ -57,7 +58,16 @@ static int apply(void)
 {
     live = fxp_set[0] || fxp_set[1] || fxp_set[2];
     if (!live) return 1;
-    if (!made) { film_work_init(&memory); made = 1u; }
+    if (!made) {
+        /* All at once this took longer than a module may run without calling the Core (100 ms): the Port stopped it. */
+        static FilmGrain grain;
+        film_grain_begin(&grain);
+        while (film_grain_rows(&memory, &grain, GRAIN_ROWS)) {
+            fxh_sleep(0u);
+            if (fxh_stopping()) { live = 0u; return 1; }
+        }
+        made = 1u;
+    }
     film_tables(&tables, fxp_set[0], fxp_set[1], fxp_set[2]);
     return 1;
 }
@@ -75,9 +85,9 @@ static const char *choice(uint32_t row, uint32_t v)
 
 static void body(void)
 {
-    static const FxpModule m = {.version = "film-look 0.3.0", .cfg = "FILMLOOK.CFG", .rows = 3u,
+    static const FxpModule m = {.version = "film-look 0.3.1", .cfg = "FILMLOOK.CFG", .rows = 3u,
                                 .order = FX_PHOTO_ORDER_FILM, .window = window,
-                                .window_bytes = sizeof window, .count = count, .label = label, .choice = choice,
+                                .window_bytes = sizeof window, .band = 4u, .count = count, .label = label, .choice = choice,
                                 .on = on, .apply = apply, .work = work};
     fxp_main(&m);
 }

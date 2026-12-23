@@ -138,34 +138,48 @@ static int32_t white(uint32_t x, uint32_t y)
     return (int32_t)(h & 0xffu) + (int32_t)(h >> 8 & 0xffu) + (int32_t)(h >> 16 & 0xffu) + (int32_t)(h >> 24) - 510;
 }
 
-void film_work_init(FilmWork *w)
+/* One row takes the noise of seven, and the next row all of them but one: they are kept in a ring. */
+void film_grain_begin(FilmGrain *g) { g->next = 0u; }
+int film_grain_rows(FilmWork *w, FilmGrain *g, uint32_t rows)
 {
     /* 7x7 separable filters; fine: about one pixel, coarse: about two, both with the slow part taken out
        by subtracting a wider blur, so the grain does not look like blotches */
     static const int32_t f[2][2][7] = {{{0, 0, 3, 10, 3, 0, 0}, {1, 2, 3, 4, 3, 2, 1}},
                                        {{0, 3, 8, 11, 8, 3, 0}, {4, 5, 5, 5, 5, 5, 4}}};
-    for (uint32_t k = 0; k < 2; ++k) {
-        int32_t kernel[7][7];
-        int64_t power = 0;
-        int32_t sa = 0, sb = 0;
-        for (uint32_t i = 0; i < 7; ++i) { sa += f[k][0][i]; sb += f[k][1][i]; }
-        for (uint32_t i = 0; i < 7; ++i)
-            for (uint32_t j = 0; j < 7; ++j) {
-                int32_t a = f[k][0][i] * f[k][0][j] * 4096 / (sa * sa), b = f[k][1][i] * f[k][1][j] * 4096 / (sb * sb);
-                kernel[i][j] = a - b * 7 / 10;
-                power += (int64_t)kernel[i][j] * kernel[i][j];
+    for (; rows && g->next < 2u * FILM_TILE; --rows, ++g->next) {
+        const uint32_t k = g->next / FILM_TILE, y = g->next % FILM_TILE;
+        if (!y) {
+            int64_t power = 0;
+            int32_t sa = 0, sb = 0;
+            for (uint32_t i = 0; i < 7; ++i) { sa += f[k][0][i]; sb += f[k][1][i]; }
+            for (uint32_t i = 0; i < 7; ++i)
+                for (uint32_t j = 0; j < 7; ++j) {
+                    int32_t a = f[k][0][i] * f[k][0][j] * 4096 / (sa * sa), b = f[k][1][i] * f[k][1][j] * 4096 / (sb * sb);
+                    g->kernel[i][j] = a - b * 7 / 10;
+                    power += (int64_t)g->kernel[i][j] * g->kernel[i][j];
+                }
+            /* white() has a standard deviation of 147.8; scale the result to 32 */
+            float dev = rootf((float)power) * 147.8f;
+            g->scale = 32.0f / dev;
+        }
+        for (uint32_t i = y ? 6u : 0u; i < 7u; ++i)
+            for (uint32_t x = 0; x < FILM_TILE + 6u; ++x) g->noise[(y + i) % 7u][x] = (int16_t)white(x, y + i + k * 1000u);
+        for (uint32_t x = 0; x < FILM_TILE; ++x) {
+            int32_t v = 0;
+            for (uint32_t i = 0; i < 7; ++i) {
+                const int16_t *n = g->noise[(y + i) % 7u] + x;
+                for (uint32_t j = 0; j < 7; ++j) v += g->kernel[i][j] * n[j];
             }
-        /* white() has a standard deviation of 147.8; scale the result to 32 */
-        float dev = rootf((float)power) * 147.8f, scale = 32.0f / dev;
-        for (uint32_t y = 0; y < FILM_TILE; ++y)
-            for (uint32_t x = 0; x < FILM_TILE; ++x) {
-                int32_t v = 0;
-                for (uint32_t i = 0; i < 7; ++i)
-                    for (uint32_t j = 0; j < 7; ++j)
-                        if (kernel[i][j]) v += kernel[i][j] * white(x + j, y + i + k * 1000u);
-                w->tile[k][y * FILM_TILE + x] = (int8_t)clampi(roundi((float)v * scale), -127, 127);
-            }
+            w->tile[k][y * FILM_TILE + x] = (int8_t)clampi(roundi((float)v * g->scale), -127, 127);
+        }
     }
+    return g->next < 2u * FILM_TILE;
+}
+void film_work_init(FilmWork *w)
+{
+    FilmGrain g;
+    film_grain_begin(&g);
+    while (film_grain_rows(w, &g, 2u * FILM_TILE)) {}
 }
 
 /* ---- haze ---- */

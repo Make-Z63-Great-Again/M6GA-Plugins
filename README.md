@@ -6,7 +6,7 @@
 
 在相机把照片压缩成 JPEG 之前，直接在机内加上胶片色调、胶片颗粒和去雾。RAW 数据不在处理范围内。
 
-> 状态：0.3.0 便携版，**目前还不能在相机上用**，原因见“便携版”。原生版 0.2.0 保留在分支 `dev-filmlook`，也还没有在真机上测过。
+> 状态：0.3.1 便携版。0.3.0 在相机上第一次打开选项时会被 Port 停掉（一次算完噪点花纹，超过模块单次运行 100 毫秒的上限），0.3.1 改成分段计算，还没有在相机上重测。需要的 Port 见“便携版”。原生版 0.2.0 保留在分支 `dev-filmlook`，也还没有在真机上测过。
 
 ### 便携版（`dev-filmlook-portable` 分支）
 
@@ -84,7 +84,7 @@ clang -O2 -Isrc/core tests/film_pc.c src/core/film.c -o film_pc     # film_pc �
 Adds a film colour look, film grain and haze removal inside the camera, just before a photo is compressed to
 JPEG. The raw data is not part of it.
 
-> Status: 0.3.0, portable, **cannot be used on a camera yet**; see "Portable version". The native version 0.2.0 stays on
+> Status: 0.3.1, portable. On the camera 0.3.0 was stopped by the Port when an option was first switched on: it made the grain tiles in one go, longer than the 100 ms a module may run at a time. 0.3.1 makes them in parts and has not been tested on a camera again. For the Port it needs see "Portable version". The native version 0.2.0 stays on
 > branch `dev-filmlook`; it has not been tested on a real camera either.
 
 ### Portable version (branch `dev-filmlook-portable`)

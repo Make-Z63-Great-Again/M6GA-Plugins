@@ -57,7 +57,7 @@ int fxp_next(FxpBand *b)
 {
     if (b->rows && !fxp_write(b->first, b->rows, b->y, b->c, b->stride)) return 0;
     const uint32_t room = m->window_bytes / (2u * now.width);
-    const uint32_t first = b->first + b->rows, rows = room < BAND ? room : BAND;
+    const uint32_t most = m->band ? m->band : BAND, first = b->first + b->rows, rows = room < most ? room : most;
     if (!rows || first >= now.height) return 0;
     *b = (FxpBand){m->window, m->window + (uint64_t)rows * now.width, now.width, first,
                    now.height - first < rows ? now.height - first : rows};

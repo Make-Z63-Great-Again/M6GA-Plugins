@@ -7,4 +7,4 @@ FEN=$(cd "${1:?give the Fenestra source folder}" && pwd); EXE=${2:?give the outp
 cd "$(dirname "$0")/.."
 SRC=$(python -c "import json;j=json.load(open('plugin.json',encoding='utf8'));print(*[x for x in [j['entry']]+j['sources'] if x.endswith('.c')])" | tr -d '\r')
 INC=$(python -c "import json;j=json.load(open('plugin.json',encoding='utf8'));print(*['-I'+x for x in j['includes']])" | tr -d '\r')
-gcc -O2 -Wall -Wextra -DFX_PORTABLE=1 "-I$FEN/include" $INC -Itests tests/mock_core.c $MOCK_EXTRA $SRC -o "$EXE"
+gcc -O2 -Wall -Wextra -DFX_PORTABLE=1 "-I$FEN/include" $INC -Itests -Wl,--wrap=fenestra_module_entry tests/mock_time.c tests/mock_core.c $MOCK_EXTRA $SRC -o "$EXE"
