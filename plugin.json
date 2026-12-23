@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "recfx",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",

@@ -6,7 +6,7 @@
 
 录像时，在声音编码之前由相机处理：选声道、切低频、加增益并自动限幅。
 
-> 状态：0.2.0，便携版，**目前还不能在相机上用**（见下一节）。原生版 0.1.0 也还没有在真机上测过。
+> 状态：0.2.1，便携版，需要提供 `camera.audio.record` 的 Port（见下一节）。0.2.0 在相机上处理 MOV 声音正常；同时录的 MP4 代理文件当时没有处理，现在由 Port 一起处理，还没有在相机上重测。原生版 0.1.0 也还没有在真机上测过。
 
 ### 便携版（`dev-recfx-portable` 分支）
 
@@ -40,7 +40,8 @@
 
 ### 目前的限制
 
-- 按 48 kHz、双声道设计。AAC 只处理每帧 1024 组 16 位立体声的那种格式，另一种会原样保留并显示"此格式不处理"。
+- 按 48 kHz、双声道设计。AAC 的两种格式（每帧 1024 组 16 位或 32 位立体声）都处理。遇到别的格式会原样保留，并显示"部分录音未处理"；一段都没处理时显示"此格式不处理"。
+- 同时录 MOV 和 MP4 代理时是两路声音，状态里的段数按两段算。
 - 线性 PCM 按左右交替的双声道处理。如果相机在某种外接设备下录四声道，声道选择会不对；`RECFX.LOG` 里的四个平均值可以看出来。
 - 32 位浮点等其他格式没有见过，也没有处理。
 
@@ -64,7 +65,7 @@ MOCK_EXTRA=tests/mock_record.c bash tests/build_mock.sh <Fenestra 源码目录> 
 Processes the sound of movies inside the camera before it is encoded: channel choice, low cut, and gain with a
 limiter.
 
-> Status: 0.2.0, portable, **cannot be used on a camera yet** (see the next section). The native version 0.1.0 has not been tested on a camera either.
+> Status: 0.2.1, portable; needs a Port with `camera.audio.record` (see the next section). On a camera 0.2.0 changed the sound of the MOV file but not of the MP4 proxy recorded with it; the Port now does both, not tested on a camera yet. The native version 0.1.0 has not been tested on a camera either.
 
 ### Portable version (branch `dev-recfx-portable`)
 
@@ -96,8 +97,8 @@ Files: `RECFX.CFG` (three digits) and `RECFX.LOG` (format details of the last 8 
 
 ### Limits
 
-- Made for 48 kHz, two channels. AAC is processed in the form with 1024 pairs of 16 bit samples per frame; the other
-  form is left alone and the status says so.
+- Made for 48 kHz, two channels. Both forms of AAC input (1024 pairs of 16 bit or of 32 bit samples per frame) are
+  processed; anything else is left alone and the status says so. A MOV with an MP4 proxy counts as two recordings.
 - Linear PCM is taken as alternating left and right. A four channel recording would be mixed up; the four mean
   values in `RECFX.LOG` show it.
 

@@ -64,7 +64,7 @@ static void show(void)
     if (!port) fxh_row(3, "状态: 需要新版 Port");
     else if (failed) fxh_row(3, now.reason == RECORD_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
     else if (!set[0] && !set[1] && !set[2]) fxh_row(3, "状态: 关闭, 录音不变");
-    else if (now.refused) fxh_row(3, "状态: 此格式不处理");
+    else if (now.refused) fxh_row(3, now.takes ? "状态: 部分录音未处理" : "状态: 此格式不处理");
     else if (now.recording) fxh_row(3, "状态: 正在处理录音");
     else if (!now.takes) fxh_row(3, "状态: 等待录像");
     else {
@@ -76,7 +76,7 @@ static void show(void)
 static void write_log(void)
 {
     static char b[4096];
-    char *o = fxh_put(b, "RECFX 0.2.0\r\nsettings ");
+    char *o = fxh_put(b, "RECFX 0.2.1\r\nsettings ");
     for (uint32_t i = 0; i < 3u; ++i) { o = fxh_num(o, set[i]); o = fxh_put(o, " "); }
     o = fxh_put(o, "port "); o = fxh_num(o, port != 0u);
     o = fxh_put(o, " failed "); o = fxh_num(o, failed);
