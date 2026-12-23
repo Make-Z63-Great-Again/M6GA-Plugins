@@ -1,0 +1,37 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "burst_c40",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [],
+  "includes": [
+    "../../include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.burst_c40",
+  "requires": [
+    "z63.menu",
+    "z63.gate"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "burst_c40",
+    "name_zh": "C40 连拍",
+    "description": "把 C60 改成每秒约 40 张（默认关闭）",
+    "default": false,
+    "group": "capture"
+  },
+  "menu": {
+    "id": "burstc40.gate",
+    "place": "cat_photo",
+    "order": 6,
+    "title_zh": "C40 连拍",
+    "title_en": "C40 Burst",
+    "help_zh": "C60 改为每秒约 40 张",
+    "help_en": "C60 shoots about 40 fps"
+  }
+}
