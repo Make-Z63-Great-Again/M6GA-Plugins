@@ -151,6 +151,11 @@ uint32_t gyro_record_format(char *out, uint32_t cap, const FxZ63GyroTrace *trace
         put_number(&t, " new=", open->kind & FX_Z63_GYRO_OPEN_NEW ? 1u : 0u);
         put_number(&t, " stream=", open->kind & FX_Z63_GYRO_OPEN_STREAM ? 1u : 0u);
         put_number(&t, " named=", open->kind & FX_Z63_GYRO_OPEN_NAMED ? 1u : 0u);
+        put(&t, " open_ms=");
+        if (open->kind & FX_Z63_GYRO_OPEN_CLOSED)
+            put_number(&t, "", open->kind >> FX_Z63_GYRO_OPEN_MS_SHIFT);
+        else
+            put(&t, "-");
         put_path(&t, open->path, sizeof(open->path));
         end_line(&t);
     }

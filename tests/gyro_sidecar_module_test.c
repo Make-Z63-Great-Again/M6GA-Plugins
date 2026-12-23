@@ -338,7 +338,7 @@ static void test_status_record(void) {
     CHECK(record_has("clip 2 samples=7 ") && record_has(" (none)\r\n"));
     CHECK(record_has("clip 3 samples=0 lost=0 rows=0 "));
     CHECK(record_has("open ms=120 state=1 flags=00000301 result=00000000 new=1 stream=0 "
-                     "named=1 A:\\DCIM\\100NZ6_3\\DSC_0001.NEV\r\n"));
+                     "named=1 open_ms=- A:\\DCIM\\100NZ6_3\\DSC_0001.NEV\r\n"));
     CHECK(record_has("state ms=200 now=2\r\n"));
     CHECK(!touched_while_open && !unfinished_files());
 
