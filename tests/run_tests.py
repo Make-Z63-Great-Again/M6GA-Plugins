@@ -876,7 +876,8 @@ def test_desqueeze_policy_host() -> None:
         check("desqueeze: policy host tests", ok, summary)
 
 
-def run_module_host_test(plugin_id: str, test_name: str) -> None:
+def run_module_host_test(plugin_id: str, test_name: str,
+                         includes: tuple[str, ...] = ()) -> None:
     """Build one plugin with a host test of its service calls, and run it."""
     sdk_dir = os.environ.get("FENESTRA_SDK_DIR")
     if not sdk_dir:

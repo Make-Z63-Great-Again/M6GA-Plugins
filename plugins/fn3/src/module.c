@@ -357,6 +357,19 @@ static int install_step(const FxServiceModule *api)
         g.first_error = FN3_ERR_WRITE;
         goto done;
     }
+    /* The key combination reaches the report code only through this branch.
+     * The report is in place and its state is set, so it is safe now. */
+    g.patches[0].va = FN3_HOOK;
+    g.patches[0].expected = FN3_HOOK_STOCK;
+    g.patches[0].target = branch_to(FN3_HOOK, FN3_CAVE);
+    CO_CALL(g.install_line,
+            fx_sdk_z63_fn3_patch_many(&g.client, api, g.fn3_binding,
+                                      g.patches, 1u));
+    if (g.reply.result != FX_OK) {
+        g.rollback_after_install = 1u;
+        g.first_error = FN3_ERR_WRITE;
+        goto done;
+    }
 
     for (g.i = 0u; g.i < COUNT(fn3_native_pages); ++g.i) {
         const struct fn3_native_page *p = &fn3_native_pages[g.i];
