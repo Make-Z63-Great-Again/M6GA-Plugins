@@ -54,6 +54,8 @@ typedef struct {
     uint32_t last_menu_update_val;
     int menu_update_count;
     int fail_color_commit;
+    int recording;
+    uint32_t commit_refused;
     int fail_gate_persist;
     uint32_t sim_file_type;
     uint32_t pending_event_handle;
@@ -282,7 +284,10 @@ static void pump_exchange(void) {
                        subop == FX_Z63_VIDEO_COLOR_COMMIT) {
                 if (g_sim.fail_color_commit)
                     out.result = (uint32_t)FX_STATE;
-                else if (subop == FX_Z63_VIDEO_COLOR_COMMIT) {
+                else if (subop == FX_Z63_VIDEO_COLOR_COMMIT && g_sim.recording) {
+                    ++g_sim.commit_refused;
+                    out.result = (uint32_t)FX_BUSY;
+                } else if (subop == FX_Z63_VIDEO_COLOR_COMMIT) {
                     g_sim.color_committed_once = 1;
                     if (g_sim.lut_sim_enabled &&
                         g_sim.lut_sim_pos < g_sim.lut_sim_len)
@@ -621,6 +626,25 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     assert(g_sim.last_view.curve_active == 1u);
     g_sim.fail_gate_persist = 0;
     printf("PASS slog3_to_log3g10_no_persist_block\n");
+
+    /* 8) The camera refuses the commit while it records. The choice is kept,
+     * tried again about once a second and in use when the clip is over. */
+    g_sim.recording = 1;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u;
+    uint64_t from = g_sim.now_ms;
+    step_sim(&mod, 400);
+    uint64_t seconds = (g_sim.now_ms - from) / 1000u;
+    assert(g_sim.commit_refused >= 2u && g_sim.commit_refused <= seconds + 2u);
+    assert(g_sim.last_view.log_type == 1u);
+    assert(g_sim.last_view.curve_active == 0u);
+    g_sim.recording = 0;
+    step_sim(&mod, 200);
+    assert(g_sim.last_view.log_type == 1u);
+    assert(g_sim.last_view.curve_active == 1u);
+    printf("PASS commit_waits_for_the_recording (refused=%u in %u s)\n",
+           g_sim.commit_refused, (uint32_t)seconds);
 }
 
 static uint8_t *build_33_cube(uint32_t *out_len) {

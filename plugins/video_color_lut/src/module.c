@@ -196,6 +196,7 @@ typedef struct {
     uint32_t file_kind;
     uint32_t cleanup_retry;
     uint64_t cleanup_retry_at;
+    uint64_t apply_retry_at;
     uint32_t va_query_role;
     uint32_t va_active;
     uint32_t cfg_valid;
@@ -3035,10 +3036,14 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 vcl.va_owned = 0u;
                 vcl.step = VCL_STEP_STATUS_AFTER;
             }
+        } else if (result == FX_BUSY) {
+            /* The camera is recording. Nothing was written: keep the choice
+             * and run the whole cycle again when the clip is over. */
+            vcl.apply_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
+            vcl.step = VCL_STEP_IDLE;
         } else {
             vcl.curve_attempted = 1u;
-            fail_to_stock(result == FX_BUSY ? VCL_LOG_ERR_COMMIT :
-                          VCL_LOG_ERR_COMMIT, 0);
+            fail_to_stock(VCL_LOG_ERR_COMMIT, 0);
         }
         break;
     case VCL_STEP_SET_VA: {
@@ -3492,6 +3497,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         return 0;
     }
     if (vcl.cycle_requested && vcl.legacy_gate_on &&
+        (vcl.step != VCL_STEP_IDLE || api->time_ms >= vcl.apply_retry_at) &&
         !(vcl.step >= VCL_STEP_DIR_OPEN && vcl.step <= VCL_STEP_DIR_CLOSE)) {
         (void)run_apply(api);
         return 0;
