@@ -159,6 +159,9 @@ static FxResult menu2(uint64_t op, const FxServiceRequest *q, FxServiceReply *a)
 {
     CHECK(op >> 8 == 2u);
     op &= 255u;
+    static int late = -1;                                     /* MOCK_MENU_LATE=n: no answer in time to the first n questions */
+    if (late < 0) late = getenv("MOCK_MENU_LATE") ? atoi(getenv("MOCK_MENU_LATE")) : 0;
+    if (op == MENU2_PLACES && late > 0) { --late; return late & 1 ? FX_BUSY : FX_TIMEOUT; }
     if (op == MENU2_PLACES) { memset(a->data, 0, 40); a->bytes = 40; return FX_OK; }
     if (op == MENU2_REGISTER) {
         Menu2Row r; CHECK(q->bytes == sizeof r); memcpy(&r, q->data, sizeof r);

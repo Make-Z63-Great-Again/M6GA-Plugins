@@ -15,6 +15,7 @@
 #endif
 #define FILES_MAX 40u
 #define BUSY_TRIES 200u
+#define MENU_TRIES 50u                   /* 5 s for the menu service to answer */
 
 /* ---- the body's own stack ---- */
 void fxh_switch(void **save, void *load);
@@ -586,8 +587,14 @@ int fxh_rows_show(void)
     if (!cfg->rows || shown) return shown != 0u;
     for (uint32_t t = 0; t < BUSY_TRIES && !stop; ++t) {
         const FxServiceReply *r;
-        if (!menu && fxh_open_service("z63.menu", 1u, &menu) == FX_OK &&
-            fxh_call(menu, MENU2_OP(MENU2_PLACES), 0, 0u, &r) != FX_OK) menu = 0u;      /* only version 1 */
+        if (!menu) {
+            static uint64_t found;
+            FxResult o = found ? FX_OK : fxh_open_service("z63.menu", 1u, &found);
+            if (o == FX_OK) o = fxh_call(found, MENU2_OP(MENU2_PLACES), 0, 0u, &r);
+            if (o == FX_OK) menu = found;
+            /* a busy Port is asked again; ARGUMENT means version 1 and CAPABILITY no such service: the standard page */
+            else if (o != FX_ARGUMENT && o != FX_CAPABILITY && t < MENU_TRIES) { idle(100u); continue; }
+        }
         const FxResult e = menu ? menu2_page() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
         if (e == FX_OK) {
             menu_kind = menu ? 1u : 2u;
