@@ -85,7 +85,7 @@ static const char *choice(uint32_t row, uint32_t v)
 
 static void body(void)
 {
-    static const FxpModule m = {.version = "film-look 0.3.1", .cfg = "FILMLOOK.CFG", .rows = 3u,
+    static const FxpModule m = {.version = "film-look 0.3.2", .cfg = "FILMLOOK.CFG", .rows = 3u,
                                 .order = FX_PHOTO_ORDER_FILM, .window = window,
                                 .window_bytes = sizeof window, .band = 4u, .count = count, .label = label, .choice = choice,
                                 .on = on, .apply = apply, .work = work};
