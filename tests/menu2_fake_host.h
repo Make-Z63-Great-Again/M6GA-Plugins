@@ -48,6 +48,25 @@ static inline int fake_menu_press(FakeMenu *menu, const char *id, uint32_t value
     return 1;
 }
 
+/* The Port's own limits (z63_menu_declare.c): with a longer text it refuses
+ * the whole row, and the row never shows. */
+static inline int fake_menu_fits(const uint16_t *text, uint32_t cap, uint32_t max) {
+    uint32_t n = 0u;
+    while (n < cap && text[n]) ++n;
+    return n < cap && n <= max;
+}
+
+static inline int fake_menu_texts_fit(const FxZ63Menu2Row *row) {
+    if (!fake_menu_fits(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, 16u) ||
+        !fake_menu_fits(row->title_en, FX_Z63_MENU2_TEXT_UTF16, 16u) ||
+        !fake_menu_fits(row->help_zh, FX_Z63_MENU2_HELP_UTF16, 30u) ||
+        !fake_menu_fits(row->help_en, FX_Z63_MENU2_HELP_UTF16, 30u))
+        return 0;
+    for (uint32_t i = 0u; i < row->option_count && i < FX_Z63_MENU2_OPTIONS; ++i)
+        if (!fake_menu_fits(row->options[i], FX_Z63_MENU2_OPTION_UTF16, 12u)) return 0;
+    return 1;
+}
+
 /* Answer one FX_BIND_CALL on the menu binding. */
 static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *request,
                                   FxServiceReply *reply) {
@@ -67,7 +86,8 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
             if (row.size == sizeof(row) && row.version == FX_Z63_MENU2_VERSION &&
                 row.id[0] && !row.id[FX_Z63_MENU2_ID_BYTES - 1u] && row.title_zh[0] &&
                 row.title_en[0] && row.place && row.place < FX_Z63_MENU_PLACE_COUNT &&
-                !row.reserved && !fake_menu_handle(menu, row.id)) {
+                !row.reserved && fake_menu_texts_fit(&row) &&
+                !fake_menu_handle(menu, row.id)) {
                 menu->row[menu->count] = row;
                 menu->live[menu->count] = 1u;
                 reply->value[0] = FAKE_MENU_HANDLE + menu->count++;

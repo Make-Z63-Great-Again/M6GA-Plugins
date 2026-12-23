@@ -72,12 +72,12 @@ static const struct {
     const uint16_t *title_zh, *title_en, *help_zh, *help_en;
     const uint16_t *option[3];
 } k_rows[PE_ROW_COUNT] = {
-    {"photoenh.smooth", 31, PE_FLICKER_SMOOTH_COUNT, u"延时曝光平滑", u"Exposure smoothing",
+    {"photoenh.smooth", 31, PE_FLICKER_SMOOTH_COUNT, u"延时曝光平滑", u"Smooth exposure",
      u"延时视频相邻画面的曝光变化更平缓", u"Smoother time-lapse exposure",
      {u"关", u"低", u"高"}},
-    {"photoenh.dark", 32, PE_DARK_CURRENT_COUNT, u"长曝结束时间", u"Long exp. end time",
+    {"photoenh.dark", 32, PE_DARK_CURRENT_COUNT, u"长曝结束时间", u"Long-exp. end",
      u"间隔拍摄的预计结束时间计入长曝降噪", u"Count NR in the end time",
-     {u"原厂", u"延长", NULL}},
+     {u"默认", u"延长", NULL}},
 };
 
 static void pe_m2_options(uint16_t out[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16],
