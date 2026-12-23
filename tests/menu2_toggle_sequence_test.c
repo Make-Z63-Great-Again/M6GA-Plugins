@@ -83,6 +83,9 @@ int main(void) {
         CHECK(fx_sdk_open(&own, &api, "own", 1u) == FX_OK);
         serve();
         CHECK(fx_sdk_take(&own, &api, &reply) == FX_OK && bad == 0u);
+        /* A stop path takes several steps; it must not wait again for the
+         * menu reply that its own request has replaced. */
+        CHECK(!waiting(&menu, &api));
         /* The next generation leaves a stale menu request behind. */
     }
     puts("PASS menu2-toggle-sequence");

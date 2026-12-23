@@ -332,11 +332,12 @@ static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
 }
 
 /* 1 while a menu request is still waiting for its reply. Check it before a stop
- * path submits anything: the module has a single request slot. */
+ * path submits anything: the module has a single request slot. A reply that is
+ * already past ours means ours was answered and dropped by the stop path. */
 static inline int mm2_waiting(const M6gaMenu2Toggle *m, const FxServiceModule *api) {
     return m->owner == api->owner && m->generation == api->generation &&
            m->client.pending && api->exchange &&
-           api->exchange->reply.sequence != m->client.pending;
+           api->exchange->reply.sequence < m->client.pending;
 }
 
 /* Returns 1 when a menu exchange is in flight, 0 when idle.
