@@ -31,6 +31,7 @@ unset MOCK_ALL
 S=${SETS%% *}
 run missing $S none full v2 20; grep -q "需要新版 Port" "$W/missing.txt"
 run readonly $S ok port v2 60
+MOCK_MENU_LATE=5 run busy_menu $S ok full v2 60
 run standard_menu $S ok full std 60; run small_files $S ok small v2 60
 run late $S late full v2 60; grep -q "dropped 1" "$W/late.txt"
 run slow $S slow full v2 60; grep -q "dropped 1" "$W/slow.txt"
