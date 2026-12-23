@@ -45,6 +45,7 @@ enum { UI_PAGE = 1u, UI_STATUS, UI_ENABLE, UI_DISABLE, UI_INFO };
 #define CACHE_SLOTS 2u
 typedef struct {
     uint32_t valid, request_id, request_bytes, response_bytes;
+    uint64_t session;   /* request numbers start again after a reconnect */
     uint8_t request[DBG_FRAME_MAX];
     uint8_t response[DBG_RESPONSE_MAX];
 } FxDbgCacheEntry;
@@ -237,6 +238,7 @@ static void cache_store(const uint8_t *request, uint32_t request_bytes,
     FxDbgCacheEntry *entry = &cache[cache_next % CACHE_SLOTS];
     ++cache_next;
     entry->request_id = (uint32_t)get32(request + 8);
+    entry->session = job_session;
     entry->request_bytes = request_bytes;
     memcpy(entry->request, request, request_bytes);
     entry->response_bytes = bytes;
@@ -251,7 +253,8 @@ static const FxDbgCacheEntry *cache_lookup(const uint8_t *request,
     const uint32_t id = get32(request + 8);
     for (uint32_t i = 0u; i < CACHE_SLOTS; ++i) {
         const FxDbgCacheEntry *entry = &cache[i];
-        if (!entry->valid || entry->request_id != id) continue;
+        if (!entry->valid || entry->request_id != id ||
+            entry->session != job_session) continue;
         if (entry->request_bytes == request_bytes &&
             memcmp(entry->request, request, request_bytes) == 0)
             return entry;
@@ -648,7 +651,7 @@ static void el0_submit_bk_next(const FxServiceModule *api) {
             put32(e + DBG_MAX_NAME + 8u, (uint32_t)el0_bk_out[i].size);
             put32(e + DBG_MAX_NAME + 12u, (uint32_t)(el0_bk_out[i].size >> 32));
         }
-        const uint32_t ob = 8u + el0_bk_out_count * sizeof(FxZ63DebugBackupRecord);
+        const uint32_t ob = 8u + el0_bk_out_count * (uint32_t)sizeof(FxZ63DebugBackupRecord);
         response_bytes = make_response(response_frame, job_opcode, job_echoed_id,
                                        FX_Z63_DEBUG_OK, out, ob);
         cache_store(job_frame, job_frame_bytes, response_frame, response_bytes);
@@ -764,7 +767,7 @@ static void finish_list(const FxServiceModule *api, const FxServiceReply *reply)
         put32(e + DBG_MAX_NAME + 8u, el0_list_entries[i].flags);
         put32(e + DBG_MAX_NAME + 12u, el0_list_entries[i].reserved);
     }
-    const uint32_t ob = 8u + el0_list_count * sizeof(FxZ63DebugFsListEntry);
+    const uint32_t ob = 8u + el0_list_count * (uint32_t)sizeof(FxZ63DebugFsListEntry);
     response_bytes = make_response(response_frame, job_opcode, job_echoed_id,
                                    FX_Z63_DEBUG_OK, out, ob);
     cache_store(job_frame, job_frame_bytes, response_frame, response_bytes);

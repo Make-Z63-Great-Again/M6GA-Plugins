@@ -1462,6 +1462,7 @@ def main() -> int:
     run_module_host_test("fn3", "fn3_module_test.c", ("tests/stubs/fn3",))
     run_module_host_test("nlog_nr", "nlog_nr_module_test.c")
     run_module_host_test("pixel_shift", "pixel_shift_module_test.c")
+    run_module_host_test("debug_bridge", "debug_bridge_module_test.c")
     run_module_host_test("gyro_sidecar", "gyro_sidecar_module_test.c")
     run_module_host_test("video_color_lut",
                          "video_color_lut_startup_resilience_test.c")
