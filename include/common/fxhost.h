@@ -34,6 +34,9 @@ typedef struct {
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);   /* the whole of fenestra_module_entry */
 
 int fxh_stopping(void);
+/* In the middle of a long computation: the Core stops a module that runs for 100 ms without calling it, and the camera's
+ * processor needs many times as long as a PC. Quicker than fxh_sleep, and the menu is left alone. */
+void fxh_breathe(void);
 void fxh_sleep(uint32_t ms);         /* also moves menu rows and presses along */
 uint32_t fxh_ms(void);               /* the Core's clock, as of the last reply or sleep */
 int fxh_wait_ui(uint32_t max_ms);

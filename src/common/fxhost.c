@@ -79,6 +79,8 @@ static void idle(uint32_t ms) { waiting = 1u; wake_ms = now_ms + ms; give_back()
 /* the request is already in the exchange */
 static FxResult finish(void) { ++calls; give_back(); return (FxResult)answer.result; }
 
+void fxh_breathe(void) { if (fx_sdk_submit(&client, api, FX_S_QUERY, 0, 0, 0u) == FX_OK) (void)finish(); }
+
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
 {
     *binding = 0u;

@@ -113,7 +113,7 @@ static int apply(void)
     for (uint32_t cb = 0; cb < LUT_GRID; ++cb) {
         if (fxh_stopping()) return 1;
         lut_bake(&table, &file, percent[strength], cb);
-        if ((cb & 3u) == 3u) fxh_sleep(1u);
+        if ((cb & 3u) == 3u) fxh_sleep(1u); else fxh_breathe();
     }
     held.kind = k + 1u; held.name = name; held.strength = strength; held.seen = fxp_seen();
     ready = k + 1u;
@@ -192,8 +192,8 @@ static void save(void)
 static void body(void)
 {
     static const FxpModule m = {
-        .version = "photo-lut 0.2.0", .rows = 3u, .order = FX_PHOTO_ORDER_LUT, .window = ROWS_AT,
-        .window_bytes = WINDOW, .count = choices, .label = label, .choice = choice, .on = on, .apply = apply, .work = work,
+        .version = "photo-lut 0.2.1", .rows = 3u, .order = FX_PHOTO_ORDER_LUT, .window = ROWS_AT,
+        .window_bytes = WINDOW, .band = 4u, .count = choices, .label = label, .choice = choice, .on = on, .apply = apply, .work = work,
         .trouble = trouble, .load = load, .save = save, .pressed = pressed};
     fxp_main(&m);
     if (logging) (void)fxp_log(0u);

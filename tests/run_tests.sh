@@ -21,9 +21,10 @@ run() {                             # <name> <settings> <mode> <card> <menu> <se
     local name=$1 set=$2 mode=$3 card=$4 menu=$5 s=$6; shift 6
     rm -rf "$W/card"; mkdir -p "$W/card/FENESTRA"; prepare "$W/card/FENESTRA" "$set"
     if MOCK_SET=$set MOCK_PHOTO=$mode MOCK_CARD="$W/card/FENESTRA" "$W/mock.exe" "$W/card" $card $menu $s "$@" > "$W/$name.txt" 2>&1; then
-        echo "ok   $name: $(grep '^photos' "$W/$name.txt")"
+        echo "ok   $name: $(grep '^photos' "$W/$name.txt"); $(grep '^longest' "$W/$name.txt")"
     else echo "FAIL $name"; tail -15 "$W/$name.txt"; exit 1; fi
 }
+export SLICE_LIMIT_US=${SLICE_LIMIT_US:-3000}    # PC time; the camera needs many times as long and stops a module after 100 ms
 export MOCK_ALL=1
 for s in $SETS; do run "set_$s" $s ok full v2 90; done
 unset MOCK_ALL
