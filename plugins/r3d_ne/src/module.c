@@ -25,12 +25,8 @@ enum {
     WAIT_READY_PROBE_OPEN,
     WAIT_READY_PROBE_CLOSE,
     WAIT_CARD_OPEN,
-    WAIT_CFG_LOAD_OPEN,
-    WAIT_CFG_LOAD_READ,
-    WAIT_CFG_LOAD_CLOSE,
-    WAIT_CFG_SAVE_OPEN,
-    WAIT_CFG_SAVE_WRITE,
-    WAIT_CFG_SAVE_CLOSE,
+    WAIT_CFG_LOAD,
+    WAIT_CFG_SAVE,
     WAIT_STOP_CLEAR,
     WAIT_STOP_CLOSE,
     WAIT_STOP_EVENT,
@@ -51,7 +47,6 @@ enum {
 
 enum {
     STOP_CLOSE_NONE = 0u,
-    STOP_CLOSE_FILE,
     STOP_CLOSE_READY_PROBE,
     STOP_CLOSE_CARD,
     STOP_CLOSE_R3D,
@@ -69,7 +64,6 @@ static uint64_t card_binding;
 static uint64_t ready_probe_binding;
 static uint64_t menu_binding;
 static uint32_t m2_handle;
-static uint64_t file_handle;
 static uint64_t r3d_open_retry_at;
 static uint64_t ready_probe_retry_at;
 
@@ -87,12 +81,7 @@ static uint32_t config_load_pending;
 static uint32_t config_load_done;
 static uint32_t config_save_pending;
 static uint32_t config_save_value;
-static uint32_t config_write_ok;
-static uint32_t config_read_used;
-static uint32_t config_read_ok;
-static uint32_t card_blocked;
-static uint8_t config_record[R3D_NE_CONFIG_BYTES];
-static uint8_t config_read[R3D_NE_CONFIG_BYTES];
+static uint64_t config_retry_at;
 
 static uint32_t action_pending;
 static uint32_t action_target;
@@ -280,81 +269,41 @@ static int submit_ready_probe(const FxServiceModule *api)
         WAIT_READY_PROBE_OPEN);
 }
 
-static FxFileRequest file_request(uint64_t handle, uint32_t bytes,
-                                  uint32_t mode, int with_path)
-{
-    FxFileRequest request = {0};
-    request.handle = handle;
-    request.bytes = bytes;
-    request.mode = mode;
-    if (with_path) {
-        copy_text(request.name, sizeof(request.name), R3D_NE_CONFIG_PATH);
-    }
-    return request;
-}
-
 static int submit_card_open(const FxServiceModule *api)
 {
     return submit_result(
-        fx_sdk_open(&client, api, "card.files", R3D_NE_BINDING_VERSION),
+        fx_sdk_open(&client, api, FX_Z63_CARD_CONFIG_BINDING,
+                    FX_Z63_CARD_CONFIG_VERSION),
         WAIT_CARD_OPEN);
 }
 
-static int submit_cfg_load_open(const FxServiceModule *api)
+/* The settings are this module's own record; the Port names the file. */
+static int submit_cfg_load(const FxServiceModule *api)
 {
-    FxFileRequest request = file_request(
-        0u, 0u, FX_FILE_READ_ONLY, 1);
-    config_read_used = 0u;
-    config_read_ok = 1u;
+    FxZ63CardConfigRecord record;
     return submit_result(
-        fx_sdk_platform(&client, api, FX_BIND_CALL, card_binding,
-                        FX_FILE_OPEN, 0u, &request,
-                        (uint32_t)sizeof(request)),
-        WAIT_CFG_LOAD_OPEN);
+        fx_sdk_z63_plugin_config_read(&client, api, card_binding, &record),
+        WAIT_CFG_LOAD);
 }
 
-static int submit_cfg_load_read(const FxServiceModule *api)
+static int submit_cfg_save(const FxServiceModule *api)
 {
-    FxFileRequest request = file_request(
-        file_handle, R3D_NE_CONFIG_BYTES - config_read_used, 0u, 0);
+    FxZ63CardConfigRecord record = {0};
+    record.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
+    record.bytes = FX_Z63_CARD_CONFIG_RECORD_BYTES;
+    r3d_ne_config_encode(config_save_value, 0u, record.record);
     return submit_result(
-        fx_sdk_platform(&client, api, FX_BIND_CALL, card_binding,
-                        FX_FILE_READ, 0u, &request,
-                        (uint32_t)sizeof(request)),
-        WAIT_CFG_LOAD_READ);
+        fx_sdk_z63_plugin_config_write(&client, api, card_binding, &record),
+        WAIT_CFG_SAVE);
 }
 
-static int submit_cfg_load_close(const FxServiceModule *api)
+/* No card yet, or a recording is running: the same request works later. */
+static int config_try_later(const FxServiceModule *api, uint32_t result)
 {
-    FxFileRequest request = file_request(file_handle, 0u, 0u, 0);
-    return submit_result(
-        fx_sdk_platform(&client, api, FX_BIND_CALL, card_binding,
-                        FX_FILE_CLOSE, 0u, &request,
-                        (uint32_t)sizeof(request)),
-        WAIT_CFG_LOAD_CLOSE);
-}
-
-static int submit_cfg_save_open(const FxServiceModule *api)
-{
-    FxFileRequest request = file_request(
-        0u, 0u, FX_FILE_WRITE_TRUNCATE, 1);
-    r3d_ne_config_encode(config_save_value, 0u, config_record);
-    config_write_ok = 0u;
-    return submit_result(
-        fx_sdk_platform(&client, api, FX_BIND_CALL, card_binding,
-                        FX_FILE_OPEN, 0u, &request,
-                        (uint32_t)sizeof(request)),
-        WAIT_CFG_SAVE_OPEN);
-}
-
-static int submit_cfg_save_close(const FxServiceModule *api)
-{
-    FxFileRequest request = file_request(file_handle, 0u, 0u, 0);
-    return submit_result(
-        fx_sdk_platform(&client, api, FX_BIND_CALL, card_binding,
-                        FX_FILE_CLOSE, 0u, &request,
-                        (uint32_t)sizeof(request)),
-        WAIT_CFG_SAVE_CLOSE);
+    if (result != FX_BUSY && result != FX_TIMEOUT && result != FX_INTERRUPTED)
+        return 0;
+    config_retry_at = api->time_ms + 1000u;
+    return 1;
 }
 
 static int submit_stop_clear(const FxServiceModule *api)
@@ -363,17 +312,6 @@ static int submit_stop_clear(const FxServiceModule *api)
         fx_sdk_platform(&client, api, FX_BIND_CALL, r3d_binding,
                         R3D_NE_SERVICE_CLEAR, 0u, 0, 0u),
         WAIT_STOP_CLEAR);
-}
-
-static int submit_stop_file_close(const FxServiceModule *api)
-{
-    FxFileRequest request = file_request(file_handle, 0u, 0u, 0);
-    stop_close_kind = STOP_CLOSE_FILE;
-    return submit_result(
-        fx_sdk_platform(&client, api, FX_BIND_CALL, card_binding,
-                        FX_FILE_CLOSE, 0u, &request,
-                        (uint32_t)sizeof(request)),
-        WAIT_STOP_CLOSE);
 }
 
 static int submit_stop_binding_close(const FxServiceModule *api,
@@ -426,6 +364,9 @@ static FxResult handle_ui_event(const FxUiEvent *event)
         switch (r3d_ne_option_action(event->value, current_enabled,
                                      status_mode)) {
         case R3D_NE_OPTION_APPLY:
+            /* The saved choice must not come after this one. */
+            config_load_pending = 0u;
+            config_load_done = 1u;
             action_pending = 1u;
             action_target = event->value ? 1u : 0u;
             action_restore = 0u;
@@ -632,6 +573,7 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             card_binding = reply->value[0];
             return FX_OK;
         }
+        if (config_try_later(api, reply->result)) return FX_OK;
         config_load_pending = 0u;
         config_load_done = 1u;
         config_save_pending = 0u;
@@ -640,115 +582,46 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         return FX_OK;
     }
 
-    case WAIT_CFG_LOAD_OPEN:
-        if (reply->result == FX_OK && reply->value[0]) {
-            file_handle = reply->value[0];
-            return (FxResult)submit_cfg_load_read(api);
-        }
-        file_handle = 0u;
+    case WAIT_CFG_LOAD: {
+        const uint8_t *record = reply->data + offsetof(FxZ63CardConfigRecord, record);
+        uint32_t value0 = 0u;
+        uint32_t value1 = 0u;
+        if (config_try_later(api, reply->result)) return FX_OK;
+        /* A choice made while this was on its way wins. */
+        if (config_load_done) return FX_OK;
         config_load_pending = 0u;
         config_load_done = 1u;
-        if (reply->result != FX_EMPTY) set_text("配置不可用");
-        return FX_OK;
-
-    case WAIT_CFG_LOAD_READ: {
-        uint32_t remaining = R3D_NE_CONFIG_BYTES - config_read_used;
-        if (reply->result == FX_OK &&
-            reply->bytes <= remaining) {
-            uint32_t i;
-            for (i = 0u; i < reply->bytes; ++i)
-                config_read[config_read_used + i] = reply->data[i];
-            config_read_used += reply->bytes;
-            if (config_read_used < R3D_NE_CONFIG_BYTES &&
-                reply->bytes != 0u) {
-                return (FxResult)submit_cfg_load_read(api);
-            }
-            if (config_read_used != R3D_NE_CONFIG_BYTES)
-                config_read_ok = 0u;
-        } else {
-            config_read_ok = 0u;
+        if (reply->result == FX_EMPTY) return FX_OK;
+        if (reply->result != FX_OK ||
+            reply->bytes != (uint32_t)sizeof(FxZ63CardConfigRecord) ||
+            !r3d_ne_config_decode(record, &value0, &value1)) {
+            set_text("配置无效");
+            return FX_OK;
         }
-        return (FxResult)submit_cfg_load_close(api);
-    }
-
-    case WAIT_CFG_LOAD_CLOSE: {
-        int close_ok = reply->result == FX_OK;
-        if (close_ok || reply->result == FX_STALE) {
-            file_handle = 0u;
-        } else {
-            card_blocked = 1u;
-        }
-        config_load_pending = 0u;
-        config_load_done = 1u;
-        if (close_ok && config_read_ok) {
-            uint32_t value0 = 0u;
-            uint32_t value1 = 0u;
-            if (r3d_ne_config_decode(config_read, &value0, &value1)) {
-                if (!action_pending) {
-                    switch (r3d_ne_restore_action(
-                                1, value0, current_enabled, status_mode)) {
-                    case R3D_NE_RESTORE_APPLY:
-                        action_pending = 1u;
-                        action_target = value0 ? 1u : 0u;
-                        action_restore = 1u;
-                        busy_attempts = 0u;
-                        break;
-                    case R3D_NE_RESTORE_MODE_UNAVAILABLE:
-                        set_text("保存的 R3D 模式不可用");
-                        break;
-                    case R3D_NE_RESTORE_IGNORE:
-                    default:
-                        break;
-                    }
-                }
-            } else {
-                set_text("配置无效");
-            }
-        } else if (!close_ok && reply->result != FX_STALE) {
-            set_text("配置关闭失败");
+        if (action_pending) return FX_OK;
+        switch (r3d_ne_restore_action(1, value0, current_enabled,
+                                      status_mode)) {
+        case R3D_NE_RESTORE_APPLY:
+            action_pending = 1u;
+            action_target = value0 ? 1u : 0u;
+            action_restore = 1u;
+            busy_attempts = 0u;
+            break;
+        case R3D_NE_RESTORE_MODE_UNAVAILABLE:
+            set_text("保存的 R3D 模式不可用");
+            break;
+        case R3D_NE_RESTORE_IGNORE:
+        default:
+            break;
         }
         return FX_OK;
     }
 
-    case WAIT_CFG_SAVE_OPEN:
-        if (reply->result == FX_OK && reply->value[0]) {
-            uint8_t packet[sizeof(FxFileRequest) + R3D_NE_CONFIG_BYTES];
-            FxFileRequest request = file_request(
-                reply->value[0], R3D_NE_CONFIG_BYTES, 0u, 0);
-            const uint8_t *request_bytes = (const uint8_t *)&request;
-            uint32_t i;
-            file_handle = reply->value[0];
-            for (i = 0u; i < (uint32_t)sizeof(request); ++i)
-                packet[i] = request_bytes[i];
-            for (i = 0u; i < R3D_NE_CONFIG_BYTES; ++i)
-                packet[sizeof(request) + i] = config_record[i];
-            return (FxResult)submit_result(
-                fx_sdk_platform(&client, api, FX_BIND_CALL, card_binding,
-                                FX_FILE_WRITE, 0u, packet,
-                                (uint32_t)sizeof(packet)),
-                WAIT_CFG_SAVE_WRITE);
-        }
+    case WAIT_CFG_SAVE:
+        if (config_try_later(api, reply->result)) return FX_OK;
         config_save_pending = 0u;
-        set_text("已应用，配置未保存");
+        set_text(reply->result == FX_OK ? "已应用并保存" : "已应用，保存失败");
         return FX_OK;
-
-    case WAIT_CFG_SAVE_WRITE:
-        config_write_ok = reply->result == FX_OK &&
-            reply->value[0] == R3D_NE_CONFIG_BYTES;
-        return (FxResult)submit_cfg_save_close(api);
-
-    case WAIT_CFG_SAVE_CLOSE: {
-        int close_ok = reply->result == FX_OK;
-        if (close_ok || reply->result == FX_STALE) {
-            file_handle = 0u;
-        } else {
-            card_blocked = 1u;
-        }
-        config_save_pending = 0u;
-        set_text(close_ok && config_write_ok
-                     ? "已应用并保存" : "已应用，保存失败");
-        return FX_OK;
-    }
 
     default:
         return FX_INTEGRITY;
@@ -772,9 +645,6 @@ static FxResult handle_stop_reply(const FxServiceModule *api, uint32_t kind,
     }
     if (kind == WAIT_STOP_CLOSE) {
         switch (stop_close_kind) {
-        case STOP_CLOSE_FILE:
-            file_handle = 0u;
-            break;
         case STOP_CLOSE_READY_PROBE:
             ready_probe_binding = 0u;
             break;
@@ -804,14 +674,7 @@ static FxResult handle_stop_reply(const FxServiceModule *api, uint32_t kind,
 static void capture_pending_for_stop(uint32_t kind,
                                      const FxServiceReply *reply)
 {
-    if (reply->result != FX_OK) {
-        if ((kind == WAIT_CFG_LOAD_CLOSE ||
-             kind == WAIT_CFG_SAVE_CLOSE) &&
-            reply->result == FX_STALE) {
-            file_handle = 0u;
-        }
-        return;
-    }
+    if (reply->result != FX_OK) return;
     switch (kind) {
     case WAIT_R3D_OPEN:
         if (reply->value[0]) r3d_binding = reply->value[0];
@@ -821,14 +684,6 @@ static void capture_pending_for_stop(uint32_t kind,
         break;
     case WAIT_CARD_OPEN:
         if (reply->value[0]) card_binding = reply->value[0];
-        break;
-    case WAIT_CFG_LOAD_OPEN:
-    case WAIT_CFG_SAVE_OPEN:
-        if (reply->value[0]) file_handle = reply->value[0];
-        break;
-    case WAIT_CFG_LOAD_CLOSE:
-    case WAIT_CFG_SAVE_CLOSE:
-        file_handle = 0u;
         break;
     default:
         break;
@@ -844,13 +699,6 @@ static FxResult drive_stop(const FxServiceModule *api)
         } else {
             busy_attempts = 0u;
             return (FxResult)submit_stop_clear(api);
-        }
-    }
-    if (file_handle) {
-        if (!card_binding) {
-            file_handle = 0u;
-        } else {
-            return (FxResult)submit_stop_file_close(api);
         }
     }
     if (ready_probe_binding) {
@@ -898,19 +746,12 @@ static FxResult drive_normal(const FxServiceModule *api)
             return (FxResult)submit_ui_poll(api);
         }
     }
-    if (card_blocked && config_save_pending) {
-        config_save_pending = 0u;
-        set_text("已应用，配置未保存");
-    }
-    if (config_load_pending && !config_load_done) {
+    if (api->time_ms >= config_retry_at &&
+        ((config_load_pending && !config_load_done) || config_save_pending)) {
         if (!card_binding) return (FxResult)submit_card_open(api);
-        if (file_handle) return (FxResult)submit_cfg_load_close(api);
-        return (FxResult)submit_cfg_load_open(api);
-    }
-    if (config_save_pending) {
-        if (!card_binding) return (FxResult)submit_card_open(api);
-        if (file_handle) return (FxResult)submit_cfg_save_close(api);
-        return (FxResult)submit_cfg_save_open(api);
+        if (config_load_pending && !config_load_done)
+            return (FxResult)submit_cfg_load(api);
+        return (FxResult)submit_cfg_save(api);
     }
     if (action_pending) return (FxResult)submit_action(api);
     if (ui_dirty) return (FxResult)submit_ui_put(api);

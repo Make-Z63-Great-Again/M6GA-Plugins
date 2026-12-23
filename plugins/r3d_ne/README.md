@@ -13,9 +13,9 @@ R3D NE 便携 WLM 插件：策略代码与真实 `FxModuleServices` 适配层同
 - 机型/固件：Nikon Z6III C2.01。SDK 提交对应 M6GA-Fenestra `9085628`（ABI 1）。
 - 容器：`kind=portable`、`required=0x350000`（QUERY | FILES | MENU | BINDING）；Entry ABI 1。
 - 默认状态：**关闭**（`switch.default=false`）。
-- 服务：`camera.video.r3d_ne` v1（STATUS/SET/CLEAR；SET 16 字节、STATUS 24 字节），`card.files`（配置读写）。
-- APP_READY 门禁：先通过无副作用的 `z63.file` attach 探测确认 APP_READY，再打开 `card.files`；目标缺少该探针时，延迟到首个原生 UI 事件后才触卡。
-- 配置：`A:/DCIM/100NCZ63/b_r3d.cfg`，20 字节记录，magic `0x52334431`、version 1，`value0` 仅接受 0/1。
+- 服务：`camera.video.r3d_ne` v1（STATUS/SET/CLEAR；SET 16 字节、STATUS 24 字节），`camera.card.config`（配置读写）。
+- APP_READY 门禁：先通过无副作用的 `z63.file` attach 探测确认 APP_READY，再打开 `camera.card.config`；目标缺少该探针时，延迟到首个原生 UI 事件后才触卡。
+- 配置：插件自己的记录文件（文件名由 Port 决定），开头 20 字节有效，magic `0x52334431`、version 1，`value0` 仅接受 0/1。
 - 冲突：未声明服务冲突；实际站点占用与 cave 冲突由 Port 服务拒绝。
 
 ## 策略模块

@@ -63,7 +63,6 @@ int main(void)
     check_true("constants: binding and config metadata",
                strcmp(R3D_NE_BINDING, "camera.video.r3d_ne") == 0 &&
                R3D_NE_BINDING_VERSION == 1u &&
-               strcmp(R3D_NE_CONFIG_PATH, "A:/DCIM/100NCZ63/b_r3d.cfg") == 0 &&
                R3D_NE_CONFIG_BYTES == 20u &&
                R3D_NE_CONFIG_MAGIC == UINT32_C(0x52334431));
     check_true("constants: retry and invalid-mode sentinels",

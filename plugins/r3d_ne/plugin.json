@@ -16,7 +16,7 @@
   "feature_id": "org.m6ga.r3d_ne",
   "requires": [
     "camera.video.r3d_ne",
-    "card.files",
+    "camera.card.config",
     "z63.menu"
   ],
   "provides": [],

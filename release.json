@@ -235,7 +235,7 @@
       "version": "0.1.0",
       "required_sdk_services": [
         "camera.video.r3d_ne",
-        "card.files",
+        "camera.card.config",
         "z63.menu"
       ],
       "default_state": "disabled",
