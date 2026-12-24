@@ -886,6 +886,7 @@ static int compile_curve_plan(void)
     int derived = 0;
     if (lut_ok && burn) {
         if (!vcl_lut3d_resample_curve229_q15(&vcl.lut, strength,
+                                             vcl_log_curve_base(vcl.requested_type),
                                              vcl_resampled)) {
             vcl.ui_lut_error = VCL_LUT3D_ERR_INSTALL;
             vcl.plan_failed = 1u;
@@ -973,7 +974,7 @@ static int compile_curve_plan(void)
             ? ((vcl.cfg_state.flags >> vcl.requested_type) & 1u)
             : (vcl.requested_type == VCL_LOG_LOG3G10 ? 1u : 0u);
         if (!vcl_va_build_record(&vcl.lut, strength, vcl.requested_type,
-                                 kind, vcl.va_record)) {
+                                 kind, derived, vcl.va_record)) {
             vcl.ui_lut_error = VCL_LUT3D_ERR_INSTALL;
             vcl.plan_failed = 1u;
             vcl.log_error = VCL_LOG_ERR_INSTALL;

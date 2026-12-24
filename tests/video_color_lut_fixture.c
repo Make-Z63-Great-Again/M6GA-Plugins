@@ -1,6 +1,7 @@
 /* Host unit tests for the pure video_color_lut modules.
  * Compiled and run by tests/run_tests.py; no SDK, device, or card access. */
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,7 @@ enum {
     CUBE_SWAP_RB = 1,
     CUBE_GRAY_CONST = 2,
     CUBE_LINEAR_R = 3,
+    CUBE_TONE = 4,
 };
 
 typedef struct {
@@ -111,6 +113,10 @@ static char *build_cube(uint32_t size, int mode, size_t *out_len)
                     o0 = o1 = o2 = 0.5;
                 } else if (mode == CUBE_LINEAR_R) {
                     o0 = o1 = o2 = rv;
+                } else if (mode == CUBE_TONE) {
+                    o0 = rv * rv * (3.0 - 2.0 * rv);
+                    o1 = gv * gv * (3.0 - 2.0 * gv);
+                    o2 = bv * bv * (3.0 - 2.0 * bv);
                 }
                 n = snprintf(p, cap - (size_t)(p - buf), "%.6f %.6f %.6f\n",
                              o0, o1, o2);
@@ -287,44 +293,123 @@ static void test_cube_parse_and_sample(void)
     CHECK(vcl_lut3d_generation(&g_lut) == gen + 1u);
 }
 
+/* Scene light of a node of the camera's 229-point input grid. */
+static double node_light(uint32_t index)
+{
+    static const struct { uint32_t end, step; } k_grid[] = {
+        {8u, 1u}, {16u, 2u}, {32u, 4u}, {128u, 8u}, {256u, 16u},
+        {1024u, 32u}, {2048u, 64u}, {4096u, 128u}, {32768u, 256u},
+        {49152u, 1024u}, {65536u, 2048u},
+    };
+    uint32_t node = 0u, g = 0u;
+    for (uint32_t i = 0u; i < index; i++) {
+        while (node >= k_grid[g].end)
+            g++;
+        node += k_grid[g].step;
+    }
+    return (double)(node > 65535u ? 65535u : node) * 0.18 / 400.0;
+}
+
+/* Published formulas, 0..1 code value for scene light x. */
+static double log_formula(uint32_t type, double x)
+{
+    double y;
+    if (type == VCL_LOG_SLOG3)
+        y = x < 0.01125 ?
+            (x * (171.2102946929 - 95.0) / 0.01125 + 95.0) / 1023.0 :
+            (420.0 + 261.5 * log10((x + 0.01) / 0.19)) / 1023.0;
+    else if (type == VCL_LOG_LOG3G10)
+        y = 0.224282 * log10((x + 0.01) * 155.975327 + 1.0);
+    else
+        y = (x < 0.328 ? 650.0 * cbrt(x + 0.0075) :
+                         150.0 * log(x) + 619.0) / 1023.0;
+    return y > 1.0 ? 1.0 : y;
+}
+
+static double tone_formula(double code)
+{
+    return code * code * (3.0 - 2.0 * code);
+}
+
 static void test_cube_resample(void)
 {
+    static const uint32_t logs[] = {VCL_LOG_NLOG, VCL_LOG_SLOG3,
+                                    VCL_LOG_LOG3G10};
     uint32_t size = 0u;
     uint16_t curve[229];
-    CHECK(parse_cube_file(17u, CUBE_IDENTITY, &size) == 0);
-    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 100u, curve));
-    CHECK(curve[0] == 0u);
-    CHECK(curve[228] == 32767u);
-    int monotonic = 1, close = 1;
-    for (uint32_t i = 0u; i < 229u; i++) {
-        uint32_t ident = (i * 32767u + 114u) / 228u;
-        if (!near_u16(curve[i], ident, 2))
-            close = 0;
-        if (i > 0u && curve[i] < curve[i - 1u])
-            monotonic = 0;
-    }
-    CHECK(monotonic);
-    CHECK(close);
-    CHECK(near_u16(curve[114], 16384u, 2));
 
-    /* Constant gray 0.5 LUT: strength 100 floors to ~0.5, strength 0 = identity. */
+    /* The base tables are the formulas on the camera's grid. */
+    for (uint32_t t = 0u; t < 3u; t++) {
+        const uint16_t *base = vcl_log_curve_base(logs[t]);
+        int exact = base != NULL;
+        for (uint32_t i = 0u; base && i < 229u; i++) {
+            double want = log_formula(logs[t], node_light(i)) * 32768.0;
+            if (want > 32767.0)
+                want = 32767.0;
+            if (fabs((double)base[i] - want) > 0.51)
+                exact = 0;
+        }
+        CHECK(exact);
+    }
+    CHECK(vcl_log_curve_base(VCL_LOG_COUNT) == NULL);
+
+    /* A LUT that changes nothing records the plain Log curve. */
+    CHECK(parse_cube_file(17u, CUBE_IDENTITY, &size) == 0);
+    for (uint32_t t = 0u; t < 3u; t++) {
+        const uint16_t *base = vcl_log_curve_base(logs[t]);
+        CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 100u, base, curve));
+        int same = 1;
+        for (uint32_t i = 0u; i < 229u; i++)
+            if (!near_u16(curve[i], base[i], 2))
+                same = 0;
+        CHECK(same);
+    }
+
+    /* A display curve: black, 18 % grey and highlights land where the LUT puts
+     * the code the camera writes for that light. */
+    CHECK(parse_cube_file(33u, CUBE_TONE, &size) == 0);
+    for (uint32_t t = 0u; t < 3u; t++) {
+        const uint16_t *base = vcl_log_curve_base(logs[t]);
+        CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 100u, base, curve));
+        int close = 1, monotonic = 1;
+        for (uint32_t i = 0u; i < 229u; i++) {
+            double want = tone_formula(log_formula(logs[t], node_light(i)));
+            /* 17 stored points: a straight line between them misses the curve
+             * by at most 6 / 8 / 16^2. */
+            if (fabs((double)curve[i] / 32767.0 - want) > 0.0031)
+                close = 0;
+            if (i > 0u && curve[i] < curve[i - 1u])
+                monotonic = 0;
+        }
+        CHECK(close);
+        CHECK(monotonic);
+        /* Grey (node 41, 0.187) and a highlight (node 100, 2.76). Taking the
+         * table index for the code gave 0.09 and 0.41 for every Log. */
+        CHECK(curve[41] > 32767u * 25u / 100u);
+        CHECK(curve[100] > 32767u * 60u / 100u);
+
+        uint16_t half[229];
+        CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 50u, base, half));
+        int mixed = 1;
+        for (uint32_t i = 0u; i < 229u; i++)
+            if (!near_u16(half[i], ((uint32_t)curve[i] + base[i]) / 2u, 1))
+                mixed = 0;
+        CHECK(mixed);
+        CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 0u, base, half));
+        CHECK(memcmp(half, base, sizeof(half)) == 0);
+    }
+
+    /* Constant gray 0.5 LUT. */
     CHECK(parse_cube_file(17u, CUBE_GRAY_CONST, &size) == 0);
-    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 100u, curve));
+    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 100u, vcl_slog3_curve, curve));
     CHECK(near_u16(curve[0], 16384u, 1));
     CHECK(near_u16(curve[228], 16384u, 1));
-    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 0u, curve));
-    for (uint32_t i = 0u; i < 229u; i++) {
-        uint32_t ident = (i * 32767u + 114u) / 228u;
-        CHECK(curve[i] == (uint16_t)ident);
-    }
-    CHECK(vcl_lut3d_resample_curve229_q15(&g_lut, 50u, curve));
-    CHECK(curve[0] == 8192u);
-    CHECK(curve[228] == 24576u);
 
-    /* Inactive state cannot resample. */
+    /* Inactive state and missing tables cannot resample. */
+    CHECK(!vcl_lut3d_resample_curve229_q15(&g_lut, 100u, NULL, curve));
+    CHECK(!vcl_lut3d_resample_curve229_q15(&g_lut, 100u, vcl_slog3_curve, NULL));
     vcl_lut3d_clear(&g_lut);
-    CHECK(!vcl_lut3d_resample_curve229_q15(&g_lut, 100u, curve));
-    CHECK(!vcl_lut3d_resample_curve229_q15(&g_lut, 100u, NULL));
+    CHECK(!vcl_lut3d_resample_curve229_q15(&g_lut, 100u, vcl_slog3_curve, curve));
 }
 
 static void test_cube_strict_errors(void)
@@ -938,7 +1023,8 @@ static void test_va_record_builder(void)
                     uint8_t rec[VCL_VA_RECORD_BYTES + 8u];
                     memset(rec, 0xAA, sizeof(rec));
                     int rc = vcl_va_build_record(&st, strengths[si],
-                                                 logs[li], kinds[ki], rec);
+                                                 logs[li], kinds[ki],
+                                                 (int)(cases & 1u), rec);
                     CHECK(rc == 1);
                     CHECK(rec[VCL_VA_RECORD_BYTES] == 0xAA &&
                           rec[VCL_VA_RECORD_BYTES + 7u] == 0xAA);
@@ -994,24 +1080,24 @@ static void test_va_record_builder(void)
         uint8_t hi[VCL_VA_RECORD_BYTES];
         uint8_t clamp[VCL_VA_RECORD_BYTES];
         CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_SLOG3,
-                                  VCL_LUT3D_KIND_CREATIVE, hi) == 1);
+                                  VCL_LUT3D_KIND_CREATIVE, 0, hi) == 1);
         CHECK(vcl_va_build_record(&st, 101u, VCL_LOG_SLOG3,
-                                  VCL_LUT3D_KIND_CREATIVE, clamp) == 1);
+                                  VCL_LUT3D_KIND_CREATIVE, 0, clamp) == 1);
         CHECK(memcmp(hi, clamp, sizeof(hi)) == 0);
         CHECK(vcl_va_build_record(&st, UINT32_MAX, VCL_LOG_SLOG3,
-                                  VCL_LUT3D_KIND_CREATIVE, clamp) == 1);
+                                  VCL_LUT3D_KIND_CREATIVE, 0, clamp) == 1);
         CHECK(memcmp(hi, clamp, sizeof(hi)) == 0);
         /* Invalid arguments refuse without writing. */
         memset(clamp, 0x5A, sizeof(clamp));
         CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_COUNT,
-                                  VCL_LUT3D_KIND_CREATIVE, clamp) == 0);
+                                  VCL_LUT3D_KIND_CREATIVE, 0, clamp) == 0);
         CHECK(clamp[0] == 0x5Au);
         CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_SLOG3,
-                                  VCL_LUT3D_KIND_CREATIVE, NULL) == 0);
+                                  VCL_LUT3D_KIND_CREATIVE, 0, NULL) == 0);
         /* Null LUT behaves like an inactive cube: identity matrix, zero B. */
         uint8_t empty[VCL_VA_RECORD_BYTES];
         CHECK(vcl_va_build_record(NULL, 50u, VCL_LOG_NLOG,
-                                  VCL_LUT3D_KIND_CREATIVE, empty) == 1);
+                                  VCL_LUT3D_KIND_CREATIVE, 0, empty) == 1);
         CHECK(rec_get16(empty + 2u) == 1024u &&
               rec_get16(empty + 4u) == 0u &&
               rec_get16(empty + 2u + 2u * 4u) == 1024u &&
@@ -1022,6 +1108,69 @@ static void test_va_record_builder(void)
     CHECK(cases == 144u);
 }
 
+
+/* What the display shows for a picture code: curve A, matrix, curve B. */
+static void show_va(const uint8_t *rec, const double in[3], double out[3])
+{
+    double lin[3];
+    for (uint32_t c = 0u; c < 3u; ++c) {
+        double p = in[c] * 32.0;
+        uint32_t i = p >= 32.0 ? 31u : (uint32_t)p;
+        double a = rec_get16(rec + 0x18u + 2u * i);
+        double b = rec_get16(rec + 0x18u + 2u * (i + 1u));
+        lin[c] = a + (b - a) * (p - i);
+    }
+    for (uint32_t o = 0u; o < 3u; ++o) {
+        double v = 0.0;
+        for (uint32_t c = 0u; c < 3u; ++c)
+            v += lin[c] * (int16_t)rec_get16(rec + 2u + 2u * (3u * o + c)) /
+                 1024.0;
+        v = v < 0.0 ? 0.0 : v > 8192.0 ? 8192.0 : v;
+        double x0 = 0.0, y0 = rec_get16(rec + 0x98u);
+        for (uint32_t i = 1u; i < 33u; ++i) {
+            double x1 = i < 32u ? rec_get16(rec + 0xDAu + 2u * (i - 1u)) : 8192.0;
+            double y1 = rec_get16(rec + 0x98u + 2u * i);
+            if (v <= x1) {
+                out[o] = (y0 + (y1 - y0) * (v - x0) / (x1 - x0)) / 8192.0;
+                break;
+            }
+            x0 = x1;
+            y0 = y1;
+        }
+    }
+}
+
+/* Preview only: the picture is still Log, so the display applies the tone.
+ * Preview and record: the picture already has it, so the display must not. */
+static void test_va_tone_once(void)
+{
+    vcl_lut3d_state st;
+    uint8_t rec[VCL_VA_RECORD_BYTES];
+    vcl_lut3d_init(&st);
+    CHECK(load_cube_into(&st, 33u, CUBE_TONE) == 0);
+    for (int recorded = 0; recorded < 2; ++recorded) {
+        CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_SLOG3,
+                                  VCL_LUT3D_KIND_CREATIVE, recorded, rec) == 1);
+        int close = 1;
+        for (uint32_t i = 5u; i <= 45u; ++i) {
+            double code = (double)i / 50.0, want = tone_formula(code);
+            double in[3], out[3];
+            in[0] = in[1] = in[2] = recorded ? want : code;
+            show_va(rec, in, out);
+            for (uint32_t c = 0u; c < 3u; ++c)
+                if (fabs(out[c] - want) > 0.012)
+                    close = 0;
+        }
+        CHECK(close);
+    }
+    /* The colour of the LUT is still shown when its tone is recorded. */
+    vcl_lut3d_init(&st);
+    CHECK(load_cube_into(&st, 17u, CUBE_SWAP_RB) == 0);
+    CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_SLOG3,
+                              VCL_LUT3D_KIND_CREATIVE, 1, rec) == 1);
+    CHECK((int16_t)rec_get16(rec + 2u) < 32 &&
+          (int16_t)rec_get16(rec + 6u) > 960);
+}
 
 static void put_le32_fixture(uint8_t *p, uint32_t v)
 {
@@ -1172,6 +1321,7 @@ int main(void)
     test_interlock();
     test_va_policy();
     test_va_record_builder();
+    test_va_tone_once();
     test_lut_config();
     printf("video_color_lut host tests: %d/%d passed\n",
            g_checks - g_failures, g_checks);

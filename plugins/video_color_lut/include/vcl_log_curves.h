@@ -12,6 +12,7 @@ enum {
 
 extern const uint16_t vcl_log3g10_curve[229];
 extern const uint16_t vcl_slog3_curve[229];
+extern const uint16_t vcl_nlog_curve[229];
 
 typedef struct {
     const uint16_t *curve; /* 229-point Q15 curve, NULL for stock N-Log */
@@ -20,6 +21,9 @@ typedef struct {
 } vcl_log_curve_choice;
 
 const uint16_t *vcl_log_curve_default(uint32_t log_type);
+
+/* Log curve a LUT is applied on; unlike the default it also covers N-Log. */
+const uint16_t *vcl_log_curve_base(uint32_t log_type);
 
 /* Resolve the curve/name a caller would ask z63.log_curve to install for a
  * log type. N-Log is stock and never installs a curve. Returns 1 on success. */

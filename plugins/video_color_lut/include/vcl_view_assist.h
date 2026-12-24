@@ -92,7 +92,9 @@ int vcl_va_table_cache_valid(uint8_t cache_byte, uint8_t va_index);
 
 /* Build the immutable 280-byte View Assist custom record from the active LUT,
  * strength, Log type and kind. Pure policy: no Port table addresses, cave
- * layout or device writes. Returns 1 when a record was produced. */
+ * layout or device writes. tone_recorded: the recorded curve already carries the
+ * tone of the LUT, so the record only adds its colour and leaves the tone alone.
+ * Returns 1 when a record was produced. */
 int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
-                        uint32_t log_type, uint32_t kind,
+                        uint32_t log_type, uint32_t kind, int tone_recorded,
                         uint8_t out[VCL_VA_RECORD_BYTES]);

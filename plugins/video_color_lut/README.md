@@ -27,6 +27,15 @@
 相机的 View Assist 只认 N-Log。用 S-Log3 或 Log3G10 时请关掉 View Assist（看灰片），
 或把对应曲线的 `.cube` 放进 `LUTS\SLOG3`、`LUTS\LOG3G10`，路线选“监看”。
 
+## 录制路线
+
+- 相机的 229 点 Log 表按**场景亮度**排列（节点 × 0.18 / 400，间距不等），不是按 Log 码值。
+  所以录制曲线是 `out[i] = LUT(base[i])`，`base` 是所选 Log 的原曲线，强度也在它和 LUT
+  之间混合。N-Log 的 `base` 由尼康公布的公式算出；没有 LUT 时 N-Log 仍用相机自己的表。
+- 一条曲线只能带 LUT 的亮度，带不了颜色。
+- “预览+录制”时画面已经带 LUT 的亮度，View Assist 记录只补颜色，不再套一次曲线。
+  “View Assist 在 Log 曲线之后”是从代码推断的，真机未验证。
+
 ## 模块划分
 
 - `src/lut3d.c` / `include/vcl_lut3d.h`：`.cube` 流式解析（17/33/65 点，65 点

@@ -573,27 +573,30 @@ int vcl_lut3d_sample_mix_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
     return 1;
 }
 
+/* The camera's 229-point Log table is indexed by scene light on a non-uniform
+ * grid, not by the Log code. A LUT made for that Log therefore has to be looked
+ * up with the code the camera would have written: out[i] = LUT(base[i]). */
 int vcl_lut3d_resample_curve229_q15(const vcl_lut3d_state *st, uint32_t strength,
+                                    const uint16_t base[229],
                                     uint16_t out[229])
 {
-    if (!st || !out || !vcl_lut3d_active(st))
+    if (!st || !base || !out || !vcl_lut3d_active(st))
         return 0;
     uint32_t w = lut_strength_q15(strength);
     uint32_t inv = 32768u - w;
     for (uint32_t i = 0u; i < 229u; i++) {
-        uint32_t u = (i * 65535u + 114u) / 228u;
+        uint32_t code = base[i] > 32767u ? 32767u : base[i];
+        uint16_t u = (uint16_t)((code * 65535u + 16383u) / 32767u);
         uint16_t rgb[3];
-        if (!vcl_lut3d_sample_q16(st, (uint16_t)u, (uint16_t)u,
-                                  (uint16_t)u, rgb))
+        if (!vcl_lut3d_sample_q16(st, u, u, u, rgb))
             return 0;
         uint32_t avg = ((uint32_t)rgb[0] + (uint32_t)rgb[1] +
                         (uint32_t)rgb[2] + 1u) / 3u;
         uint64_t q = ((uint64_t)avg * 32767u + 32767u) / 65535u;
         if (q > 32767u)
             q = 32767u;
-        uint32_t ident = (i * 32767u + 114u) / 228u;
         uint32_t mixed = (uint32_t)(((uint64_t)q * w +
-                                     (uint64_t)ident * inv + 16384u) >> 15);
+                                     (uint64_t)code * inv + 16384u) >> 15);
         out[i] = (uint16_t)(mixed > 32767u ? 32767u : mixed);
     }
     return 1;

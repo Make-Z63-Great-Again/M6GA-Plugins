@@ -133,6 +133,7 @@ int vcl_lut3d_sample_mix_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
                              uint16_t b, uint32_t strength, uint16_t out[3]);
 /* Resample the active LUT along the neutral axis to a 229-point Q15 curve. */
 int vcl_lut3d_resample_curve229_q15(const vcl_lut3d_state *st, uint32_t strength,
+                                    const uint16_t base[229],
                                     uint16_t out[229]);
 
 /* LUT path policy: only files directly inside the active Log's LUTS folder. */

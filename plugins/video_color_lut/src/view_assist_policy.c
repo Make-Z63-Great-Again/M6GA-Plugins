@@ -319,8 +319,17 @@ static int va_solve3x3_q10(const int64_t a_in[3][3],
     return 1;
 }
 
+/* Neutral axis of the LUT at one code, as a code again. */
+static uint32_t va_neutral_q16(const vcl_lut3d_state *lut, uint16_t u)
+{
+    uint16_t rgb[3] = {0u, 0u, 0u};
+    if (!vcl_lut3d_sample_q16(lut, u, u, u, rgb))
+        return u;
+    return ((uint32_t)rgb[0] + rgb[1] + rgb[2] + 1u) / 3u;
+}
+
 int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
-                        uint32_t log_type, uint32_t kind,
+                        uint32_t log_type, uint32_t kind, int tone_recorded,
                         uint8_t out[VCL_VA_RECORD_BYTES])
 {
     (void)kind;
@@ -348,7 +357,7 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                 q = (uint16_t)v;
             }
         }
-        cb_lut[i] = q;
+        cb_lut[i] = active && tone_recorded ? vcl_va_cb_ident_q13[i] : q;
     }
 
     int32_t fit_mat[3][3] = {
@@ -363,10 +372,15 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
         int64_t xtx[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
         int64_t xtz[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
         uint32_t samples = 0u;
+        /* What the display stage receives for each grid code. */
+        int64_t seen[5];
+        for (uint32_t i = 0u; i < 5u; ++i)
+            seen[i] = (int64_t)(va_eval_ca_q13(tone_recorded ?
+                          va_neutral_q16(lut, grid[i]) : grid[i]) >> 5);
         for (uint32_t ri = 0u; ri < 5u; ++ri) {
-            int64_t xr = (int64_t)(va_eval_ca_q13(grid[ri]) >> 5);
+            int64_t xr = seen[ri];
             for (uint32_t gi = 0u; gi < 5u; ++gi) {
-                int64_t xg = (int64_t)(va_eval_ca_q13(grid[gi]) >> 5);
+                int64_t xg = seen[gi];
                 for (uint32_t bi = 0u; bi < 5u; ++bi) {
                     uint16_t rgb[3] = {0u, 0u, 0u};
                     if (!vcl_lut3d_sample_q16(lut, grid[ri], grid[gi],
@@ -385,7 +399,7 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                     if (clipped)
                         continue;
                     int64_t x[3] = {
-                        xr, xg, (int64_t)(va_eval_ca_q13(grid[bi]) >> 5),
+                        xr, xg, seen[bi],
                     };
                     int64_t z[3] = {
                         (int64_t)(va_inv_cb_q13(cb_lut, yq[0]) >> 5),

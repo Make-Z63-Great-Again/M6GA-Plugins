@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "video_color_lut",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
