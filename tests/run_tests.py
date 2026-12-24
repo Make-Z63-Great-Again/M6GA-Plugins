@@ -250,7 +250,9 @@ def test_plugin_manifests(release_by_id: dict[str, dict]) -> None:
             check(f"{tag}: include dir exists {rel}",
                   (plugin_dir / rel).is_dir())
         switch = manifest.get("switch", {})
-        check(f"{tag}: default off", switch.get("default") is False,
+        # Format protection is the one switch that starts on: it only keeps files.
+        check(f"{tag}: default {'on' if tag == 'safe_format' else 'off'}",
+              switch.get("default") is (tag == "safe_format"),
               f"default={switch.get('default')}")
         asked = int(manifest.get("required", "0"), 16)
         source = "".join(p.read_text(encoding="utf-8-sig") for p in

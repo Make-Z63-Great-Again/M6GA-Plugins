@@ -253,12 +253,12 @@
     },
     {
       "id": "safe_format",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "required_sdk_services": [
         "z63.menu",
         "z63.gate"
       ],
-      "default_state": "disabled",
+      "default_state": "enabled",
       "source_dir": "plugins/safe_format"
     },
     {

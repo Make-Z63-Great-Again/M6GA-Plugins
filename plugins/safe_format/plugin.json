@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "safe_format",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
@@ -21,8 +21,8 @@
   "switch": {
     "id": "safe_format",
     "name_zh": "格卡保护",
-    "description": "格式化时保留插件文件夹（默认关闭）",
-    "default": false,
+    "description": "格式化时保留插件文件夹（默认开启）",
+    "default": true,
     "group": "system"
   },
   "menu": {
