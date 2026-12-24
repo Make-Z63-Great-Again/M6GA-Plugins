@@ -58,6 +58,7 @@ typedef struct {
     uint32_t commit_refused;
     int fail_gate_persist;
     uint32_t sim_file_type;
+    int sim_sdr;            /* the camera records without Log */
     uint32_t pending_event_handle;
     uint32_t pending_event_kind;
     uint32_t pending_event_val;
@@ -75,6 +76,7 @@ typedef struct {
     /* Bulk LUT load simulation */
     int lut_sim_enabled;
     uint32_t lut_sim_route;
+    int lut_sim_nlog;       /* LUT.CFG names a file for N-Log too */
     int lut_refuse_bulk;
     const uint8_t *lut_sim_data;
     uint32_t lut_sim_len;
@@ -313,7 +315,7 @@ static void pump_exchange(void) {
                 memcpy(&req_t, req->data, sizeof(req_t));
                 if (req_t.key == FX_Z63_TONE_KEY_TONE_H265 ||
                     req_t.key == FX_Z63_TONE_KEY_TONE_PRORES)
-                    val = 2u;
+                    val = g_sim.sim_sdr ? 0u : 2u;
                 else if (req_t.key == FX_Z63_TONE_KEY_VIEW_ASSIST) {
                     if (subop == FX_Z63_VIDEO_TONE_SET)
                         g_sim.sim_va_mode = req_t.value;
@@ -333,6 +335,7 @@ static void pump_exchange(void) {
                 if (strcmp(fr.name, "LUT.CFG") == 0) {
                     out.value[0] = 500u;
                 } else if (strcmp(fr.name, "LUTS\\LOG3G10\\red.cube") == 0 ||
+                           strncmp(fr.name, "LUTS\\NLOG\\", 10) == 0 ||
                            strncmp(fr.name, "LUTS\\SLOG3\\slog_", 16) == 0) {
                     g_sim.lut_sim_pos = 0u;
                     out.value[0] = 501u;
@@ -370,6 +373,8 @@ static void pump_exchange(void) {
                     memcpy(cfg_buf + 4, &route, 4);
                     memcpy(cfg_buf + 8, &flags, 4);
                     strcpy((char *)(cfg_buf + 12 + 2 * 64), "red.cube");
+                    if (g_sim.lut_sim_nlog)
+                        strcpy((char *)(cfg_buf + 12), "nlog.cube");
                     uint8_t raw[248];
                     assert(vcl_lut_cfg_build(raw, cfg_buf) == 0);
                     memcpy(out.data, raw, 248);
@@ -858,7 +863,102 @@ static void run_lut_list_and_no_flash_test(uint32_t gen) {
            g_sim.last_diag.ui_cmd);
 }
 
+/* A saved N-Log LUT must come back after a cold start on every route, with no
+ * key pressed. Before 2026-12-24 the preview-only route read no file. */
+static void run_nlog_cold_start_test(uint32_t gen) {
+    uint32_t cube_len = 0u;
+    uint8_t *cube = build_33_cube(&cube_len);
+    /* 1..3 the routes; 4: preview while the camera is not on N-Log;
+     * 5: the file cannot be read, which must end after one try */
+    for (uint32_t turn = 1u; turn <= 5u; ++turn) {
+        const uint32_t route = turn <= 3u ? turn : turn == 4u ? 1u : 3u;
+        memset(&g_sim, 0, sizeof(g_sim));
+        g_sim.gate_on = 1u;
+        g_sim.lut_sim_enabled = 1;
+        g_sim.lut_sim_nlog = 1;
+        g_sim.lut_sim_route = route;
+        g_sim.lut_sim_data = cube;
+        g_sim.lut_sim_len = turn == 5u ? 64u : cube_len;
+        g_sim.sim_sdr = turn == 4u;
+        FxServiceModule mod;
+        memset(&mod, 0, sizeof(mod));
+        mod.base.abi = FX_ABI;
+        mod.base.bytes = (uint32_t)sizeof(mod);
+        mod.service_abi = FX_SERVICE_ABI;
+        mod.owner = 42u;
+        mod.generation = gen + turn;
+        mod.exchange = &g_sim.exchange;
+        step_sim(&mod, 400);
+        assert(g_sim.last_view.log_type == 0u);
+        if (turn > 3u) {
+            assert(!g_sim.color_committed_once && !g_sim.va_staged_count);
+            const uint32_t cfg = g_sim.lut_cfg_reads, cube_reads = g_sim.lut_bulk_reads;
+            step_sim(&mod, 400);
+            assert(g_sim.lut_cfg_reads == cfg && g_sim.lut_bulk_reads == cube_reads);
+            printf("PASS nlog_cold_start left alone (%s)\n", turn == 4u ? "not N-Log" : "bad file");
+            if (turn == 4u) {           /* the user turns N-Log on in the camera's own menu */
+                g_sim.sim_sdr = 0;
+                step_sim(&mod, 400);
+                assert(g_sim.last_view.lut_active == 1u && g_sim.va_staged_count >= 1u);
+                printf("PASS nlog_cold_start follows the tone\n");
+            }
+            continue;
+        }
+        assert(g_sim.last_view.lut_active == 1u);
+        assert(g_sim.last_view.lut_error == 0u);
+        assert((g_sim.va_staged_count >= 1u) == (route != 2u));
+        assert(g_sim.commit_refused == 0u);
+        printf("PASS nlog_cold_start route %u (reads=%u va=%u)\n", route,
+               g_sim.lut_bulk_reads, g_sim.va_staged_count);
+    }
+    free(cube);
+}
+
+/* A new card has the feature off and the camera stays on N-Log: picking a
+ * LUT file, or a route first, must work without a detour over S-Log3. */
+static void run_nlog_first_choice_test(uint32_t gen) {
+    uint32_t cube_len = 0u;
+    uint8_t *cube = build_33_cube(&cube_len);
+    for (uint32_t turn = 0u; turn < 3u; ++turn) {
+        memset(&g_sim, 0, sizeof(g_sim));
+        g_sim.lut_sim_enabled = 1;
+        g_sim.lut_list_sim_enabled = 1;
+        g_sim.lut_sim_nlog = 1;
+        g_sim.lut_sim_route = 3u;
+        g_sim.lut_sim_data = cube;
+        g_sim.lut_sim_len = cube_len;
+        FxServiceModule mod;
+        memset(&mod, 0, sizeof(mod));
+        mod.base.abi = FX_ABI;
+        mod.base.bytes = (uint32_t)sizeof(mod);
+        mod.service_abi = FX_SERVICE_ABI;
+        mod.owner = 42u;
+        mod.generation = gen + turn;
+        mod.exchange = &g_sim.exchange;
+        step_sim(&mod, 400);
+        assert(!g_sim.gate_on && !g_sim.va_staged_count && !g_sim.color_committed_once);
+        g_sim.has_pending_event = 1;
+        if (turn == 2u) {                       /* "off" asks for nothing */
+            g_sim.pending_event_handle = g_sim.file_handle;
+            g_sim.pending_event_kind = FX_Z63_MENU2_CONTROL_LIST;
+            step_sim(&mod, 400);
+            assert(!g_sim.gate_on && !g_sim.color_committed_once);
+            continue;
+        }
+        g_sim.pending_event_handle = turn ? 6u : g_sim.file_handle;
+        g_sim.pending_event_kind = turn ? FX_Z63_MENU2_CONTROL_CHOICE : FX_Z63_MENU2_CONTROL_LIST;
+        g_sim.pending_event_val = 1u;           /* the first file, or preview only */
+        step_sim(&mod, 800);
+        assert(g_sim.gate_on == 1u && g_sim.gate_persist_calls >= 1u);
+        assert(g_sim.last_view.log_type == 0u && g_sim.last_view.lut_active == 1u);
+        assert(g_sim.va_staged_count >= 1u);
+        printf("PASS nlog_first_choice %s (file %s)\n", turn ? "route" : "file", g_sim.last_view.file_name);
+    }
+    free(cube);
+}
+
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     uint32_t gen = 1u;
     for (int i = 0; i < 6; ++i) {
         run_scenario(i, 3, 0u, 0, 1u, 0, gen++);
@@ -874,6 +974,9 @@ int main(void) {
     run_bulk_lut_tests(gen);
     gen += 4u;
     run_lut_list_and_no_flash_test(gen++);
+    run_nlog_cold_start_test(gen);
+    gen += 6u;
+    run_nlog_first_choice_test(gen);
     printf("ALL videocol resilience + bulk LUT scenarios passed\n");
     return 0;
 }
