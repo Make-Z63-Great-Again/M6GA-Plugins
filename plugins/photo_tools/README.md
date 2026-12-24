@@ -28,6 +28,14 @@ RAW 不裁切切换、Route B 2.39:1 / 65:24 私有宽幅，以及从 Port 搬�
 - 2.39:1 与 65:24 是互斥的开关行：再按一次即关闭；在原厂画幅页选了 DX、
   16:9 或 1:1 后，宽幅自动取消。被拒绝或失败的操作会把菜单行改回真实状态。
 - HEIF（SDR）行只在 Port 报告编码链核对通过（`SDR_PREIMAGE`）时显示。
+- 选了 HEIF 但现在存不了时，这一行会写原因，照片仍按原厂存 JPEG：
+  `HEIF停:RAW完整`（开了“RAW 保留完整画幅”）、`HEIF停:录像中`、
+  `HEIF停:高速帧`（高速画面捕捉 C15/C30/C60/C120）。单拍和普通连拍都可以。
+  条件恢复后自动继续存 HEIF，不用重选。
+- 只存 RAW 时没有压缩图，HEIF 不起作用。拨杆在视频位置拍照时色调跟视频走：
+  视频是 N-Log 时保持原厂做法。
+- 每秒读一次状态；色调、画幅、释放模式或录制状态变了就重新发 `REPORT`。
+  最终由 Port 在每张照片上重新判断，不依赖这份报告的新旧。
 - gate 被外部关闭时，若插件做过修改则调用 `RESTORE` 回到原厂，不写 gate
   或卡。收到 `FX_EVENT_STOP` 时按“清 gate → 已确认 ready 后 PERSIST →
   RESTORE → 隐藏菜单 → 注销菜单 → 关闭三个绑定”的顺序收尾；未到
@@ -53,7 +61,7 @@ RAW 不裁切切换、Route B 2.39:1 / 65:24 私有宽幅，以及从 Port 搬�
 | --- | --- |
 | 画幅键 / Tone 键写入、读回、失败恢复 | Port 写原语（只有 Port 能写 stock 键）；是否允许由插件 `pt_select_area_result` / `pt_select_sdr_result` 决定 |
 | 退役 4:3、旧 2.39:1、旧 65:24 永不写原厂 ImageFrame | `pt_retired_area` 拒绝；宽幅只走私有 selector + `ROUTEB_CONFIG`，stock 键保持 FX |
-| SDR HEIF 就绪、编码链模式 | `pt_sdr_route_ready`、`pt_sdr_effective_mode`、`pt_sdr_chain_mode`；插件把结论发布为 `REPORT(SDR_READY)`，Port hook 只做投影 |
+| SDR HEIF 就绪、编码链模式 | `pt_sdr_route_ready`、`pt_sdr_effective_mode`、`pt_sdr_chain_mode`；插件发布选择 `REPORT(SDR_HEIF)`，`SDR_READY` 只供诊断；Port hook 在每张照片上重新检查色调、释放模式、录制和 RAW 选项 |
 | RAW 不裁切时 NEF / 压缩帧决策 | `pt_raw_frames`：NEF 保留全 FX 帧，压缩图走裁剪；经 `REPORT(RAW_UNCROPPED)` 交给 Port 的 NEF hook |
 | NEF MakerNote 0x0045 / NEFInfo 0x000B 裁剪记录与 CRC-16 | `pt_nef_write_crop45`、`pt_nef_write_info0b`、`pt_nef_crc16`；Port 在 stock 写入后从暂存副本提交，出错保留原片 |
 | 居中 ROI 与 8 像素对齐、各画幅裁剪尺寸 | `pt_crop_dims`、`pt_crop_rect_area`、`pt_rect_fit`、`pt_roi_area`；保持 6048×4032 基线、2.39:1 `y=752/h=2528`、65:24 `y=900/h=2232` |

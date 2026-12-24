@@ -176,6 +176,8 @@ typedef struct {
     uint32_t selected_custom;
     uint32_t report_dirty;
     uint32_t report_published;
+    /* the last REPORT: a change of the camera's state sends a new one */
+    uint32_t reported_flags, reported_area, reported_custom, reported_once;
     uint64_t tools_binding;
     uint64_t menu_binding;
     uint64_t gate_binding;
@@ -184,6 +186,7 @@ typedef struct {
     uint64_t next_status_at;
     /* XMP packet upload in progress (offset into photo.xmp). */
     uint32_t xmp_active;
+    uint32_t xmp_wanted;
     uint32_t xmp_offset;
     uint32_t xmp_total;
     uint32_t dispatch_value;
@@ -193,6 +196,7 @@ typedef struct {
     uint32_t nrow_handles[PT_NROW_COUNT];
     uint8_t nrow_vis[PT_NROW_COUNT];
     uint32_t nrow_val[PT_NROW_COUNT];
+    uint32_t heif_note;                 /* the text HEIF has in its row now */
     uint32_t nrow_idx;
     uint32_t nrow_op_idx;
     uint32_t stop_nrow_idx;
@@ -430,6 +434,27 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
     }
 }
 
+/* Why a photo is saved as JPEG although HEIF is chosen; the same conditions as the Port's hook. */
+enum { PT_HEIF_OK = 0, PT_HEIF_RAW, PT_HEIF_RECORDING, PT_HEIF_HIGH_SPEED };
+static uint32_t heif_note(void)
+{
+    if (!photo.sdr_heif || !photo.status_valid || photo.status.tone_mode != PT_TONE_MODE_SDR)
+        return PT_HEIF_OK;              /* in HLG the camera itself saves HEIF */
+    if (photo.raw_uncropped) return PT_HEIF_RAW;
+    if (photo.status.flags & FX_Z63_PT_F_RECORD_BUSY) return PT_HEIF_RECORDING;
+    return photo.status.flags & FX_Z63_PT_F_ORDINARY ? PT_HEIF_OK : PT_HEIF_HIGH_SPEED;
+}
+
+static void sdr_options(uint16_t (*options)[FX_Z63_MENU2_OPTION_UTF16], uint32_t note)
+{
+    /* the camera's menu has room for about twelve characters */
+    static const uint16_t *const k_heif[] = {
+        u"HEIF", u"HEIF停:RAW完整", u"HEIF停:录像中", u"HEIF停:高速帧",
+    };
+    pt_m2_copy_u16(options[0], FX_Z63_MENU2_OPTION_UTF16, u"JPEG");
+    pt_m2_copy_u16(options[1], FX_Z63_MENU2_OPTION_UTF16, k_heif[note]);
+}
+
 static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
 {
     static const char *const k_ids[PT_NROW_COUNT] = {
@@ -439,8 +464,6 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
     static const uint16_t k_raw_en[] = u"RAW uncropped";
     static const uint16_t k_sdr_zh[] = u"SDR";
     static const uint16_t k_sdr_en[] = u"SDR";
-    static const uint16_t k_opt_jpeg[] = u"JPEG";
-    static const uint16_t k_opt_heif[] = u"HEIF";
     static const uint16_t k_239_zh[] = u"2.39:1 宽幅";
     static const uint16_t k_239_en[] = u"2.39:1 Wide";
     static const uint16_t k_xpan_zh[] = u"65:24 超宽幅";
@@ -468,8 +491,8 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
         row.order = 10;
         pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_sdr_zh);
         pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_sdr_en);
-        pt_m2_copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_opt_jpeg);
-        pt_m2_copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_opt_heif);
+        photo.heif_note = heif_note();
+        sdr_options(row.options, photo.heif_note);
         row.option_count = 2u;
         break;
     case PT_NROW_239:
@@ -505,6 +528,10 @@ static int submit_nrow_update(const FxServiceModule *api, uint32_t idx,
     upd.visible = vis ? 1u : 0u;
     upd.enabled = 1u;
     upd.value = val;
+    if (idx == PT_NROW_SDR) {
+        photo.heif_note = heif_note();
+        sdr_options(upd.options, photo.heif_note);
+    }
     photo.nrow_op_idx = idx;
     photo.nrow_vis[idx] = (uint8_t)(vis ? 1u : 0u);
     photo.nrow_val[idx] = val;
@@ -599,7 +626,8 @@ static int nrow_sync_step(const FxServiceModule *api)
             }
             continue;
         }
-        if (photo.nrow_vis[i] != (uint8_t)vis || photo.nrow_val[i] != val) {
+        if (photo.nrow_vis[i] != (uint8_t)vis || photo.nrow_val[i] != val ||
+            (i == PT_NROW_SDR && vis && photo.heif_note != heif_note())) {
             (void)submit_nrow_update(api, i, vis, val);
             return 1;
         }
@@ -688,6 +716,13 @@ static int submit_report(const FxServiceModule *api)
     report.wide_stage = 0u;
     report.wide_failed_stage = 0u;
     report.reserved = 0u;
+    /* The same crop with the same RAW choice keeps the XMP packet the Port has. */
+    photo.xmp_wanted = !photo.reported_once || photo.xmp_active || photo.reported_custom != report.selected_custom ||
+                       ((photo.reported_flags ^ flags) & PT_REPORT_F_RAW_UNCROPPED) != 0u;
+    photo.reported_flags = flags;
+    photo.reported_area = report.image_area;
+    photo.reported_custom = report.selected_custom;
+    photo.reported_once = 1u;
     return stage_wait(api,
         fx_sdk_z63_photo_tools_report(&photo.client, api,
                                       photo.tools_binding, &report),
@@ -913,7 +948,15 @@ static int finish_status(const FxServiceModule *api,
          * menu projection reflects the real stock key instead of assuming FX. */
         if (photo.gate_on && !photo.report_published) {
             photo.report_published = 1u;
+            photo.reported_once = 0u;
             photo.report_dirty = 1u;
+        } else if (photo.gate_on && !photo.pending_action && !photo.report_dirty) {
+            /* tone, picture area, release mode or recording changed on the camera */
+            pt_state state = policy_state(&photo.status);
+            uint32_t flags = 0u;
+            if (pt_report_flags(&state, &flags) == PT_OK &&
+                (flags != photo.reported_flags || pt_effective_image_area(&state) != photo.reported_area))
+                photo.report_dirty = 1u;
         }
         photo.next_gate_at = later(api, PT_POLL_MS);
         photo.next_status_at = later(api, PT_STATUS_MS);
@@ -1185,7 +1228,7 @@ static int finish_report(const FxServiceModule *api,
         /* A wide crop changes the composed image, so publish the matching
          * Camera Raw centre crop as XMP for the NEF hook. Anything else
          * leaves no packet: the stock XMP record is kept untouched. */
-        photo.xmp_active = pt_wide_area(photo.selected_custom) ? 1u : 0u;
+        photo.xmp_active = photo.xmp_wanted && pt_wide_area(photo.selected_custom) ? 1u : 0u;
         photo.xmp_offset = 0u;
         photo.xmp_total = 0u;
         return 0;
