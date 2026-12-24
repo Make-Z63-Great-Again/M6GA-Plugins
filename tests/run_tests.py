@@ -1089,11 +1089,13 @@ PORTABLE_MOCKS = {
     "vorient": ("mock_orientation.c", 20, "PORT direction 4"),
     "recfx": ("mock_record.c", 20, "PORT channels 1"),
     "filmlook": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
+    "photofx": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
     "photolut": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
 }
 # the photo modules: (whole-picture code to compare with, settings)
 PORTABLE_PHOTO = {
     "filmlook": ("mock_expect.c", "452"),
+    "photofx": ("mock_expect_fx.c", "221"),
     "photolut": ("mock_expect_lut.c", "S1L0"),
 }
 
