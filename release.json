@@ -87,6 +87,18 @@
       "source_dir": "plugins/dehaze"
     },
     {
+      "id": "facereg",
+      "version": "0.3.0",
+      "required_sdk_services": [
+        "card.files",
+        "camera.af.subjects",
+        "camera.af.prefer",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/facereg"
+    },
+    {
       "id": "filmlook",
       "version": "0.3.3",
       "required_sdk_services": [

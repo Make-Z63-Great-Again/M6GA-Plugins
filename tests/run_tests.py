@@ -100,6 +100,13 @@ HOST_TESTS = {
             r"PASS compose_policy: (?P<passed>\d+)/(?P<total>\d+) "
             r"assertions"),
     },
+    "facereg": {
+        "sources": ("src/people.c", "src/face_model.c"),
+        "harness": "facereg_people_test.c",
+        "flags": ("-Wconversion", "-Wshadow"),
+        "summary": re.compile(r"facereg people: (?P<passed>\d+)/(?P<total>\d+) passed"),
+        "minimum": 150,
+    },
     "pixel_shift": {
         "sources": ("src/pixel_shift_policy.c",),
         "harness": "pixel_shift_policy_test.c",
@@ -1088,6 +1095,7 @@ PORTABLE_MOCKS = {
     "shutter": ("mock_wavs.c", 20, "快门声"),
     "vorient": ("mock_orientation.c", 20, "PORT direction 4"),
     "recfx": ("mock_record.c", 20, "PORT channels 1"),
+    "facereg": ("mock_subjects.c", 20, "还没有登记"),
     "filmlook": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
     "photofx": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
     "photolut": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
