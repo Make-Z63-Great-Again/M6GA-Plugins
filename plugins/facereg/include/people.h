@@ -20,7 +20,7 @@ int person_add(Person *p, const FacePrint *f);
 typedef struct {
     uint64_t birth;                                        /* 0: free */
     int32_t id;
-    uint32_t looks, next_ms, seen, who;                    /* who: 0 nobody, else person + 1 */
+    uint32_t looks, next_ms, seen, seen_ms, who;                    /* who: 0 nobody, else person + 1 */
     int16_t score[PEOPLE_MAX][LOOKS_KEPT];
 } Track;
 Track *track_find(Track *t, int32_t id, uint64_t birth);                      /* also a new one; 0: no room */

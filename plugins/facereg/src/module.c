@@ -21,7 +21,7 @@ enum { ROW_PRIORITY, ROW_REGISTER, ROW_WHO, ROW_DELETE, ROW_SAMPLES, ROW_STATE, 
 enum { PICTURE = 168, HEAD = 2560,                          /* side of a cut-out; text before a sample's picture */
        CLASS_FACE = 0, CLASS_HEAD = 2, CLASS_EYE_A = 4, CLASS_EYE_B = 5,
        LOOP_MS = 200, LEAVE_MS = 5000, REGISTER_MS = 40000, SAMPLE_MS = 2000, SAMPLES_MS = 60000,
-       SAMPLES_ONCE = 8, SAMPLES_MAX = 24, OVERVIEW = 99, LEASE_MS = 1000, CONFIRM_MS = 8000, CHOOSE_MS = 3000 };
+       SAMPLES_ONCE = 8, SAMPLES_MAX = 24, OVERVIEW = 99, LEASE_MS = 1000, GONE_MS = 2000, CONFIRM_MS = 8000, CHOOSE_MS = 3000 };
 enum { IDLE, REGISTERING, SAMPLING };
 
 static People people;
@@ -113,17 +113,12 @@ static uint32_t print_of(const Subject *s, FacePrint *f)
 }
 
 /* ---- the card ---- */
-static uint8_t zeros[4096];
-static void wipe(const char *name, uint32_t bytes)
+/* The file is empty afterwards. Its old place on the card is free but keeps the bytes until something else is written
+ * there: the card service always writes to a new place, so overwriting with zeros from here would not reach them. */
+static void drop(const char *name)
 {
     uint8_t b[4];
-    if (fxh_load(name, b, sizeof b) <= 0) return;
-    const int fd = fxh_open(name, HOST_WRITE);             /* most likely the same place on the card, but not surely */
-    if (fd >= 0) {
-        for (uint32_t n = 0; n < bytes; n += (uint32_t)sizeof zeros) (void)fxh_write(fd, zeros, bytes - n < sizeof zeros ? bytes - n : (uint32_t)sizeof zeros);
-        (void)fxh_close(fd);
-    }
-    (void)fxh_remove(name);
+    if (fxh_load(name, b, sizeof b) > 0) (void)fxh_remove(name);
 }
 static void sample_name(char *t, uint32_t i)
 {
@@ -154,8 +149,8 @@ static void load(void)
 static void delete_samples(void)
 {
     char t[16];
-    for (uint32_t i = 0; i < SAMPLES_MAX; ++i) { sample_name(t, i); wipe(t, (uint32_t)sizeof file); }
-    sample_name(t, OVERVIEW); wipe(t, (uint32_t)sizeof file);
+    for (uint32_t i = 0; i < SAMPLES_MAX; ++i) { sample_name(t, i); drop(t); }
+    sample_name(t, OVERVIEW); drop(t);
     samples = 0;
 }
 
@@ -194,7 +189,8 @@ static void show(void)
         for (uint32_t i = 0; i < TRACKS_MAX; ++i) if (tracks[i].birth && tracks[i].who && (!who || who == tracks[i].who)) best = &tracks[i];
         if (best) {
             o = person_name(o, best->who);
-            (void)fxh_put(o, wish.last == PREFER_USERS_CHOICE ? " 手动优先" : wish.last == PREFER_NOT_OFFERED ? " 不可选" :
+            if (wish.last == PREFER_OTHER_MODE) { o = fxh_put(o, " 方式 "); (void)fxh_num(o, wish.mode); }   /* for the camera test */
+            else (void)fxh_put(o, wish.last == PREFER_USERS_CHOICE ? " 手动优先" : wish.last == PREFER_NOT_OFFERED ? " 不可选" :
                              wish.last == PREFER_NOT_PEOPLE ? " 未检测人" : wish.last == PREFER_FOCUSING ? " 对焦中" : " 优先");
         } else {
             uint32_t s = TRACK_NEW, any = 0;
@@ -215,22 +211,22 @@ static void recognise(uint32_t now)
     for (uint32_t i = 0; i < TRACKS_MAX; ++i) tracks[i].seen = 0;
     for (uint32_t i = 0; i < look.written; ++i) {
         const Subject *s = &subjects[i];
-        if (!s->birth || !has(s, CLASS_FACE)) continue;
+        if (!s->birth) continue;
         Track *t = track_find(tracks, s->id, s->birth);
         if (!t) continue;
-        t->seen = 1;
-        if (!budget || !eyes(s) || (t->next_ms && (int32_t)(now - t->next_ms) < 0)) continue;
+        t->seen = 1; t->seen_ms = now;                      /* a turned head keeps what is known of it */
+        if (!budget || !has(s, CLASS_FACE) || !eyes(s) || (t->next_ms && (int32_t)(now - t->next_ms) < 0)) continue;
         FacePrint f;
         --budget;
         t->next_ms = (now + (t->looks < LOOKS_NEEDED ? 500u : 1000u)) | 1u;
         if (print_of(s, &f) == FACE_GOOD) track_add(t, &people, &f);
     }
-    for (uint32_t i = 0; i < TRACKS_MAX; ++i) if (!tracks[i].seen) tracks[i] = (Track){0};      /* gone, or its number is somebody else's */
+    for (uint32_t i = 0; i < TRACKS_MAX; ++i) if (!tracks[i].seen && now - tracks[i].seen_ms > GONE_MS) tracks[i] = (Track){0};      /* or its number is somebody else's */
     tracks_judge(tracks, &people);
     const Track *best = 0;
     for (uint32_t i = 0; i < TRACKS_MAX; ++i) {
         const Track *t = &tracks[i];
-        if (!t->who || (who && t->who != who)) continue;
+        if (!t->seen || !t->who || (who && t->who != who)) continue;
         if (!best || t->id == wish.id || (best->id != wish.id && track_mean(t, t->who - 1u) > track_mean(best, best->who - 1u))) best = t;
     }
     if (best) {
@@ -361,8 +357,7 @@ static void delete_now(void)
     who = 0;
     release(); forget();
     int done = 1;
-    wipe("FACES.DAT", (uint32_t)sizeof people);
-    if (people_count(&people)) done = save_people(); else priority = 0;
+    if (people_count(&people)) done = save_people(); else { drop("FACES.DAT"); priority = 0; }
     save_settings();
     message = done ? "已删除" : "保存失败";
 }

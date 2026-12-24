@@ -76,6 +76,7 @@ FxResult mock_service(const char *name, uint64_t op, const FxServiceRequest *q, 
         SubjectsLook l = {.frame = frame, .total = (uint32_t)count, .af_request = 2, .af_id = there[count - 1].id, .af_ready = 1, .width = W, .height = H};
         picture();
         for (int i = 0; i < count && (l.written + 1u) * sizeof(Subject) <= b.bytes; ++i) {
+            if (frame % 11u == 0u) continue;                  /* lost for a moment */
             Subject s = {.birth = there[i].birth, .number = (uint32_t)there[i].id, .id = there[i].id, .role = i ? 2u : 1u, .kind = 1, .parts = 5u};
             const double *p = there[i].at;
             s.part[0] = (SubjectPart){(int16_t)((p[0] + p[2]) / 2 - sin(there[i].turn) * there[i].eyes * .75), (int16_t)((p[1] + p[3]) / 2 + cos(there[i].turn) * there[i].eyes * .75), (int16_t)(there[i].eyes * 2.2), (int16_t)(there[i].eyes * 2.2), 0};
@@ -84,6 +85,7 @@ FxResult mock_service(const char *name, uint64_t op, const FxServiceRequest *q, 
                 s.parts |= 0x30u;
                 s.part[5] = (SubjectPart){(int16_t)p[0], (int16_t)p[1], 6, 6, 0}; s.part[4] = (SubjectPart){(int16_t)p[2], (int16_t)p[3], 6, 6, 0};
             }
+            if (frame % 7u == 0u) s.parts &= ~1u;            /* turned away */
             memcpy((uint8_t *)(uintptr_t)b.address + l.written++ * sizeof s, &s, sizeof s);
         }
         memcpy(a->data, &l, sizeof l); a->bytes = sizeof l;
