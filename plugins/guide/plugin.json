@@ -1,0 +1,36 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "guide",
+  "version": "0.2.2",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S",
+    "src/guide_motion.c",
+    "src/guide_draw.c",
+    "src/guide_record.c"
+  ],
+  "includes": [
+    "include/common",
+    "include"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.guide",
+  "requires": [
+    "card.files",
+    "camera.stabilizer.guide",
+    "z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "guide",
+    "name_zh": "手持辅助",
+    "description": "像素位移连拍和长曝光时显示方框和点，并可让防抖继续工作",
+    "default": false,
+    "group": "photo"
+  }
+}

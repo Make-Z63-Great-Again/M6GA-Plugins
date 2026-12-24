@@ -115,6 +115,12 @@ def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
         cmd += ["--requires", svc]
     for svc in manifest.get("provides", []):
         cmd += ["--provides", svc]
+    for other in manifest.get("conflicts", []):
+        cmd += ["--conflicts", other]
+    if manifest.get("simd"):
+        cmd += ["--simd"]
+    if manifest.get("optimize"):
+        cmd += ["--optimize", str(manifest["optimize"])]
     print("build: " + " ".join(cmd))
     status = subprocess.run(cmd).returncode
     if status == 0:

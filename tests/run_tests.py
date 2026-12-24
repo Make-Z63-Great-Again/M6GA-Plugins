@@ -1082,6 +1082,51 @@ def test_public_export_gate() -> None:
           if (result.stdout + result.stderr).strip() else "")
 
 
+PORTABLE_MOCKS = {
+    # plugin: (the Port's side for the test Core, seconds of camera time, what the output must contain)
+    "guide": ("mock_guide.c", 30, "dot at"),
+    "shutter": ("mock_wavs.c", 20, "快门声"),
+    "vorient": ("mock_orientation.c", 20, "PORT direction 4"),
+    "recfx": ("mock_record.c", 20, "PORT channels 1"),
+    "filmlook": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
+}
+
+
+def test_portable_modules() -> None:
+    """Whole modules against a small Core on this PC (tests/portable/mock_core.c, Windows fibers)."""
+    sdk = find_nraw_sdk()
+    if sdk is None or os.name != "nt" or not shutil.which("gcc"):
+        print("[SKIP] portable modules (needs FENESTRA_SDK_DIR, Windows and gcc)")
+        return
+    mocks = ROOT / "tests" / "portable"
+    for plugin_id, (mock, seconds, wanted) in PORTABLE_MOCKS.items():
+        plugin = ROOT / "plugins" / plugin_id
+        with tempfile.TemporaryDirectory(prefix="m6ga-portable-") as tmp:
+            exe = Path(tmp) / "module.exe"
+            (Path(tmp) / "card" / "FENESTRA").mkdir(parents=True)
+            extra = []
+            if plugin_id == "filmlook":
+                extra = [str(mocks / "mock_expect.c"), "-DFXP_TEST_SEED=9u"]
+                (Path(tmp) / "card/FENESTRA/FILMLOOK.CFG").write_text("452\r\n")
+            built = subprocess.run(
+                ["gcc", "-O2", "-Wall", "-Wextra", "-DFX_PORTABLE=1", "-I", str(sdk / "include"),
+                 *(f"-I{plugin / d}" for d in ("include", "include/common", "src", "src/core")),
+                 "-I", str(mocks), str(mocks / "mock_core.c"), str(mocks / mock), *extra,
+                 *(str(p) for p in sorted((plugin / "src").rglob("*.c"))), "-o", str(exe)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            check(f"{plugin_id}: builds against the test Core", built.returncode == 0,
+                  built.stderr.strip()[-300:])
+            if built.returncode:
+                continue
+            env = dict(os.environ, MOCK_SET="452", MOCK_ALL="1", MOCK_PHOTO="ok")
+            keys = [] if plugin_id == "filmlook" else ["press", "0", "at", "5000"]
+            run = subprocess.run([str(exe), "card", "full", "v2", str(seconds), *keys], cwd=tmp, env=env,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
+            check(f"{plugin_id}: runs against the test Core",
+                  run.returncode == 0 and "failures 0" in run.stdout and wanted in run.stdout,
+                  run.stdout.strip()[-200:])
+
+
 def main() -> int:
     release_by_id = test_release_schema()
     test_plugin_manifests(release_by_id)
@@ -1111,6 +1156,7 @@ def main() -> int:
                          "video_color_lut_startup_resilience_test.c")
     run_module_host_test("ai_model_switch", "ai_model_switch_module_test.c",
                          ("tests/fixtures",))
+    test_portable_modules()
     test_service_contracts()
     test_policy_hosts()
     test_menu_v2_contracts()

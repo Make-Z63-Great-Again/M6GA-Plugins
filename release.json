@@ -87,6 +87,17 @@
       "source_dir": "plugins/dehaze"
     },
     {
+      "id": "filmlook",
+      "version": "0.3.3",
+      "required_sdk_services": [
+        "card.files",
+        "camera.photo.finish",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/filmlook"
+    },
+    {
       "id": "fn3",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -95,6 +106,17 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/fn3"
+    },
+    {
+      "id": "guide",
+      "version": "0.2.2",
+      "required_sdk_services": [
+        "card.files",
+        "camera.stabilizer.guide",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/guide"
     },
     {
       "id": "gyro_sidecar",
@@ -174,6 +196,17 @@
       "source_dir": "plugins/r3d_ne"
     },
     {
+      "id": "recfx",
+      "version": "0.2.2",
+      "required_sdk_services": [
+        "card.files",
+        "camera.audio.record",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/recfx"
+    },
+    {
       "id": "safe_format",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -184,8 +217,19 @@
       "source_dir": "plugins/safe_format"
     },
     {
+      "id": "shutter",
+      "version": "0.2.2",
+      "required_sdk_services": [
+        "card.files",
+        "camera.photo.wav_shutter",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/shutter"
+    },
+    {
       "id": "theme",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "required_sdk_services": [
         "card.files",
         "camera.ui.theme",
@@ -210,6 +254,17 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "vorient",
+      "version": "0.2.2",
+      "required_sdk_services": [
+        "card.files",
+        "camera.video.orientation",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/vorient"
     },
     {
       "id": "wav_shutter",
