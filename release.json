@@ -143,6 +143,17 @@
       "source_dir": "plugins/gyro_sidecar"
     },
     {
+      "id": "hlrange",
+      "version": "0.2.0",
+      "required_sdk_services": [
+        "card.files",
+        "camera.exposure.highlight",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/hlrange"
+    },
+    {
       "id": "noise_filter",
       "version": "0.1.0",
       "required_sdk_services": [
@@ -275,7 +286,7 @@
     },
     {
       "id": "video_color_lut",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "required_sdk_services": [
         "camera.video.color",
         "camera.video.tone",

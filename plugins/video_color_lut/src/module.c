@@ -189,6 +189,10 @@ typedef struct {
     uint32_t lut_bytes_read;
     uint32_t lut_load_pending;
     uint32_t lut_bg_loading;
+    uint32_t resume;         /* the cycle brings back a saved N-Log LUT; nobody asked for it */
+    uint32_t resumed;
+    uint32_t resume_wait;    /* the camera is not on N-Log; look again at resume_at */
+    uint64_t resume_at;
     uint32_t lut_load_done;
     uint32_t lut_cached_valid;
     uint32_t lut_cached_log;
@@ -1105,6 +1109,15 @@ static void begin_lut_or_compile(void);
 
 /* LUT.CFG has been read. A read of its own ends here: the menu shows the saved
  * choices, and the current video format does not matter. */
+/* An N-Log LUT counts as a choice too, although N-Log itself is the camera's
+ * own curve and leaves `armed` clear. */
+static int nlog_lut_wanted(void)
+{
+    char name[VCL_CFG_NAME_MAX];
+    return vcl.requested_type == VCL_LOG_NLOG && vcl.cfg_valid &&
+           cfg_name_for_type(name);
+}
+
 static void cfg_done(void)
 {
     if (!vcl.cfg_only) {
@@ -1115,6 +1128,14 @@ static void cfg_done(void)
     vcl.menu_sub_upd_mask = (1u << VCL_SUB_COUNT) - 1u;
     vcl.ui_dirty = 1u;
     vcl.step = VCL_STEP_IDLE;
+    /* N-Log is the camera's own setting and outlives the power switch, so the
+     * LUT saved with it comes back too. The menu names it either way. */
+    if (vcl.legacy_gate_on && !vcl.cycle_requested && nlog_lut_wanted() &&
+        vcl.cfg_state.route != VCL_VA_MODE_OFF && !vcl.resumed) {
+        vcl.resumed = 1u;       /* once: a file that fails is not tried again */
+        vcl.resume = 1u;
+        vcl.cycle_requested = 1u;
+    }
 }
 
 static void begin_lut_or_compile(void)
@@ -1243,9 +1264,25 @@ static void ui_refresh_selection(void)
         found % VCL_LUT3D_SLOTS : VCL_LUT3D_OFF;
 }
 
+static int gate_coming(void)
+{
+    return vcl.gate_set_pending && vcl.gate_target;
+}
+
+/* A choice in one of the plugin's own rows asks for the feature, which is off
+ * on a new card. Only picking S-Log3 or Log3G10 used to switch it on, so with
+ * N-Log every row jumped back. */
+static void gate_ask(void)
+{
+    if (vcl.legacy_gate_on || vcl.stopping || !vcl.gate_value_ready)
+        return;
+    vcl.gate_set_pending = 1u;
+    vcl.gate_target = 1u;
+}
+
 static void begin_reconcile(void)
 {
-    if (!vcl.legacy_gate_on) {
+    if (!vcl.legacy_gate_on && !gate_coming()) {
         vcl.cycle_requested = 0u;
         return;
     }
@@ -1351,7 +1388,9 @@ static void take_pending_lut(void)
 /* A file picked in the menu list, UINT32_MAX for none. */
 static void choose_lut_file(uint32_t idx)
 {
-    if (!vcl.legacy_gate_on) {
+    if (idx != UINT32_MAX)
+        gate_ask();
+    if (!vcl.legacy_gate_on && !gate_coming()) {
         vcl.diag_rej = 1u; /* gate_off */
         vcl.diag_dirty = 1u;
         vcl.menu_file_list_dirty = 1u;  /* show the kept choice again */
@@ -1514,6 +1553,17 @@ static int cleanup_should_retry(const FxServiceModule *api, FxResult result,
     return 1;
 }
 
+static int drop_resume(void)
+{
+    if (!vcl.resume)
+        return 0;
+    vcl.resume = 0u;
+    vcl.resume_wait = 1u;
+    vcl.cycle_requested = 0u;
+    vcl.step = VCL_STEP_IDLE;
+    return 1;
+}
+
 static void finish_apply(void)
 {
     vcl.applied_type = vcl.requested_type;
@@ -1568,6 +1618,7 @@ static int menu_row_due(const FxServiceModule *api, uint32_t row)
 
 static int accept_log_choice(uint32_t wanted)
 {
+    vcl.resume = vcl.resume_wait = 0u;
     if (wanted >= VCL_LOG_COUNT)
         wanted = VCL_LOG_NLOG;
     uint32_t wanted_armed = wanted == VCL_LOG_NLOG ? 0u : 1u;
@@ -1670,7 +1721,12 @@ static void handle_ui_command(const FxServiceModule *api,
 {
     (void)api;
     uint32_t arg = cmd->arg0;
-    if (!vcl.legacy_gate_on && cmd->op != FX_Z63_VIDEO_COLOR_UI_REFRESH &&
+    if (cmd->op != FX_Z63_VIDEO_COLOR_UI_REFRESH &&
+        cmd->op != FX_Z63_VIDEO_COLOR_UI_SCAN &&
+        cmd->op != FX_Z63_VIDEO_COLOR_UI_PAGE_STEP)
+        vcl.resume = vcl.resume_wait = 0u;      /* looking is not choosing */
+    if (!vcl.legacy_gate_on && !gate_coming() &&
+        cmd->op != FX_Z63_VIDEO_COLOR_UI_REFRESH &&
         cmd->op != FX_Z63_VIDEO_COLOR_UI_BOOT &&
         cmd->op != FX_Z63_VIDEO_COLOR_UI_SAVE &&
         cmd->op != FX_Z63_VIDEO_COLOR_UI_RESTORE) {
@@ -1930,6 +1986,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.menu_detect_done = 1u;
             vcl.gate_poll_at = api->time_ms + 250u;
             if (now_on && !vcl.legacy_gate_on) {
+                vcl.resumed = vcl.resume_wait = 0u;
                 vcl.legacy_gate_on = 1u;
                 vcl.menu_value = vcl.requested_type < VCL_LOG_COUNT
                     ? vcl.requested_type : VCL_LOG_NLOG;
@@ -2044,6 +2101,7 @@ static void handle_menu_reply(const FxServiceModule *api,
                 FX_Z63_VIDEO_COLOR_UI_ROUTE, event.value, 0u, 0u
             };
             vcl.menu_va_value = event.value;
+            gate_ask();
             handle_ui_command(api, &cmd);
             vcl.menu_va_update_pending = 1u;
             vcl.ui_dirty = 1u;
@@ -2131,6 +2189,8 @@ static void handle_menu_reply(const FxServiceModule *api,
         if (taken == FX_OK && which < VCL_SUB_COUNT &&
             event.handle == vcl.menu_sub_handles[which]) {
             FxZ63VideoColorCommand cmd = {0u, 0u, 0u, 0u};
+            if (which != VCL_SUB_FILE)
+                gate_ask();
             if (which == VCL_SUB_FILE &&
                 event.event == FX_Z63_MENU2_CONTROL_LIST) {
                 choose_lut_file(event.value == 0u ? UINT32_MAX : (event.value - 1u));
@@ -2723,12 +2783,15 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     case VCL_STEP_GET_FILE_TYPE: {
         FxZ63VideoToneState state;
         if (fx_sdk_z63_video_tone_take_state(reply, &state) != FX_OK) {
-            fail_to_stock(VCL_LOG_ERR_TONE, 0);
+            if (!drop_resume())
+                fail_to_stock(VCL_LOG_ERR_TONE, 0);
             break;
         }
         vcl.file_type = state.value;
         vcl.tone_generation = state.generation;
         vcl.tone_key = vcl_log_tone_key(vcl.file_type);
+        if (!vcl.tone_key && drop_resume())
+            break;
         if (!vcl.tone_key) {
             fail_to_stock(VCL_LOG_ERR_FORMAT, 0);
             break;
@@ -2739,11 +2802,16 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     case VCL_STEP_GET_TONE: {
         FxZ63VideoToneState state;
         if (fx_sdk_z63_video_tone_take_state(reply, &state) != FX_OK) {
-            fail_to_stock(VCL_LOG_ERR_TONE, 0);
+            if (!drop_resume())
+                fail_to_stock(VCL_LOG_ERR_TONE, 0);
             break;
         }
         vcl.tone = state.value;
         vcl.tone_generation = state.generation;
+        /* Applying a LUT turns N-Log on. Not without being asked. */
+        if (vcl.tone != VCL_LOG_TONE_NLOG && drop_resume())
+            break;
+        vcl.resume = 0u;
         vcl.step = VCL_STEP_GET_VA;
         break;
     }
@@ -3333,11 +3401,11 @@ static int run_apply(const FxServiceModule *api)
         case VCL_STEP_COMPILE:
             if (!compile_curve_plan()) {
                 if (vcl.plan_stock) {
-                    vcl.applied_type = vcl.requested_type;
+                    /* Nothing to install yet. A LUT that is only previewed is
+                     * read now; the next cycle then has something to show. */
                     vcl.curve_active = 0u;
-                    vcl.cycle_requested = 0u;
-                    vcl.step = VCL_STEP_IDLE;
                     vcl.ui_dirty = 1u;
+                    finish_apply();
                 } else {
                     fail_to_stock(vcl.log_error ? vcl.log_error :
                                                         VCL_LOG_ERR_INSTALL,
@@ -3496,6 +3564,16 @@ int fenestra_module_entry(const FxModuleServices *base)
             vcl.cleanup_needed = 0u;
         (void)run_cleanup(api);
         return 0;
+    }
+    if (vcl.resume_wait && vcl.legacy_gate_on && !vcl.cycle_requested &&
+        vcl.step == VCL_STEP_IDLE && api->time_ms >= vcl.resume_at) {
+        vcl.resume_at = api->time_ms + 2000u;
+        if (nlog_lut_wanted() && vcl.cfg_state.route != VCL_VA_MODE_OFF &&
+            !vcl.dirty_curve && !vcl.dirty_va) {
+            vcl.resume_wait = 0u;
+            vcl.resume = 1u;
+            vcl.cycle_requested = 1u;
+        }
     }
     if (vcl.cycle_requested && vcl.legacy_gate_on &&
         (vcl.step != VCL_STEP_IDLE || api->time_ms >= vcl.apply_retry_at) &&
