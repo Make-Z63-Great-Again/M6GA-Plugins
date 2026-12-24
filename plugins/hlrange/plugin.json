@@ -1,0 +1,33 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "hlrange",
+  "version": "0.2.0",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S"
+  ],
+  "includes": [
+    "include/common",
+    "include"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.hlrange",
+  "requires": [
+    "card.files",
+    "camera.exposure.highlight",
+    "z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "hlrange",
+    "name_zh": "高光测光扩展",
+    "description": "高光重点测光的微调范围再加正负 2 EV",
+    "default": false,
+    "group": "photo"
+  }
+}

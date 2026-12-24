@@ -1088,6 +1088,7 @@ PORTABLE_MOCKS = {
     "shutter": ("mock_wavs.c", 20, "快门声"),
     "vorient": ("mock_orientation.c", 20, "PORT direction 4"),
     "recfx": ("mock_record.c", 20, "PORT channels 1"),
+    "hlrange": ("mock_highlight.c", 20, "PORT extra 0"),
     "filmlook": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
 }
 
