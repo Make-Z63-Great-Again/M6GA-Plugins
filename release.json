@@ -174,6 +174,17 @@
       "source_dir": "plugins/photo_tools"
     },
     {
+      "id": "photolut",
+      "version": "0.2.3",
+      "required_sdk_services": [
+        "card.files",
+        "camera.photo.finish",
+        "z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photolut"
+    },
+    {
       "id": "pixel_shift",
       "version": "0.1.0",
       "required_sdk_services": [

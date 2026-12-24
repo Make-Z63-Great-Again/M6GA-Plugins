@@ -1089,7 +1089,29 @@ PORTABLE_MOCKS = {
     "vorient": ("mock_orientation.c", 20, "PORT direction 4"),
     "recfx": ("mock_record.c", 20, "PORT channels 1"),
     "filmlook": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
+    "photolut": ("mock_photo.c", 90, "photos 14 of 14, whole 13"),
 }
+# the photo modules: (whole-picture code to compare with, settings)
+PORTABLE_PHOTO = {
+    "filmlook": ("mock_expect.c", "452"),
+    "photolut": ("mock_expect_lut.c", "S1L0"),
+}
+
+
+def write_photo_card(plugin_id: str, folder: Path) -> None:
+    setting = PORTABLE_PHOTO[plugin_id][1]
+    if plugin_id == "photolut":
+        (folder / "LUTS/NLOG").mkdir(parents=True)
+        q = 8.0
+        lines = ['TITLE "made"', "LUT_3D_SIZE 9"]
+        for b in range(9):
+            for g in range(9):
+                for r in range(9):
+                    mean = (r + 2 * g + b) / 4 / q
+                    lines.append(" ".join(f"{mean + 1.2 * (v / q - mean):.6f}" for v in (r, g, b)))
+        (folder / "LUTS/MADE.cube").write_text("\r\n".join(lines) + "\r\n", newline="")
+        setting += "\r\nMADE.cube\r\n"
+    (folder / f"{plugin_id.upper()}.CFG").write_text(setting + "\r\n", newline="")
 
 
 def test_portable_modules() -> None:
@@ -1105,9 +1127,10 @@ def test_portable_modules() -> None:
             exe = Path(tmp) / "module.exe"
             (Path(tmp) / "card" / "FENESTRA").mkdir(parents=True)
             extra = []
-            if plugin_id == "filmlook":
-                extra = [str(mocks / "mock_expect.c"), "-DFXP_TEST_SEED=9u"]
-                (Path(tmp) / "card/FENESTRA/FILMLOOK.CFG").write_text("452\r\n")
+            photo = PORTABLE_PHOTO.get(plugin_id)
+            if photo:
+                extra = [str(mocks / photo[0]), "-DFXP_TEST_SEED=9u"]
+                write_photo_card(plugin_id, Path(tmp) / "card/FENESTRA")
             built = subprocess.run(
                 ["gcc", "-O2", "-Wall", "-Wextra", "-DFX_PORTABLE=1", "-I", str(sdk / "include"),
                  *(f"-I{plugin / d}" for d in ("include", "include/common", "src", "src/core")),
@@ -1118,8 +1141,9 @@ def test_portable_modules() -> None:
                   built.stderr.strip()[-300:])
             if built.returncode:
                 continue
-            env = dict(os.environ, MOCK_SET="452", MOCK_ALL="1", MOCK_PHOTO="ok")
-            keys = [] if plugin_id == "filmlook" else ["press", "0", "at", "5000"]
+            env = dict(os.environ, MOCK_SET=photo[1] if photo else "", MOCK_ALL="1", MOCK_PHOTO="ok",
+                       MOCK_CARD=str(Path(tmp) / "card/FENESTRA"))
+            keys = [] if photo else ["press", "0", "at", "5000"]
             run = subprocess.run([str(exe), "card", "full", "v2", str(seconds), *keys], cwd=tmp, env=env,
                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=170)
             check(f"{plugin_id}: runs against the test Core",
