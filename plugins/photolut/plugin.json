@@ -1,0 +1,38 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "photolut",
+  "version": "0.2.3",
+  "kind": "portable",
+  "target": "portable",
+  "entry": "src/module.c",
+  "sources": [
+    "src/core/lut.c",
+    "src/common/fxphoto.c",
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S"
+  ],
+  "includes": [
+    "include",
+    "include/common",
+    "src/core"
+  ],
+  "required": "0x770000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.photolut",
+  "simd": true,
+  "optimize": "2",
+  "requires": [
+    "card.files",
+    "camera.photo.finish",
+    "z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "photolut",
+    "name_zh": "照片 LUT",
+    "description": "给单张 JPEG 套用卡上的 LUT，可用 N-Log 拍照",
+    "default": false,
+    "group": "photo"
+  }
+}

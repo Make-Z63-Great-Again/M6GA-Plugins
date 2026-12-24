@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "zh_font",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "entry": "src/module.c",
@@ -36,7 +36,7 @@
     "order": 20,
     "title_zh": "中文字体",
     "title_en": "Chinese font",
-    "help_zh": "加载扩展界面中文显示字体",
+    "help_zh": "使用卡上的中文字体文件",
     "help_en": "Load Chinese UI font"
   }
 }
