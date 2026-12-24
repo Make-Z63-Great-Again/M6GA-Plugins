@@ -29,6 +29,7 @@ _Static_assert(FX_Z63_PT_R_SDR_HEIF == PT_REPORT_F_SDR_HEIF &&
 typedef struct {
     char id[FX_Z63_MENU2_ID_BYTES];
     uint32_t used, place, control, value, visible, event, event_value;
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
 } Row;
 
 static FxServiceModule api;
@@ -294,6 +295,7 @@ static void respond_menu(const FxServiceRequest *request, FxServiceReply *reply)
             rows[i].control = item.control;
             rows[i].value = item.value;
             rows[i].visible = item.visible;
+            memcpy(rows[i].options, item.options, sizeof(rows[i].options));
             reply->result = FX_OK;
             reply->value[0] = i + 1u;
             return;
@@ -313,6 +315,7 @@ static void respond_menu(const FxServiceRequest *request, FxServiceReply *reply)
         memcpy(&item, request->data, sizeof(item));
         row->value = item.value;
         row->visible = item.visible;
+        if (item.options[1][0]) memcpy(row->options, item.options, sizeof(row->options));
     } else if (op == FX_Z63_MENU2_UNREGISTER) {
         memset(row, 0, sizeof(*row));
     } else if (op == FX_Z63_MENU2_EVENT) {
@@ -484,6 +487,19 @@ static void test_rows_and_raw(void)
           "RAW choice writes no camera setting");
 }
 
+/* the text of the HEIF choice, given in UTF-8 */
+static int option_is(const char *text)
+{
+    const uint16_t *o = row_of("phototls.sdr")->options[1];
+    const unsigned char *t = (const unsigned char *)text;
+    for (; *t; ++o) {
+        uint32_t c = *t++;
+        if (c >= 0xe0u) { c = (c & 15u) << 12 | (t[0] & 63u) << 6 | (t[1] & 63u); t += 2; }
+        if (*o != c) return 0;
+    }
+    return !*o;
+}
+
 static void test_sdr(void)
 {
     reset_module(1u);
@@ -497,6 +513,27 @@ static void test_sdr(void)
     check(tone_calls == 2u && last_tone_mode == PT_TONE_MODE_SDR &&
               last_report_flags == 0u && value_of("phototls.sdr") == 0u,
           "JPEG drops HEIF and stays in tone mode SDR");
+
+    /* The camera's state changes after the choice: a new REPORT, and the row says why HEIF rests. */
+    press("phototls.sdr", 1u);
+    const uint32_t chosen = PT_REPORT_F_SDR_HEIF, ready = chosen | PT_REPORT_F_SDR_READY;
+    check(last_report_flags == ready && option_is("HEIF"), "HEIF is ready");
+    status_now.flags &= ~FX_Z63_PT_F_ORDINARY;
+    run_ms(2500u);
+    check(last_report_flags == chosen && option_is("HEIF停:高速帧"), "high-speed frame capture");
+    status_now.flags |= FX_Z63_PT_F_ORDINARY | FX_Z63_PT_F_RECORD_BUSY;
+    run_ms(2500u);
+    check(last_report_flags == chosen && option_is("HEIF停:录像中"), "recording");
+    status_now.flags &= ~FX_Z63_PT_F_RECORD_BUSY;
+    press("phototls.raw", 1u);
+    run_ms(2500u);
+    check(last_report_flags == (chosen | PT_REPORT_F_RAW_UNCROPPED) && option_is("HEIF停:RAW完整"), "RAW uncropped");
+    press("phototls.raw", 0u);
+    run_ms(2500u);
+    check(last_report_flags == ready && option_is("HEIF"), "HEIF is back by itself");
+    const uint32_t reports = report_calls;
+    run_ms(5000u);
+    check(report_calls == reports, "nothing changed: no further REPORT");
 
     /* After a restart the row already shows JPEG while the camera is in HLG:
      * choosing JPEG again must still leave HLG. */
