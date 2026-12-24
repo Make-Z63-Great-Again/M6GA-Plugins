@@ -83,7 +83,8 @@ static void show(void)
     if (!port[H265] || !port[PRORES]) fxh_row(2, "状态: 需要新版 Port");
     else if (failed[kind] == FX_BUSY) fxh_row(2, "状态: 录完再生效");
     else if (failed[kind]) fxh_row(2, kind == H265 ? "状态: H.265 用不了" : "状态: ProRes 用不了");
-    else if (used[PRORES] && !prores.ready) fxh_row(2, "状态: ProRes 用不了");
+    else if (set[H265] && !h265.available) fxh_row(2, "状态: H.265 用不了");   /* locked in this Port, or no route */
+    else if (set[PRORES] && !prores.ready) fxh_row(2, "状态: ProRes 用不了");
     else if (!used[H265] && !used[PRORES]) fxh_row(2, "状态: 关闭, 原厂码率");
     else if (prores.recording) fxh_rows2(2, "状态: ", phase[prores.recording & 3u]);
     else if (used[H265] && h265.row_result == RWHQ_ROW_KEEPS_CLASS) fxh_row(2, "状态: 此格式仍为原厂");
@@ -115,7 +116,7 @@ static void body(void)
     load();
     (void)fxh_open_service(H265_RATE_NAME, H265_RATE_VERSION, &port[H265]);
     (void)fxh_open_service(PRORES_GRADE_NAME, PRORES_GRADE_VERSION, &port[PRORES]);
-    end = fxh_put(end, "VIDRATE 0.1.0\r\n");
+    end = fxh_put(end, "VIDRATE 0.1.1\r\n");
     for (uint32_t k = 0; k < KINDS; ++k) if (set[k]) apply(k); else (void)look(k);
     note();
     write_log();

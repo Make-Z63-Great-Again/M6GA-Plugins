@@ -76,9 +76,10 @@ typedef struct {
 } RwhqStatus;
 _Static_assert(sizeof(RwhqStatus) == 84u, "h265 quality status v2");
 
-/* RATE_CLASS alone does not make the feature unavailable, see RWHQ_ROW_KEEPS_CLASS. */
+/* RATE_CLASS and IDLE_ROWS alone do not make the feature unavailable. RATE_CLASS: see RWHQ_ROW_KEEPS_CLASS.
+ * IDLE_ROWS: rows read outside a recording stay stock, so the remaining time is the stock one until a recording runs. */
 enum { RWHQ_UNVERIFIED_ROW_COPY = 1u, RWHQ_UNVERIFIED_SESSION = 2u, RWHQ_UNVERIFIED_RATE_CLASS = 4u,
-       RWHQ_UNVERIFIED_RATE_USERS = 8u };
+       RWHQ_UNVERIFIED_RATE_USERS = 8u, RWHQ_UNVERIFIED_IDLE_ROWS = 16u };
 
 /* RWHQ_REASON_NONE, or what is wrong with a SET record. Revision and lease are not looked at. */
 static inline uint32_t rwhq_request_validate(const RwhqRequest *q, uint32_t bytes) {
