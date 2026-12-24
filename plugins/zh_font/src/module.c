@@ -12,7 +12,7 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 20,
     .title_zh = u"中文字体",
     .title_en = u"Chinese font",
-    .help_zh = u"加载扩展界面中文显示字体",
+    .help_zh = u"使用卡上的中文字体文件",
     .help_en = u"Load Chinese UI font",
 };
 

@@ -301,7 +301,7 @@
     },
     {
       "id": "zh_font",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "required_sdk_services": [
         "camera.assets.font",
         "camera.plugin.callback",
