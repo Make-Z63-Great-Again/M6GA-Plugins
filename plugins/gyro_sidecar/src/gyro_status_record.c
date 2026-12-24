@@ -245,10 +245,10 @@ static void take_trace(GyroStatusRecord *r, const FxServiceModule *api,
         return;
     memcpy(&trace, reply->data, sizeof(trace));
     if (trace.movie_state != 0u ||
-        (r->written && r->revision == trace.revision && r->clips == writer->ended))
+        (r->written && r->revision == trace.revision && r->clips == writer->ended + writer->late_done))
         return;
     r->new_revision = trace.revision;
-    r->new_clips = writer->ended;
+    r->new_clips = writer->ended + writer->late_done;
     r->length = gyro_record_format(r->text, sizeof(r->text), &trace, writer);
     r->sent = 0u;
     r->bad = 0u;

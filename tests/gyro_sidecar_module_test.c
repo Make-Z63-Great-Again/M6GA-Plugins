@@ -108,6 +108,8 @@ static void clip_answer(const FxServiceRequest *q, FxServiceReply *a) {
     }
 }
 
+static uint32_t video_open;    /* the camera has the next video open: files of ours are not found */
+
 static void file_answer(const FxServiceRequest *q, FxServiceReply *a) {
     const char *name = (const char *)q->data;
     CardFile *file = card_open();
@@ -135,12 +137,14 @@ static void file_answer(const FxServiceRequest *q, FxServiceReply *a) {
     } else if (q->arg[2] == FX_Z63_GYRO_FILE_REMOVE) {
         CardFile *old = card_find(name);
         if (old && old->open) ++touched_while_open;
+        if (video_open) old = 0;
         if (old) old->used = 0u;
         else a->value[0] = 2u;
     } else {
         CardFile *from = card_find(name);
         const char *to = name + FX_Z63_GYRO_PATH_BYTES;
         if (!from || card_find(to)) a->value[0] = 3u;
+        else if (video_open) a->value[0] = 0x80000010u;
         else copy_name(from->path, to);
     }
 }
@@ -295,6 +299,34 @@ static int record_has(const char *text) {
     return file && !file->open && strstr(file->text, text) != 0;
 }
 
+/* A new video is open while the file gets its name: the name comes later, also
+ * for a second file, and at the latest when the plugin stops. */
+static void test_name_comes_later(void) {
+    for (uint32_t stop = 0u; stop < 2u; ++stop) {
+        start_with_clip();
+        memset(&trace, 0, sizeof(trace));
+        video_open = 1u;
+        run(4000u);
+        CHECK(!card_find("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv") && unfinished_files() == 1u);
+        clip_add("A:\\DCIM\\100NZ6_3\\DSC_0002.MOV", 60u);
+        run(9000u);
+        CHECK(unfinished_files() == 2u);
+        video_open = 0u;
+        if (stop) {
+            api.event = FX_EVENT_STOP;
+            memset(&exchange.reply, 0, sizeof(exchange.reply));
+            run(160u);
+        } else {
+            run(9000u);
+            CHECK(record_has("clips ended=2 with_samples=2 with_name=2 saved=2\r\n"));
+            CHECK(!record_has("rename=80000010"));
+        }
+        CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0001.gcsv", 1u) == 200u);
+        CHECK(rows_of("A:\\DCIM\\100NZ6_3\\DSC_0002.gcsv", 2u) == 60u);
+        CHECK(!unfinished_files() && !touched_while_open);
+    }
+}
+
 /* The status record: written when the plugin runs, not while the camera
  * records, and again once a recording has been dealt with. */
 static void test_status_record(void) {
@@ -424,6 +456,7 @@ int main(void) {
     test_stop_while_writing();
     test_switch_off_while_writing();
     test_busy_port();
+    test_name_comes_later();
     test_status_record();
     test_longest_record();
 

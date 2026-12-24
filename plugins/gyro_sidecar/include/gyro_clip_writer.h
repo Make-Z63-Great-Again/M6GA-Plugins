@@ -20,6 +20,9 @@
 #define GYRO_WRITER_RETRY_MS 250u
 #define GYRO_WRITER_BUSY_MS 20u
 #define GYRO_WRITER_BUSY_TRIES 50u
+#define GYRO_WRITER_LATE_MS 1000u
+#define GYRO_WRITER_LATE_TRIES 5u
+#define GYRO_WRITER_LATE_MAX 4u
 
 #define GYRO_WRITER_HISTORY 4u
 #define GYRO_WRITER_NOTE_PATH 60u
@@ -33,6 +36,14 @@ typedef struct {
     uint32_t span_ms;    /* from the first to the last sample written */
     char path[GYRO_WRITER_NOTE_PATH];
 } GyroClipNote;
+
+/* A finished file that could not get its name yet. */
+typedef struct {
+    uint32_t tries;             /* 0 = unused */
+    uint32_t number;            /* of the recording, as in history */
+    char path[GYRO_SIDECAR_PATH_MAX];
+    char temp[GYRO_SIDECAR_PATH_MAX];
+} GyroLateName;
 
 typedef struct {
     gyro_sidecar_clip_results results;
@@ -59,6 +70,10 @@ typedef struct {
     uint64_t last_ticks;        /* of the last row, from the start */
     GyroClipNote note;          /* the one being dealt with */
     GyroClipNote history[GYRO_WRITER_HISTORY]; /* number n (from 0) at n % size */
+    GyroLateName late[GYRO_WRITER_LATE_MAX];
+    uint64_t late_at;
+    uint32_t late_next;         /* the one to try next */
+    uint32_t late_done;         /* named after all */
     uint32_t header_length;
     char path[GYRO_SIDECAR_PATH_MAX];
     char temp[GYRO_SIDECAR_PATH_MAX];

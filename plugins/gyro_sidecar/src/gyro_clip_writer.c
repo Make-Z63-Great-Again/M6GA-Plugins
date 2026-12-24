@@ -18,7 +18,8 @@ enum {
     GW_RENAME,
     GW_REMOVE_FAILED,
     GW_RELEASE,
-    GW_PUBLISH
+    GW_PUBLISH,
+    GW_LATE
 };
 
 static void reset_clip(GyroClipWriter *w)
@@ -48,6 +49,17 @@ int gyro_writer_busy(const GyroClipWriter *w)
     return w->step != GW_POLL;
 }
 
+/* The next name still owed, from late_next on; GYRO_WRITER_LATE_MAX for none. */
+static uint32_t late_pick(const GyroClipWriter *w)
+{
+    for (uint32_t i = 0u; i < GYRO_WRITER_LATE_MAX; ++i) {
+        uint32_t at = (w->late_next + i) % GYRO_WRITER_LATE_MAX;
+        if (w->late[at].tries)
+            return at;
+    }
+    return GYRO_WRITER_LATE_MAX;
+}
+
 /* From wherever the clip is, go to the step that leaves no file open and no
  * temporary file behind. Steps from the close on are simply finished: doing
  * one twice because its reply was lost does no harm. */
@@ -65,10 +77,52 @@ static void apply_finish(GyroClipWriter *w)
     case GW_REMOVE_FINAL:
     case GW_RENAME:
     case GW_REMOVE_FAILED:
+    case GW_LATE:
         return;
     default:
-        w->step = GW_POLL;
+        w->step = late_pick(w) < GYRO_WRITER_LATE_MAX ? GW_LATE : GW_POLL;
         return;
+    }
+}
+
+/* The camera does not always find a file of ours while it has the next video
+ * open; it does once that video is closed. The rows are all on the card, so
+ * keep the file and give it its name later instead of throwing it away. */
+static void keep_for_later(GyroClipWriter *w, const FxServiceModule *api)
+{
+    GyroLateName *slot = &w->late[0];
+    for (uint32_t i = 0u; i < GYRO_WRITER_LATE_MAX; ++i) {
+        if (!w->late[i].tries) {
+            slot = &w->late[i];
+            break;
+        }
+        if (w->ended - w->late[i].number > w->ended - slot->number)
+            slot = &w->late[i];
+    }
+    memcpy(slot->path, w->path, sizeof(slot->path));
+    memcpy(slot->temp, w->temp, sizeof(slot->temp));
+    slot->number = w->ended;
+    slot->tries = GYRO_WRITER_LATE_TRIES;
+    w->late_at = api->time_ms + GYRO_WRITER_LATE_MS;
+}
+
+static void take_late(GyroClipWriter *w, const FxServiceModule *api, uint32_t rc)
+{
+    GyroLateName *slot = &w->late[w->late_next];
+    w->late_next = (w->late_next + 1u) % GYRO_WRITER_LATE_MAX;
+    w->late_at = api->time_ms + GYRO_WRITER_LATE_MS;
+    w->step = GW_POLL;
+    if (!rc) {
+        slot->tries = 0u;
+        (void)gyro_sidecar_commit_clip(1, &w->clips_done);
+        if (w->ended - slot->number <= GYRO_WRITER_HISTORY)
+            w->history[slot->number % GYRO_WRITER_HISTORY].results.commit_rc = 0u;
+        ++w->late_done;
+        w->step = GW_PUBLISH;
+    } else if (w->ending) {
+        slot->tries = 0u;    /* the file stays on the card under its first name */
+    } else if (w->ended - slot->number > GYRO_WRITER_LATE_MAX) {
+        --slot->tries;       /* many recordings later it is not the video any more */
     }
 }
 
@@ -161,7 +215,11 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
                        const FxServiceModule *api, uint64_t binding)
 {
     FxResult result = FX_STATE;
-    if (api->time_ms < w->retry_at || (w->ending && w->step == GW_POLL))
+    if (w->step == GW_POLL && !w->ending && api->time_ms >= w->late_at &&
+        late_pick(w) < GYRO_WRITER_LATE_MAX)
+        w->step = GW_LATE;
+    if (w->step != GW_LATE &&
+        (api->time_ms < w->retry_at || (w->ending && w->step == GW_POLL)))
         return 0;
     switch (w->step) {
     case GW_POLL:
@@ -197,6 +255,12 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
     case GW_RENAME:
         result = fx_sdk_z63_gyro_file_rename(client, api, binding, w->temp,
                                              w->path);
+        break;
+    case GW_LATE:
+        w->late_next = late_pick(w) % GYRO_WRITER_LATE_MAX;
+        result = fx_sdk_z63_gyro_file_rename(client, api, binding,
+                                             w->late[w->late_next].temp,
+                                             w->late[w->late_next].path);
         break;
     case GW_PUBLISH: {
         FxZ63GyroPublish publish;
@@ -305,6 +369,9 @@ static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
         note_result(w, &w->results.commit_rc, result);
         w->step = GW_REMOVE_FAILED;
         return;
+    case GW_LATE:
+        take_late(w, api, result);
+        return;
     case GW_REMOVE_FAILED:
         w->step = GW_RELEASE;
         return;
@@ -384,7 +451,14 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
     case GW_RENAME:
         note_result(w, &w->results.commit_rc, value);
         (void)gyro_sidecar_commit_clip(value == 0u, &w->clips_done);
-        w->step = value ? GW_REMOVE_FAILED : GW_RELEASE;
+        w->step = GW_RELEASE;
+        if (value && w->ending)
+            w->step = GW_REMOVE_FAILED;
+        else if (value)
+            keep_for_later(w, api);
+        return;
+    case GW_LATE:
+        take_late(w, api, value);
         return;
     case GW_REMOVE_FAILED:
         w->step = GW_RELEASE;
