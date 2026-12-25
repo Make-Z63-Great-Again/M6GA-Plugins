@@ -1,14 +1,28 @@
 PYTHON ?= python3
 FENESTRA_SDK_DIR ?= ../M6GA-Fenestra
-PLUGINS ?= safe_format shutter vorient lang_switch grid_unlock debug_bridge
+PLUGINS ?=
 
-.PHONY: all plugins check clean
+.PHONY: all plugins validate release-json test check clean
 all: plugins
+
+validate:
+	$(PYTHON) -B scripts/build_plugin.py
+
+release-json:
+	$(PYTHON) -B scripts/build_plugin.py --gen-release
+
+test:
+	$(PYTHON) -B -m unittest discover -s tests -v
+
+check:
+	$(PYTHON) -B tools/check_public_export.py
 
 plugins:
 	@FENESTRA_SDK_DIR="$(abspath $(FENESTRA_SDK_DIR))" $(PYTHON) -B -c '\
 import os, shutil, subprocess, sys; \
 from pathlib import Path; \
+plugins = sys.argv[1:] or sorted(p.name for p in Path("plugins").iterdir() if p.is_dir() and not p.name.startswith(".")); \
+sys.exit(print("build: no plugins registered yet under plugins/") or 0) if not plugins else None; \
 env = dict(os.environ); \
 dirs = [Path("/opt/homebrew/opt/llvm/bin"), Path("/opt/homebrew/bin"), Path("/usr/local/opt/llvm/bin"), Path("/usr/local/bin")]; \
 tools = ("clang", "ld.lld", "llvm-nm", "llvm-objcopy"); \
@@ -23,10 +37,7 @@ lbin.mkdir(parents=True, exist_ok=True) if len(parents) > 1 else None; \
 [(lbin / t).symlink_to(p) for t, p in found.items()] if len(parents) > 1 else None; \
 env["FENESTRA_LLVM_BIN"] = str(lbin); \
 env["PATH"] = str(lbin) + os.pathsep + env.get("PATH", ""); \
-[shutil.rmtree(Path("build") / pid, ignore_errors=True) or subprocess.run([sys.executable, "-B", "scripts/build_plugin.py", pid, "--compile"], env=env, check=True) for pid in sys.argv[1:]]' $(PLUGINS)
-
-check:
-	$(PYTHON) -B tools/check_public_export.py
+[shutil.rmtree(Path("build") / pid, ignore_errors=True) or subprocess.run([sys.executable, "-B", "scripts/build_plugin.py", pid, "--compile"], env=env, check=True) for pid in plugins]' $(PLUGINS)
 
 clean:
 	rm -rf build

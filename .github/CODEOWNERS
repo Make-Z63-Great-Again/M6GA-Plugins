@@ -1,0 +1,12 @@
+# Root governance, build system, and release manifest
+* @Ran-ying
+/CONTRIBUTING.md @Ran-ying
+/Makefile @Ran-ying
+/release.json @Ran-ying
+/scripts/ @Ran-ying
+/tools/ @Ran-ying
+/docs/ @Ran-ying
+/.github/ @Ran-ying
+
+# Per-plugin maintainers (added when each verified plugin lands on main)
+# /plugins/<id>/ @maintainer

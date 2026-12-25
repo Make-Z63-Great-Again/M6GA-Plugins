@@ -1,25 +1,37 @@
 #!/usr/bin/env python3
-"""Build entry for M6GA plugins.
-
-Validates the plugin manifest, checks that the Fenestra SDK header export
-tree (FENESTRA_SDK_DIR) looks sane, and invokes the SDK module builder as a
-build placeholder. Without FENESTRA_SDK_DIR it stops after validation.
-"""
+"""Build, validation, PR-scope, and release-manifest CLI for M6GA-Plugins."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_MANIFEST_FIELDS = (
-    "schema", "id", "version", "kind", "target", "entry",
-    "required", "optional",
-)
 PLUGIN_SCHEMA = "m6ga.plugin/v1"
+RELEASE_SCHEMA = "m6ga.release/v1"
+REQUIRED_MANIFEST_FIELDS = (
+    "schema", "id", "version", "kind", "target", "maintainers",
+    "entry", "required", "optional",
+)
+REQUIRED_README_HEADINGS = (
+    "## 维护者",
+    "## 支持环境与依赖",
+    "## 功能与使用",
+    "## 测试记录",
+    "## 更新日志",
+)
+PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,14}$")
+HANDLE_RE = re.compile(r"^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+RESERVED_NAMES = {
+    "con", "prn", "aux", "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
 
 
 def load_json(path: Path) -> dict:
@@ -27,6 +39,19 @@ def load_json(path: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise SystemExit(f"build: cannot parse {path}: {exc}") from exc
+
+
+def resolve_plugin_relpath(plugin_dir: Path, rel: str, label: str) -> Path:
+    if not isinstance(rel, str) or not rel or rel.startswith(("/", "\\")):
+        raise SystemExit(f"build: invalid {label} path {rel!r} in {plugin_dir.name}")
+    parts = Path(rel).parts
+    if ".." in parts:
+        raise SystemExit(f"build: {label} path escapes plugin dir: {rel!r}")
+    root = plugin_dir.resolve()
+    resolved = (root / rel).resolve()
+    if resolved != root and root not in resolved.parents:
+        raise SystemExit(f"build: {label} path resolves outside plugin dir: {rel!r}")
+    return resolved
 
 
 def validate_manifest(plugin_dir: Path) -> dict:
@@ -41,17 +66,112 @@ def validate_manifest(plugin_dir: Path) -> dict:
         raise SystemExit(
             f"build: unsupported schema {manifest['schema']!r}, want {PLUGIN_SCHEMA!r}"
         )
-    if manifest["id"] != plugin_dir.name:
+    pid = manifest["id"]
+    if not isinstance(pid, str) or not PLUGIN_ID_RE.fullmatch(pid) or pid in RESERVED_NAMES:
+        raise SystemExit(f"build: invalid plugin id {pid!r}")
+    if pid != plugin_dir.name:
+        raise SystemExit(f"build: manifest id {pid!r} != directory {plugin_dir.name!r}")
+    if manifest["kind"] != "portable" or manifest["target"] != "portable":
         raise SystemExit(
-            f"build: manifest id {manifest['id']!r} != directory {plugin_dir.name!r}"
+            f"build: {pid} must declare kind='portable' and target='portable'"
         )
-    entry = plugin_dir / manifest["entry"]
+    maintainers = manifest["maintainers"]
+    if not isinstance(maintainers, list) or not maintainers:
+        raise SystemExit(f"build: {pid} 'maintainers' must be a non-empty list")
+    for handle in maintainers:
+        if not isinstance(handle, str) or not HANDLE_RE.fullmatch(handle):
+            raise SystemExit(
+                f"build: {pid} invalid maintainer handle {handle!r} (expected @github-handle)"
+            )
+    entry = resolve_plugin_relpath(plugin_dir, manifest["entry"], "entry")
     if not entry.is_file():
         raise SystemExit(f"build: entry {entry} not found")
     for rel in manifest.get("sources", []):
-        if not (plugin_dir / rel).is_file():
+        src = resolve_plugin_relpath(plugin_dir, rel, "source")
+        if not src.is_file():
             raise SystemExit(f"build: source {rel} not found under {plugin_dir}")
+    for rel in manifest.get("includes", []):
+        inc = resolve_plugin_relpath(plugin_dir, rel, "include")
+        if not inc.is_dir():
+            raise SystemExit(f"build: include dir {rel} not found under {plugin_dir}")
     return manifest
+
+
+def validate_readme(plugin_dir: Path, manifest: dict) -> None:
+    readme_path = plugin_dir / "README.md"
+    if not readme_path.is_file():
+        raise SystemExit(f"build: missing {readme_path}")
+    text = readme_path.read_text(encoding="utf-8")
+    for heading in REQUIRED_README_HEADINGS:
+        if heading not in text:
+            raise SystemExit(
+                f"build: {readme_path} missing required heading '{heading}'"
+            )
+    for handle in manifest["maintainers"]:
+        if handle not in text:
+            raise SystemExit(
+                f"build: {readme_path} must mention maintainer '{handle}'"
+            )
+
+
+def check_pr_paths(paths: list[str]) -> str | None:
+    """Return error string if changed paths violate the single-plugin-folder PR rule."""
+    clean = [p.strip().replace("\\", "/") for p in paths if p.strip()]
+    if not clean:
+        return None
+    touched_plugins: set[str] = set()
+    outside: list[str] = []
+    for rel in clean:
+        parts = rel.split("/")
+        if len(parts) >= 3 and parts[0] == "plugins" and parts[1]:
+            touched_plugins.add(parts[1])
+        else:
+            outside.append(rel)
+    if outside:
+        return (
+            "PR touches files outside plugins/<id>/: " + ", ".join(outside)
+        )
+    if len(touched_plugins) > 1:
+        return (
+            "PR touches multiple plugin directories: "
+            + ", ".join(sorted(touched_plugins))
+        )
+    return None
+
+
+def discover_plugin_dirs(plugins_root: Path) -> list[Path]:
+    if not plugins_root.is_dir():
+        return []
+    return sorted(
+        p for p in plugins_root.iterdir()
+        if p.is_dir() and not p.name.startswith(".")
+    )
+
+
+def generate_release_json(plugins_root: Path, out_path: Path) -> dict:
+    entries = []
+    for plugin_dir in discover_plugin_dirs(plugins_root):
+        manifest = validate_manifest(plugin_dir)
+        validate_readme(plugin_dir, manifest)
+        entries.append({
+            "id": manifest["id"],
+            "version": manifest["version"],
+            "maintainers": manifest["maintainers"],
+            "required_sdk_services": manifest.get("requires", []),
+            "default_state": "enabled" if manifest.get("switch", {}).get("default") else "disabled",
+            "source_dir": f"plugins/{manifest['id']}",
+        })
+    payload = {
+        "schema": RELEASE_SCHEMA,
+        "generated_by": "scripts/build_plugin.py --gen-release",
+        "plugins": entries,
+    }
+    out_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return payload
 
 
 def validate_sdk_dir() -> Path | None:
@@ -79,22 +199,18 @@ def validate_sdk_dir() -> Path | None:
 
 
 def add_menu_fields(path: Path, manifest: dict) -> None:
-    """Copy the fields the boot package tool reads but the SDK builder does not know.
-
-    Without them the camera packs a switched-off plugin away after the first
-    start and has no menu row left to switch it on again.
-    """
     built = load_json(path)
     for field in ("switch", "menu", "always_keep"):
         if manifest.get(field) is not None:
             built[field] = manifest[field]
-    path.write_text(json.dumps(built, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8", newline="\n")
+    path.write_text(
+        json.dumps(built, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
-def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
-    import subprocess
-
+def compile_plugin(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
     cmd = [
         sys.executable, "-B", str(sdk_dir / "fenestra.py"), "module",
         str(plugin_dir / manifest["entry"]),
@@ -124,8 +240,10 @@ def compile_placeholder(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
     print("build: " + " ".join(cmd))
     status = subprocess.run(cmd).returncode
     if status == 0:
-        add_menu_fields(ROOT / "build" / manifest["id"] / f"{manifest['id']}.manifest.json",
-                        manifest)
+        add_menu_fields(
+            ROOT / "build" / manifest["id"] / f"{manifest['id']}.manifest.json",
+            manifest,
+        )
     return status
 
 
@@ -137,22 +255,51 @@ def main() -> int:
     )
     parser.add_argument(
         "--compile", action="store_true",
-        help="actually invoke the SDK builder (default: validate only)",
+        help="invoke the Fenestra SDK builder (default: validate only)",
+    )
+    parser.add_argument(
+        "--check-pr", metavar="BASE_REF", default=None,
+        help="verify git diff BASE_REF...HEAD touches at most one plugins/<id>/ directory",
+    )
+    parser.add_argument(
+        "--gen-release", action="store_true",
+        help="regenerate release.json from plugins/*/plugin.json",
     )
     args = parser.parse_args()
+
+    if args.check_pr is not None:
+        out = subprocess.check_output(
+            ["git", "diff", "--name-only", f"{args.check_pr}...HEAD"],
+            cwd=ROOT,
+            text=True,
+        )
+        err = check_pr_paths(out.splitlines())
+        if err:
+            raise SystemExit(f"build: {err}")
+        print(f"build: PR scope check ok against {args.check_pr}")
+        return 0
+
+    if args.gen_release:
+        payload = generate_release_json(ROOT / "plugins", ROOT / "release.json")
+        print(f"build: wrote release.json with {len(payload['plugins'])} plugin(s)")
+        return 0
 
     if args.plugin:
         plugin_dirs = [ROOT / "plugins" / args.plugin]
         if not plugin_dirs[0].is_dir():
             raise SystemExit(f"build: no such plugin directory: {plugin_dirs[0]}")
     else:
-        plugins_root = ROOT / "plugins"
-        plugin_dirs = sorted(p for p in plugins_root.iterdir() if p.is_dir())
+        plugin_dirs = discover_plugin_dirs(ROOT / "plugins")
         if not plugin_dirs:
-            raise SystemExit("build: no plugins under plugins/")
+            print("build: no plugins registered yet under plugins/")
+            return 0
 
-    manifests = {p.name: validate_manifest(p) for p in plugin_dirs}
-    print(f"build: manifest validation ok for {sorted(manifests)}")
+    manifests = {}
+    for plugin_dir in plugin_dirs:
+        manifest = validate_manifest(plugin_dir)
+        validate_readme(plugin_dir, manifest)
+        manifests[plugin_dir.name] = manifest
+    print(f"build: manifest and README validation ok for {sorted(manifests)}")
 
     if not args.compile:
         return 0
@@ -161,7 +308,7 @@ def main() -> int:
         return 0
     status = 0
     for plugin_dir in plugin_dirs:
-        status |= compile_placeholder(sdk_dir, plugin_dir, manifests[plugin_dir.name])
+        status |= compile_plugin(sdk_dir, plugin_dir, manifests[plugin_dir.name])
     return status
 
 

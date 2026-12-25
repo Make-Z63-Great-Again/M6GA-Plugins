@@ -1,108 +1,110 @@
-# WLM 插件开发与交付规范 v1 草案
+# M6GA-Plugins 仓库规范 v1
 
-适用范围为 Nikon Z6III C2.01 的 M6GA 插件。本文定义将来统一构建的输入和输出。下文的 `plugin.json` 和 `release.json` 是拟议的仓库约定，当前 Fenestra 不读取这两个文件。本文未要求开发者现在移动仓库。
+适用范围为基于 `M6GA-Fenestra` v0.4.x（ABI 3）的 Nikon Z6III C2.01 Portable（EL0）WLM 插件。
 
-## 1. 一个目录交付一个插件
+## 1. 核心原则
 
-独立仓库根目录与将来的 `plugins/<id>/` 内容一致。以示例插件 `frame_guide` 为例，编译所需文件都随这个目录交付。
+1. **`main` 只收已验收插件**：未经独立编译、规范检查与真机验证的插件留在开发分支，不得直接合入 `main`。
+2. **一插件一文件夹**：每个插件完全自包含于 `plugins/<id>/`，禁止跨插件引用或依赖开发者本机路径。
+3. **单一文档**：每个插件目录内**只维护一个 `README.md`**，必须包含维护者（GitHub `@handle`）、支持环境与依赖、功能与使用、测试记录和更新日志。
+4. **仅限 Portable（EL0）**：插件只能通过 SDK 公开接口与 Port 授权的服务工作，禁止写机身闪存/NVM、禁止原生代码注入。
+
+## 2. 分支与零冲突 PR 规则
+
+- **分支命名**：从最新 `main` 切出，命名为 `plugin/<id>`（首次收录）或 `plugin/<id>/<topic>`（后续更新/修复）。
+- **单目录修改约束**：插件 PR **只能改动 `plugins/<id>/` 内部文件**，严禁同时修改其他插件目录或根目录共享文件（`release.json`、`Makefile`、`scripts/`、`CONTRIBUTING.md` 等）。不同插件的 PR 合并时互相零冲突。
+- **自动校验**：提交前可运行：
+  ```sh
+  python3 -B scripts/build_plugin.py --check-pr main
+  ```
+- **`release.json` 维护**：禁止在插件 PR 中手改 `release.json`。由仓库维护者在合入/发版时统一执行 `make release-json` 自动生成。
+
+## 3. 目录结构
 
 ```text
-frame_guide/
-├── plugin.json
-├── README.md
-├── LICENSE
-├── src/
-│   ├── module.c
-│   └── geometry.c
-├── include/
-│   └── geometry.h
-└── tests/
+plugins/<id>/
+├── plugin.json    # 构建与元数据清单（必填）
+├── README.md      # 唯一文档：维护者、依赖、使用、测试记录、更新日志（必填）
+├── src/           # 源码与入口（必填）
+├── include/       # 私有头文件（可选）
+└── tests/         # 宿主机单元测试（可选）
 ```
 
-- 插件 ID 与 SDK 的 `--id` 一致，使用 1 至 15 个小写 ASCII 字母、数字、下划线或短横线，避开 Windows 保留名。目录名、清单的 `package_id`、产物主文件名必须一致。中文名称用于界面显示。
-- 源文件可保留现有子目录名。入口和依赖全部显式声明。路径相对插件根目录，禁止绝对路径、向上越界、跨插件引用和依赖开发者本机目录。SDK 路径由构建方传入。
-- 共享代码随插件携带，或通过已声明的 SDK 接口使用。资源、主机端工具、测试和文档可以同仓。构建输出放在独立工作目录，不覆盖源码。
-- README 写明支持的机型、固件、SDK 提交、最低 BOOT/Port 组合、菜单位置、资源格式、配置路径、冲突、停用方法和实测范围。保留作者、许可证、第三方声明及例外条款。
+- 插件目录名 `<id>` 必须匹配 `^[a-z0-9][a-z0-9_-]{0,14}$`，避开 Windows 保留名，且与 `plugin.json` 中的 `id` 一致。
+- 所有路径必须是相对于插件根目录的规范相对路径，禁止绝对路径和 `..` 越界。
+- 构建产物统一输出到仓库根目录的 `build/<id>/`（已在 `.gitignore` 中忽略），不得提交 `.wlm`、`.o`、`.bin`、`.zip` 等二进制文件。
 
-## 2. 声明构建输入
+## 4. `plugin.json` 清单规范
 
-开发者维护 UTF-8 无 BOM 的 `plugin.json`。以下是使用查询、菜单和绑定能力的 Portable 示例。示例中的插件名和路径仅用于说明。
+使用 UTF-8 无 BOM 编码，`schema` 固定为 `"m6ga.plugin/v1"`：
 
-```json
-{
-  "schema": "m6ga.plugin/v1",
-  "id": "frame_guide",
-  "version": "1.0.0",
-  "kind": "portable",
-  "target": "portable",
-  "entry": "src/module.c",
-  "sources": ["src/geometry.c"],
-  "includes": ["include"],
-  "required": "0x310000",
-  "optional": "0x0",
-  "feature_id": "org.m6ga.frame_guide",
-  "requires": [],
-  "provides": [],
-  "conflicts": []
-}
-```
+| 字段 | 必填 | 规则 |
+|---|---|---|
+| `schema` | 是 | 固定 `"m6ga.plugin/v1"` |
+| `id` | 是 | 与目录名一致，匹配 `^[a-z0-9][a-z0-9_-]{0,14}$` |
+| `version` | 是 | 语义化版本号（如 `"0.1.0"`） |
+| `kind` | 是 | 固定 `"portable"` |
+| `target` | 是 | 固定 `"portable"` |
+| `maintainers` | 是 | 非空数组，每项为 GitHub `@handle`（如 `["@Ran-ying"]`） |
+| `entry` | 是 | 唯一主入口源文件（如 `"src/module.c"`） |
+| `required` | 是 | 必需能力位掩码十六进制字符串（如 `"0x370000"`） |
+| `optional` | 是 | 可选能力位掩码十六进制字符串（如 `"0x0"`） |
+| `sources` | 否 | 附加源文件相对路径数组，默认 `[]` |
+| `includes` | 否 | 头文件搜索目录相对路径数组，默认 `[]` |
+| `feature_id` | 否 | 稳定功能标识（如 `"org.m6ga.lang_switch"`） |
+| `requires` | 否 | 依赖的 Port 服务名称数组，默认 `[]` |
+| `provides` | 否 | 提供的服务名称数组，默认 `[]` |
+| `conflicts` | 否 | 互斥插件 ID 数组，默认 `[]` |
+| `switch` | 否 | 菜单总控开关元数据（`id`/`name_zh`/`description`/`default`/`group`） |
+| `menu` | 否 | 扩展菜单附加元数据 |
+| `always_keep` | 否 | 布尔值，是否在首启整理中始终保留 |
+| `simd` | 否 | 布尔值，默认 `false` |
+| `optimize` | 否 | 优化级别字符串，默认 `"2"` |
 
-| 字段 | 规则 |
-|---|---|
-| `schema`、`id`、`version` | 必填。使用上面的模式标识和语义化版本。版本描述插件本身 |
-| `kind`、`target` | 必填。Portable 使用 `portable` 和 `portable`，本机型 Native 使用 `native` 和 `z63-c201` |
-| `entry` | 必填。唯一主编译单元，对应 `fenestra.py module` 的位置参数 |
-| `sources`、`includes` | 有序数组，缺省为空。逐项传入 `--source` 和 `--include-dir`，入口不重复列入 |
-| `required`、`optional` | 必需能力显式声明，可选能力缺省为零。按实际调用申请，不直接照抄示例 |
-| `feature_id` | 稳定的逻辑功能标识，缺省使用插件 ID。跨机型实现可共享同一功能标识 |
-| `requires`、`provides`、`conflicts` | 按 SDK 参数格式逐项传入，缺省为空。记录依赖、提供的服务及互斥功能 |
-| `sdk_sources`、`simd`、`optimize` | 可选。SDK 内相对路径数组、布尔值、优化级别字符串。默认分别为 `[]`、`false`、`"2"` |
-| `switch` | 可选。需要主线开关元数据时使用，包含 `id`、`name_zh`、`description`、`default`、`group`。新功能默认关闭，须确认 Port 已实现相应开关 |
+完整可复制模板见 [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)。
 
-有资源生成或汇编预处理时，在插件内提供独立、可复现的准备步骤，文档列明输入和输出。统一构建器应显式支持并审核这些步骤，遇到不支持的字段、同名产物或缺失依赖时停止。禁止仅靠扫描目录自动执行任意仓库脚本。
+## 5. `README.md` 必填章节
 
-## 3. 编译与框架兼容
+每个 `plugins/<id>/README.md` 必须包含以下五个二级标题：
 
-| 类型 | 入口 | WLM 格式 | 运行要求 |
-|---|---|---|---|
-| Portable | `fenestra_module_entry` | 当前正式包使用 v2、入口 ABI 1。SDK 也定义了带栈参数的 v3 | EL0 服务接口，能力和设备绑定由 Port 提供 |
-| Native | `fenestra_native_entry` | v4、入口 ABI 2 | 指定机型与固件，依赖支持 Native 常驻模块及所需服务的 BOOT 和 Port |
+1. `## 维护者`：列出与 `plugin.json` 中 `maintainers` 完全一致的每一个 `@handle`。
+2. `## 支持环境与依赖`：支持的机型、机身固件版本、最低 `M6GA-Fenestra` 版本、依赖的 Port 服务与已知限制。
+3. `## 功能与使用`：菜单入口、操作方法、资源/配置路径及停用/回滚方式。
+4. `## 测试记录`：分别记录宿主机单测与真机实测结果（冷启动、关机唤醒、总开关关闭回滚、卡槽）。
+5. `## 更新日志`：按版本倒序记录，格式 `### vX.Y.Z (YYYY-MM-DD)`。
 
-WLM 是以 `FENESTRA` 为前八字节的 AArch64 二进制容器，含目标标识、摘要、段、入口和重定位信息。格式版本、入口 ABI、插件版本与底座 Loader ABI 分别管理。重命名文件不能转换类型。
+## 6. Portable EL0 接口边界
 
-现有 [SDK 编译入口](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra/blob/db8e90a25b10da5ddcfb8ccf9e5a6354f68e5c44/host/build_sdk_module.py) 可独立使用。以下示例从插件根目录执行，环境变量 `FENESTRA_SDK` 指向已检出的框架源码。使用 Python 3 和 SDK 对应的 Clang、LLD。
+`M6GA-Fenestra` v0.4.x（Milestone 2A + 2B + 3A）当前提供的 Z6III C2.01 扩展与便携服务如下：
+
+- **核心扩展服务（6 项）**：`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`
+- **便携业务服务（17 项）**：
+  - `camera.system.language` v1、`camera.display.grid` v1、`camera.photo.wav_shutter` v2、`camera.video.orientation` v1
+  - `camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1
+  - `camera.ui.theme` v1、`camera.audio.record` v1、`camera.photo.finish` v1、`camera.photo.log` v1
+  - `camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v1、`camera.video.prores` v1
+  - `module.memory` v1（仅 `QUERY` 返回内存池统计；`BORROW` 返回 `FX_CAPABILITY`）
+
+## 7. 编译、校验与验收清单
 
 ```sh
-python3 -B "$FENESTRA_SDK/fenestra.py" module src/module.c \
-  --id frame_guide --version 1.0.0 --portable \
-  --required 0x310000 --optional 0x0 \
-  --feature-id org.m6ga.frame_guide \
-  --include-dir include --source src/geometry.c \
-  --emit-manifest --output-dir build/frame_guide
+# 1. 校验单个插件清单与 README.md
+python3 -B scripts/build_plugin.py <id>
+
+# 2. 编译单个插件（生成 build/<id>/<id>.wlm 与 <id>.manifest.json）
+FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=<id>
+
+# 3. 校验 PR 只改了单个插件目录
+python3 -B scripts/build_plugin.py --check-pr main
+
+# 4. 仓库测试与公开导出脱敏检查
+make test && make check
 ```
 
-Native 构建使用 `--native --target z63-c201`，按匹配 SDK 的要求在本地提供 C2.01 原厂应用正文的 SHA-256。不要使用完整升级包的摘要。当前 [Native 支持提案](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra/pull/1) 有独立的 SDK 与 Port 要求，不能据此推断现有发布包能够加载 Native。构建记录应固定 SDK 提交、编译器和链接器版本。
+提交 PR 前请确认：
 
-## 4. 卡包与发布
-
-```text
-FENESTRA/
-├── frame_guide.wlm
-└── frame_guide.manifest.json
-```
-
-以上展示插件部分。整卡还需要配套的 BOOT、Port 和资源。安装时不要在卡上复制开发目录或为每个 WLM 新建同名子目录。
-
-- `<id>.wlm` 是机内加载文件。配套的 `<id>.manifest.json` 由 SDK 生成，采用 `fenestra.module-manifest/v1`，记录目标、入口 ABI、能力、文件长度、SHA-256 和依赖。不要手填摘要或复用旧版清单。
-- C2.01 发布包使用 `FENESTRA/`。当前 [嵌入式 Port](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra/blob/db8e90a25b10da5ddcfb8ccf9e5a6354f68e5c44/src/platform/z63_c201/storage_paths.h) 优先扫描 `FENESTRA/PLUGINS/`，非嵌入式则顺序相反。[目录枚举逻辑](https://github.com/Make-Z63-Great-Again/M6GA-Fenestra/blob/db8e90a25b10da5ddcfb8ccf9e5a6354f68e5c44/src/platform/z63_c201/catalog.c) 在首选目录打不开或枚举到零条目等条件下回退。两个目录不会自动合并。每套卡包统一选择一处，不能在两处混放。
-- 优先使用框架提供的启动盘和文件接口。需要固定 A 盘的功能必须在 README 明示。首次发布应说明 exFAT 长名支持情况，FAT32 短名映射由整卡打包流程处理。
-- 统一构建建议以 `release.json` 显式列出正式插件 ID。单插件构建只编译指定目录，全量构建只遍历发布清单。使用独立的空输出目录，全部成功后再汇总。未经批准的私有仓库、实验模块和本机诊断文件不得自动进入公开包。
-- 保留现有框架对 `.wlm.disabled` 和开关状态的处理。配置使用插件独立的命名空间，避免覆盖其他插件和用户已有设置。
-
-## 5. 正式收录前的检查清单
-
-- [ ] 在干净目录独立编译成功。将同一目录放入统一构建环境后，使用相同 SDK 与参数逐字节比较 WLM，检查清单中的摘要、大小、能力和入口 ABI。
-- [ ] 检查 ID、依赖、资源路径和服务冲突。明确必要绑定缺失、资源损坏、缺卡或不支持目标时如何退出。
-- [ ] 验证初始化失败回滚、停止新任务、回调退出和资源释放。Native 模块需说明线程归属、Hook 冲突及恢复顺序。
-- [ ] 分别记录主机测试、QEMU 和真机结果。真机覆盖实际功能、冷启动、关机唤醒、禁用与恢复，以及声称支持的卡槽。
-- [ ] 确认代码和资源可公开，保留原始授权和来源。排除密钥、固件、机身转储、个人路径、调试日志和未审核的构建产物。
+- [ ] PR 仅改动 `plugins/<id>/` 内部文件（无共享文件或跨插件修改）
+- [ ] `plugin.json` 与 `README.md` 通过 `make validate`
+- [ ] 已使用匹配版本的 `M6GA-Fenestra` 独立编译通过
+- [ ] 真机已验证核心功能、冷启动、关机与快速热重启、关闭总开关回滚
+- [ ] 通过 `make check`（无密钥、无固件、无个人路径、无二进制文件）
