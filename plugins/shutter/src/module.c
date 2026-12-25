@@ -1,7 +1,7 @@
 /* Custom Shutter Sound (快门声) as a portable Fenestra module (shutter.wlm), Nikon Z6III C2.01.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
- * WAV files (48 kHz, 16 bit, stereo PCM, up to 1.5 s) go in A:\FENESTRA\SOUNDS\. This module lists them, reads the
+ * WAV files (16 bit PCM, 8-48 kHz, mono or stereo, up to 1.5 s) go in A:\FENESTRA\SOUNDS\. This module lists them, reads the
  * chosen one and hands its samples to the Port, which plays them instead of the camera's sound
  * (include/port_wav_shutter.h). Rows:
  *   0  "声音: <file>"     OK picks the next file (or the camera's sound); applied once the presses stop
@@ -139,7 +139,7 @@ static void show_state(int64_t loaded)
     else if (port_said != FX_OK) { o = fxh_put(o, "状态: 安装失败 "); (void)fxh_num(o, (uint64_t)port_said); fxh_row(2, line); }
     else if (!pick) fxh_row(2, "状态: 使用机身声音");
     else if (loaded > 0) { o = fxh_put(o, "状态: 已加载 "); o = fxh_num(o, (uint64_t)loaded / 1024u); (void)fxh_put(o, " KB"); fxh_row(2, line); }
-    else if (loaded == -3) fxh_row(2, "状态: 需 48k 16位立体声");
+    else if (loaded == -3) fxh_row(2, "状态: 需 16位 PCM WAV");
     else { o = fxh_put(o, "状态: 读取失败 "); (void)fxh_num(o, (uint64_t)-loaded); fxh_row(2, line); }
 }
 
