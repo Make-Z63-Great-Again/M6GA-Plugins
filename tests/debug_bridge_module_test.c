@@ -23,7 +23,8 @@ static FxServiceModule api;
 static FxServiceExchange exchange;
 static FxZ63DebugControlPtpRequest queued;
 static FxZ63DebugControlPtpCommit commit;
-static uint32_t waiting, reads, commits;
+static uint32_t waiting, reads, commits, enables;
+static uint32_t send_ui_event, ui_event_control;
 static unsigned checks, failures;
 
 #define CHECK(expr)                                                       \
@@ -62,6 +63,31 @@ static void answer(void) {
         } else if (q->arg[2] == FX_Z63_DEBUG_CONTROL_PTP_COMMIT) {
             memcpy(&commit, q->data, sizeof(commit));
             ++commits;
+        } else if (q->arg[2] == FX_Z63_DEBUG_CONTROL_STATUS) {
+            FxZ63DebugStatus st;
+            memset(&st, 0, sizeof(st));
+            a.value[0] = FX_Z63_DEBUG_OK;
+            memcpy(a.data, &st, sizeof(st));
+            a.bytes = (uint32_t)sizeof(st);
+        } else if (q->arg[2] == FX_Z63_DEBUG_CONTROL_ENABLE) {
+            ++enables;
+        }
+    } else if (q->operation == FX_S_UI) {
+        if (q->arg[0] == FX_UI_POLL && send_ui_event) {
+            FxUiEvent ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.event = FX_INPUT_ACTIVATE;
+            ev.control = ui_event_control;
+            ev.reserved = 0u;
+            a.result = (uint32_t)FX_OK;
+            memcpy(a.data, &ev, sizeof(ev));
+            a.bytes = (uint32_t)sizeof(ev);
+            send_ui_event = 0u;
+        } else if (q->arg[0] == FX_UI_POLL) {
+            a.result = (uint32_t)FX_EMPTY;
+        } else {
+            a.result = (uint32_t)FX_OK;
+            a.value[0] = 1u;
         }
     }
     exchange.reply = a;
@@ -108,6 +134,26 @@ int main(void) {
     /* Another request with the old number is not a conflict there either. */
     CHECK(read_memory(3u, 0x2000u) == 3u && reads == 3u);
     CHECK(read_memory(3u, 0x2000u) == 3u && reads == 3u);
+
+    /* Out-of-bounds event.control must not read past ui_revision[] or trigger enable. */
+    api.time_ms += 2500u; /* leave hot polling window so UI events run */
+    static const uint32_t bad_controls[2] = { 6u, 0xFFFFFFFFu };
+    for (unsigned k = 0u; k < 2u; ++k) {
+        ui_event_control = bad_controls[k];
+        send_ui_event = 1u;
+        for (uint32_t i = 0u; i < 400u && send_ui_event; ++i) {
+            CHECK(fenestra_module_entry(&api.base) == 0);
+            answer();
+            api.time_ms += 1u;
+        }
+        CHECK(send_ui_event == 0u);
+        for (uint32_t i = 0u; i < 20u; ++i) {
+            CHECK(fenestra_module_entry(&api.base) == 0);
+            answer();
+            api.time_ms += 1u;
+        }
+    }
+    CHECK(enables == 0u);
 
     printf("%s debug_bridge module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);
