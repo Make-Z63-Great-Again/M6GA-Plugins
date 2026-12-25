@@ -1,0 +1,36 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "grid_unlock",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S"
+  ],
+  "includes": [
+    "include/common",
+    "include"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.grid_unlock",
+  "requires": [
+    "service:card.files",
+    "service:camera.display.grid",
+    "service:z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "grid_unlock",
+    "name_zh": "参考线解锁",
+    "description": "会话级覆盖拍照/视频参考线比例（含 2.35:1、1.85:1、4:3、1:1 等），不写闪存",
+    "default": false,
+    "group": "assist"
+  }
+}
