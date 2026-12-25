@@ -1,0 +1,48 @@
+# 语言切换（lang_switch）
+
+仅在内存中切换 Nikon Z6III（C2.01）菜单语言并解锁设定菜单里的全部 36 种语言选项，不写 SNOR / Flash / NVM。
+
+## 维护者
+
+- @Ran-ying
+
+## 支持环境与依赖
+
+- 机型 / 固件：Nikon Z6III C2.01
+- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.1（ABI 3）
+- 依赖服务：`card.files`、`camera.system.language` v1、`z63.menu`
+- 冲突插件：无
+- 闪存 / NVM：不写入，仅会话级 RAM 生效
+
+## 功能与使用
+
+- 插件放置：`FENESTRA/PLUGINS/lang_switch.wlm`
+- 菜单位置：设定 -> 扩展功能 -> 系统与调试 -> **语言切换**（两行：语言、状态）
+- 预设循环（按 OK 切换）：
+  1. 关闭（机身默认）
+  2. 仅解锁 36 种语言
+  3. 简体中文（zh-CN）
+  4. 繁體中文（zh-TW）
+  5. English
+  6. 日本語
+- 配置文件与日志：`LANG.CFG`（保存单数字档位，开机自动恢复）、`LANG_SWITCH.LOG`（启动状态日志）
+- 停用与回滚：在菜单中切回“关闭”或关闭扩展功能总开关 / 关机卸载时，自动调用 `LANG_RESTORE` 还原开机时的原厂 RAM 语言设置
+
+## 测试记录
+
+- 宿主机测试：`python3 -B -m unittest discover -s plugins/lang_switch/tests -v`（通过，3/3）
+- 构建校验：`FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=lang_switch`（通过，`lang_switch.wlm` 20,646 B，portable EL0，`required=0x370000`）
+- 真机测试：
+  - 冷启动加载与 `LANG.CFG` 自动恢复：待真机验证
+  - 6 档切换即时刷新与 36 种语言解锁：待真机验证
+  - 关机与快速热重启稳定性：待真机验证
+  - 关闭总开关自动回滚：待真机验证
+  - 卡槽读写（`LANG.CFG` / `LANG_SWITCH.LOG`）：待真机验证
+
+## 更新日志
+
+### v0.1.0 (2026-12-25)
+
+- 初始版本，接入 M6GA-Plugins v1 规范与 `M6GA-Fenestra` v0.4.0-alpha.1。
+- 移除未使用的 `preset_to_idx()`；在 `LANG_SET` 失败时补调 `LANG_STATUS` 获取准确的失败原因（如 `LANG_TAKEN`）。
+- 随插件内置 `port_language.h` 线协议头文件与宿主机单元测试。
