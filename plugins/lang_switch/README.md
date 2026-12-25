@@ -25,13 +25,13 @@
   4. 繁體中文（zh-TW）
   5. English
   6. 日本語
-- 配置文件与日志：`LANG.CFG`（保存单数字档位，开机自动恢复）、`LANG_SWITCH.LOG`（启动状态日志）
-- 停用与回滚：在菜单中切回“关闭”或关闭扩展功能总开关 / 关机卸载时，自动调用 `LANG_RESTORE` 还原开机时的原厂 RAM 语言设置
+- 配置文件与日志：`LANG.CFG`（预设模式保存单数字 `"0..5"`；在解锁状态下通过原厂 36 种语言菜单手选语言后，约 1 秒内自动记忆为 `"1 <prop_hex> <locale_dec>"` 并在下次开机自动恢复；需搭配支持 `LANG_SET_CUSTOM` 的 `M6GA-Fenestra` v0.4.0-alpha.2+，在 v0.4.0-alpha.1 上自动降级为仅解锁模式）、`LANG_SWITCH.LOG`（启动状态日志）
+- 停用与回滚：在菜单中切回“关闭”或关闭扩展功能总开关 / 关机卸载时，自动调用 `LANG_RESTORE` 还原开机时的原厂 RAM 语言设置，且**不会**覆盖 `LANG.CFG`
 
 ## 测试记录
 
-- 宿主机测试：`python3 -B -m unittest discover -s plugins/lang_switch/tests -v`（通过，3/3）
-- 构建校验：`FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=lang_switch`（通过，`lang_switch.wlm` 20,646 B，portable EL0，`required=0x370000`）
+- 宿主机测试：`python3 -B -m unittest discover -s plugins/lang_switch/tests -v`（通过，3/3，含 9 项 C 断言：默认关闭与还原、6 档循环、手选记忆与开机恢复、`unlocked==0` 回滚保护、旧版 Port `FX_ARGUMENT` 降级兼容）
+- 构建校验：`FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=lang_switch`（通过，`lang_switch.wlm` 22,024 B，portable EL0，`required=0x370000`）
 - 真机测试：
   - 冷启动加载与 `LANG.CFG` 自动恢复：待真机验证
   - 6 档切换即时刷新与 36 种语言解锁：待真机验证
@@ -45,4 +45,5 @@
 
 - 初始版本，接入 M6GA-Plugins v1 规范与 `M6GA-Fenestra` v0.4.0-alpha.1。
 - 移除未使用的 `preset_to_idx()`；在 `LANG_SET` 失败时补调 `LANG_STATUS` 获取准确的失败原因（如 `LANG_TAKEN`）。
+- 支持自动记忆原厂 36 种语言菜单中手选的 `(prop, locale)` 并写入 `LANG.CFG`（配合 `LANG_SET_CUSTOM` 开机自动恢复，旧版 Port 自动降级为仅解锁）。
 - 随插件内置 `port_language.h` 线协议头文件与宿主机单元测试。

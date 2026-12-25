@@ -19,6 +19,7 @@ MOCK_FXHOST_H = r"""
 
 typedef int32_t FxResult;
 #define FX_OK 0
+#define FX_ARGUMENT 1
 #define FX_STATE 2
 #define FX_CAPABILITY 12
 
@@ -68,24 +69,37 @@ HOST_DRIVER_C = r"""
 #include "module.c"
 
 static int g_has_cfg;
-static char g_cfg_data[16];
+static char g_cfg_data[32];
 static uint32_t g_cfg_len;
 static int g_save_cfg_count;
 static int g_log_saved;
 static int g_rows_shown;
 static int g_open_ok;
-static uint32_t g_fail_set_reason;
 static int g_fail_set;
+static int g_reject_custom;
+static uint32_t g_fail_set_reason;
 static uint32_t g_calls_set[16];
 static uint32_t g_set_count;
+static uint32_t g_custom_calls;
+static uint32_t g_last_custom_prop;
+static uint32_t g_last_custom_locale;
 static int g_restore_count;
 static uint32_t g_status_calls;
 static uint32_t g_cur_preset;
 static uint32_t g_cur_reason;
+static uint32_t g_cur_unlocked;
+static uint32_t g_cur_prop;
+static uint32_t g_cur_locale;
 static uint32_t g_press_seq[16];
 static uint32_t g_press_idx;
 static uint32_t g_press_total;
 static uint32_t g_press_now;
+static uint32_t g_sleep_count;
+static uint32_t g_sleep_limit;
+static uint32_t g_inject_at_sleep;
+static int g_inject_unlocked;
+static uint32_t g_inject_prop;
+static uint32_t g_inject_locale;
 static int g_stop_now;
 static char g_rows[2][128];
 static FxServiceReply g_reply;
@@ -102,17 +116,30 @@ static void reset_env(void) {
     g_rows_shown = 0;
     g_open_ok = 1;
     g_fail_set = 0;
+    g_reject_custom = 0;
     g_fail_set_reason = LANG_READY;
     memset(g_calls_set, 0, sizeof(g_calls_set));
     g_set_count = 0u;
+    g_custom_calls = 0u;
+    g_last_custom_prop = 0u;
+    g_last_custom_locale = 0u;
     g_restore_count = 0;
     g_status_calls = 0u;
     g_cur_preset = LANG_PRESET_OFF;
     g_cur_reason = LANG_READY;
+    g_cur_unlocked = 0u;
+    g_cur_prop = 0x1au;
+    g_cur_locale = 8u;
     memset(g_press_seq, 0, sizeof(g_press_seq));
     g_press_idx = 0u;
     g_press_total = 0u;
     g_press_now = 0u;
+    g_sleep_count = 0u;
+    g_sleep_limit = 0u;
+    g_inject_at_sleep = 0u;
+    g_inject_unlocked = -1;
+    g_inject_prop = 0u;
+    g_inject_locale = 0u;
     g_stop_now = 0;
     memset(g_rows, 0, sizeof(g_rows));
     memset(&g_reply, 0, sizeof(g_reply));
@@ -128,9 +155,15 @@ int fxh_entry(const FxModuleServices *base, const FxhConfig *config) {
 int fxh_stopping(void) { return g_stop_now; }
 void fxh_sleep(uint32_t ms) {
     if (ms == 0u) return;
+    ++g_sleep_count;
+    if (g_inject_at_sleep && g_sleep_count == g_inject_at_sleep) {
+        if (g_inject_unlocked >= 0) g_cur_unlocked = (uint32_t)g_inject_unlocked;
+        g_cur_prop = g_inject_prop;
+        g_cur_locale = g_inject_locale;
+    }
     if (g_press_idx < g_press_total) {
         g_press_now = g_press_seq[g_press_idx++];
-    } else {
+    } else if (g_sleep_count >= g_sleep_limit) {
         g_stop_now = 1;
     }
 }
@@ -160,7 +193,33 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
         }
         g_cur_preset = set.preset;
         g_cur_reason = LANG_READY;
-        LanguageStatus st = {g_cur_preset, set.preset != LANG_PRESET_OFF ? 1u : 0u, g_cur_reason, 0x1au, 8u, 0u};
+        g_cur_unlocked = set.preset != LANG_PRESET_OFF ? 1u : 0u;
+        LanguageStatus st = {g_cur_preset, g_cur_unlocked, g_cur_reason, g_cur_prop, g_cur_locale, 0u};
+        memcpy(g_reply.data, &st, sizeof(st));
+        g_reply.bytes = (uint32_t)sizeof(st);
+        g_reply.result = FX_OK;
+        if (reply) *reply = &g_reply;
+        return FX_OK;
+    }
+    if (operation == LANG_SET_CUSTOM) {
+        assert(bytes == sizeof(LanguageCustom));
+        ++g_custom_calls;
+        if (g_reject_custom) {
+            g_reply.result = FX_ARGUMENT;
+            g_reply.bytes = 0u;
+            if (reply) *reply = &g_reply;
+            return FX_ARGUMENT;
+        }
+        LanguageCustom c;
+        memcpy(&c, data, sizeof(c));
+        g_last_custom_prop = c.prop;
+        g_last_custom_locale = c.locale;
+        g_cur_prop = c.prop;
+        g_cur_locale = c.locale;
+        g_cur_preset = LANG_PRESET_CUSTOM;
+        g_cur_unlocked = 1u;
+        g_cur_reason = LANG_READY;
+        LanguageStatus st = {g_cur_preset, g_cur_unlocked, g_cur_reason, g_cur_prop, g_cur_locale, 0u};
         memcpy(g_reply.data, &st, sizeof(st));
         g_reply.bytes = (uint32_t)sizeof(st);
         g_reply.result = FX_OK;
@@ -169,7 +228,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     }
     if (operation == LANG_STATUS) {
         ++g_status_calls;
-        LanguageStatus st = {g_cur_preset, 0u, g_cur_reason, 0u, 0u, 0u};
+        LanguageStatus st = {g_cur_preset, g_cur_unlocked, g_cur_reason, g_cur_prop, g_cur_locale, 0u};
         memcpy(g_reply.data, &st, sizeof(st));
         g_reply.bytes = (uint32_t)sizeof(st);
         g_reply.result = FX_OK;
@@ -179,7 +238,8 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (operation == LANG_RESTORE) {
         ++g_restore_count;
         g_cur_preset = LANG_PRESET_OFF;
-        LanguageStatus st = {LANG_PRESET_OFF, 0u, LANG_READY, 0u, 0u, 0u};
+        g_cur_unlocked = 0u;
+        LanguageStatus st = {LANG_PRESET_OFF, 0u, LANG_READY, g_cur_prop, g_cur_locale, 0u};
         memcpy(g_reply.data, &st, sizeof(st));
         g_reply.bytes = (uint32_t)sizeof(st);
         g_reply.result = FX_OK;
@@ -197,7 +257,8 @@ int fxh_load(const char *path, void *buf, uint32_t cap) {
 }
 int fxh_save(const char *path, const void *buf, uint32_t len) {
     assert(strcmp(path, "LANG.CFG") == 0);
-    assert(len <= sizeof(g_cfg_data));
+    assert(len < sizeof(g_cfg_data));
+    memset(g_cfg_data, 0, sizeof(g_cfg_data));
     memcpy(g_cfg_data, buf, len);
     g_cfg_len = len;
     g_has_cfg = 1;
@@ -232,7 +293,6 @@ static void test_saved_cfg_and_cycle_all_presets(void) {
     g_has_cfg = 1;
     strcpy(g_cfg_data, "2\r\n");
     g_cfg_len = 3u;
-    /* 6 presses cycle idx 2 -> 3 -> 4 -> 5 -> 0 -> 1 -> 2 */
     for (uint32_t i = 0u; i < 6u; ++i) g_press_seq[i] = i + 1u;
     g_press_total = 6u;
     FxModuleServices svc = {1u};
@@ -246,7 +306,7 @@ static void test_saved_cfg_and_cycle_all_presets(void) {
     assert(g_calls_set[5] == LANG_PRESET_UNLOCK_ONLY);
     assert(g_calls_set[6] == LANG_PRESET_ZHCN);
     assert(g_save_cfg_count == 6);
-    assert(g_cfg_data[0] == '2');
+    assert(strcmp(g_cfg_data, "2\r\n") == 0);
     assert(strcmp(g_rows[0], "语言: 简体中文 (zh-CN)") == 0);
     assert(strcmp(g_rows[1], "状态: 已生效 (仅内存)") == 0);
     assert(g_restore_count == 1);
@@ -273,11 +333,96 @@ static void test_missing_service_message(void) {
     assert(g_restore_count == 0);
 }
 
+static void test_manual_selection_detected_and_saved(void) {
+    reset_env();
+    g_has_cfg = 1;
+    strcpy(g_cfg_data, "1\r\n");
+    g_cfg_len = 3u;
+    g_inject_at_sleep = 3u;
+    g_inject_unlocked = 1;
+    g_inject_prop = 0x08u;
+    g_inject_locale = 3u;
+    g_sleep_limit = 6u;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(g_save_cfg_count == 1);
+    assert(strcmp(g_cfg_data, "1 08 3\r\n") == 0);
+    assert(strcmp(g_rows[0], "语言: 手选语言 (已记忆)") == 0);
+    assert(strcmp(g_rows[1], "状态: 已记忆手选") == 0);
+    assert(g_restore_count == 1);
+}
+
+static void test_restore_custom_from_cfg(void) {
+    reset_env();
+    g_has_cfg = 1;
+    strcpy(g_cfg_data, "1 08 3\r\n");
+    g_cfg_len = 8u;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(g_custom_calls == 1u);
+    assert(g_last_custom_prop == 0x08u && g_last_custom_locale == 3u);
+    assert(strcmp(g_rows[0], "语言: 手选语言 (已记忆)") == 0);
+    assert(strcmp(g_rows[1], "状态: 已记忆手选") == 0);
+    assert(g_restore_count == 1);
+}
+
+static void test_unlocked_zero_does_not_overwrite_cfg(void) {
+    reset_env();
+    g_has_cfg = 1;
+    strcpy(g_cfg_data, "1 08 3\r\n");
+    g_cfg_len = 8u;
+    g_inject_at_sleep = 2u;
+    g_inject_unlocked = 0;
+    g_inject_prop = 0x1du;
+    g_inject_locale = 0u;
+    g_sleep_limit = 6u;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(g_save_cfg_count == 0);
+    assert(strcmp(g_cfg_data, "1 08 3\r\n") == 0);
+}
+
+static void test_custom_fallback_on_older_port(void) {
+    reset_env();
+    g_has_cfg = 1;
+    strcpy(g_cfg_data, "1 08 3\r\n");
+    g_cfg_len = 8u;
+    g_reject_custom = 1;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(g_custom_calls == 1u);
+    assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_UNLOCK_ONLY);
+    assert(strcmp(g_rows[0], "语言: 仅解锁 36 种语言") == 0);
+    assert(strcmp(g_rows[1], "状态: 已生效 (仅内存)") == 0);
+}
+
+static void test_ok_press_clears_custom_mode(void) {
+    reset_env();
+    g_has_cfg = 1;
+    strcpy(g_cfg_data, "1 08 3\r\n");
+    g_cfg_len = 8u;
+    g_press_seq[0] = 1u;
+    g_press_total = 1u;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(g_custom_calls == 1u);
+    assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_ZHCN);
+    assert(g_save_cfg_count == 1);
+    assert(strcmp(g_cfg_data, "2\r\n") == 0);
+    assert(strcmp(g_rows[0], "语言: 简体中文 (zh-CN)") == 0);
+    assert(strcmp(g_rows[1], "状态: 已生效 (仅内存)") == 0);
+}
+
 int main(void) {
     test_default_off_and_restore();
     test_saved_cfg_and_cycle_all_presets();
     test_lang_taken_queries_status_reason();
     test_missing_service_message();
+    test_manual_selection_detected_and_saved();
+    test_restore_custom_from_cfg();
+    test_unlocked_zero_does_not_overwrite_cfg();
+    test_custom_fallback_on_older_port();
+    test_ok_press_clears_custom_mode();
     puts("LANG_SWITCH_HOST_PASS");
     return 0;
 }
@@ -304,8 +449,11 @@ class LangSwitchHostTests(unittest.TestCase):
             "LANG_STATUS = 1u",
             "LANG_SET = 2u",
             "LANG_RESTORE = 3u",
+            "LANG_SET_CUSTOM = 4u",
             "LANG_TAKEN = 1u",
+            "LANG_PRESET_CUSTOM = 6u",
             "LANG_PRESET_OFF = 0xffu",
+            "LanguageCustom",
         ):
             self.assertIn(needle, text)
         upstream_hdr = (
