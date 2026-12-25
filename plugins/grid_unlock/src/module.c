@@ -88,9 +88,10 @@ static void body(void)
         v_idx = (v_idx + (p1 - seen1)) % (GRID_COUNT + 1u);
         seen0 = p0;
         seen1 = p1;
-        save_cfg(p_idx, v_idx);
         ok = port && apply(p_idx, v_idx);
         show(p_idx, v_idx, ok);
+        fxh_sleep(0u);
+        save_cfg(p_idx, v_idx);
     }
 }
 

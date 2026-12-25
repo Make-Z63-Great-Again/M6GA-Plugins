@@ -553,31 +553,44 @@ static FxResult draw(uint32_t i)
     return standard(i + 2u, FX_UI_ACTION, rows[i].text, n, at ? rows[i].text + at : 0);
 }
 
-static void menu_step(void)                                  /* one changed row or one look for presses */
+static int menu_step(void)                                   /* flush changed rows or poll for presses */
 {
-    if (!shown) return;
-    for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) {
+    if (!shown) return 0;
+    uint32_t flushed = 0u;
+    for (uint32_t i = cfg->rows < FXH_ROWS_MAX ? cfg->rows : FXH_ROWS_MAX; i-- > 0u; ) {
         if (!rows[i].dirty) continue;
         rows[i].dirty = 0u;
         const FxResult e = draw(i);
         if (e == FX_BUSY || e == FX_TIMEOUT) rows[i].dirty = 1u;
-        return;
+        flushed = 1u;
     }
+    if (flushed) return 0;
     /* an empty answer costs the module a whole period of the Core, so a working body is not asked too often */
-    if ((uint32_t)now_ms - polled < 100u) return;
+    if ((uint32_t)now_ms - polled < 25u) return 0;
     polled = (uint32_t)now_ms;
     const FxServiceReply *r;
     if (menu_kind == 1u) {
-        const uint32_t i = turn++ % cfg->rows;
-        if (!rows[i].handle || (cfg->status_rows >> i & 1u)) return;
-        const uint32_t h[2] = {rows[i].handle, 0u};
-        if (fxh_call(menu, MENU2_OP(MENU2_EVENT), h, (uint32_t)sizeof h, &r) == FX_OK) rows[i].presses++;
-        return;
+        const uint32_t total = cfg->rows < FXH_ROWS_MAX ? cfg->rows : FXH_ROWS_MAX;
+        for (uint32_t k = 0u; k < total; ++k) {
+            const uint32_t i = turn++ % total;
+            if (!rows[i].handle || (cfg->status_rows >> i & 1u)) continue;
+            const uint32_t h[2] = {rows[i].handle, 0u};
+            if (fxh_call(menu, MENU2_OP(MENU2_EVENT), h, (uint32_t)sizeof h, &r) == FX_OK) {
+                rows[i].presses++;
+                return 1;
+            }
+            return 0;
+        }
+        return 0;
     }
-    if (fx_sdk_events(&client, api) != FX_OK || finish() != FX_OK || answer.bytes < sizeof(FxUiEvent)) return;
+    if (fx_sdk_events(&client, api) != FX_OK || finish() != FX_OK || answer.bytes < sizeof(FxUiEvent)) return 0;
     FxUiEvent v;
     for (uint32_t i = 0; i < sizeof v; ++i) ((uint8_t *)&v)[i] = answer.data[i];
-    if (v.event == FX_INPUT_ACTIVATE && v.control >= 2u && v.control - 2u < cfg->rows) rows[v.control - 2u].presses++;
+    if (v.event == FX_INPUT_ACTIVATE && v.control >= 2u && v.control - 2u < cfg->rows) {
+        rows[v.control - 2u].presses++;
+        return 1;
+    }
+    return 0;
 }
 
 int fxh_rows_show(void)
@@ -597,7 +610,8 @@ int fxh_rows_show(void)
         if (e == FX_OK) {
             menu_kind = menu ? 1u : 2u;
             shown = 1u;
-            for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) { rows[i].dirty = 1u; menu_step(); }
+            for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) rows[i].dirty = 1u;
+            (void)menu_step();
             return 1;
         }
         if (e != FX_BUSY && e != FX_TIMEOUT && e != FX_INTERRUPTED) return 0;
@@ -611,14 +625,14 @@ void fxh_sleep(uint32_t ms)
     static uint32_t before;
     const uint64_t until = now_ms + ms;
     if (ms <= 2u && calls != before) {                        /* its service calls already let others run */
-        menu_step();
+        (void)menu_step();
         before = calls;
         return;
     }
     before = calls;
     do {
-        menu_step();
-        if (now_ms < until || !ms) idle(until - now_ms > 50u && now_ms < until ? 50u : 1u);
+        if (menu_step()) break;
+        if (now_ms < until || !ms) idle(until - now_ms > 25u && now_ms < until ? 25u : 1u);
     } while (!stop && now_ms < until);
 }
 /* A service that touches the card or the menu answers only once the camera is ready for it. */

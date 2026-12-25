@@ -75,10 +75,11 @@ static void body(void)
             continue;
         }
         for (; seen != p; ++seen) mode = next[mode];
-        const char c[3] = {(char)('0' + mode), '\r', '\n'};
-        (void)fxh_save("VORIENT.CFG", c, 3);
         ok = port && set(mode);
         show(mode, ok);
+        fxh_sleep(0u);
+        const char c[3] = {(char)('0' + mode), '\r', '\n'};
+        (void)fxh_save("VORIENT.CFG", c, 3);
     }
 }
 

@@ -167,6 +167,7 @@ static void body(void)
             pending = 1; pressed_at = fxh_ms();
             show_choice();
             if (port) fxh_row(2, "状态: 稍后自动应用");
+            fxh_sleep(0u);
         } else if (pending && fxh_ms() - pressed_at >= 1200u) {
             pending = 0;
             const int saved = save_choice();

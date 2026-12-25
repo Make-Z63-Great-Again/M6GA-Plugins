@@ -89,10 +89,11 @@ static void body(void)
         if (p == seen) continue;
         idx = (idx + (p - seen)) % 6u;
         seen = p;
-        const char c[3] = {(char)('0' + idx), '\r', '\n'};
-        (void)fxh_save("LANG.CFG", c, 3);
         ok = port && apply(idx);
         show(idx, ok);
+        fxh_sleep(0u);
+        const char c[3] = {(char)('0' + idx), '\r', '\n'};
+        (void)fxh_save("LANG.CFG", c, 3);
     }
     if (port) {
         (void)preset_to_idx(now.preset);
