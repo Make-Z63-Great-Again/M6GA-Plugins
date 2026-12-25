@@ -17,7 +17,7 @@
 ## 功能与使用
 
 - 插件放置：`FENESTRA/PLUGINS/lang_switch.wlm`
-- 菜单位置：设定 -> 扩展功能 -> 系统与调试 -> **语言切换**（两行：语言、状态）
+- 菜单位置：设定 -> 扩展功能 -> 系统设置 -> **语言切换**（两行：语言、状态）
 - 预设循环（按 OK 切换）：
   1. 关闭（机身默认）
   2. 仅解锁 36 种语言
@@ -32,12 +32,12 @@
 
 - 宿主机测试：`python3 -B -m unittest discover -s plugins/lang_switch/tests -v`（通过，3/3，含 9 项 C 断言：默认关闭与还原、6 档循环、手选记忆与开机恢复、`unlocked==0` 回滚保护、旧版 Port `FX_ARGUMENT` 降级兼容）
 - 构建校验：`FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=lang_switch`（通过，`lang_switch.wlm` 22,024 B，portable EL0，`required=0x370000`）
-- 真机测试：
-  - 冷启动加载与 `LANG.CFG` 自动恢复：待真机验证
-  - 6 档切换即时刷新与 36 种语言解锁：待真机验证
-  - 关机与快速热重启稳定性：待真机验证
-  - 关闭总开关自动回滚：待真机验证
-  - 卡槽读写（`LANG.CFG` / `LANG_SWITCH.LOG`）：待真机验证
+- 真机测试（Nikon Z6III C2.01，SD 卡 `B:` 槽，`M6GA-Fenestra` v0.4.0-alpha.2-dev）：
+  - 冷启动加载与 `LANG.CFG` 自动恢复：通过（2026-12-26）
+  - 6 档切换即时刷新与 36 种语言解锁：通过（2026-12-26）
+  - 关机清理 `B_236BBD.FLG` 与重启重新加载：通过（2026-12-26）
+  - 卡槽读写（`LANG.CFG` / `LANG_SWITCH.LOG`）：通过（2026-12-26）
+  - 关闭总开关自动回滚：已合入新菜单设计（默认常开），待单独验证
 
 ## 更新日志
 
