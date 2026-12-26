@@ -194,9 +194,8 @@ int main(void) {
     CHECK(smoothing == 1u && saves == 0u && last.lenr_units_floor == 352u);
     CHECK(shows(SMOOTH, PE_FLICKER_SMOOTH_HIGH, 1u, 1u));
     gate_on = 0u;
-    port_reset();
     run(1000u);
-    CHECK(smoothing == 0u && !last.active);
+    CHECK(clears == 1u && smoothing == 0u && !last.active && !saves);
     CHECK(shows(SMOOTH, PE_FLICKER_SMOOTH_OFF, 0u, 1u) && shows(DARK, 0u, 0u, 1u));
     gate_on = 1u;
     run(2000u);
@@ -240,6 +239,18 @@ int main(void) {
     run(1000u);
     CHECK(writes == 0u && shows(SMOOTH, PE_FLICKER_SMOOTH_OFF, 1u, 0u));
 
+    /* Waiting to adopt a saved setting must not mask a later switch-off. */
+    boot(0u, 0u);
+    flags = ALL_FLAGS & ~(uint32_t)FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED;
+    gate_on = 1u;
+    run(2000u);
+    gate_on = 0u;
+    run(1000u);
+    CHECK(clears == 1u && !writes && !saves);
+    flags = ALL_FLAGS;
+    run(1000u);
+    CHECK(!last.active && !writes && !saves);
+
     /* Calls far apart: the camera setting and the switch are still read. */
     card_bytes = 0u;
     step_ms = 200u;
@@ -254,8 +265,8 @@ int main(void) {
     run(8000u);
     CHECK(smoothing == 0u);
     gate_on = 0u;
-    port_reset();
     run(10000u);
+    CHECK(clears == 1u && !last.active);
     CHECK(shows(SMOOTH, PE_FLICKER_SMOOTH_OFF, 0u, 1u));
     CHECK(menu.bad_requests == 0u);
 

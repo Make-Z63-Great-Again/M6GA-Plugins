@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "photo_enhance",
+  "card_stem": "photenh",
   "version": "0.1.0",
   "kind": "portable",
   "target": "portable",
@@ -26,6 +27,7 @@
   "conflicts": [],
   "switch": {
     "id": "photo_enhance",
+  "card_stem": "photenh",
     "name_zh": "照片增强",
     "description": "延时曝光平滑、长曝暗电流门限、色彩/裁切/ROI/NEF 纯策略（默认关闭）",
     "default": false,

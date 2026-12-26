@@ -42,7 +42,7 @@ static inline int fake_menu_press(FakeMenu *menu, const char *id, uint32_t value
     if (!row) return 0;
     row->value = value;
     menu->press_handle = handle;
-    menu->press_kind = row->control;
+    menu->press_kind = 1u; /* C2.01 uses activation for every control. */
     menu->press_value = value;
     menu->press_ready = 1u;
     return 1;

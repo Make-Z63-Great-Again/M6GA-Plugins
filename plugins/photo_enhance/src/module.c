@@ -295,14 +295,15 @@ static int policy_self_check(void)
                      PE_PHOTO_FULL_HEIGHT, &fit))
         return 0;
     pe_roi_rect small = {2u, 2u, 6u, 4u};
-    pe_roi_plane plane = {8u, 8u, 1u, 1u, 1u, 8u, 0u, 64u};
+    uint8_t src[64];
+    pe_roi_plane plane = {8u, 8u, 1u, 1u, 1u, 8u, 0u, sizeof(src)};
     pe_roi_span span;
-    uint8_t src[32];
     uint8_t dst[32];
     memset(src, 0x5a, sizeof(src));
     memset(dst, 0u, sizeof(dst));
     if (!pe_roi_plane_span(&small, &plane, &span) ||
-        !pe_roi_copy_plane(&small, &plane, src, dst, 8u, sizeof(dst)))
+        !pe_roi_copy_plane(&small, &plane, src, dst, 8u, sizeof(dst)) ||
+        dst[29] != 0x5au || dst[30] != 0u)
         return 0;
     pe_roi_rect view_rect = {0u, 0u, 1024u, 682u};
     uint32_t sx = 0u;
@@ -538,7 +539,8 @@ static void handle_row_event(const FxServiceReply *reply)
     if (taken == FX_STALE)
         rt.row_handle[row] = 0u;
     if (taken != FX_OK || ev.handle != rt.row_handle[row] ||
-        ev.event != FX_Z63_MENU2_CONTROL_CHOICE || ev.value >= k_rows[row].options)
+        ev.reserved || (ev.event != 1u && ev.event != FX_Z63_MENU2_CONTROL_CHOICE) ||
+        ev.value >= k_rows[row].options)
         return;
     /* The Port already shows the pressed level. Send the row again once the
      * level is in force, or was refused. */
@@ -639,10 +641,7 @@ static void handle_normal_reply(const FxServiceModule *api,
                 rt.action_pending = 0u;
                 rt.flicker = PE_FLICKER_SMOOTH_OFF;
                 rt.dark_current = PE_DARK_CURRENT_STOCK;
-                /* The Port has put the camera's own setting back; read it
-                 * again when the switch returns. */
-                rt.stock_valid = 0u;
-                rt.smoothing_applied = 0u;
+                /* Keep the stock snapshot until CLEAR acknowledges the restore. */
             } else if (!was_on) {
                 rt.observation_valid = 0u;
                 rt.status_valid = 0u;
@@ -751,6 +750,8 @@ static void handle_normal_reply(const FxServiceModule *api,
             (void)rollback_transaction(api);
         break;
     case PE_OP_CLEAR_HOOK:
+        if (reply->result == (uint32_t)FX_OK)
+            rt.stock_valid = 0u;
         rt.flicker = PE_FLICKER_SMOOTH_OFF;
         rt.dark_current = PE_DARK_CURRENT_STOCK;
         rt.observation_valid = 0u;
@@ -945,6 +946,11 @@ static int step_normal(const FxServiceModule *api)
         return 0;
     }
     if (!rt.gate_on) {
+        /* CLEAR restores only the setting still owned by this binding. */
+        if (rt.stock_valid) {
+            (void)submit_clear(api);
+            return 0;
+        }
         if (!rows_step(api) && rt.gate_poll_ticks)
             --rt.gate_poll_ticks;
         return 0;
@@ -966,6 +972,7 @@ static int step_normal(const FxServiceModule *api)
             /* Match fx_z63_photo_enhance_arm: config is adopted only when
              * runtime, preimage, ordinary mode and !busy all hold.  Keep
              * polling status until the late-ready flags arrive. */
+            --rt.gate_poll_ticks;
             if (rt.status_poll_ticks) {
                 --rt.status_poll_ticks;
             } else {
