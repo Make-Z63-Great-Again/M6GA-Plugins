@@ -3,7 +3,7 @@
 Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认关闭。
 
 - **Port 侧（`camera.debug.control` v2 / ABI 2）**只提供 EL0 无法直接完成的最小特权接口：PTP `op 10` 异步邮箱与零拷贝批量 FD 桥、只读 EL1 寄存器与 DDR 探测、经 20 指令字前像校验的遥控按键/UI 跳转、硬拒 `feature_id >= 24` 的门控执行、以及限定 `<drive>:\FENESTRA\` 的原始卡 I/O 系统调用（写/删/改名均需开发者模式、已挂卡与电量正常；硬保护 `GATE.CFG`、`GATE.NEW`、`S_236BBD.*`）。
-- **本插件（EL0 WLM）**拥有全部业务逻辑：FDBG v2/FDBR 编解码与请求 ID 幂等缓存、16 槽日志环、触发器状态、`config[8]`、`probe[256]`、路径白名单（禁穿越、`BACKUP/`、`AUDIT.LOG` 写）、8.3 临时文件、`CRC32`/`SHA-256` 校验、原子替换、`BACKUP/` 分页与过滤、`AUDIT.LOG` 追加、`DIAG_READ/DUMP`、`FLAG_CLEAR` 与 32 KiB 批量传输调度。
+- **本插件（EL0 WLM）**拥有业务逻辑：FDBG v2/FDBR 编解码与请求 ID 幂等缓存、16 槽日志环、触发器状态、`config[8]`、`probe[256]`、路径白名单（禁穿越、`BACKUP/`、`AUDIT.LOG` 写）、8.3 临时文件、`CRC32`/`SHA-256` 校验、校验后改名、`BACKUP/` 分页与过滤、`AUDIT.LOG` 追加、`DIAG_READ`、`FLAG_CLEAR` 与 32 KiB 批量传输调度。写前备份/回滚尚未迁入 WLM，`FS_DELETE` 当前显式拒绝，`FS_ROLLBACK` 返回 unsupported。
 
 ## 维护者
 
@@ -12,7 +12,7 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（构建预检通过全部 5 个目标）
-- 依赖服务：`service:camera.debug.control` v2（ABI 2，`M6GA-Fenestra` 分支 `feat/z63-debug-control-20261226`）
+- 依赖服务：`service:camera.debug.control` v2（ABI 2，`M6GA-Fenestra` v0.4.0-alpha.4，需包含排队协商修复）
 - 冲突插件：无
 - 闪存 / NVM：不写入，不访问 NOR/NAND/NVM；默认关闭
 
@@ -23,11 +23,22 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（通过，2/2：清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
-- 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（通过，`-O2 --period-ms 8 -Wall -Wextra -Wconversion -Wshadow -Werror` 0 警告，`debug_bridge.wlm` `26,172 B`，SHA-256 `9e3d9e087c00c3f4257993a8e10977508ae2504043fe5899b886f342d62f50ae`，portable EL0，5 目标预检通过）
+- 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（设置 FENESTRA_SDK_DIR 指向 Port 源码后通过 3/3，覆盖实际 WLM 请求处理、清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
+- 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（v0.3.2，通过，`-O2 --period-ms 8 -Wall -Wextra -Wconversion -Wshadow -Werror` 0 警告，`debug_bridge.wlm` `26,808 B`，SHA-256 `0464f85c25c6652a36b08cd4cd1d1b17576d1e77656ffaed2f9159f330fd51bb`，portable EL0，5 目标预检通过）
 - 待扩展 Port / 真机验证：完整 `card-port` 链接出包、QEMU 冷启与 USB/IP 联调、真机 PTP 写卡吞吐实测与菜单控制。
 
 ## 更新日志
+
+### v0.3.2 (2026-12-26)
+
+- 关闭时仅允许 STATUS。菜单和闲置句柄回收优先于到期轮询，防止 8 ms 周期下持续饿死。
+- 换会话时丢弃旧缓存、关闭旧句柄。校验上传会话、分块偏移、长度与短写，拒绝未指定校验方式的上传。
+- FLAG_CLEAR 请求备份时，已有备份则拒绝，否则将原标记改名为备份。改名失败时不再删除原件。
+- DIAG_DUMP 暂未提供真实诊断内容，拒绝覆盖 DIAG.TXT。模块仅有总数，远程测试、切换和启动结果不可用。
+
+- 对齐 `M6GA-Fenestra` `v0.4.0-alpha.4` 精简 Port：修复批量写请求被当成空帧，以及 `LOGS`、`CONFIG_*`、`REMOTE_KEY`、`UI_TAP/GOTO/STATE`、`MENU` 的 FDBG 线协议封装。
+- 修复 `DIAG_READ` 偏移取错字段，并将 `BACKUP/` 文件名解析/侧车路径统一为 8 位十六进制 `.BAK`/`.TXT`。
+- 在 WLM 写前备份/回滚迁移完成前，`FS_DELETE` 改为显式返回 unsupported，避免无备份永久删除。
 
 ### v0.3.1 (2026-12-26)
 

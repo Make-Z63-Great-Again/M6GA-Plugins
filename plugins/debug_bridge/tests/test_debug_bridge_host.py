@@ -55,6 +55,21 @@ class DebugBridgeHostTests(unittest.TestCase):
         self.assertIn("@Ran-ying", readme)
         self.assertIn("camera.debug.control", readme)
 
+    def test_debug_dispatch(self) -> None:
+        cc = find_cc()
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", ""))
+        if not cc or not (sdk / "src/memory.c").is_file():
+            self.skipTest("host C compiler and FENESTRA_SDK_DIR source tree required")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / ("dispatch.exe" if os.name == "nt" else "dispatch")
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-I", str(PLUGIN_DIR / "include"), "-I", str(sdk / "include"),
+                str(PLUGIN_DIR / "tests/dispatch.c"), str(PLUGIN_DIR / "src/dbg_sha256.c"),
+                str(sdk / "src/memory.c"), "-o", str(exe),
+            ], check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_debug_control_abi_static_asserts(self) -> None:
         cc = find_cc()
         if not cc:
