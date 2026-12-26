@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -140,6 +141,26 @@ int main(void) {
 
 
 class ShutterHostTests(unittest.TestCase):
+    def test_menu_fallback_and_persistence(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR") or PLUGIN_DIR.parents[2] / "M6GA-Fenestra")
+        if not cc or not (sdk / "include/fenestra_sdk.h").is_file():
+            self.skipTest("requires a C compiler and Fenestra SDK headers")
+        upstream = sdk / "src/platform/z63_c201/module_services/port_abi/port_wav_shutter.h"
+        if upstream.is_file():
+            # Compare definitions and layouts, ignoring comment-only changes between Ports.
+            def declarations(header: Path) -> bytes:
+                return subprocess.check_output([cc, "-E", "-P", "-dD", "-x", "c", str(header)])
+            self.assertEqual(declarations(PLUGIN_DIR / "include/port_wav_shutter.h"), declarations(upstream))
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "choices"
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{sdk / 'include'}",
+                f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'include'}", f"-I{PLUGIN_DIR / 'src'}",
+                str(PLUGIN_DIR / "tests/choices.c"), "-o", str(exe),
+            ], check=True)
+            subprocess.run([str(exe)], check=True, timeout=10)
+
     def test_wav_decoder_and_abi(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
         if not cc:

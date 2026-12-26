@@ -53,12 +53,15 @@ static int is_wav(const char *name)
     return n > 4u && same(name + n - 4u, ".wav");
 }
 
-static void list_sounds(void)
+static int list_sounds(void)
 {
+    char names[FILES][FXD_NAME_MAX];
     fxd_keep = is_wav;
-    const int32_t n = fxd_list(SOUND_DIR, FXD_FILES, files, 0, FILES);
+    const int32_t n = fxd_list(SOUND_DIR, FXD_FILES, names, 0, FILES);
     fxd_keep = 0;
-    nfiles = n > 0 ? (uint32_t)n : 0u;
+    if (n < 0) return 0;  /* a partial scan must not replace the live list */
+    nfiles = (uint32_t)n;
+    for (uint32_t i = 0u; i < nfiles; ++i) (void)fxh_put(files[i], names[i]);
     /* Deterministic case-insensitive ASCII order across reboots. */
     for (uint32_t i = 1u; i < nfiles; ++i) {
         char tmp[FXD_NAME_MAX];
@@ -70,6 +73,7 @@ static void list_sounds(void)
         }
         for (uint32_t k = 0u; k < FXD_NAME_MAX; ++k) files[j][k] = tmp[k];
     }
+    return 1;
 }
 
 /* SHUTSND.CFG: "<mode>s\r\n" or "<mode>s\r\n<file>\r\n" */
@@ -98,7 +102,7 @@ static void load_choice(void)
 static int save_choice(void)
 {
     char b[FXD_NAME_MAX + 8u], *o = b;
-    *o++ = (char)('0' + (pick ? mode : 0));
+    *o++ = (char)('0' + mode);  /* the absent filename selects stock */
     o = fxh_put(o, "s\r\n");
     if (pick) {
         o = fxh_put(o, files[pick - 1u]);
@@ -114,13 +118,13 @@ static void query(void)
     for (uint32_t i = 0; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
 }
 
-static void sync_native_list(void)
+static void sync_native_list(uint32_t selected)
 {
     if (!port || !native_ok) return;
     WavsNativeList nl;
     for (uint32_t i = 0u; i < (uint32_t)sizeof nl; ++i) ((uint8_t *)&nl)[i] = 0u;
     nl.count = nfiles <= WAVS_NATIVE_MAX ? nfiles : WAVS_NATIVE_MAX;
-    nl.selected = pick <= nl.count ? pick : 0u;
+    nl.selected = selected <= nl.count ? selected : 0u;
     for (uint32_t i = 0u; i < nl.count; ++i) {
         uint32_t k = 0u;
         while (k + 1u < WAVS_NAME_MAX && files[i][k]) {
@@ -173,6 +177,8 @@ static int64_t apply(void)
             .reserved = mode == 4 ? WAVS_AFTER_GAP : mode == 3 ? WAVS_AT_ONCE : WAVS_STOCK_LENGTH
         };
         port_said = fxh_call(port, FX_Z63_WAV_OP_PUBLISH, &q, (uint32_t)sizeof q, &r);
+        /* PUBLISH may refuse before replacing the previous clip. */
+        if (port_said != FX_OK) (void)fxh_call(port, FX_Z63_WAV_OP_CLEAR, 0, 0u, 0);
     } else {
         port_said = fxh_call(port, FX_Z63_WAV_OP_CLEAR, 0, 0u, &r);
     }
@@ -212,7 +218,7 @@ static void show_state(int64_t loaded)
         (void)fxh_num(o, (uint64_t)port_said);
         fxh_row(2, line);
     }
-    else if (!pick) fxh_row(2, "状态: 使用机身声音");
+    else if (!loaded) fxh_row(2, "状态: 使用机身声音");
     else if (loaded > 0) {
         o = fxh_put(o, "状态: 已加载 ");
         o = fxh_num(o, (uint64_t)loaded / 1024u);
@@ -227,22 +233,31 @@ static void show_state(int64_t loaded)
     }
 }
 
+/* Only a successfully applied choice replaces the last saved setting. */
+static void apply_choice(int save, int native)
+{
+    const int64_t n = apply();
+    const int ok = port && port_said == FX_OK && (pick ? n > 0 : n == 0);
+    if (ok && native && pick) (void)fxh_call(port, FX_Z63_WAV_OP_PREVIEW, 0, 0u, 0);
+    /* Keep the extension row's cursor so the next press can skip a bad file. */
+    if (!ok && (!save || native)) pick = 0u;
+    if (!native || !ok) sync_native_list(ok ? pick : 0u);
+    show_choice();
+    if (ok && save && !save_choice()) fxh_row(2, "状态: 设置未保存");
+    else show_state(n);
+}
+
 static void body(void)
 {
     fxh_fill_host(&host);
     if (!fxh_wait_ui(180000u)) return;
-    list_sounds();
+    const int listed = list_sounds();
     load_choice();
     (void)fxh_open_service(FX_Z63_WAV_SHUTTER_BINDING, WAVS_VERSION, &port);
-    int64_t init_n = apply();
-    if (pick && (init_n <= 0 || port_said != FX_OK)) {
-        pick = 0u;
-    }
-    sync_native_list();
+    apply_choice(0, 0);
+    if (port && !listed) fxh_row(2, "状态: 目录读取失败");
     WavsNativeEvent ev;
     if (poll_native(&ev)) last_native_seq = ev.seq;
-    show_choice();
-    show_state(init_n);
     (void)fxh_rows_show();
 
     uint32_t seen[2] = {fxh_presses(0), fxh_presses(1)}, pressed_at = 0, pending = 0;
@@ -250,26 +265,19 @@ static void body(void)
         fxh_sleep(100u);
         if (port && native_ok && poll_native(&ev) && ev.seq != last_native_seq) {
             last_native_seq = ev.seq;
+            if (ev.selected > nfiles) continue;
             pending = 0u;
-            pick = ev.selected <= nfiles ? ev.selected : 0u;
-            const int64_t n = apply();
-            const FxServiceReply *r = 0;
-            if (pick && n > 0 && port_said == FX_OK) {
-                (void)fxh_call(port, FX_Z63_WAV_OP_PREVIEW, 0, 0u, &r);
-            } else if (pick && (n <= 0 || port_said != FX_OK)) {
-                pick = 0u;
-                (void)fxh_call(port, FX_Z63_WAV_OP_CLEAR, 0, 0u, &r);
-                sync_native_list();
-            }
-            const int saved = save_choice();
-            show_choice();
-            if (saved) show_state(n);
-            else fxh_row(2, "状态: 设置未保存");
+            pick = ev.selected;
+            apply_choice(1, 1);
         }
         const uint32_t p0 = fxh_presses(0), p1 = fxh_presses(1);
         if (p0 != seen[0] || p1 != seen[1]) {
             if (p0 != seen[0]) {
-                if (!pending) list_sounds();
+                if (!pending && !list_sounds()) {
+                    seen[0] = p0;
+                    if (port) fxh_row(2, "状态: 目录读取失败");
+                    continue;
+                }
                 pick = (pick + (p0 - seen[0])) % (nfiles + 1u);
             }
             for (uint32_t k = p1 - seen[1]; k; --k) mode = mode == 4 ? 3 : mode == 3 ? 1 : 4;
@@ -280,11 +288,7 @@ static void body(void)
             fxh_sleep(0u);
         } else if (pending && fxh_ms() - pressed_at >= 1200u) {
             pending = 0u;
-            const int saved = save_choice();
-            const int64_t n = apply();
-            sync_native_list();
-            if (saved || !port) show_state(n);
-            else fxh_row(2, "状态: 设置未保存");
+            apply_choice(1, 0);
         }
     }
 }
