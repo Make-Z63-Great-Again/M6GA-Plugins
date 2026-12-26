@@ -37,7 +37,7 @@
     "id": "desq.mode",
     "place": "native_monitor_assist",
     "order": 30,
-    "title_zh": "变形镜头监看",
+    "title_zh": "变形反挤压",
     "title_en": "Desqueeze",
     "help_zh": "后屏实时取景按倍率还原变形画面比例。",
     "help_en": "LCD live view desqueeze only."
