@@ -17,7 +17,7 @@ static M6gaMenu2Toggle m2;
 static const M6gaMenu2Spec k_m2_spec = {
     .row_id = "nlog_nr.gate",
     .gate_id = "item51.nlog_nr",
-    .place = FX_Z63_MENU_PLACE_CAT_VIDEO,
+    .place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,
     .order = 20,
     .title_zh = u"N-Log 降噪",
     .title_en = u"N-Log NR",

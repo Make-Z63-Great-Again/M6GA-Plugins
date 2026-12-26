@@ -47,5 +47,29 @@
     "help_zh": "单点对焦时显示主体识别框，看清认出的目标。",
     "help_en": "Show AF subject boxes."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "单点 AF 主体叠加",
+  "name_en": "AF Subject Box Overlay",
+  "description_zh": "单点对焦时在取景画面叠加识别到的主体框，方便看清当前跟踪目标。",
+  "description_en": "Overlay detected subject boxes on live view during single-point AF.",
+  "category": "focus",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_focus",
+      "path_zh": "设定 › 扩展功能 › 对焦与模型 › 单点 AF 主体叠加",
+      "path_en": "Setup > Extensions > Focus > AF Subject Box",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_af_row",
+        "path_zh": "照片/视频拍摄菜单 › AF 主体侦测",
+        "path_en": "Shooting Menu > AF Subject Detection",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "toggle",
+        "note_zh": "仅在单点 AF 且检测到有效主体数据时绘制框线"
+      }
+    ]
+  }
 }

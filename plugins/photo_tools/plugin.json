@@ -28,7 +28,7 @@
   "conflicts": [],
   "switch": {
     "id": "photo_tools",
-  "card_stem": "phottool",
+    "card_stem": "phottool",
     "name_zh": "照片画幅与格式",
     "description": "SDR HEIF、宽幅裁切、RAW 不裁切与 Route B 纯业务策略（默认关闭）",
     "default": false,
@@ -45,5 +45,44 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 16384,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "照片画幅与格式扩展",
+  "name_en": "Photo Area & Format Tools",
+  "description_zh": "扩展更多照片画幅裁剪比例与色调选项，满足多样化直出构图需求。",
+  "description_en": "Add extra photo crop aspect ratios and tone options for straight-out-of-camera framing.",
+  "category": "photo",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片功能 › 照片画幅与格式",
+      "path_en": "Setup > Extensions > Photo > Photo Tools",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_photo_area",
+        "path_zh": "照片拍摄菜单 › 影像区域",
+        "path_en": "Photo Shooting Menu > Image Area",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice"
+      },
+      {
+        "place": "native_photo_image",
+        "path_zh": "照片拍摄菜单 › 图像品质",
+        "path_en": "Photo Shooting Menu > Image Quality",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice"
+      },
+      {
+        "place": "native_photo_tone",
+        "path_zh": "照片拍摄菜单 › 色调模式",
+        "path_en": "Photo Shooting Menu > Tone Mode",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice"
+      }
+    ]
+  }
 }

@@ -18,7 +18,7 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE* 高速连拍 RAW 预拍摄策略与 8 
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/rawprec.wlm`。独立构建仍生成 `raw_precapture.wlm`。
 - 默认状态：关闭（`switch.default=false`）。
-- 菜单位置：设定 › 扩展功能 › 照片 › RAW 预拍摄。读取开关后先注册菜单，默认关闭也可以操作。
+- 菜单位置：原厂照片拍摄菜单 `43`/`0x2B`（`FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE`，`order: 5`）› **RAW 预拍摄**（默认关闭也可操作；`i` 菜单双端同步待 Port 补充照片图像品质 `i` 菜单投影）。
 - 核心策略：
   - `include/raw_pc_ring.h` + `src/raw_pc_ring.c`：8 槽有界 HE strip 保活账本（`pin` / `duplicate` / `full` / `unpin` 及饱和诊断计数）。
   - `include/raw_pc_policy.h` + `src/raw_pc_policy.c`：C15/C30/C60/C120 释放档与 HE/HE* 压缩校验、HSFC 谓词与组合门、退出高速连拍恢复判定、有效画质 `0x2403` 镜像、HE strip 几何/长度/对齐校验、准入与回填描述符及 JPEG 预览校验。

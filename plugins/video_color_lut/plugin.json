@@ -37,7 +37,7 @@
   "conflicts": [],
   "switch": {
     "id": "video_color_lut",
-  "card_stem": "videocol",
+    "card_stem": "videocol",
     "name_zh": "视频色彩 LUT",
     "description": "Log 曲线、监看 LUT 与 tone/file 互锁（纯业务模块，功能默认关闭）",
     "default": false,
@@ -55,5 +55,31 @@
   "always_keep": true,
   "native_stack_bytes": 32768,
   "user_stack_bytes": 24576,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "视频 Log 与 LUT 预览",
+  "name_en": "Video Log & LUT Assist",
+  "description_zh": "选择 N-Log、S-Log3 或 Log3G10 曲线并加载 3D LUT 进行监看还原与色彩预览。",
+  "description_en": "Select N-Log, S-Log3, or Log3G10 curves and apply 3D LUTs for monitor view assist.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_video_tone",
+        "path_zh": "视频拍摄菜单 › 色调模式 › Log 格式",
+        "path_en": "Video Recording Menu > Tone Mode > Log Format",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice"
+      },
+      {
+        "place": "native_monitor_assist",
+        "path_zh": "自定义设定菜单 › 监看 › 视图辅助",
+        "path_en": "Custom Settings > Monitor > View Assist",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage"
+      }
+    ]
+  }
 }

@@ -1,0 +1,165 @@
+name: Release Plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/**"
+  workflow_dispatch:
+    inputs:
+      plugin_id:
+        description: "Single plugin id to release (leave empty to auto-detect from HEAD commit)"
+        required: false
+        type: string
+      dry_run:
+        description: "Validate and generate metadata only without creating releases"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_URL_BASE: "https://github.com/${{ github.repository }}/releases/download"
+      CHANGELOG_URL_BASE: "https://github.com/${{ github.repository }}/releases/download/catalog"
+      SDK_REPO: ${{ vars.FENESTRA_SDK_REPO }}
+      SDK_REF: ${{ vars.FENESTRA_SDK_REF || 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Detect changed plugins
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.plugin_id }}" ]; then
+            echo "plugins=${{ inputs.plugin_id }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BEFORE="${{ github.event.before }}"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            BEFORE="HEAD~1"
+          fi
+          CHANGED=$(git diff --name-only "$BEFORE" HEAD -- plugins/ \
+            | awk -F/ 'NF>=3 && $1=="plugins" {print $2}' \
+            | sort -u | tr '\n' ' ' | sed 's/ *$//')
+          echo "plugins=$CHANGED" >> "$GITHUB_OUTPUT"
+          echo "Changed plugins: ${CHANGED:-<none>}"
+
+      - name: Validate and check immutable tags
+        id: plan
+        if: steps.detect.outputs.plugins != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          TO_RELEASE=""
+          for PID in ${{ steps.detect.outputs.plugins }}; do
+            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID")
+            TAG=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')
+            if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              echo "Skip $PID: immutable tag $TAG already exists"
+              continue
+            fi
+            python3 -B scripts/build_plugin.py "$PID"
+            TO_RELEASE="${TO_RELEASE:+$TO_RELEASE }$PID"
+          done
+          echo "targets=$TO_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "Targets to release: ${TO_RELEASE:-<none>}"
+
+      - name: Public export sanitization check
+        if: steps.plan.outputs.targets != ''
+        run: make check
+
+      - name: Generate changelogs and dry-run catalog
+        if: steps.plan.outputs.targets != '' && inputs.dry_run
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/changelogs
+          python3 -B scripts/build_plugin.py --gen-changelogs --changelogs-dir build/changelogs ${{ steps.plan.outputs.targets }}
+          cp release.json build/release.json
+          for PID in ${{ steps.plan.outputs.targets }}; do
+            python3 -B scripts/build_plugin.py --update-release build/release.json "$PID" \
+              --release-url-base "$RELEASE_URL_BASE" \
+              --changelog-url-base "$CHANGELOG_URL_BASE"
+          done
+          echo "Dry-run completed cleanly."
+
+      - name: Prepare toolchain and Fenestra SDK
+        if: steps.plan.outputs.targets != '' && !inputs.dry_run
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$SDK_REPO" ]; then
+            echo "::error::Set repository variable FENESTRA_SDK_REPO to enable automated .wlm builds."
+            exit 1
+          fi
+          sudo apt-get update -y
+          sudo apt-get install -y clang lld llvm
+          git clone --depth 1 --branch "$SDK_REF" "https://github.com/${SDK_REPO}.git" "$RUNNER_TEMP/fenestra-sdk"
+
+      - name: Build, publish immutable per-plugin release, and update catalog
+        if: steps.plan.outputs.targets != '' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FENESTRA_SDK_DIR: ${{ runner.temp }}/fenestra-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/catalog build/changelogs
+
+          # Ensure fixed 'catalog' release exists and download current release.json
+          if gh release view catalog >/dev/null 2>&1; then
+            gh release download catalog -p "release.json" -D build/catalog --clobber || cp release.json build/catalog/release.json
+          else
+            cp release.json build/catalog/release.json
+            gh release create catalog --title "M6GA Plugins Catalog" --notes "Aggregated release index (m6ga.release/v2) and per-plugin changelogs." --latest=false
+          fi
+
+          for PID in ${{ steps.plan.outputs.targets }}; do
+            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID")
+            TAG=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')
+            VER=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+            CARD_FILE=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["card_file"])')
+
+            echo "==> Building $TAG"
+            python3 -B scripts/build_plugin.py "$PID" --compile
+            python3 -B scripts/build_plugin.py --gen-changelogs --changelogs-dir build/changelogs "$PID"
+
+            STAGE_DIR="build/release/$PID"
+            mkdir -p "$STAGE_DIR"
+            cp "build/$PID/$PID.wlm" "$STAGE_DIR/$CARD_FILE"
+            cp "build/$PID/$PID.manifest.json" "$STAGE_DIR/manifest.json"
+            cp "build/changelogs/$PID.json" "$STAGE_DIR/changelog.json"
+
+            # Copy declared assets (flattened by basename for GitHub Release attachments)
+            python3 -B -c 'import json, shutil, sys; from pathlib import Path; pid, stage = sys.argv[1], Path(sys.argv[2]); m = json.loads((Path("plugins") / pid / "plugin.json").read_text(encoding="utf-8")); [shutil.copyfile(Path("plugins") / pid / a["source"], stage / Path(a["card_path"]).name) for a in m.get("assets", [])]' "$PID" "$STAGE_DIR"
+
+            # Generate markdown release notes from parsed changelog
+            python3 -B -c 'import json, sys; from pathlib import Path; data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); ver = sys.argv[2]; entry = next(v for v in data["versions"] if v["version"] == ver); lines = ["## " + data["id"] + " v" + ver + " (" + entry["date"] + ")", ""] + ["- " + ("[" + c["type"] + "] " if c["type"] != "other" else "") + c["text"] for c in entry["changes"]]; Path(sys.argv[3]).write_text("\n".join(lines) + "\n", encoding="utf-8")' "build/changelogs/$PID.json" "$VER" "$STAGE_DIR/notes.md"
+
+            gh release create "$TAG" "$STAGE_DIR"/* \
+              --target "${{ github.sha }}" \
+              --title "$PID v$VER" \
+              --notes-file "$STAGE_DIR/notes.md" \
+              --latest=false
+
+            python3 -B scripts/build_plugin.py --update-release build/catalog/release.json "$PID" \
+              --artifact "$STAGE_DIR/$CARD_FILE" \
+              --tag "$TAG" \
+              --release-url-base "$RELEASE_URL_BASE" \
+              --changelog-url-base "$CHANGELOG_URL_BASE"
+
+            # Upload updated catalog index and this plugin's full changelog
+            gh release upload catalog "build/catalog/release.json" "build/changelogs/$PID.json" --clobber
+          done

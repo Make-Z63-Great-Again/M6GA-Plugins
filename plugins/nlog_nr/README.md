@@ -18,7 +18,7 @@ Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与�
 
 - 插件放置：`FENESTRA/PLUGINS/nlog_nr.wlm`
 - 默认状态：关闭（`switch.default=false`），关闭时保持原厂降噪路径。
-- 菜单位置：设定 -> 扩展功能 -> 视频功能 -> **N-Log 降噪**（`cat_video`，`order: 20`，通过 `z63.menu` v2 开关行与 `z63.gate` 联动）。
+- 菜单位置：原厂视频色调菜单 `0x117`（`FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE`，`order: 20`）› **N-Log 降噪**（开关行与 `z63.gate` 联动；独立降噪档位待 Port 补槽位）。
 - 核心策略（`include/nlog_nr_policy.h` + `src/nlog_nr_policy.c`）：
   - 档位：关(0) / 低(1) / 标准(2) / 高(3)，越界档位一律拒绝。
   - Log 互锁：仅在 N-Log（或 Log 类型未选/不可读）时激活；S-Log3 / Log3G10 保持原厂路径。

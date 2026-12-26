@@ -30,7 +30,7 @@
   "conflicts": [],
   "switch": {
     "id": "pixel_shift",
-  "card_stem": "pixshift",
+    "card_stem": "pixshift",
     "name_zh": "像素变化合成",
     "description": "像素位移帧组选择、NEFX 元数据与合成事务策略（默认关闭）",
     "default": false,
@@ -47,5 +47,19 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 16384,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "机内像素位移合成",
+  "name_en": "In-Camera Pixel Shift Merge",
+  "description_zh": "直接在相机内合并多张像素位移照片，无需电脑即可生成高分辨率成片。",
+  "description_en": "Merge multi-shot pixel-shift frames directly in camera without a computer.",
+  "category": "photo",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片功能 › 像素变化合成",
+      "path_en": "Setup > Extensions > Photo > Pixel Shift",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
 }

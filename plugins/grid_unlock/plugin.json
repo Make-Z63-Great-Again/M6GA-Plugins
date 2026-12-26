@@ -29,7 +29,7 @@
   "conflicts": [],
   "switch": {
     "id": "grid_unlock",
-  "card_stem": "gridunlk",
+    "card_stem": "gridunlk",
     "name_zh": "参考线解锁",
     "description": "会话级覆盖拍照/视频参考线比例（含 2.35:1、1.85:1、4:3、1:1 等），不写闪存",
     "default": false,
@@ -48,5 +48,29 @@
     "help_zh": "解锁更多取景网格线，方便对齐水平与比例。",
     "help_en": "Extra framing grid styles."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "参考线解锁",
+  "name_en": "Grid Lines Unlock",
+  "description_zh": "解锁原厂拍照与视频网格线菜单中的全部 9 种构图参考线并自动记忆选择。",
+  "description_en": "Unlock all 9 framing grid lines in native d16 and g17 menus with automatic memory.",
+  "category": "assist",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_assist",
+      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › 参考线解锁",
+      "path_en": "Setup > Extensions > Assist > Grid Lines Unlock",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "camera.display.grid",
+        "path_zh": "自定义设定菜单 › d16 拍照网格线 / g17 视频网格线",
+        "path_en": "Custom Settings > d16 Photo Grid / g17 Video Grid",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "共解锁 9 种参考线，切回原厂菜单选择后自动记忆到 GRID.CFG"
+      }
+    ]
+  }
 }

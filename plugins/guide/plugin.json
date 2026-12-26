@@ -48,5 +48,23 @@
     "help_zh": "显示手持抖动与方向提示，帮助端稳相机。",
     "help_en": "Handheld stability prompts."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "手持稳定辅助",
+  "name_en": "Handheld Guide",
+  "description_zh": "连拍或长曝光时保持屏幕常亮并显示机身偏移与方向提示，帮助端稳相机。",
+  "description_en": "Keep the screen awake and show camera-drift cues during bursts or long exposures.",
+  "category": "assist",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_monitor_assist",
+        "path_zh": "自定义设定菜单 › 监看 › 手持辅助",
+        "path_en": "Custom Settings > Monitor > Handheld Guide",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage"
+      }
+    ]
+  }
 }

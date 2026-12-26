@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/M6GA/M6GA-Plugins/schemas/release.schema.json",
+  "title": "M6GA Plugins Aggregated Release Catalog (m6ga.release/v2)",
+  "description": "Lightweight stable-only index consumed by the website downloader and local desktop downloader. Updated incrementally per plugin release (<id>@vX.Y.Z).",
+  "type": "object",
+  "required": ["schema", "generated_by", "plugins"],
+  "properties": {
+    "schema": { "const": "m6ga.release/v2" },
+    "generated_by": { "type": "string" },
+    "updated_at": { "type": ["string", "null"] },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "manifest_schema",
+          "version",
+          "tag",
+          "date",
+          "card_file",
+          "card_path",
+          "name_zh",
+          "name_en",
+          "description_zh",
+          "description_en",
+          "category",
+          "maintainers",
+          "required_sdk_services",
+          "default_state",
+          "source_dir",
+          "menus",
+          "size_bytes",
+          "sha256",
+          "download_url",
+          "changelog_url",
+          "assets",
+          "latest_notes",
+          "yanked"
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,14}$" },
+          "manifest_schema": { "type": "string", "enum": ["m6ga.plugin/v1", "m6ga.plugin/v2"] },
+          "version": { "type": "string" },
+          "tag": { "type": "string" },
+          "date": { "type": ["string", "null"] },
+          "card_file": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,7}\\.wlm$" },
+          "card_path": { "type": "string" },
+          "name_zh": { "type": "string" },
+          "name_en": { "type": "string" },
+          "description_zh": { "type": "string" },
+          "description_en": { "type": "string" },
+          "category": { "type": "string" },
+          "maintainers": { "type": "array", "items": { "type": "string" } },
+          "required_sdk_services": { "type": "array", "items": { "type": "string" } },
+          "conflicts": { "type": "array", "items": { "type": "string" } },
+          "min_port_version": { "type": ["string", "null"] },
+          "default_state": { "type": "string", "enum": ["enabled", "disabled"] },
+          "source_dir": { "type": "string" },
+          "compat": { "type": ["object", "null"] },
+          "menus": {
+            "type": "object",
+            "required": ["extensions_switch", "native_menus"],
+            "properties": {
+              "extensions_switch": { "type": ["object", "null"] },
+              "native_menus": { "type": "array" }
+            }
+          },
+          "size_bytes": { "type": ["integer", "null"], "minimum": 0 },
+          "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "download_url": { "type": ["string", "null"] },
+          "changelog_url": { "type": ["string", "null"] },
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["source", "card_path", "required"],
+              "properties": {
+                "source": { "type": "string" },
+                "card_path": { "type": "string" },
+                "required": { "type": "boolean" },
+                "description_zh": { "type": "string" },
+                "size_bytes": { "type": ["integer", "null"], "minimum": 0 },
+                "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+                "download_url": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "latest_notes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type", "text"],
+              "properties": {
+                "type": { "type": "string" },
+                "text": { "type": "string" }
+              }
+            }
+          },
+          "yanked": { "type": "boolean" },
+          "yanked_reason": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

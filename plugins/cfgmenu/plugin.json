@@ -45,5 +45,23 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "配置菜单开关",
+  "name_en": "Config Menu Toggle",
+  "description_zh": "开关并自动记忆扩展配置菜单状态，重启后保持上次选择。",
+  "description_en": "Toggle and remember the extended configuration menu state across reboots.",
+  "category": "system",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_setup",
+        "path_zh": "设定菜单 › Z63 配置菜单",
+        "path_en": "Setup Menu > Z63 Config Menu",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "toggle"
+      }
+    ]
+  }
 }

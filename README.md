@@ -11,18 +11,22 @@
 - **两级 Makefile 构建**：每个插件目录内置独立的 `plugins/<id>/Makefile`，可进入目录直接 `make` / `make test` / `make validate` 单独编译与测试；根目录 `Makefile` 由维护者统一维护，决定全量/发布构建包含哪些插件。
 - **单文档规范**：每个插件只维护一份 `plugins/<id>/README.md`，内含「维护者」与「更新日志」等固定章节。
 
-详见 [M6GA-Plugins 仓库规范 v1](CONTRIBUTING.md) 与 [插件模板](docs/PLUGIN_TEMPLATE.md)。
+详见 [AGENTS.md](AGENTS.md)、[M6GA-Plugins 仓库规范](CONTRIBUTING.md)、[插件模板](docs/PLUGIN_TEMPLATE.md) 与 [下载器接口契约](docs/DOWNLOADER_API.md)。
 
 ## 常用命令
 
 ```sh
-make validate       # 校验所有插件的 plugin.json 与 README.md
+make validate       # 校验所有插件的 plugin.json、菜单边界与 README.md 更新日志
 make plugins        # 编译 plugins/ 下所有已收录插件（需设置 FENESTRA_SDK_DIR）
 make pack           # 将所选插件以 FAT32 短文件名放入 build/FENESTRA/PLUGINS
 make pack PLUGINS="guide shutter" PACK_DIR=build/subset  # 改选插件时用新的输出目录，保留旧包
 make test           # 运行仓库规范与所有 plugins/*/tests 宿主机测试
 make check          # 运行公开导出脱敏检查
-make release-json   # 从 plugins/*/plugin.json 自动生成 release.json（维护者发版时使用）
+make release-json   # 从 plugins/*/ 全量生成聚合索引 release.json（m6ga.release/v2，维护者使用）
+
+# 单插件发布元数据与更新日志解析（供 CI / release-plugin.yml 使用）
+python3 -B scripts/build_plugin.py --plugin-info shutter
+python3 -B scripts/build_plugin.py --gen-changelogs --changelogs-dir build/changelogs shutter
 
 # 单独构建/测试某个插件（插件目录完全自包含）
 make -C plugins/lang_switch validate test build FENESTRA_SDK_DIR=/path/to/M6GA-Fenestra

@@ -45,5 +45,23 @@
   "user_stack_bytes": 12288,
   "optimize": "z",
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "R3D NE 视频格式",
+  "name_en": "R3D NE Video Format",
+  "description_zh": "启用 R3D NE 视频录制格式选项，提供更宽广的后期调色与动态范围空间。",
+  "description_en": "Enable R3D NE video recording format options for expanded color-grading latitude.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_video_file",
+        "path_zh": "视频拍摄菜单 › 视频文件类型 › R3D NE",
+        "path_en": "Video Recording Menu > Video File Type > R3D NE",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "toggle"
+      }
+    ]
+  }
 }

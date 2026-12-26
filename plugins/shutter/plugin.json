@@ -49,5 +49,32 @@
     "help_zh": "更换自定义快门声音与播放方式。",
     "help_en": "Custom shutter sound mode."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "自定义快门声",
+  "name_en": "Custom Shutter Sound",
+  "description_zh": "在原厂相机声音菜单中列出卡内 WAV 快门声，支持即时试听与 3 种播放方式。",
+  "description_en": "List custom WAV shutter sounds in the native Camera Sound menu with live preview and 3 play modes.",
+  "category": "audio",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_sound_row",
+        "path_zh": "设定菜单 › 相机声音 › 类型",
+        "path_en": "Setup Menu > Camera Sounds > Type",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "list",
+        "note_zh": "前 5 项保持原厂 Type A–E，其后自动列出 FENESTRA/SHUTTER_SOUND/ 下的 WAV 文件及播放方式"
+      }
+    ]
+  },
+  "assets": [
+    {
+      "source": "assets/HAJIMI.WAV",
+      "card_path": "FENESTRA/SHUTTER_SOUND/HAJIMI.WAV",
+      "required": false,
+      "description_zh": "示例自定义快门声文件"
+    }
+  ]
 }
