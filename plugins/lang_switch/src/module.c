@@ -24,40 +24,39 @@ static const uint8_t presets[6] = {
     LANG_PRESET_JA,
 };
 
-static int ask(uint32_t op, const void *data, uint32_t bytes)
+static FxResult ask(uint32_t op, const void *data, uint32_t bytes)
 {
-    const FxServiceReply *r;
+    const FxServiceReply *r = 0;
     const FxResult e = fxh_call(port, op, data, bytes, &r);
-    if (e != FX_OK || r->bytes < sizeof now) return 0;
+    if (e != FX_OK) return e;
+    if (!r || r->bytes < sizeof now) return FX_STATE;
     for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
-    return 1;
+    return FX_OK;
 }
 
 static int apply(uint32_t idx)
 {
     const uint32_t p = presets[idx % 6u];
     const LanguageSet q = {p, 0u};
-    if (ask(LANG_SET, &q, (uint32_t)sizeof q) && now.preset == p)
+    const FxResult e = ask(LANG_SET, &q, (uint32_t)sizeof q);
+    if (e == FX_OK && now.preset == p && now.reason == LANG_READY)
         return 1;
-    (void)ask(LANG_STATUS, 0, 0u);
+    if (ask(LANG_STATUS, 0, 0u) != FX_OK) now.reason = LANG_FAILED;
     return 0;
 }
 
 static int apply_custom(uint32_t prop, uint32_t locale, int *fallback_used)
 {
     const LanguageCustom q = {prop, locale};
-    const FxServiceReply *r;
     if (fallback_used) *fallback_used = 0;
-    const FxResult e = fxh_call(port, LANG_SET_CUSTOM, &q, (uint32_t)sizeof q, &r);
-    if (e == FX_OK && r->bytes >= sizeof now) {
-        for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
-        if (now.preset == LANG_PRESET_CUSTOM) return 1;
-    }
+    const FxResult e = ask(LANG_SET_CUSTOM, &q, (uint32_t)sizeof q);
+    if (e == FX_OK && now.preset == LANG_PRESET_CUSTOM && now.reason == LANG_READY &&
+        now.prop == prop && now.locale == locale) return 1;
     if (e == FX_ARGUMENT) {
         if (fallback_used) *fallback_used = 1;
         return apply(1u);
     }
-    (void)ask(LANG_STATUS, 0, 0u);
+    if (ask(LANG_STATUS, 0, 0u) != FX_OK) now.reason = LANG_FAILED;
     return 0;
 }
 
@@ -115,7 +114,7 @@ static void load_cfg(uint32_t *idx_out, int *has_custom_out, uint32_t *prop_out,
     *locale_out = locale;
 }
 
-static void save_cfg(uint32_t idx, int has_custom, uint32_t prop, uint32_t locale)
+static int save_cfg(uint32_t idx, int has_custom, uint32_t prop, uint32_t locale)
 {
     if (idx == 1u && has_custom && prop <= 0x3fu && locale <= 0x3fu) {
         static const char hex[] = "0123456789ABCDEF";
@@ -130,11 +129,10 @@ static void save_cfg(uint32_t idx, int has_custom, uint32_t prop, uint32_t local
         buf[n++] = (char)('0' + (locale % 10u));
         buf[n++] = '\r';
         buf[n++] = '\n';
-        (void)fxh_save("LANG.CFG", buf, n);
-        return;
+        return fxh_save("LANG.CFG", buf, n);
     }
     const char c[3] = {(char)('0' + (idx % 6u)), '\r', '\n'};
-    (void)fxh_save("LANG.CFG", c, 3u);
+    return fxh_save("LANG.CFG", c, 3u);
 }
 
 static void show(uint32_t idx, int ok, int has_custom)
@@ -200,13 +198,13 @@ static void body(void)
             }
             show(idx, ok, 0);
             fxh_sleep(0u);
-            save_cfg(idx, 0, 0u, 0u);
+            if (ok && save_cfg(idx, 0, 0u, 0u) != 0) fxh_row(1, "状态: 已生效, 未保存");
             poll_ticks = 0u;
             continue;
         }
-        if (port && idx != 0u && ++poll_ticks >= 5u) {
+        if (ok && idx != 0u && ++poll_ticks >= 5u) {
             poll_ticks = 0u;
-            if (ask(LANG_STATUS, 0, 0u) &&
+            if (ask(LANG_STATUS, 0, 0u) == FX_OK &&
                 now.reason == LANG_READY &&
                 now.unlocked == 1u &&
                 now.prop <= 0x3fu &&
@@ -217,8 +215,11 @@ static void body(void)
                 has_custom = 1;
                 idx = 1u;
                 ok = 1;
-                save_cfg(idx, 1, custom_prop, custom_locale);
-                show(idx, 1, 1);
+                if (save_cfg(idx, 1, custom_prop, custom_locale) == 0) show(idx, 1, 1);
+                else {
+                    fxh_row(0, "语言: 手选语言");
+                    fxh_row(1, "状态: 已生效, 未保存");
+                }
                 fxh_sleep(0u);
             }
         }

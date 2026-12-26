@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "lang_switch",
+  "card_stem": "langsw",
   "version": "0.1.0",
   "kind": "portable",
   "target": "portable",
@@ -28,6 +29,7 @@
   "conflicts": [],
   "switch": {
     "id": "lang_switch",
+  "card_stem": "langsw",
     "name_zh": "语言切换",
     "description": "仅在内存中切换菜单语言并解锁 36 种语言选项，不写闪存",
     "default": false,

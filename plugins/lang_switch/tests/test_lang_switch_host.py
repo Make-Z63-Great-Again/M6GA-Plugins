@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -21,7 +22,7 @@ typedef int32_t FxResult;
 #define FX_OK 0
 #define FX_ARGUMENT 1
 #define FX_STATE 2
-#define FX_CAPABILITY 12
+#define FX_CAPABILITY 3
 
 typedef struct {
     uint32_t result;
@@ -72,6 +73,7 @@ static int g_has_cfg;
 static char g_cfg_data[32];
 static uint32_t g_cfg_len;
 static int g_save_cfg_count;
+static int g_save_fail;
 static int g_log_saved;
 static int g_rows_shown;
 static int g_open_ok;
@@ -112,6 +114,7 @@ static void reset_env(void) {
     memset(g_cfg_data, 0, sizeof(g_cfg_data));
     g_cfg_len = 0u;
     g_save_cfg_count = 0;
+    g_save_fail = 0;
     g_log_saved = 0;
     g_rows_shown = 0;
     g_open_ok = 1;
@@ -257,6 +260,7 @@ int fxh_load(const char *path, void *buf, uint32_t cap) {
 }
 int fxh_save(const char *path, const void *buf, uint32_t len) {
     assert(strcmp(path, "LANG.CFG") == 0);
+    if (g_save_fail) return -1;
     assert(len < sizeof(g_cfg_data));
     memset(g_cfg_data, 0, sizeof(g_cfg_data));
     memcpy(g_cfg_data, buf, len);
@@ -413,6 +417,35 @@ static void test_ok_press_clears_custom_mode(void) {
     assert(strcmp(g_rows[1], "状态: 已生效 (仅内存)") == 0);
 }
 
+static void test_failed_apply_preserves_manual_selection(void) {
+    reset_env();
+    g_has_cfg = 1;
+    strcpy(g_cfg_data, "1 08 3\r\n");
+    g_cfg_len = 8u;
+    g_fail_set = 1;
+    g_fail_set_reason = LANG_TAKEN;
+    g_press_seq[0] = 1u;
+    g_press_total = 1u;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(strcmp(g_rows[1], "状态: 已被占用, 未安装") == 0);
+    assert(g_save_cfg_count == 0 && strcmp(g_cfg_data, "1 08 3\r\n") == 0);
+}
+
+static void test_manual_selection_save_fails(void) {
+    reset_env();
+    g_save_fail = 1;
+    g_press_seq[0] = g_press_total = 1u;
+    g_inject_at_sleep = 2u;
+    g_inject_prop = 0x08u;
+    g_inject_locale = 3u;
+    g_sleep_limit = 7u;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(strcmp(g_rows[0], "语言: 手选语言") == 0);
+    assert(strcmp(g_rows[1], "状态: 已生效, 未保存") == 0);
+}
+
 int main(void) {
     test_default_off_and_restore();
     test_saved_cfg_and_cycle_all_presets();
@@ -423,6 +456,8 @@ int main(void) {
     test_unlocked_zero_does_not_overwrite_cfg();
     test_custom_fallback_on_older_port();
     test_ok_press_clears_custom_mode();
+    test_failed_apply_preserves_manual_selection();
+    test_manual_selection_save_fails();
     puts("LANG_SWITCH_HOST_PASS");
     return 0;
 }
@@ -457,15 +492,14 @@ class LangSwitchHostTests(unittest.TestCase):
         ):
             self.assertIn(needle, text)
         upstream_hdr = (
-            REPO_ROOT.parent
-            / "M6GA-Fenestra"
+            Path(os.environ.get("FENESTRA_SDK_DIR") or (REPO_ROOT.parent / "M6GA-Fenestra"))
             / "src/platform/z63_c201/module_services/port_abi/port_language.h"
         )
         if upstream_hdr.is_file():
-            self.assertEqual(local_hdr.read_bytes(), upstream_hdr.read_bytes())
+            self.assertEqual(text, upstream_hdr.read_text(encoding="utf-8"))
 
     def test_module_behavior_on_host(self) -> None:
-        cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+        cc = shutil.which("clang") or shutil.which("cc") or shutil.which("gcc")
         if not cc:
             self.skipTest("host C compiler not found")
         with tempfile.TemporaryDirectory(prefix="m6ga-lang-switch-") as tmp:

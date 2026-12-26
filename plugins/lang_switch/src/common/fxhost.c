@@ -136,6 +136,7 @@ static uint64_t card;
 static uint32_t card_asked, card_ops, card_chunk, card_wide;
 
 static int can(uint32_t op) { return (card_ops >> op & 1u) != 0u; }
+static FxResult card_call(uint32_t operation, const void *data, uint32_t bytes, const FxServiceReply **reply);
 
 static int card_ready(void)
 {
@@ -143,13 +144,15 @@ static int card_ready(void)
     if (card_asked && now_ms - card_asked < 1000u) return 0;           /* a failed start is tried again later */
     card_asked = (uint32_t)now_ms | 1u;
     uint32_t only_read = 0u;
-    if (fxh_open_service("card.files", 1u, &card) != FX_OK) {
+    const FxResult opened = fxh_open_service("card.files", 1u, &card);
+    if (opened == FX_BUSY) return 0;  /* let fxh_wait_ui retry before selecting the read-only service */
+    if (opened != FX_OK) {
         if (fxh_open_service("z63.file", 1u, &card) != FX_OK) return 0;
         only_read = 1u;
     }
     const FxServiceReply *r;
     FxFileInfo info = {0};
-    if (fxh_call(card, FX_FILE_QUERY, 0, 0u, &r) == FX_OK && r->bytes >= sizeof info)
+    if (card_call(FX_FILE_QUERY, 0, 0u, &r) == FX_OK && r->bytes >= sizeof info)
         for (uint32_t i = 0; i < sizeof info; ++i) ((uint8_t *)&info)[i] = r->data[i];
     card_ops = info.operations ? info.operations : 1u << FX_FILE_OPEN | 1u << FX_FILE_READ | 1u << FX_FILE_CLOSE;
     if (only_read) card_ops &= ~(1u << FX_FILE_WRITE | 1u << FX_FILE_WRITE_MODULE | 1u << FX_FILE_RENAME);
@@ -157,7 +160,7 @@ static int card_ready(void)
     card_wide = can(FX_FILE_OPEN_EXT) && !only_read;
     return 1;
 }
-int fxh_can_write(void) { return card_ready() && can(FX_FILE_WRITE); }
+int fxh_can_write(void) { return card_ready() && (can(FX_FILE_WRITE) || can(FX_FILE_WRITE_MODULE)); }
 
 static uint32_t copy(char *to, uint32_t cap, const char *from)
 {
@@ -214,7 +217,7 @@ int fxh_open(const char *path, int mode)
 {
     uint32_t i = 0;
     while (i < FILES_MAX && files[i].used) ++i;
-    if (!path || i == FILES_MAX) return -1;
+    if (!path || i == FILES_MAX || (mode == HOST_WRITE && !fxh_can_write())) return -1;
     Open *f = &files[i];
     if (!copy(f->path, sizeof f->path, path)) return -1;
     f->handle = open_path(f->path, mode == HOST_WRITE ? FX_FILE_WRITE_TRUNCATE : FX_FILE_READ_ONLY);
@@ -243,6 +246,9 @@ static int32_t move(Open *f, void *buf, uint32_t len, uint32_t write)
         if (e == FX_OK && !write) {
             if (r->bytes > len) return -1;
             for (uint32_t i = 0; i < r->bytes; ++i) ((uint8_t *)buf)[i] = r->data[i];
+            /* z63.file reports inline reads in bytes only. */
+            f->at += r->bytes;
+            return (int32_t)r->bytes;
         }
     }
     if (e != FX_OK || r->value[0] > len) return -1;
