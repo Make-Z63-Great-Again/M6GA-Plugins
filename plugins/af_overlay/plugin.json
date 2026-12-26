@@ -68,7 +68,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "toggle",
-        "note_zh": "当前仍阻塞：待 AF 模式/区域数据采集接线；仅在单点 AF 且检测到有效主体数据时绘制框线"
+        "note_zh": "已采集 AF 模式与区域；当前缺实时温度、性能和带宽数据；仅在单点 AF 且检测到有效主体数据时绘制框线"
       }
     ]
   }
