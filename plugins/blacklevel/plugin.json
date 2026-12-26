@@ -60,7 +60,8 @@
         "path_en": "Custom Settings > Monitor > Black Level",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage"
+        "control": "subpage",
+        "note_zh": "Port 0f138134 将旧槽位 12 标记为 FX_Z63_MENU_PLACE_RETIRED_12，仍在原厂监看页 2/0x193 兼容投影，待后续迁至独立槽位或真机验收"
       }
     ]
   }
