@@ -37,6 +37,7 @@ enum {
     PC_OP_RAW_CONFIGURE,
     PC_OP_RAW_STATUS,
     PC_OP_CLEAR,
+    PC_OP_CLOSE,
 };
 
 typedef struct {
@@ -65,22 +66,22 @@ static void decode_bytes(void *out, const uint8_t *bytes, uint32_t size)
 
 static void build_plan(RawPcRuntime *runtime)
 {
-    FxZ63RawPrecapturePlan *plan;
-    FxZ63RawPrecaptureInputs *in;
+    FxZ63RawPrecapturePlan *plan = &runtime->plan;
+    const FxZ63RawPrecaptureInputs *in = &runtime->inputs;
     raw_pc_quality_shadow_t shadow;
     uint32_t selected_mode = RAW_PC_FRAME_MODE_JPEG;
     uint32_t display;
-    int control;
-    int selected;
 
-    if (!runtime)
-        return;
-    in = &runtime->inputs;
-    plan = &runtime->plan;
     *plan = (FxZ63RawPrecapturePlan){0};
-    control = runtime->gate_on && in->control_on == 1u;
-    plan->valid = control ? 1u : 0u;
-    plan->control_on = control ? 1u : 0u;
+    shadow = (raw_pc_quality_shadow_t){
+        in->quality, in->compression, in->jpeg_tier, in->star
+    };
+    if (!runtime->gate_on || in->control_on != 1u ||
+        !raw_pc_stock_hsfc(in->hdr_mode, in->raw_lossless, in->release) ||
+        !raw_pc_combo_enabled(in->release, &shadow, 1) ||
+        !raw_pc_selection(in->release, in->quality, in->compression, &selected_mode))
+        return;
+    plan->valid = plan->control_on = 1u;
     plan->hdr_mode = in->hdr_mode;
     plan->raw_lossless = in->raw_lossless;
     plan->release = in->release;
@@ -88,21 +89,11 @@ static void build_plan(RawPcRuntime *runtime)
     plan->compression = in->compression;
     plan->jpeg_tier = in->jpeg_tier;
     plan->star = in->star;
-    plan->hsfc_result = raw_pc_hsfc(
-        raw_pc_stock_hsfc(in->hdr_mode, in->raw_lossless, in->release),
-        control, in->release, in->compression);
-    shadow = (raw_pc_quality_shadow_t){
-        in->quality, in->compression, in->jpeg_tier, in->star
-    };
-    plan->combo_enabled = raw_pc_combo_enabled(in->release, &shadow,
-                                                control) ? 1u : 0u;
-    selected = control && raw_pc_selection(in->release, in->quality, in->compression,
-                                &selected_mode);
-    plan->selected = selected ? 1u : 0u;
-    plan->selected_mode = selected ? selected_mode : RAW_PC_FRAME_MODE_JPEG;
+    plan->hsfc_result = raw_pc_hsfc(1u, 1, in->release, in->compression);
+    plan->combo_enabled = plan->selected = 1u;
+    plan->selected_mode = selected_mode;
     display = raw_pc_display_quality(in->release, in->quality,
-                                     in->compression, in->jpeg_tier,
-                                     control);
+                                     in->compression, in->jpeg_tier, 1);
     plan->display_valid = display != RAW_PC_DISPLAY_NONE ? 1u : 0u;
     plan->display_quality = display;
     plan->status_hsfc = plan->hsfc_result;
@@ -149,58 +140,18 @@ static int sync_ring(RawPcRuntime *runtime,
 static int evaluate_status(RawPcRuntime *runtime,
                            const FxZ63RawPrecaptureStatus *status)
 {
-    uint32_t selected_mode = RAW_PC_FRAME_MODE_JPEG;
-    uint32_t effective_hsfc;
-    uint32_t expected_mode;
-    uint32_t display = RAW_PC_DISPLAY_NONE;
-    uint32_t keys[1] = {RAW_PC_KEY_EFF_QUALITY};
-    int32_t values[1];
-    int allowed;
-    int selected;
+    const FxZ63RawPrecapturePlan *plan = &runtime->plan;
+    return runtime->gate_on && plan->valid && status->allowed == 1u &&
+        status->release == plan->release && status->quality == plan->quality &&
+        status->compression == plan->compression && status->hsfc == plan->status_hsfc &&
+        status->frame_mode == plan->status_frame_mode && sync_ring(runtime, status);
+}
 
-    if (!runtime || !status)
-        return 0;
-    allowed = runtime->gate_on && status->allowed == 1u;
-    selected = raw_pc_selection(status->release, status->quality,
-                                status->compression, &selected_mode);
-    if (selected &&
-        !(raw_pc_release_in_hsfc(status->release) &&
-          raw_pc_he_release(status->release, status->compression)))
-        return 0;
-    if (!selected)
-        selected_mode = RAW_PC_FRAME_MODE_JPEG;
-    effective_hsfc = raw_pc_hsfc(status->hsfc, allowed, status->release,
-                                 status->compression);
-    expected_mode = raw_pc_combo(effective_hsfc, selected_mode);
-    if (allowed && (status->hsfc != effective_hsfc ||
-                    status->frame_mode != expected_mode))
-        return 0;
-    if (allowed &&
-        raw_pc_exit_restore_needed(status->release, status->frame_mode))
-        return 0;
-    if (!sync_ring(runtime, status))
-        return 0;
-
-    if (allowed && selected && status->release == runtime->inputs.release &&
-        status->quality == runtime->inputs.quality &&
-        status->compression == runtime->inputs.compression) {
-        /* STATUS lacks the JPEG tier. Only compare against a matching snapshot. */
-        display = raw_pc_display_quality(status->release, status->quality,
-            status->compression, runtime->inputs.jpeg_tier, allowed);
-        if (display != runtime->plan.display_quality)
-            return 0;
-        if (raw_pc_quality_read(RAW_PC_KEY_EFF_QUALITY, status->quality,
-                                display) !=
-            (display == RAW_PC_DISPLAY_NONE ? status->quality : display))
-            return 0;
-        values[0] = (int32_t)status->quality;
-        if (raw_pc_quality_batch(0, keys, values, 1u, display) != 0)
-            return 0;
-        if (display != RAW_PC_DISPLAY_NONE &&
-            values[0] != (int32_t)display)
-            return 0;
-    }
-    return 1;
+static void clear_plan(void)
+{
+    reset_observation(&pc);
+    pc.plan = (FxZ63RawPrecapturePlan){0};
+    pc.op = PC_OP_CLEAR;
 }
 
 static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply)
@@ -215,7 +166,13 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
         if (op == PC_OP_RAW_SNAPSHOT && reply->bytes == sizeof(pc.inputs)) {
             decode_bytes(&pc.inputs, reply->data, sizeof(pc.inputs));
             build_plan(&pc);
-            pc.op = PC_OP_RAW_CONFIGURE;
+            if (pc.plan.valid) pc.op = PC_OP_RAW_CONFIGURE;
+            else if (pc.active) clear_plan();
+            return;
+        }
+        if (op == PC_OP_CLOSE) {
+            pc.raw_binding = 0u;
+            pc.active = 0u;
             return;
         }
         if (op == PC_OP_CLEAR || op == PC_OP_RAW_CONFIGURE) {
@@ -226,12 +183,16 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
         if (op == PC_OP_RAW_STATUS && reply->bytes == sizeof(FxZ63RawPrecaptureStatus)) {
             FxZ63RawPrecaptureStatus status;
             decode_bytes(&status, reply->data, sizeof(status));
-            if (!evaluate_status(&pc, &status)) reset_observation(&pc);
-            return;
+            if (evaluate_status(&pc, &status)) return;
         }
     }
-    if (reply->result == FX_STALE) pc.raw_binding = 0u;
-    reset_observation(&pc);
+    if (reply->result == FX_STALE) {
+        pc.raw_binding = 0u;
+        pc.active = 0u;
+    }
+    if (pc.raw_binding && (op == PC_OP_CLEAR || op == PC_OP_CLOSE)) pc.op = PC_OP_CLOSE;
+    else if (pc.raw_binding && (pc.active || op == PC_OP_RAW_CONFIGURE)) clear_plan();
+    else reset_observation(&pc);
     pc.retry_at = api->time_ms + 500u;
 }
 
@@ -246,35 +207,35 @@ int fenestra_module_entry(const FxModuleServices *base)
         pc = (RawPcRuntime){.owner = api->owner, .generation = api->generation};
     }
     if (api->event == FX_EVENT_STOP) pc.stopped = 1u;
-    if (pc.stopped) return 0; /* Port clears its plan on detach. Never change the saved gate. */
+    if (pc.stopped && mm2_waiting(&m2, api)) return 0;
     if (pc.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&pc.client, api, &reply);
         if (taken == FX_BUSY) return 0;
-        if (taken == FX_OK) finish_reply(api, &reply);
-        else {
+        if (taken != FX_OK) {
             pc.client.pending = 0u;
-            pc.op = PC_OP_IDLE;
-            pc.retry_at = api->time_ms + 500u;
+            reply = (FxServiceReply){.result = FX_INTEGRITY};
         }
-        return 0;
+        finish_reply(api, &reply);
+        if (!pc.stopped && pc.op != PC_OP_CLEAR) return 0;
     }
-    if (mm2_step(&m2, &pc.client, api, &k_m2_spec)) return 0;
-    if (api->time_ms < pc.retry_at) return 0;
-    pc.gate_on = m2.value_ready && m2.gate_value && m2.row_registered;
+    if (!pc.stopped && mm2_step(&m2, &pc.client, api, &k_m2_spec)) return 0;
+    pc.gate_on = !pc.stopped && m2.value_ready && m2.gate_value && m2.row_registered;
     if (!pc.gate_on) {
-        reset_observation(&pc);
-        pc.op = PC_OP_IDLE;
-        if (!pc.active || !pc.raw_binding) return 0;
-        /* Port retains valid until explicitly cleared or the binding closes. */
-        pc.plan = (FxZ63RawPrecapturePlan){0};
-        pc.op = PC_OP_CLEAR;
+        if (!pc.raw_binding) return 0;
+        if (pc.active && !pc.stopped && pc.op != PC_OP_CLOSE) clear_plan();
+        else pc.op = PC_OP_CLOSE; /* Detach also cancels the plan without changing the gate. */
+    } else if (pc.op != PC_OP_CLEAR && pc.op != PC_OP_CLOSE && api->time_ms < pc.retry_at) {
+        return 0;
     } else if (!pc.raw_binding) {
         pc.op = PC_OP_OPEN_RAW;
     } else if (pc.op == PC_OP_IDLE) {
         pc.op = PC_OP_RAW_SNAPSHOT;
     }
     switch (pc.op) {
+    case PC_OP_CLOSE:
+        (void)fx_sdk_platform(&pc.client, api, FX_BIND_CLOSE, pc.raw_binding, 0u, 0u, 0, 0u);
+        break;
     case PC_OP_OPEN_RAW:
         (void)fx_sdk_open(&pc.client, api, FX_Z63_RAW_PRECAPTURE_BINDING,
                           FX_Z63_RAW_PRECAPTURE_VERSION);

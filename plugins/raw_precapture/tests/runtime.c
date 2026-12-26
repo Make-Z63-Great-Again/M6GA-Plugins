@@ -12,7 +12,8 @@ int main(void) {
         .capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING,
         .event = FX_EVENT_TICK, .exchange = &ex};
     unsigned gate = 0, rows = 0, saves = 0, active = 0, status = 0, clears = 0;
-    for (unsigned i = 0; i < 150; ++i) {
+    unsigned closed = 0, snapshots = 0;
+    for (unsigned i = 0; i < 240; ++i) {
         api.time_ms += 100;
         assert(fenestra_module_entry(&api.base) == FX_OK);
         const FxServiceRequest *q = &ex.request;
@@ -27,16 +28,19 @@ int main(void) {
             else { assert(gate && !strcmp(name, FX_Z63_RAW_PRECAPTURE_BINDING)); r.value[0] = 3; }
             r.value[1] = FX_BIND_DEVICE;
             r.value[2] = FX_CALL_DEVICE;
+        } else if (q->arg[0] == FX_BIND_CLOSE) {
+            assert(q->arg[1] == 3 && !active && !gate);
+            ++closed;
         } else if (q->arg[1] == 1) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "raw_precapture"));
                 if (i < 12) r.result = FX_EMPTY;
-                else r.value[0] = 28; /* Deliberately different from the old fixed code. */
+                else r.value[0] = 36; /* Deliberately different from the old fixed code. */
             } else if (op == FX_Z63_GATE_PERSIST) ++saves;
             else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(g.id_code == 28);
+                assert(g.id_code == 36);
                 if (op == FX_Z63_GATE_GET) r.value[0] = gate;
                 else { assert(op == FX_Z63_GATE_SET && rows && g.value != gate); gate = g.value; }
             }
@@ -48,7 +52,7 @@ int main(void) {
                 ++rows;
                 r.value[0] = 5;
             } else if (op == 512 + FX_Z63_MENU2_EVENT) {
-                if ((!gate && !saves) || (gate && status)) {
+                if ((!gate && !saves) || (gate && status >= 2)) {
                     FxZ63Menu2Event ev = {5, FX_Z63_MENU2_CONTROL_TOGGLE, !gate, 0};
                     memcpy(r.data, &ev, sizeof(ev));
                     r.bytes = sizeof(ev);
@@ -59,19 +63,30 @@ int main(void) {
             if (op == FX_Z63_RAW_PRECAPTURE_SNAPSHOT) {
                 assert(gate);
                 FxZ63RawPrecaptureInputs in = {1, 1, 0, RAW_PC_C30, RAW_PC_TYPE_RAW, RAW_PC_COMP_HE, 2, 0};
+                ++snapshots;
+                if (snapshots == 2) in.quality = RAW_PC_TYPE_JPEG;
+                if (snapshots > 2) in.quality = RAW_PC_TYPE_RAWJPEG;
                 memcpy(r.data, &in, sizeof(in));
                 r.bytes = sizeof(in);
             } else if (op == FX_Z63_RAW_PRECAPTURE_CONFIGURE) {
                 FxZ63RawPrecapturePlan plan;
                 memcpy(&plan, q->data, sizeof(plan));
-                assert(plan.valid == gate && plan.control_on == gate);
-                if (gate) assert(plan.combo_enabled && plan.selected && plan.display_quality == RAW_PC_EFF_RAW);
-                else { assert(active); ++clears; }
-                active = gate;
+                if (plan.valid) {
+                    assert(gate && plan.control_on && plan.combo_enabled && plan.selected);
+                    assert(snapshots != 2 && (snapshots == 1 || clears == 1));
+                    assert(plan.selected_mode == (snapshots == 1 ? RAW_PC_FRAME_MODE_RAW : RAW_PC_FRAME_MODE_RAWJPEG));
+                    assert(plan.display_quality == (snapshots == 1 ? RAW_PC_EFF_RAW : 2u));
+                } else {
+                    assert(!plan.control_on && !plan.selected && !plan.combo_enabled);
+                    if (active) ++clears;
+                }
+                active = plan.valid;
             } else {
                 assert(op == FX_Z63_RAW_PRECAPTURE_STATUS && active);
                 FxZ63RawPrecaptureStatus s = {.allowed = 1, .release = RAW_PC_C30,
                     .quality = RAW_PC_TYPE_RAW, .compression = RAW_PC_COMP_HE, .frame_mode = RAW_PC_FRAME_MODE_RAW};
+                if (snapshots == 1) s.allowed = 0; /* Revoked between CONFIGURE and STATUS. */
+                else { s.quality = RAW_PC_TYPE_RAWJPEG; s.frame_mode = RAW_PC_FRAME_MODE_RAWJPEG; }
                 memcpy(r.data, &s, sizeof(s));
                 r.bytes = sizeof(s);
                 ++status;
@@ -79,7 +94,7 @@ int main(void) {
         }
         ex.reply = r;
     }
-    assert(rows == 1 && saves == 2 && status && clears == 1 && !gate && !active);
+    assert(rows == 1 && saves == 2 && status == 2 && clears == 2 && closed == 1 && !gate && !active);
     api.event = FX_EVENT_STOP;
     assert(fenestra_module_entry(&api.base) == FX_OK && ex.request.sequence == ex.reply.sequence);
     return 0;
