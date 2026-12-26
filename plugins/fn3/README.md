@@ -9,8 +9,9 @@ Nikon Z6III（C2.01）Fn1+Fn2 组合键自定义控制插件，默认关闭。�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 最低底座为 M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。还需支持 Fn3 输入回调与已校验路由。版本号或绑定成功本身不能证明支持。
 - 依赖服务：`service:camera.plugin.callback` v1、`service:camera.controls.fn3` v1
+- 每次启动和重新启用时通过 `REPORT_SIZE` 查询报告长度和路由标识。插件核对服务应答，Port 负责机型、原厂前像、三个分配键与运行中路由的验证。缺少站点表、仅返回长度的旧版服务、标识不匹配均保持关闭，不读写配置或分配。
 - 冲突插件：无
 - 闪存 / NVM：不写入；配置保存于 `FN3.CFG`（默认关闭）
 
@@ -23,22 +24,23 @@ Nikon Z6III（C2.01）Fn1+Fn2 组合键自定义控制插件，默认关闭。�
 
 ## 测试记录
 
-- 插件宿主回归用 `python -B -m unittest discover -s plugins/fn3/tests -v`，覆盖配置、无表拒绝、路由不匹配、回调、部分分配、失败回滚和重试。
-- 在配套 Port 仓运行 `python -B -m unittest tests.test_ms_fn3_debug tests.test_fn3_input -v`。设置 `FENESTRA_Z63_ORIGINAL`、`FENESTRA_LLVM_BIN` 和 `M6GA_PLUGINS_DIR` 后可回放原厂输入处理器，并在宿主内存夹具内联测插件和服务。未进行真机验收。
-- 使用配套 Port 的 `host/z63_fn3_layout.py` 校验本地原厂镜像并生成输入头，Port 构建时从同一路由生成 `fn3_sites.h`。两者均不提交。下列命令在插件仓根目录的独立 PowerShell 进程中运行，`$py` 为 Python 解释器。未提供输入头时普通编译仅得到拒绝启用的 WLM。
+- 在插件仓根目录用以下 PowerShell 命令构建。`$py` 指向 Python 3.12，`FENESTRA_SDK_DIR` 指向配套 Port。插件编译不需要原厂镜像、`CPATH` 或 `fn3_layout.h`。仅 Port 从校验后的原厂镜像生成 `fn3_sites.h`。
 
 ```powershell
-$inc = (New-Item -ItemType Directory -Force build/fn3-input-headers).FullName
-& $py -B "$env:FENESTRA_SDK_DIR/host/z63_fn3_layout.py" $env:FENESTRA_Z63_ORIGINAL "$inc/fn3_layout.h"
-if ($LASTEXITCODE) { throw 'Fn3 layout verification failed' }
-$env:CPATH = $inc
+& $py -B -m unittest discover -s plugins/fn3/tests -v
 & $py -B scripts/build_plugin.py fn3 --compile
+if ($LASTEXITCODE) { throw 'Fn3 build failed' }
+$env:FENESTRA_FN3_WLM = (Resolve-Path build/fn3/fn3.wlm).Path
+$env:M6GA_PLUGINS_DIR = (Resolve-Path plugins).Path
 ```
+
+- 在配套 Port 仓设置本地 `FENESTRA_Z63_ORIGINAL` 和 `FENESTRA_LLVM_BIN`，保留以上环境变量，运行 `& $py -B -m unittest tests.test_ms_fn3_debug tests.test_fn3_input -v`。联合测试使用内存中的设置和文件系统，覆盖受管恢复、首次分配、失败回滚、旧版应答、缺表和路由不匹配。`test_standard_wlm` 使用 Unicorn 执行标准包入口，逐次比对宿主服务请求。原厂按键处理器另行离线回放。未进行真机验收。
 
 ## 更新日志
 
 ### 未发布
 
+- [fixed] 普通 `--compile` 生成可查询配套服务的 WLM，移除对本地生成头和旧投影代码的依赖。运行时未核对通过的服务不能接收分配、配置或启用请求。
 - [fixed] 核对配套 Port 输入路由，仅在受管设置恢复成功后开启报告。保留单键，修复部分分配误清零和保存失败后无法重试。
 - [compat] 旧菜单投影头不能授权输入路径。缺少运行时功能开关仍保持关闭，等待菜单集成和真机验收。
 

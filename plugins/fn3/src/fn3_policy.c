@@ -1,9 +1,5 @@
 #include "fn3_policy.h"
 
-#define FN3_KEY_F2 UINT32_C(0x020015BF)
-#define FN3_KEY_F3 UINT32_C(0x0200182D)
-#define FN3_KEY_G2 UINT32_C(0x020015CA)
-
 static void copy_bytes(void *dst, const void *src, uint32_t bytes)
 {
     uint8_t *d = (uint8_t *)dst;

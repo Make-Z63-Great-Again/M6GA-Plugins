@@ -17,7 +17,7 @@ int main(void)
     assert(read_config(&cfg) == FX_STATE && !g.cfg_ready && !g.action_enabled);
     FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
         .service_abi = FX_SERVICE_ABI, .exchange = &ex, .capabilities = FX_SDK_CAPS};
-    unsigned polls = 0, acks = 0;
+    unsigned polls = 0, acks = 0, probes = 0;
     const uint32_t requests[] = {99u, FX_Z63_CB_FN3_BOOT, FX_Z63_CB_FN3_ARM,
         FX_Z63_CB_FN3_RESTORE, FX_Z63_CB_FN3_ROLLBACK, FX_Z63_CB_FN3_RESET};
     for (unsigned tick = 0; tick < 64; ++tick) {
@@ -26,16 +26,23 @@ int main(void)
         if (q->sequence == ex.reply.sequence) continue;
         ex.reply = (FxServiceReply){.sequence = q->sequence, .result = FX_OK};
         if (q->arg[0] == FX_BIND_OPEN) {
-            /* Without a layout, even valid requests must not open the Fn3 service. */
-            assert(!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING));
-            ex.reply.value[0] = 1;
+            if (!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING)) ex.reply.value[0] = 1;
+            else {
+                assert(!strcmp((const char *)q->data, FX_Z63_FN3_BINDING));
+                ex.reply.value[0] = 2;
+            }
+        } else if (q->arg[1] == 2) {
+            /* A Port without sites is probe-only, even for reset or restore. */
+            assert(q->arg[2] == FX_Z63_FN3_REPORT_SIZE && !q->bytes);
+            ex.reply.result = FX_CAPABILITY;
+            ++probes;
         } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_POLL) {
             if (++polls == 1) ex.reply.result = FX_EMPTY;
             else if (polls <= 1u + COUNT(requests)) {
                 ex.reply.value[0] = polls;
                 ex.reply.value[1] = requests[polls - 2u];
             } else {
-                assert(acks == COUNT(requests) && !g.fn3_opened && !g.cfg_ready);
+                assert(acks == COUNT(requests) && probes == 2 && !g.cfg_ready);
                 return 0;
             }
         } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_ACK) {

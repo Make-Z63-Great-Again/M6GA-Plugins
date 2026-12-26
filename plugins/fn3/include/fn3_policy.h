@@ -2,6 +2,11 @@
 #define M6GA_FN3_POLICY_H
 #include <stddef.h>
 #include <stdint.h>
+
+#define FN3_KEY_F2 UINT32_C(0x020015BF)
+#define FN3_KEY_F3 UINT32_C(0x0200182D)
+#define FN3_KEY_G2 UINT32_C(0x020015CA)
+
 typedef struct {
     uint8_t magic[8];
     uint8_t enabled, valid_mask, reserved[2];
