@@ -558,6 +558,12 @@ static void handle_status_reply(const FxServiceModule *api,
         reply->bytes == (uint32_t)sizeof(FxZ63PhotoEnhanceStatus)) {
         FxZ63PhotoEnhanceStatus status;
         memcpy(&status, reply->data, sizeof(status));
+        if (!(status.flags & FX_Z63_PHOTO_ENHANCE_FLAG_READY)) {
+            rt.observation_valid = rt.status_valid = 0u;
+            rt.gate_poll_ticks = rt.status_poll_ticks = 0u;
+            rt.wait_ticks = PE_RETRY_TICKS;
+            return;
+        }
         rt.env_flags = status.flags;
         rt.menu_allowed =
             (status.flags & FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED) != 0u;
@@ -704,6 +710,8 @@ static void handle_normal_reply(const FxServiceModule *api,
             rt.config_dark = PE_DARK_CURRENT_STOCK;
             rt.wait_ticks = 0u;
         } else {
+            rt.observation_valid = 0u;
+            rt.gate_poll_ticks = rt.status_poll_ticks = 0u;
             rt.wait_ticks = retry_for(reply->result);
         }
         break;

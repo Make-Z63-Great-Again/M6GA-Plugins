@@ -22,7 +22,7 @@ static FakeMenu menu;
 static uint32_t gate_on, smoothing, writes, saves, clears, save_fails, flags = ALL_FLAGS;
 static uint32_t own;                    /* Port side: setting before the first write, plus one */
 static uint8_t card[PE_ENHANCE_CFG_BYTES];
-static uint32_t card_bytes;
+static uint32_t card_bytes, reads, read_fails;
 static FxZ63PhotoEnhanceReport last;
 static uint32_t step_ms = 10u;          /* time between two calls of the module */
 static unsigned checks, failures;
@@ -75,6 +75,8 @@ static uint32_t call(const FxServiceRequest *q, FxServiceReply *a) {
         return FX_OK;
     }
     if (op == FX_Z63_PHOTO_ENHANCE_CONFIG_READ) {
+        ++reads;
+        if (read_fails) return FX_IO;
         if (!card_bytes) return FX_EMPTY;
         memcpy(a->data, card, card_bytes);
         a->bytes = card_bytes;
@@ -131,7 +133,7 @@ static void boot(uint32_t on, uint32_t camera) {
     gate_on = on;
     smoothing = camera;
     own = 0u;
-    writes = saves = clears = 0u;
+    reads = writes = saves = clears = 0u;
     flags = ALL_FLAGS;
     run(3000u);
 }
@@ -159,7 +161,23 @@ int main(void) {
 
     /* Switch off: only the switch row, nothing written. */
     boot(0u, 1u);
-    CHECK(menu.live_count == 1u && writes == 0u && saves == 0u);
+    CHECK(menu.live_count == 1u && reads == 0u && writes == 0u && saves == 0u);
+
+    /* Late APP_READY and a failed read must not hide a gate change. */
+    flags = ALL_FLAGS & ~(uint32_t)FX_Z63_PHOTO_ENHANCE_FLAG_READY;
+    gate_on = 1u;
+    run(2000u);
+    CHECK(!reads && !writes && !saves);
+    flags = ALL_FLAGS;
+    read_fails = 1u;
+    run(2000u);
+    CHECK(reads && !writes && !saves);
+    gate_on = 0u;
+    run(1500u);
+    uint32_t before = reads;
+    read_fails = 0u;
+    run(2000u);
+    CHECK(reads == before && !writes && !saves);
 
     /* Switch on, no level ever chosen: the camera stays as it is, for both
      * settings of its own. */
@@ -188,6 +206,11 @@ int main(void) {
           f == PE_FLICKER_SMOOTH_HIGH && d == PE_DARK_CURRENT_EXTENDED);
     stop();
     CHECK(smoothing == 0u && clears >= 1u);
+
+    card[0] ^= 1u;
+    boot(1u, 0u);
+    CHECK(reads == 1u && !writes && !saves && !last.active);
+    card[0] ^= 1u;
 
     /* The next start uses the saved levels; the switch off and on again too. */
     boot(1u, 0u);
