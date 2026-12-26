@@ -24,15 +24,18 @@ HARNESS = r'''
 static const uint8_t *g_data;
 static uint32_t g_len;
 static uint32_t g_pos;
+static int opened;
 
 static int m_open(const char *path, int mode) {
     (void)mode;
     if (!path || !g_data) return -1;
+    assert(!opened);
+    opened = 1;
     g_pos = 0u;
-    return 1;
+    return 0;
 }
 static int m_read(int fd, void *buf, uint32_t n) {
-    (void)fd;
+    assert(opened && fd == 0 && n <= 256u);
     if (g_pos >= g_len) return 0;
     uint32_t avail = g_len - g_pos;
     uint32_t take = n < avail ? n : avail;
@@ -41,12 +44,12 @@ static int m_read(int fd, void *buf, uint32_t n) {
     return (int)take;
 }
 static int m_seek(int fd, int64_t off) {
-    (void)fd;
+    assert(opened && fd == 0);
     if (off < 0 || (uint64_t)off > (uint64_t)g_len) return -1;
     g_pos = (uint32_t)off;
     return (int)g_pos;
 }
-static int m_close(int fd) { (void)fd; return 0; }
+static int m_close(int fd) { assert(opened && fd == 0); opened = 0; return 0; }
 
 static void put16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v & 0xffu);
@@ -101,8 +104,8 @@ int main(void) {
     h.seek = m_seek;
     h.close = m_close;
 
-    uint8_t wav[8192];
-    uint8_t pcm[288000];
+    static uint8_t wav[44u + 72001u * 4u];
+    static uint8_t pcm[288000];
 
     /* 1) 48 kHz 16-bit stereo passthrough + 192 B align + fade-out */
     g_data = wav;
@@ -133,6 +136,17 @@ int main(void) {
     /* 6) Reject non-RIFF */
     memcpy(wav, "NOPE", 4);
     assert(wav_load(&h, "SHUTTER_SOUND/BAD3.WAV", pcm, (uint32_t)sizeof(pcm)) == -2);
+
+    /* A truncated clip must release slot zero before the next full 1.5 s clip. */
+    g_len = make_wav(wav, 1u, 2u, 48000u, 16u, 72000u) - 1u;
+    assert(wav_load(&h, "short.wav", pcm, sizeof pcm) == -5);
+    for (uint32_t frames = 72000u; frames <= 72001u; ++frames) {
+        g_len = make_wav(wav, 1u, 2u, 48000u, 16u, frames);
+        assert(wav_load(&h, "full.wav", pcm, sizeof pcm) == (int64_t)sizeof pcm);
+        assert(!opened && g_pos == 44u + sizeof pcm);
+        assert(!memcmp(pcm, wav + 44u, sizeof pcm - 32u * 4u));
+        assert(!memcmp(pcm + sizeof pcm - 4u, "\0\0\0\0", 4u));
+    }
 
     printf("SHUTTER WAV & ABI HOST PASS\n");
     return 0;
