@@ -37,9 +37,10 @@
     "order": 30,
     "title_zh": "照片增强",
     "title_en": "Photo enhance",
-    "help_zh": "曝光平滑与暗电流控制",
-    "help_en": "Smooth exposure, dark current"
+    "help_zh": "优化延时曝光过渡与长曝降噪结束估算。",
+    "help_en": "Smooth timelapse & NR ETA."
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 12288
+  "user_stack_bytes": 12288,
+  "min_port_version": "v0.4.0-alpha.3"
 }

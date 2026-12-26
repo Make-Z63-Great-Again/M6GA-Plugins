@@ -34,11 +34,12 @@
     "order": 30,
     "title_zh": "格卡保护",
     "title_en": "Safe format",
-    "help_zh": "格式化时保留插件文件夹",
-    "help_en": "Keep plugins when formatting"
+    "help_zh": "格卡时保留扩展插件文件夹，只清空素材。",
+    "help_en": "Keep plugins on format."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

@@ -227,6 +227,8 @@ static int queue_menu_reg(const FxServiceModule *api)
         row.order = 10;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_title_zh);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_title_en);
+        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关静态照片暗部基准校正，排查暗部偏色。");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle stills black level.");
     } else if (m2_step == 1u) {
         copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.off");
         row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
@@ -234,6 +236,8 @@ static int queue_menu_reg(const FxServiceModule *api)
         row.order = 10;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt0_zh);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt0_en);
+        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"关闭校正，使用相机默认暗部处理。");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Use camera default black level.");
         row.option_count = 2u;
         copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_zh);
         copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_en);
@@ -245,6 +249,8 @@ static int queue_menu_reg(const FxServiceModule *api)
         row.order = 20;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt1_zh);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt1_en);
+        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"启用静态照片的暗部基准校正。");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Enable stills black level.");
         row.option_count = 2u;
         copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt1_zh);
         copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt1_en);

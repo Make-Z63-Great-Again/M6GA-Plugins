@@ -39,10 +39,11 @@
     "order": 120,
     "title_zh": "Z63 配置菜单",
     "title_en": "Z63 Config Menu",
-    "help_zh": "查看与管理卡内扩展配置参数",
-    "help_en": "Manage card extension settings"
+    "help_zh": "查看和调整卡上扩展设置，仅本次开机生效。",
+    "help_en": "Edit card plugin settings."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

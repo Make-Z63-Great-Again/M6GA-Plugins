@@ -38,9 +38,10 @@
     "order": 10,
     "title_zh": "照片画幅工具",
     "title_en": "Photo tools",
-    "help_zh": "调整照片画幅与色调设置",
-    "help_en": "Adjust photo framing and tone"
+    "help_zh": "扩展照片画幅裁剪比例与色调设置。",
+    "help_en": "Extra photo crops and tone."
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 16384
+  "user_stack_bytes": 16384,
+  "min_port_version": "v0.4.0-alpha.3"
 }

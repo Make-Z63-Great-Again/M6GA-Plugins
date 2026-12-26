@@ -72,8 +72,8 @@ static FxResult add_row(const FxServiceModule *api, int status)
         row.control = FX_Z63_MENU2_CONTROL_STATUS;
         text_copy(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"电池电量");
         text_copy(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"Battery level");
-        text_copy(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"已停写时，扩展功能不新建文件");
-        text_copy(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Also shows files on hold");
+        text_copy(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"显示供电与电量；停写时不新建文件。");
+        text_copy(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Power source and hold state.");
         row.option_count = 1u;
         bytes_copy(row.options[0], g.text, sizeof(g.text));
         bytes_copy(g.shown, g.text, sizeof(g.text));
@@ -81,8 +81,8 @@ static FxResult add_row(const FxServiceModule *api, int status)
         row.control = FX_Z63_MENU2_CONTROL_CHOICE;
         text_copy(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"电池防护");
         text_copy(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"Battery guard");
-        text_copy(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"电量低时扩展功能不再新建文件，不影响拍摄");
-        text_copy(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Low battery: no plugin files");
+        text_copy(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"电量低时暂停写入插件文件，不影响拍摄。");
+        text_copy(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Pause files when battery low.");
         row.option_count = BG_CHOICES;
         bytes_copy(row.options, options, sizeof(options));
         row.value = g.choice;

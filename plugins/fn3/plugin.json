@@ -31,5 +31,15 @@
     "group": "controls"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 12288
+  "user_stack_bytes": 12288,
+  "menu": {
+    "id": "fn3.gate",
+    "place": "cat_assist",
+    "order": 50,
+    "title_zh": "Fn3 组合键",
+    "title_en": "Fn3 combo key",
+    "help_zh": "同时按 Fn1+Fn2 作为第三个自定义按键。",
+    "help_en": "Fn1+Fn2 combo as Fn3 key."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

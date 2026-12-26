@@ -43,7 +43,8 @@
     "order": 100,
     "title_zh": "参考线解锁",
     "title_en": "Framing grid",
-    "help_zh": "解锁更多实时取景参考线",
-    "help_en": "Unlock extra framing grid displays"
-  }
+    "help_zh": "解锁更多取景网格线，方便对齐水平与比例。",
+    "help_en": "Extra framing grid styles."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

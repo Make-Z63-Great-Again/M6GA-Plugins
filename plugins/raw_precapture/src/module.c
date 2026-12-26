@@ -20,8 +20,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 5,
     .title_zh = u"RAW 预拍摄",
     .title_en = u"RAW Pre-Capture",
-    .help_zh = u"高速连拍前缓存 RAW 照片",
-    .help_en = u"Buffer RAW frames before burst",
+    .help_zh = u"半按快门提前缓存 RAW，留住按下前瞬间。",
+    .help_en = u"Buffer RAW pre-capture.",
 };
 
 /* Z6III C2.01 catalog identity for Z63_FEATURE_RAW_PRECAPTURE. */

@@ -44,7 +44,8 @@
     "order": 100,
     "title_zh": "人脸登记",
     "title_en": "Face registration",
-    "help_zh": "登记并优先对焦指定人脸",
-    "help_en": "Register faces and prioritize AF"
-  }
+    "help_zh": "登记常拍的人脸，合影时优先对焦该人物。",
+    "help_en": "Prioritize registered faces."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

@@ -30,5 +30,15 @@
     "description": "EL0 驻卡 FDBG v2 与卡 FS 业务插件（Port 仅提供精简特权接口，默认关闭，不写 Flash/NVM）",
     "default": false,
     "group": "debug"
-  }
+  },
+  "menu": {
+    "id": "dbgbridge.gate",
+    "place": "cat_debug",
+    "order": 10,
+    "title_zh": "调试桥",
+    "title_en": "Debug bridge",
+    "help_zh": "连接电脑调试查看日志，平时拍摄保持关闭。",
+    "help_en": "PC debug link; keep off."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

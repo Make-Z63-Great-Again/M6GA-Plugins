@@ -115,6 +115,8 @@ void vcl_menu_fill_log(FxZ63Menu2Row *row, uint32_t value)
     row->control = FX_Z63_MENU2_CONTROL_CHOICE;
     PUT_TEXT(row->title_zh, u"Log 格式");
     PUT_TEXT(row->title_en, u"Log format");
+    PUT_TEXT(row->help_zh, u"选视频 Log 曲线并开启预览还原效果。");
+    PUT_TEXT(row->help_en, u"Video Log curve & LUT view.");
     fill_log_options(row->options);
     row->option_count = 3u;
     row->value = clamp_log(value);
@@ -146,6 +148,8 @@ void vcl_menu_fill_va(FxZ63Menu2Row *row, uint32_t value)
     row->control = FX_Z63_MENU2_CONTROL_CHOICE;
     PUT_TEXT(row->title_zh, u"预览辅助");
     PUT_TEXT(row->title_en, u"View assist");
+    PUT_TEXT(row->help_zh, u"在监看画面上开启 Log 还原或 LUT 预览。");
+    PUT_TEXT(row->help_en, u"Enable Log/LUT view assist.");
     fill_va_options(row->options);
     row->option_count = 4u;
     row->value = clamp_va(value);
@@ -181,6 +185,8 @@ void vcl_menu_fill_sub(FxZ63Menu2Row *row, uint32_t which, uint32_t value)
         row->control = FX_Z63_MENU2_CONTROL_LIST;
         PUT_TEXT(row->title_zh, u"3D LUT 文件");
         PUT_TEXT(row->title_en, u"3D LUT file");
+        PUT_TEXT(row->help_zh, u"从存储卡选择要应用的 3D LUT 文件。");
+        PUT_TEXT(row->help_en, u"Pick a card 3D LUT file.");
         row->option_count = 0u;
         row->value = value < FX_Z63_MENU2_LIST_MAX ? value : 0u;
         break;
@@ -189,6 +195,8 @@ void vcl_menu_fill_sub(FxZ63Menu2Row *row, uint32_t which, uint32_t value)
         row->control = FX_Z63_MENU2_CONTROL_CHOICE;
         PUT_TEXT(row->title_zh, u"强度");
         PUT_TEXT(row->title_en, u"Strength");
+        PUT_TEXT(row->help_zh, u"调节 LUT 预览效果的强弱比例。");
+        PUT_TEXT(row->help_en, u"Adjust LUT preview strength.");
         fill_sub_options(which, row->options);
         row->option_count = 4u;
         row->value = value < 4u ? value : 0u;
@@ -198,6 +206,8 @@ void vcl_menu_fill_sub(FxZ63Menu2Row *row, uint32_t which, uint32_t value)
         row->control = FX_Z63_MENU2_CONTROL_CHOICE;
         PUT_TEXT(row->title_zh, u"类型");
         PUT_TEXT(row->title_en, u"Type");
+        PUT_TEXT(row->help_zh, u"选择 LUT 使用的色彩处理类型。");
+        PUT_TEXT(row->help_en, u"Choose LUT processing type.");
         fill_sub_options(which, row->options);
         row->option_count = 2u;
         row->value = value < 2u ? value : 0u;
@@ -207,6 +217,8 @@ void vcl_menu_fill_sub(FxZ63Menu2Row *row, uint32_t which, uint32_t value)
         row->control = FX_Z63_MENU2_CONTROL_CHOICE;
         PUT_TEXT(row->title_zh, u"路线");
         PUT_TEXT(row->title_en, u"Route");
+        PUT_TEXT(row->help_zh, u"选择预览画面应用 LUT 的位置。");
+        PUT_TEXT(row->help_en, u"Choose LUT apply route.");
         fill_sub_options(which, row->options);
         row->option_count = 4u;
         row->value = value < 4u ? value : 3u;
@@ -216,6 +228,8 @@ void vcl_menu_fill_sub(FxZ63Menu2Row *row, uint32_t which, uint32_t value)
         row->control = FX_Z63_MENU2_CONTROL_CHOICE;
         PUT_TEXT(row->title_zh, u"照片联动");
         PUT_TEXT(row->title_en, u"Photo link");
+        PUT_TEXT(row->help_zh, u"拍照时是否同时联动应用此色彩设置。");
+        PUT_TEXT(row->help_en, u"Link color setting to photos.");
         fill_sub_options(which, row->options);
         row->option_count = 2u;
         row->value = value < 2u ? value : 0u;

@@ -36,11 +36,12 @@
     "order": 30,
     "title_zh": "变形镜头监看",
     "title_en": "Desqueeze",
-    "help_zh": "按镜头倍率还原宽画幅",
-    "help_en": "Desqueeze anamorphic preview"
+    "help_zh": "变形宽银幕镜头按倍率还原正常取景比例。",
+    "help_en": "Desqueeze anamorphic view."
   },
   "always_keep": true,
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

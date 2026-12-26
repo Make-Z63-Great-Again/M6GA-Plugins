@@ -13,8 +13,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 10,
     .title_zh = u"照片画幅工具",
     .title_en = u"Photo tools",
-    .help_zh = u"调整照片画幅与色调设置",
-    .help_en = u"Adjust photo framing and tone",
+    .help_zh = u"扩展照片画幅裁剪比例与色调设置。",
+    .help_en = u"Extra photo crops and tone.",
 };
 
 #ifdef FX_FREESTANDING

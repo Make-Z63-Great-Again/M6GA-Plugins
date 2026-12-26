@@ -39,9 +39,10 @@
     "order": 10,
     "title_zh": "动作数据导出",
     "title_en": "Gyro sidecar",
-    "help_zh": "录像时另存机身转动数据",
-    "help_en": "Save gyro data alongside video"
+    "help_zh": "录像时记录机身抖动数据，便于后期增稳。",
+    "help_en": "Save gyro data for video."
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 16384
+  "user_stack_bytes": 16384,
+  "min_port_version": "v0.4.0-alpha.3"
 }

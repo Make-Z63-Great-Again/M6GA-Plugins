@@ -50,7 +50,8 @@
     "order": 100,
     "title_zh": "显示风格",
     "title_en": "Display style",
-    "help_zh": "切换界面主题与中文字体",
-    "help_en": "Switch UI theme and CJK font"
-  }
+    "help_zh": "切换菜单配色主题与自定义中文字体。",
+    "help_en": "Switch theme & CJK font."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

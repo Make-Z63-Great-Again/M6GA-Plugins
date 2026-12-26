@@ -70,8 +70,8 @@ int main(void)
         static const uint16_t title_en[] = u"Log format";
         check(text_eq(row.title_zh, title_zh, FX_Z63_MENU2_TEXT_UTF16) &&
               text_eq(row.title_en, title_en, FX_Z63_MENU2_TEXT_UTF16) &&
-              row.help_zh[0] == 0u && row.help_en[0] == 0u,
-              "video_color_lut row has a title and no text hint");
+              row.help_zh[0] != 0u && row.help_en[0] != 0u,
+              "video_color_lut row has a title and plain help text");
         check(ascii_eq(row.options[0], FX_Z63_MENU2_OPTION_UTF16, "N-Log") &&
               ascii_eq(row.options[1], FX_Z63_MENU2_OPTION_UTF16, "S-Log3") &&
               ascii_eq(row.options[2], FX_Z63_MENU2_OPTION_UTF16, "Log3G10"),
@@ -112,8 +112,8 @@ int main(void)
         check(menu2_registry_validate(&row),
               "video_color_lut own-page row passes menu v2 validation");
         check(row.place == FX_Z63_MENU_PLACE_OWN_PAGE &&
-              row.help_zh[0] == 0u && row.help_en[0] == 0u,
-              "video_color_lut own-page row lives on own page with no hint text");
+              row.help_zh[0] != 0u && row.help_en[0] != 0u,
+              "video_color_lut own-page row lives on own page with help text");
         check(menu2_registry_add(3u, &row),
               "video_color_lut own-page row installs");
     }

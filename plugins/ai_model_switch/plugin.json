@@ -32,5 +32,15 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "period_ms": 100
+  "period_ms": 100,
+  "menu": {
+    "id": "ai_model.gate",
+    "place": "cat_focus",
+    "order": 30,
+    "title_zh": "AI 对焦模型",
+    "title_en": "AI AF model",
+    "help_zh": "切换主体识别模型，按拍摄题材选识别效果。",
+    "help_en": "Switch AF detection model."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

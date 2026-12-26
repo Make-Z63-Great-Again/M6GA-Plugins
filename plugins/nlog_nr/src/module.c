@@ -21,8 +21,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 20,
     .title_zh = u"N-Log 降噪",
     .title_en = u"N-Log NR",
-    .help_zh = u"调节 N-Log 高感降噪强度",
-    .help_en = u"Adjust N-Log high ISO NR",
+    .help_zh = u"调节 N-Log 视频高感降噪强度。",
+    .help_en = u"Adjust N-Log high ISO NR.",
 };
 
 /* Z6III C2.01 catalog identity for item51.nlog_nr. */

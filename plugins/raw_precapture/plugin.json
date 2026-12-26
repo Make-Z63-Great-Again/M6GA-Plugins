@@ -38,11 +38,12 @@
     "order": 5,
     "title_zh": "RAW 预拍摄",
     "title_en": "RAW Pre-Capture",
-    "help_zh": "高速连拍前缓存 RAW 照片",
-    "help_en": "Buffer RAW frames before burst"
+    "help_zh": "半按快门提前缓存 RAW，留住按下前瞬间。",
+    "help_en": "Buffer RAW pre-capture."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

@@ -11,8 +11,8 @@ static const M6gaMenu2Spec k_row = {
     .order = 6,
     .title_zh = u"C40 连拍",
     .title_en = u"C40 Burst",
-    .help_zh = u"C60 改为每秒约 40 张",
-    .help_en = u"C60 shoots about 40 fps",
+    .help_zh = u"将 C60 高速连拍调整为约 40 张/秒。",
+    .help_en = u"Set C60 burst to ~40 fps.",
 };
 
 static M6gaMenu2Toggle menu;

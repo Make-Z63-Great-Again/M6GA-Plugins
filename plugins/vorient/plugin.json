@@ -44,7 +44,8 @@
     "order": 100,
     "title_zh": "视频方向数据",
     "title_en": "Video direction",
-    "help_zh": "写入或覆盖视频方向元数据",
-    "help_en": "Write or override video orientation"
-  }
+    "help_zh": "给竖拍视频写入方向标记，导入自动竖放。",
+    "help_en": "Tag vertical video orient."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

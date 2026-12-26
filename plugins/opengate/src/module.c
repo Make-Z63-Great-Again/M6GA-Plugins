@@ -22,8 +22,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 60,
     .title_zh = u"Open Gate 3:2",
     .title_en = u"Open Gate 3:2",
-    .help_zh = u"使用完整 3:2 画幅录像",
-    .help_en = u"Record full 3:2 sensor area",
+    .help_zh = u"使用完整 3:2 面积录像，方便横竖屏裁剪。",
+    .help_en = u"Full 3:2 open gate video.",
 };
 
 #include <stdint.h>

@@ -38,11 +38,12 @@
     "order": 25,
     "title_zh": "构图辅助",
     "title_en": "Frame guide",
-    "help_zh": "在实时显示上显示构图线",
-    "help_en": "Guide lines over live view"
+    "help_zh": "在取景画面显示比例框线，方便构图与裁剪。",
+    "help_en": "Show frame guides on view."
   },
   "always_keep": true,
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "optimize": "z"
+  "optimize": "z",
+  "min_port_version": "v0.4.0-alpha.3"
 }

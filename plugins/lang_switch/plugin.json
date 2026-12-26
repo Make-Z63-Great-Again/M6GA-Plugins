@@ -43,7 +43,8 @@
     "order": 100,
     "title_zh": "语言切换",
     "title_en": "Language",
-    "help_zh": "切换机身菜单显示语言",
-    "help_en": "Switch camera menu language"
-  }
+    "help_zh": "切换菜单语言，并可临时解锁更多隐藏语言。",
+    "help_en": "Switch or unlock languages."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

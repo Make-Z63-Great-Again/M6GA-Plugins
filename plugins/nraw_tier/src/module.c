@@ -140,11 +140,15 @@ static int queue_reg_menu(const FxServiceModule *api, uint32_t idx) {
         row.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_parent_zh);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_parent_en);
+        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"选择 N-RAW 压缩档位，平衡画质与容量。");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Pick N-RAW quality tier.");
     } else {
         row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
         row.control = FX_Z63_MENU2_CONTROL_RADIO;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_titles_zh[idx - 1u]);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_titles_en[idx - 1u]);
+        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"为该 N-RAW 规格单独选择压缩画质档位。");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Set tier for this N-RAW mode.");
         fill_options(row.options);
         row.option_count = 3u;
         row.value = desired_row_val(idx - 1u);

@@ -34,11 +34,12 @@
     "order": 6,
     "title_zh": "C40 连拍",
     "title_en": "C40 Burst",
-    "help_zh": "C60 改为每秒约 40 张",
-    "help_en": "C60 shoots about 40 fps"
+    "help_zh": "将 C60 高速连拍调整为约 40 张/秒。",
+    "help_en": "Set C60 burst to ~40 fps."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

@@ -36,12 +36,13 @@
     "order": 20,
     "title_zh": "N-RAW 画质",
     "title_en": "N-RAW quality",
-    "help_zh": "调节 N-RAW 录制画质档位",
-    "help_en": "Adjust N-RAW quality tier"
+    "help_zh": "选择 N-RAW 压缩档位，平衡画质与容量。",
+    "help_en": "Pick N-RAW quality tier."
   },
   "always_keep": true,
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

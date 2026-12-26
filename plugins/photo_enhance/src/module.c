@@ -20,8 +20,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 30,
     .title_zh = u"照片增强",
     .title_en = u"Photo enhance",
-    .help_zh = u"曝光平滑与暗电流控制",
-    .help_en = u"Smooth exposure, dark current",
+    .help_zh = u"优化延时曝光过渡与长曝降噪结束估算。",
+    .help_en = u"Smooth timelapse & NR ETA.",
 };
 
 #ifdef FX_FREESTANDING

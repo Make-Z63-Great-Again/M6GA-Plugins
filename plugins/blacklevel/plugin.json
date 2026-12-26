@@ -36,11 +36,12 @@
     "order": 10,
     "title_zh": "黑电平静态",
     "title_en": "Black level",
-    "help_zh": "开启或关闭静态黑电平校正",
-    "help_en": "Enable stills black level"
+    "help_zh": "开关静态照片暗部基准校正，排查暗部偏色。",
+    "help_en": "Toggle stills black level."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

@@ -177,6 +177,8 @@ static int submit_ui_put(const FxServiceModule *api)
         row.order = 50;
         copy_u16_r3d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_r3d_title_zh);
         copy_u16_r3d(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_r3d_title_en);
+        copy_u16_r3d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开启 R3D NE 视频格式，扩大调色空间。");
+        copy_u16_r3d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Enable R3D NE recording.");
         row.value = current_enabled ? 1u : 0u;
         row.visible = 1u;
         row.enabled = 1u;

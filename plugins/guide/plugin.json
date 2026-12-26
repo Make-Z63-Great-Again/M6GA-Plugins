@@ -45,7 +45,8 @@
     "order": 100,
     "title_zh": "手持辅助",
     "title_en": "Handheld guide",
-    "help_zh": "显示手持稳定性与方向提示",
-    "help_en": "Show handheld stability guide"
-  }
+    "help_zh": "显示手持抖动与方向提示，帮助端稳相机。",
+    "help_en": "Handheld stability prompts."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

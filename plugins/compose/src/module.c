@@ -47,12 +47,15 @@ static const struct {
 } row_text[ROWS] = {
     /* the first one's id is also in plugin.json: the Port shows a switch in its place while the plugin is not loaded */
     {"compose.menu", FX_Z63_MENU_PLACE_CAT_VIDEO, FX_Z63_MENU2_CONTROL_SUBPAGE, u"构图辅助", u"Frame guide",
-     u"在实时显示上显示构图线", u"Guide lines over live view"},
-    {"compose.on", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_TOGGLE, u"显示构图线", u"Show guide", u"", u""},
-    {"compose.frame", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_LIST, u"框线", u"Frame lines", u"", u""},
-    {"compose.cross", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_TOGGLE, u"中心准星", u"Centre cross", u"", u""},
+     u"在取景画面显示比例框线，方便构图与裁剪。", u"Show frame guides on view."},
+    {"compose.on", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_TOGGLE, u"显示构图线", u"Show guide",
+     u"开启或关闭画面构图框线。", u"Show or hide framing guide lines."},
+    {"compose.frame", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_LIST, u"框线", u"Frame lines",
+     u"选择电影或社交媒体画幅比例。", u"Choose aspect ratio frame lines."},
+    {"compose.cross", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_TOGGLE, u"中心准星", u"Centre cross",
+     u"在画面正中显示中心准星。", u"Show a cross mark at the center."},
     {"compose.auto_v", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_TOGGLE, u"自动竖屏", u"Auto vertical",
-     u"竖拍时自动显示9:16框与4:5参考线", u"9:16 + 4:5 guide when held vertical"},
+     u"竖拍时自动显示 9:16 框线与参考线。", u"Auto 9:16 guide in vertical."},
 };
 static uint32_t row_value(uint32_t row)
 {

@@ -46,7 +46,8 @@
     "order": 100,
     "title_zh": "快门声",
     "title_en": "Shutter sound",
-    "help_zh": "自定义快门声音与播放模式",
-    "help_en": "Custom shutter sound and playback"
-  }
+    "help_zh": "更换自定义快门声音与播放方式。",
+    "help_en": "Custom shutter sound mode."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

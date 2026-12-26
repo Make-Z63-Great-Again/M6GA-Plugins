@@ -14,8 +14,8 @@ static const M6gaMenu2Spec k_row = {
     .order = 30,
     .title_zh = u"格卡保护",
     .title_en = u"Safe format",
-    .help_zh = u"格式化时保留插件文件夹",
-    .help_en = u"Keep plugins when formatting",
+    .help_zh = u"格卡时保留扩展插件文件夹，只清空素材。",
+    .help_en = u"Keep plugins on format.",
 };
 
 static M6gaMenu2Toggle menu;

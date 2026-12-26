@@ -49,8 +49,8 @@ void cfgmenu_menu_row(FxZ63Menu2Row *row, uint32_t value)
     row->control = FX_Z63_MENU2_CONTROL_TOGGLE;
     PUT_TEXT(row->title_zh, u"Z63 配置菜单");
     PUT_TEXT(row->title_en, u"Z63 Config Menu");
-    PUT_TEXT(row->help_zh, u"查看与管理卡内扩展配置参数");
-    PUT_TEXT(row->help_en, u"Manage card extension settings");
+    PUT_TEXT(row->help_zh, u"查看和调整卡上扩展设置，仅本次开机生效。");
+    PUT_TEXT(row->help_en, u"Edit card plugin settings.");
     row->option_count = 0u;
     row->value = value ? 1u : 0u;
     row->visible = 1u;

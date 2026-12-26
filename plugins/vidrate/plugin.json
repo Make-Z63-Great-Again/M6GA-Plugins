@@ -49,7 +49,8 @@
     "order": 100,
     "title_zh": "录像码率",
     "title_en": "Movie data rate",
-    "help_zh": "调整 H.265/ProRes 录像码率",
-    "help_en": "Adjust H.265/ProRes movie data rate"
-  }
+    "help_zh": "调整 H.265/ProRes 码率，平衡画质与时长。",
+    "help_en": "Adjust movie bitrate."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }

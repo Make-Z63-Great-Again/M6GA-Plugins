@@ -37,10 +37,11 @@
     "order": 40,
     "title_zh": "电池防护",
     "title_en": "Battery guard",
-    "help_zh": "电量低时扩展功能不再新建文件，不影响拍摄",
-    "help_en": "Low battery: no plugin files"
+    "help_zh": "电量低时暂停写入插件文件，不影响正常拍摄。",
+    "help_en": "Pause files when battery low."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

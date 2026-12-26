@@ -38,10 +38,11 @@
     "order": 60,
     "title_zh": "Open Gate 3:2",
     "title_en": "Open Gate 3:2",
-    "help_zh": "使用完整 3:2 画幅录像",
-    "help_en": "Record full 3:2 sensor area"
+    "help_zh": "使用完整 3:2 面积录像，方便横竖屏裁剪。",
+    "help_en": "Full 3:2 open gate video."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "period_ms": 100
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.3"
 }

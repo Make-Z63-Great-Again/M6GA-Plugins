@@ -108,6 +108,18 @@ def validate_manifest(plugin_dir: Path) -> dict:
                 raise SystemExit(
                     f"build: {pid} invalid {field}={val!r} (expected int in {lo}..{hi}, align={align})"
                 )
+    if "min_port_version" in manifest and manifest["min_port_version"] is not None:
+        mpv = manifest["min_port_version"]
+        if not isinstance(mpv, str) or not re.fullmatch(
+            r"[vV]?(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
+            r"\.(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
+            r"\.(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
+            r"(?:-(?:alpha|beta|rc)\.(?:[1-9]|[1-5][0-9]|6[0-3]))?",
+            mpv.strip(),
+        ) or re.fullmatch(r"[vV]?0\.0\.0", mpv.strip()):
+            raise SystemExit(
+                f"build: {pid} invalid min_port_version={mpv!r} (expected SemVer e.g. 'v0.4.0-alpha.3')"
+            )
     return manifest
 
 
@@ -214,7 +226,7 @@ def validate_sdk_dir() -> Path | None:
 
 def add_menu_fields(path: Path, manifest: dict) -> None:
     built = load_json(path)
-    for field in ("switch", "menu", "always_keep"):
+    for field in ("switch", "menu", "always_keep", "min_port_version"):
         if manifest.get(field) is not None:
             built[field] = manifest[field]
     path.write_text(
@@ -251,6 +263,8 @@ def compile_plugin(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
         cmd += ["--simd"]
     if manifest.get("optimize"):
         cmd += ["--optimize", str(manifest["optimize"])]
+    if manifest.get("min_port_version"):
+        cmd += ["--min-port-version", str(manifest["min_port_version"]).strip()]
     for field, flag in (
         ("native_stack_bytes", "--native-stack-bytes"),
         ("user_stack_bytes", "--user-stack-bytes"),

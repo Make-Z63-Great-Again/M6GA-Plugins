@@ -36,5 +36,15 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "optimize": "z"
+  "optimize": "z",
+  "menu": {
+    "id": "af_overlay.gate",
+    "place": "cat_focus",
+    "order": 20,
+    "title_zh": "单点 AF 主体叠加",
+    "title_en": "AF subject box",
+    "help_zh": "单点对焦时显示主体识别框，看清认出的目标。",
+    "help_en": "Show AF subject boxes."
+  },
+  "min_port_version": "v0.4.0-alpha.3"
 }
