@@ -1,110 +1,160 @@
 /* Framing Grid Unlock (参考线解锁) as a portable Fenestra module (grid_unlock.wlm), Nikon Z6III C2.01.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
- * Uses camera.display.grid v1 (session-only RAM override, zero NVM/Flash writes).
+ * Uses camera.display.grid v1 (GRID_SET_UNLOCK): unlocks all 9 grids directly in Nikon's native
+ * d16 (photo) and g17 (video) menus, with zero NVM/Flash writes.
  * Rows:
- *   0  "拍照参考线: ..."   OK cycles: 机身默认 / 3x3 / 4x4 / 2.35:1 / 1.85:1 / 5:4 / 4:3 / 1:1 / 16:9 / 90%
- *   1  "视频参考线: ..."   OK cycles the same 10 choices independently
- *   2  "状态: ..."
- * Choice is saved in GRID.CFG (two characters: '_' = off, '0'..'8' = grid, followed by CRLF).
+ *   0  "参考线解锁: 开启" / "参考线解锁: 关闭"   OK toggles ON/OFF
+ *   1  "状态: ..."
+ * Config GRID.CFG format: "<0|1> <p> <v>\r\n" where <p>/<v> is '_' (default) or '0'..'8'.
  */
 #include "fxhost.h"
 #include "port_grid.h"
 
 static uint64_t port;
 static GridStatus now = {GRID_OFF, GRID_OFF, GRID_FAILED, 0u};
+static int unsupported_port;
 
-static const char *const grid_names[GRID_COUNT + 1u] = {
-    "机身默认", "3x3", "4x4", "2.35:1", "1.85:1", "5:4", "4:3", "1:1", "16:9", "90%"
-};
-
-static uint32_t idx_to_sel(uint32_t idx) { return idx == 0u ? GRID_OFF : (idx - 1u); }
-
-static int ask(uint32_t op, const void *data, uint32_t bytes)
+static int ask(uint32_t op, const void *data, uint32_t bytes, FxResult *err_out)
 {
-    const FxServiceReply *r;
+    const FxServiceReply *r = 0;
     const FxResult e = fxh_call(port, op, data, bytes, &r);
+    if (err_out) *err_out = e;
     if (e != FX_OK || !r || r->bytes < sizeof now) return 0;
     for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
     return 1;
 }
 
-static int apply(uint32_t p_idx, uint32_t v_idx)
+static int apply_unlock(int enable, uint32_t photo, uint32_t video)
 {
-    const GridSet q = {idx_to_sel(p_idx), idx_to_sel(v_idx)};
-    if (ask(GRID_SET, &q, (uint32_t)sizeof q) && now.photo == q.photo && now.video == q.video)
-        return 1;
-    (void)ask(GRID_STATUS, 0, 0u);
+    const GridUnlock q = {
+        .enable = enable ? 1u : 0u,
+        .photo = photo < GRID_COUNT ? photo : GRID_OFF,
+        .video = video < GRID_COUNT ? video : GRID_OFF,
+        .reserved = 0u
+    };
+    FxResult e = FX_OK;
+    if (ask(GRID_SET_UNLOCK, &q, (uint32_t)sizeof q, &e)) {
+        unsupported_port = 0;
+        return now.unlocked == (enable ? 1u : 0u);
+    }
+    if (e == FX_ARGUMENT) {
+        unsupported_port = 1;
+        return 0;
+    }
+    (void)ask(GRID_STATUS, 0, 0u, 0);
     return 0;
 }
 
-static void load_cfg(uint32_t *p_idx, uint32_t *v_idx)
+static void load_cfg(int *enabled_out, uint32_t *photo_out, uint32_t *video_out)
 {
-    char b[8];
-    *p_idx = 0u;
-    *v_idx = 0u;
-    const int n = fxh_load("GRID.CFG", b, sizeof b);
-    if (n >= 1 && b[0] >= '0' && b[0] <= '8') *p_idx = (uint32_t)(b[0] - '0') + 1u;
-    if (n >= 2 && b[1] >= '0' && b[1] <= '8') *v_idx = (uint32_t)(b[1] - '0') + 1u;
+    *enabled_out = 0;
+    *photo_out = GRID_OFF;
+    *video_out = GRID_OFF;
+
+    char b[16];
+    const int n = fxh_load("GRID.CFG", b, (uint32_t)sizeof b);
+    if (n >= 5 && (b[0] == '0' || b[0] == '1') && b[1] == ' ' && b[3] == ' ') {
+        *enabled_out = (b[0] == '1') ? 1 : 0;
+        if (b[2] >= '0' && b[2] <= '8') *photo_out = (uint32_t)(b[2] - '0');
+        if (b[4] >= '0' && b[4] <= '8') *video_out = (uint32_t)(b[4] - '0');
+        return;
+    }
+    /* Legacy 2-char format "<p><v>\r\n": treat non-default selection as enabled. */
+    if (n >= 2 &&
+        (b[0] == '_' || (b[0] >= '0' && b[0] <= '8')) &&
+        (b[1] == '_' || (b[1] >= '0' && b[1] <= '8'))) {
+        if (b[0] >= '0' && b[0] <= '8') *photo_out = (uint32_t)(b[0] - '0');
+        if (b[1] >= '0' && b[1] <= '8') *video_out = (uint32_t)(b[1] - '0');
+        *enabled_out = (*photo_out < GRID_COUNT || *video_out < GRID_COUNT) ? 1 : 0;
+    }
 }
 
-static void save_cfg(uint32_t p_idx, uint32_t v_idx)
+static void save_cfg(int enabled, uint32_t photo, uint32_t video)
 {
-    const char c[4] = {
-        p_idx ? (char)('0' + (p_idx - 1u)) : '_',
-        v_idx ? (char)('0' + (v_idx - 1u)) : '_',
-        '\r', '\n'
+    const char c[7] = {
+        enabled ? '1' : '0',
+        ' ',
+        photo < GRID_COUNT ? (char)('0' + photo) : '_',
+        ' ',
+        video < GRID_COUNT ? (char)('0' + video) : '_',
+        '\r',
+        '\n'
     };
-    (void)fxh_save("GRID.CFG", c, 4u);
+    (void)fxh_save("GRID.CFG", c, (uint32_t)sizeof c);
 }
 
-static void show(uint32_t p_idx, uint32_t v_idx, int ok)
+static void show(int enabled, int ok)
 {
-    fxh_rows2(0, "拍照参考线: ", grid_names[p_idx % (GRID_COUNT + 1u)]);
-    fxh_rows2(1, "视频参考线: ", grid_names[v_idx % (GRID_COUNT + 1u)]);
-    if (!port) fxh_row(2, "状态: 需要新版 Port");
-    else if (!ok) fxh_row(2, now.reason == GRID_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
-    else if (!p_idx && !v_idx) fxh_row(2, "状态: 使用机身默认");
-    else fxh_row(2, "状态: 已生效 (仅内存)");
+    fxh_row(0, enabled ? "参考线解锁: 开启" : "参考线解锁: 关闭");
+    if (!port || (!ok && unsupported_port)) fxh_row(1, "状态: 需要新版 Port");
+    else if (!ok) fxh_row(1, now.reason == GRID_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
+    else if (!enabled) fxh_row(1, "状态: 已关闭 (机身默认)");
+    else fxh_row(1, "状态: 已开启 (原厂 d16/g17 选)");
 }
 
 static void body(void)
 {
     if (!fxh_wait_ui(180000u)) return;
-    uint32_t p_idx = 0u, v_idx = 0u;
-    load_cfg(&p_idx, &v_idx);
+    int enabled = 0;
+    uint32_t saved_photo = GRID_OFF, saved_video = GRID_OFF;
+    unsupported_port = 0;
+    load_cfg(&enabled, &saved_photo, &saved_video);
     (void)fxh_open_service(GRID_NAME, GRID_VERSION, &port);
-    int ok = port && apply(p_idx, v_idx);
+    int ok = port && apply_unlock(enabled, saved_photo, saved_video);
+    if (ok && enabled) {
+        if (now.photo < GRID_COUNT) saved_photo = now.photo;
+        if (now.video < GRID_COUNT) saved_video = now.video;
+    }
     fxh_log_num("port ", port != 0u);
     fxh_log_num("reason ", now.reason);
+    fxh_log_num("unlocked ", now.unlocked);
     fxh_log_num("photo ", now.photo);
     fxh_log_num("video ", now.video);
     fxh_log_save();
-    show(p_idx, v_idx, ok);
+    show(enabled, ok);
     (void)fxh_rows_show();
-    uint32_t seen0 = fxh_presses(0), seen1 = fxh_presses(1);
+
+    uint32_t seen = fxh_presses(0);
+    uint32_t poll_ticks = 0u;
     while (!fxh_stopping()) {
         fxh_sleep(200u);
-        const uint32_t p0 = fxh_presses(0), p1 = fxh_presses(1);
-        if (p0 == seen0 && p1 == seen1) continue;
-        p_idx = (p_idx + (p0 - seen0)) % (GRID_COUNT + 1u);
-        v_idx = (v_idx + (p1 - seen1)) % (GRID_COUNT + 1u);
-        seen0 = p0;
-        seen1 = p1;
-        ok = port && apply(p_idx, v_idx);
-        show(p_idx, v_idx, ok);
-        fxh_sleep(0u);
-        save_cfg(p_idx, v_idx);
+        const uint32_t p = fxh_presses(0);
+        if (p != seen) {
+            if (((p - seen) & 1u) != 0u) enabled = !enabled;
+            seen = p;
+            ok = port && apply_unlock(enabled, saved_photo, saved_video);
+            if (ok && enabled) {
+                if (now.photo < GRID_COUNT) saved_photo = now.photo;
+                if (now.video < GRID_COUNT) saved_video = now.video;
+            }
+            show(enabled, ok);
+            fxh_sleep(0u);
+            save_cfg(enabled, saved_photo, saved_video);
+            poll_ticks = 0u;
+            continue;
+        }
+        if (port && ok && enabled && ++poll_ticks >= 5u) {
+            poll_ticks = 0u;
+            if (ask(GRID_STATUS, 0, 0u, 0) &&
+                now.reason == GRID_READY &&
+                now.unlocked == 1u &&
+                now.photo < GRID_COUNT &&
+                now.video < GRID_COUNT &&
+                (now.photo != saved_photo || now.video != saved_video)) {
+                saved_photo = now.photo;
+                saved_video = now.video;
+                save_cfg(enabled, saved_photo, saved_video);
+            }
+        }
     }
-    if (port) {
-        const GridSet off = {GRID_OFF, GRID_OFF};
-        (void)ask(GRID_SET, &off, (uint32_t)sizeof off);
-    }
+    if (port && !unsupported_port)
+        (void)apply_unlock(0, GRID_OFF, GRID_OFF);
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
-    static const FxhConfig c = {.id = "grid_unlock", .body = body, .rows = 3u, .status_rows = 1u << 2,
+    static const FxhConfig c = {.id = "grid_unlock", .body = body, .rows = 2u, .status_rows = 1u << 1,
                                 .place = FXH_PLACE_ASSIST, .title = "参考线解锁", .title_en = "Framing grid"};
     return fxh_entry(base, &c);
 }

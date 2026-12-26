@@ -61,7 +61,6 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
 int fxh_load(const char *path, void *buf, uint32_t cap);
 int fxh_save(const char *path, const void *buf, uint32_t len);
 void fxh_row(uint32_t row, const char *utf8);
-void fxh_rows2(uint32_t row, const char *a, const char *b);
 int fxh_rows_show(void);
 uint32_t fxh_presses(uint32_t row);
 void fxh_log_num(const char *text, uint64_t value);
@@ -83,23 +82,26 @@ static int g_save_cfg_count;
 static int g_log_saved;
 static int g_rows_shown;
 static int g_open_ok;
-static int g_fail_set;
+static int g_reject_unlock;
+static int g_fail_unlock;
 static uint32_t g_fail_reason;
-static GridSet g_calls[32];
+static GridUnlock g_calls[32];
 static uint32_t g_call_count;
 static uint32_t g_status_calls;
 static uint32_t g_cur_photo;
 static uint32_t g_cur_video;
 static uint32_t g_cur_reason;
-static uint32_t g_press0_seq[16];
-static uint32_t g_press1_seq[16];
+static uint32_t g_cur_unlocked;
+static uint32_t g_press_seq[16];
 static uint32_t g_press_idx;
 static uint32_t g_press_total;
-static uint32_t g_press0_now;
-static uint32_t g_press1_now;
+static uint32_t g_press_now;
 static uint32_t g_sleep_count;
 static uint32_t g_sleep_limit;
-static char g_rows[3][128];
+static uint32_t g_inject_at_sleep;
+static uint32_t g_inject_photo;
+static uint32_t g_inject_video;
+static char g_rows[2][128];
 static char g_log_buf[256];
 static FxhConfig g_cfg_seen;
 static FxServiceReply g_reply;
@@ -107,8 +109,7 @@ static FxServiceReply g_reply;
 static void reset_env(void) {
     memset(g_cfg_data, 0, sizeof(g_cfg_data));
     memset(g_calls, 0, sizeof(g_calls));
-    memset(g_press0_seq, 0, sizeof(g_press0_seq));
-    memset(g_press1_seq, 0, sizeof(g_press1_seq));
+    memset(g_press_seq, 0, sizeof(g_press_seq));
     memset(g_rows, 0, sizeof(g_rows));
     memset(g_log_buf, 0, sizeof(g_log_buf));
     memset(&g_cfg_seen, 0, sizeof(g_cfg_seen));
@@ -117,26 +118,31 @@ static void reset_env(void) {
     now.photo = GRID_OFF;
     now.video = GRID_OFF;
     now.reason = GRID_FAILED;
-    now.reserved = 0u;
+    now.unlocked = 0u;
+    unsupported_port = 0;
     g_has_cfg = 0;
     g_cfg_len = 0u;
     g_save_cfg_count = 0;
     g_log_saved = 0;
     g_rows_shown = 0;
     g_open_ok = 1;
-    g_fail_set = 0;
+    g_reject_unlock = 0;
+    g_fail_unlock = 0;
     g_fail_reason = GRID_READY;
     g_call_count = 0u;
     g_status_calls = 0u;
-    g_cur_photo = GRID_OFF;
-    g_cur_video = GRID_OFF;
+    g_cur_photo = 0u;
+    g_cur_video = 0u;
     g_cur_reason = GRID_READY;
+    g_cur_unlocked = 0u;
     g_press_idx = 0u;
     g_press_total = 0u;
-    g_press0_now = 0u;
-    g_press1_now = 0u;
+    g_press_now = 0u;
     g_sleep_count = 0u;
     g_sleep_limit = 0u;
+    g_inject_at_sleep = 0u;
+    g_inject_photo = GRID_OFF;
+    g_inject_video = GRID_OFF;
 }
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config) {
@@ -151,11 +157,13 @@ int fxh_stopping(void) { return g_sleep_count >= g_sleep_limit; }
 void fxh_sleep(uint32_t ms) {
     if (ms == 0u) return;
     if (g_press_idx < g_press_total) {
-        g_press0_now += g_press0_seq[g_press_idx];
-        g_press1_now += g_press1_seq[g_press_idx];
-        ++g_press_idx;
+        g_press_now += g_press_seq[g_press_idx++];
     }
     ++g_sleep_count;
+    if (g_inject_at_sleep && g_sleep_count == g_inject_at_sleep) {
+        g_cur_photo = g_inject_photo;
+        g_cur_video = g_inject_video;
+    }
 }
 
 int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return 1; }
@@ -172,21 +180,32 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply) {
     assert(binding == 42u);
     memset(&g_reply, 0, sizeof(g_reply));
-    if (operation == GRID_SET) {
-        assert(bytes == sizeof(GridSet));
-        GridSet q;
+    if (operation == GRID_SET_UNLOCK) {
+        assert(bytes == sizeof(GridUnlock));
+        GridUnlock q;
         memcpy(&q, data, sizeof(q));
         if (g_call_count < 32u) g_calls[g_call_count++] = q;
-        if (g_fail_set) {
+        if (g_reject_unlock) {
+            g_reply.result = FX_ARGUMENT;
+            if (reply) *reply = &g_reply;
+            return FX_ARGUMENT;
+        }
+        if (g_fail_unlock) {
             g_cur_reason = g_fail_reason;
             g_reply.result = FX_STATE;
             if (reply) *reply = &g_reply;
             return FX_STATE;
         }
-        g_cur_photo = q.photo;
-        g_cur_video = q.video;
+        g_cur_unlocked = q.enable ? 1u : 0u;
+        if (!q.enable) {
+            g_cur_photo = GRID_OFF;
+            g_cur_video = GRID_OFF;
+        } else {
+            g_cur_photo = q.photo < GRID_COUNT ? q.photo : 0u;
+            g_cur_video = q.video < GRID_COUNT ? q.video : 1u;
+        }
         g_cur_reason = GRID_READY;
-        GridStatus st = {g_cur_photo, g_cur_video, g_cur_reason, 0u};
+        GridStatus st = {g_cur_photo, g_cur_video, g_cur_reason, g_cur_unlocked};
         memcpy(g_reply.data, &st, sizeof(st));
         g_reply.bytes = (uint32_t)sizeof(st);
         if (reply) *reply = &g_reply;
@@ -195,7 +214,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (operation == GRID_STATUS) {
         assert(bytes == 0u);
         ++g_status_calls;
-        GridStatus st = {g_cur_photo, g_cur_video, g_cur_reason, 0u};
+        GridStatus st = {g_cur_photo, g_cur_video, g_cur_reason, g_cur_unlocked};
         memcpy(g_reply.data, &st, sizeof(st));
         g_reply.bytes = (uint32_t)sizeof(st);
         if (reply) *reply = &g_reply;
@@ -224,17 +243,12 @@ int fxh_save(const char *path, const void *buf, uint32_t len) {
 }
 
 void fxh_row(uint32_t row, const char *utf8) {
-    assert(row < 3u);
+    assert(row < 2u);
     snprintf(g_rows[row], sizeof(g_rows[row]), "%s", utf8);
 }
 
-void fxh_rows2(uint32_t row, const char *a, const char *b) {
-    assert(row < 3u);
-    snprintf(g_rows[row], sizeof(g_rows[row]), "%s%s", a, b);
-}
-
 int fxh_rows_show(void) { ++g_rows_shown; return 1; }
-uint32_t fxh_presses(uint32_t row) { return row == 0u ? g_press0_now : g_press1_now; }
+uint32_t fxh_presses(uint32_t row) { assert(row == 0u); return g_press_now; }
 
 void fxh_log_num(const char *text, uint64_t value) {
     size_t used = strlen(g_log_buf);
@@ -249,105 +263,102 @@ static void test_first_boot_default_off(void) {
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
     assert(g_cfg_seen.place == FXH_PLACE_ASSIST);
-    assert(g_cfg_seen.rows == 3u);
-    assert(g_cfg_seen.status_rows == (1u << 2));
+    assert(g_cfg_seen.rows == 2u);
+    assert(g_cfg_seen.status_rows == (1u << 1));
     assert(g_log_saved == 1 && g_rows_shown == 1);
-    assert(g_call_count == 2u); /* boot apply {OFF, OFF} + stop restore {OFF, OFF} */
-    assert(g_calls[0].photo == GRID_OFF && g_calls[0].video == GRID_OFF);
-    assert(g_calls[1].photo == GRID_OFF && g_calls[1].video == GRID_OFF);
+    assert(g_call_count == 2u); /* boot off + stop off */
+    assert(g_calls[0].enable == 0u && g_calls[1].enable == 0u);
     assert(g_save_cfg_count == 0);
-    assert(strcmp(g_rows[0], "拍照参考线: 机身默认") == 0);
-    assert(strcmp(g_rows[1], "视频参考线: 机身默认") == 0);
-    assert(strcmp(g_rows[2], "状态: 使用机身默认") == 0);
-    assert(strstr(g_log_buf, "port 1\n") != NULL);
-    assert(strstr(g_log_buf, "reason 0\n") != NULL);
+    assert(strcmp(g_rows[0], "参考线解锁: 关闭") == 0);
+    assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
 }
 
-static void test_independent_cycle_wrap_and_stop_restore(void) {
+static void test_toggle_on_auto_memory_and_stop_restore(void) {
     reset_env();
-    g_sleep_limit = 4u;
-    g_press_total = 4u;
-    /* Step 0: photo -> 1 (3x3, '0') */
-    g_press0_seq[0] = 1u; g_press1_seq[0] = 0u;
-    /* Step 1: video -> 3 (2.35:1, '2') */
-    g_press0_seq[1] = 0u; g_press1_seq[1] = 3u;
-    /* Step 2: photo +9 wraps 1+9=10 -> 0 (机身默认, '_') */
-    g_press0_seq[2] = 9u; g_press1_seq[2] = 0u;
-    /* Step 3: video +7 wraps 3+7=10 -> 0 (机身默认, '_') */
-    g_press0_seq[3] = 0u; g_press1_seq[3] = 7u;
+    g_sleep_limit = 7u;
+    g_press_total = 1u;
+    g_press_seq[0] = 1u; /* toggle ON */
+    g_inject_at_sleep = 3u;
+    g_inject_photo = 2u; /* 2.35:1 picked in Nikon d16 */
+    g_inject_video = 4u; /* 5:4 picked in Nikon g17 */
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_save_cfg_count == 4);
-    assert(g_call_count == 6u);
-    assert(g_calls[1].photo == 0u && g_calls[1].video == GRID_OFF);
-    assert(g_calls[2].photo == 0u && g_calls[2].video == 2u);
-    assert(g_calls[3].photo == GRID_OFF && g_calls[3].video == 2u);
-    assert(g_calls[4].photo == GRID_OFF && g_calls[4].video == GRID_OFF);
-    assert(g_calls[5].photo == GRID_OFF && g_calls[5].video == GRID_OFF);
-    assert(strcmp(g_cfg_data, "__\r\n") == 0);
+    assert(g_calls[0].enable == 0u);
+    assert(g_calls[1].enable == 1u);
+    assert(g_calls[2].enable == 0u); /* stop restore */
+    assert(g_status_calls >= 1u);
+    assert(g_save_cfg_count == 2); /* once on toggle, once on d16/g17 change */
+    assert(strcmp(g_cfg_data, "1 2 4\r\n") == 0);
+    assert(strcmp(g_rows[0], "参考线解锁: 开启") == 0);
+    assert(strcmp(g_rows[1], "状态: 已开启 (原厂 d16/g17 选)") == 0);
 }
 
 static void test_boot_recovery_and_stop_keeps_cfg(void) {
     reset_env();
     g_has_cfg = 1;
-    memcpy(g_cfg_data, "25\r\n", 4u);
-    g_cfg_len = 4u;
+    memcpy(g_cfg_data, "1 5 7\r\n", 7u);
+    g_cfg_len = 7u;
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
     assert(g_call_count == 2u);
-    assert(g_calls[0].photo == 2u && g_calls[0].video == 5u);
-    assert(g_calls[1].photo == GRID_OFF && g_calls[1].video == GRID_OFF);
+    assert(g_calls[0].enable == 1u && g_calls[0].photo == 5u && g_calls[0].video == 7u);
+    assert(g_calls[1].enable == 0u);
     assert(g_save_cfg_count == 0);
-    assert(strcmp(g_cfg_data, "25\r\n") == 0);
-    assert(strcmp(g_rows[0], "拍照参考线: 2.35:1") == 0);
-    assert(strcmp(g_rows[1], "视频参考线: 4:3") == 0);
-    assert(strcmp(g_rows[2], "状态: 已生效 (仅内存)") == 0);
+    assert(strcmp(g_cfg_data, "1 5 7\r\n") == 0);
+    assert(strcmp(g_rows[0], "参考线解锁: 开启") == 0);
+    assert(strcmp(g_rows[1], "状态: 已开启 (原厂 d16/g17 选)") == 0);
 }
 
-static void test_malformed_cfg_falls_back_off(void) {
+static void test_legacy_cfg_and_malformed_cfg(void) {
     reset_env();
     g_has_cfg = 1;
-    memcpy(g_cfg_data, "9z\r\n", 4u);
+    memcpy(g_cfg_data, "2_\r\n", 4u);
     g_cfg_len = 4u;
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_calls[0].photo == GRID_OFF && g_calls[0].video == GRID_OFF);
-    assert(strcmp(g_rows[2], "状态: 使用机身默认") == 0);
+    assert(g_calls[0].enable == 1u && g_calls[0].photo == 2u && g_calls[0].video == GRID_OFF);
+
+    reset_env();
+    g_has_cfg = 1;
+    memcpy(g_cfg_data, "BAD", 3u);
+    g_cfg_len = 3u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_calls[0].enable == 0u);
 }
 
-static void test_set_failure_queries_status_reason(void) {
+static void test_taken_failed_and_old_port_fallback(void) {
     reset_env();
-    g_fail_set = 1;
+    g_fail_unlock = 1;
     g_fail_reason = GRID_TAKEN;
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
     assert(g_status_calls >= 1u);
-    assert(strcmp(g_rows[2], "状态: 已被占用, 未安装") == 0);
+    assert(strcmp(g_rows[1], "状态: 已被占用, 未安装") == 0);
 
     reset_env();
-    g_fail_set = 1;
+    g_fail_unlock = 1;
     g_fail_reason = GRID_FAILED;
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_status_calls >= 1u);
-    assert(strcmp(g_rows[2], "状态: 安装失败") == 0);
-}
+    assert(strcmp(g_rows[1], "状态: 安装失败") == 0);
 
-static void test_missing_service_reports_port_required(void) {
+    reset_env();
+    g_reject_unlock = 1;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_call_count == 1u); /* does not retry GRID_SET_UNLOCK on stop */
+    assert(strcmp(g_rows[1], "状态: 需要新版 Port") == 0);
+
     reset_env();
     g_open_ok = 0;
-    FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_call_count == 0u);
-    assert(strcmp(g_rows[2], "状态: 需要新版 Port") == 0);
+    assert(strcmp(g_rows[1], "状态: 需要新版 Port") == 0);
 }
 
 int main(void) {
     test_first_boot_default_off();
-    test_independent_cycle_wrap_and_stop_restore();
+    test_toggle_on_auto_memory_and_stop_restore();
     test_boot_recovery_and_stop_keeps_cfg();
-    test_malformed_cfg_falls_back_off();
-    test_set_failure_queries_status_reason();
-    test_missing_service_reports_port_required();
+    test_legacy_cfg_and_malformed_cfg();
+    test_taken_failed_and_old_port_fallback();
     printf("GRID_UNLOCK HOST TESTS PASS\n");
     return 0;
 }
