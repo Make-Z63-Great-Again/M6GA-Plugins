@@ -1,0 +1,38 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "vorient",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S"
+  ],
+  "includes": [
+    "include/common",
+    "include"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.vorient",
+  "requires": [
+    "service:card.files",
+    "service:camera.video.orientation",
+    "service:z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [
+    "video_orientation"
+  ],
+  "switch": {
+    "id": "vorient",
+    "name_zh": "视频方向数据",
+    "description": "录制开始时锁定机身姿态并在视频头写入带 tx/ty 平移的旋转矩阵，使竖拍视频自动正向显示",
+    "default": false,
+    "group": "video"
+  }
+}
