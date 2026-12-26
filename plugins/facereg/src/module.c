@@ -13,7 +13,7 @@
  *   FACES.DAT             up to four people, 3..5 prints each (unchanged format, no picture)
  *   FACEREG.CFG           settings with CRC-16 checksum (backward compatible with legacy 4-byte format)
  *   FACE00.PGM ..         only after "采集样张": small pictures to judge the comparison with, at most 24 and an overview
- * Deleting overwrites the file, then empties it; the card may still hold old copies elsewhere. */
+ * Deleting empties the file; the card may still hold old copies elsewhere. */
 #include "fxhost.h"
 #include "people.h"
 #include "port_subjects.h"
@@ -46,6 +46,7 @@ static uint32_t priority, who, samples, debug_mode;         /* who: 0 everybody,
 static uint32_t work, work_ms, step_ms, taken, live, live_frame, live_ms;
 static uint32_t confirm_ms, choice, choice_ms;              /* a second press deletes; what the samples row will do */
 static const char *message;                                 /* of the last registration, sampling or deletion */
+static const char save_failed[] = "保存失败";
 static Person fresh;
 static uint64_t fresh_birth;
 static PreferStatus wish;
@@ -194,10 +195,11 @@ static uint32_t print_of(const Subject *s, FacePrint *f)
 /* ---- the card ---- */
 /* The file is empty afterwards. Its old place on the card is free but keeps the bytes until something else is written
  * there: the card service always writes to a new place, so overwriting with zeros from here would not reach them. */
-static void drop(const char *name)
+static int drop(const char *name)
 {
-    uint8_t b[4];
-    if (fxh_load(name, b, sizeof b) > 0) (void)fxh_remove(name);
+    uint8_t b;
+    const int n = fxh_load(name, &b, 1u);
+    return n == 0 || (n > 0 && !fxh_remove(name) && fxh_load(name, &b, 1u) == 0);
 }
 static void sample_name(char *t, uint32_t i)
 {
@@ -205,12 +207,14 @@ static void sample_name(char *t, uint32_t i)
     *o++ = (char)('0' + i / 10u); *o++ = (char)('0' + i % 10u);
     (void)fxh_put(o, ".PGM");
 }
-static void save_settings(void)
+static int save_settings(void)
 {
     char b[FACEREG_CFG_BYTES];
     const FaceregConfig cfg = {priority, who, samples, debug_mode, 0u};
     const uint32_t n = facereg_cfg_encode(&cfg, b);
-    if (n) (void)fxh_save("FACEREG.CFG", b, n);
+    if (n && !fxh_save("FACEREG.CFG", b, n)) return 1;
+    message = save_failed;
+    return 0;
 }
 static int save_people(void) { people_seal(&people); return fxh_save("FACES.DAT", &people, (uint32_t)sizeof people) == 0; }
 static void load(void)
@@ -235,12 +239,23 @@ static void load(void)
     debug_mode = cfg.debug_mode;
     if (cfg.is_legacy) save_settings();                     /* upgrade valid legacy 4-byte record to checksummed form */
 }
-static void delete_samples(void)
+static int delete_samples(void)
 {
     char t[16];
-    for (uint32_t i = 0; i < SAMPLES_MAX; ++i) { sample_name(t, i); drop(t); }
-    sample_name(t, OVERVIEW); drop(t);
+    if (!samples) return 1;
+    if (samples > SAMPLES_MAX) return 0;
+    /* Keep the high-water mark until every tracked file is confirmed empty. */
+    for (uint32_t i = 0; i < samples; ++i) {
+        sample_name(t, i);
+        if (!drop(t)) return 0;
+    }
+    sample_name(t, OVERVIEW);
+    if (!drop(t)) return 0;
+    const uint32_t previous = samples;
     samples = 0;
+    if (save_settings()) return 1;
+    samples = previous;
+    return 0;
 }
 
 /* ---- the menu ---- */
@@ -476,6 +491,7 @@ static int save_picture(uint32_t number, const Cut *c, const Subject *s, uint32_
 }
 static void sample_step(uint32_t now)
 {
+    if (samples >= SAMPLES_MAX) { finish("样张已满"); return; }
     if (now - work_ms > LEAVE_MS + SAMPLES_MS) { finish(taken ? "样张已保存" : "没有拍到人脸"); save_settings(); return; }
     if (!live || now - work_ms < LEAVE_MS || (int32_t)(now - step_ms) < 0) return;
     const Subject *s = in_front(0);
@@ -501,22 +517,38 @@ static void begin(uint32_t what, uint32_t now)
 }
 static void delete_now(void)
 {
-    if (who) { people.person[who - 1u] = (Person){0}; }
-    else { people = (People){0}; delete_samples(); }
+    message = save_failed;
+    if (!who && !delete_samples()) return;
+    if (who && people_count(&people) > 1u) {
+        fresh = people.person[who - 1u];
+        people.person[who - 1u] = (Person){0};
+        if (!save_people()) {
+            people.person[who - 1u] = fresh;
+            people_seal(&people);
+            return;
+        }
+    } else {
+        if (people_count(&people) && !drop("FACES.DAT")) return;
+        people = (People){0};
+        priority = 0;
+    }
     who = 0;
     release(); forget();
-    int done = 1;
-    if (people_count(&people)) done = save_people(); else { drop("FACES.DAT"); priority = 0; }
-    save_settings();
-    message = done ? "已删除" : "保存失败";
+    if (save_settings()) message = "已删除";
 }
 static void pressed(uint32_t row, uint32_t now)
 {
-    if (row != ROW_DELETE) confirm_ms = 0;
-    if (row != ROW_SAMPLES) choice = 0;
+    if (row != ROW_DELETE || (int32_t)(now - confirm_ms) > CONFIRM_MS) confirm_ms = 0;
+    const int confirm_samples = row == ROW_DELETE && choice == 2u;
+    const int expired = (int32_t)(now - choice_ms) > CHOOSE_MS;
+    if (row != ROW_SAMPLES || expired) choice = choice_ms = 0;
     if (!eyes_of) return;
     if (work) {                                             /* any of the two rows ends it */
-        if (row == ROW_REGISTER || row == ROW_SAMPLES) { if (work == SAMPLING) save_settings(); finish("已取消"); }
+        if (row == ROW_REGISTER || row == ROW_SAMPLES) {
+            const int sampling = work == SAMPLING;
+            finish("已取消");
+            if (sampling) save_settings();
+        }
         return;
     }
     message = 0;
@@ -530,13 +562,21 @@ static void pressed(uint32_t row, uint32_t now)
         do who = (who + 1u) % (PEOPLE_MAX + 1u); while (who && !people.person[who - 1u].prints);
         release(); target_lock_reset(&picker); scene_hide(); save_settings();
     } else if (row == ROW_DELETE) {
+        if (confirm_samples) {
+            if (expired) { message = "已取消"; return; }
+            message = delete_samples() ? "样张已删除" : save_failed;
+            return;
+        }
         if (!people_count(&people) && !samples) return;
         if (!confirm_ms) { confirm_ms = now | 1u; return; }
+        if ((int32_t)(now - confirm_ms) <= 0) return;
         confirm_ms = 0; delete_now();
     } else if (row == ROW_SAMPLES) {
-        choice = (choice + 1u) % 3u; choice_ms = now;
-        if (choice == 1u && samples >= SAMPLES_MAX) choice = 2u;
-        if (choice == 2u && !samples) choice = 0u;
+        if (choice == 2u || (choice && !samples)) { choice = choice_ms = 0; return; }
+        if (choice_ms) { choice = 2u; message = "按删除确认"; }
+        else if (samples >= SAMPLES_MAX) message = "样张已满";
+        else choice = 1u;
+        choice_ms = now | 1u;
     } else if (row == ROW_DEBUG) {
         debug_mode = (debug_mode + 1u) & 3u;
         if (!(debug_mode & FACEREG_DBG_BOX)) scene_hide();
@@ -564,9 +604,10 @@ static void body(void)
         uint32_t changed = 0;
         for (uint32_t i = 0; i < ROW_STATE; ++i) for (; presses[i] != fxh_presses(i); ++presses[i]) { pressed(i, now); changed = 1; }
         if (confirm_ms && (int32_t)(now - confirm_ms) > CONFIRM_MS) { confirm_ms = 0; changed = 1; }
-        if (choice && now - choice_ms > CHOOSE_MS) {
-            if (choice == 1u) begin(SAMPLING, now); else { delete_samples(); save_settings(); message = "样张已删除"; }
-            choice = 0; changed = 1;
+        if (choice_ms && (int32_t)(now - choice_ms) > CHOOSE_MS) {
+            if (choice == 1u && samples < SAMPLES_MAX) begin(SAMPLING, now);
+            else if (choice == 2u) message = "已取消";
+            choice = choice_ms = 0; changed = 1;
         }
         if ((work || priority) && now - last >= LOOP_MS) {
             last = now; changed = 1;
@@ -574,10 +615,10 @@ static void body(void)
             if (work == REGISTERING) register_step(now);
             else if (work == SAMPLING) sample_step(now);
             else if (live) recognise(now);
-            else forget();
+            else { release(); forget(); }
         }
         if (message != said) { said = message; said_ms = now; }
-        if (message && priority && now - said_ms > 8000u) { message = 0; changed = 1; }    /* back to what goes on */
+        if (message && message != save_failed && priority && now - said_ms > 8000u) { message = 0; changed = 1; }
         if (changed) show();
     }
     scene_hide();

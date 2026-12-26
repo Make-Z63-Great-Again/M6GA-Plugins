@@ -243,6 +243,20 @@ class FaceregHostTests(unittest.TestCase):
                 sdk_hdr.read_text(encoding="utf-8"),
             )
 
+    def test_sample_confirmation_and_failures(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc")
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("requires host compiler and FENESTRA_SDK_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "facereg_module_test.exe"
+            subprocess.run([
+                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-I", str(sdk),
+                "-Iinclude", "-Iinclude/common", "-Isrc", "src/people.c", "src/face_model.c",
+                "tests/facereg_module_test.c", "-o", str(exe),
+            ], cwd=PLUGIN_DIR, check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_people_and_model_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
         if not cc:

@@ -331,7 +331,7 @@ int fxh_remove(const char *path)
 {
     const int fd = fxh_open(path, HOST_READ);                 /* do not create one that is not there */
     if (fd < 0) return -1;
-    (void)fxh_close(fd);
+    if (fxh_close(fd) != 0) return -1;
     return fxh_save(path, "", 0u);
 }
 int fxh_rename(const char *from, const char *to)
@@ -346,8 +346,7 @@ int fxh_load(const char *path, void *buf, uint32_t cap)
     const int fd = fxh_open(path, HOST_READ);
     if (fd < 0) return -1;
     const int n = fxh_read(fd, buf, cap);
-    (void)fxh_close(fd);
-    return n;
+    return fxh_close(fd) == 0 ? n : -1;
 }
 int fxh_save(const char *path, const void *buf, uint32_t len)
 {
