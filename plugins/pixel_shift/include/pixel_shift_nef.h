@@ -1,6 +1,7 @@
 #ifndef PIXEL_SHIFT_NEF_H
 #define PIXEL_SHIFT_NEF_H
 #include <stdint.h>
+#include "nefx_merge_core.h"
 
 /* One reply at a time. Never keep a pointer into the service exchange. */
 #define PXS_NEF_CHUNK 768u
@@ -25,10 +26,12 @@ enum { PXS_NEF_INVALID = -1, PXS_NEF_MORE = 0, PXS_NEF_READY = 1 };
 int pxs_nef_start(pxs_nef_probe *p, uint64_t size);
 /* Supply exactly [offset, offset + bytes). Only READY publishes frame. */
 int pxs_nef_feed(pxs_nef_probe *p, const uint8_t *data, uint32_t bytes);
-/* Capture and frame codes do not establish physical X/Y displacements. */
+/* The frame code identifies the commanded position, not measured motion. */
 typedef struct {
     pxs_nef_frame first;
     uint32_t seen, group;
 } pxs_nef_burst;
 int pxs_nef_add(pxs_nef_burst *burst, const pxs_nef_frame *frame, uint32_t group);
+/* C2.01 nominal RAW source coordinates in capture order, before rotation. */
+int pxs_nef_job(const pxs_nef_burst *burst, nefx_job *job);
 #endif

@@ -1,9 +1,11 @@
 #include "pixel_shift_he.h"
+#include "pixel_shift_policy.h"
 
 typedef struct {
     const pxs_he_input *input;
     const nefx_observer *observer;
     int state[NEFX_MAX_FRAMES];
+    uint8_t file[NEFX_MAX_FRAMES];
     uint8_t chunk[PXS_NEF_CHUNK];
     int cancelled;
 } HeGroup;
@@ -26,7 +28,7 @@ static int advance(HeGroup *g, uint32_t index, uint32_t target)
             if (w->row >= target) return w->row == target ? 0 : -1;
             *rc = pxs_he_advance(w);
         } else {
-            if (g->input->read(g->input->ctx, index, w->offset, g->chunk, w->bytes)) return -1;
+            if (g->input->read(g->input->ctx, g->file[index], w->offset, g->chunk, w->bytes)) return -1;
             *rc = pxs_he_feed(w, g->chunk, w->bytes);
         }
     }
@@ -55,21 +57,13 @@ static int finish(void *ctx)
     return 0;
 }
 
-nefx_status pxs_he_merge(const nefx_job *job, const pxs_he_input *input,
+nefx_status pxs_he_merge(const pxs_he_input *input,
                          const nefx_sink *sink, const nefx_observer *observer,
                          nefx_workspace *workspace)
 {
-    nefx_output output;
-    nefx_status status = nefx_merge_plan(job, &output);
-    if (status != NEFX_OK) return status;
     if (!input || !input->sizes || !input->read || !input->streams || !workspace ||
-        input->count != job->frame_count || !sink || !sink->begin || !sink->stage ||
+        !pxs_supported_group(input->count) || !sink || !sink->begin || !sink->stage ||
         !sink->commit || !sink->abort) return NEFX_INVALID_ARGUMENT;
-    if (job->width != PXS_HE_WIDTH || job->height != PXS_HE_HEIGHT ||
-        job->sample_bits != 14u || job->cfa != NEFX_RGGB ||
-        job->layout != (input->count < 16u ? NEFX_LAYOUT_RGB : NEFX_LAYOUT_RGB_2X))
-        return NEFX_UNSUPPORTED_FORMAT;
-
     HeGroup g = {.input = input, .observer = observer};
     pxs_nef_burst set = {0};
     for (uint32_t i = 0; i < input->count; ++i) {
@@ -82,10 +76,14 @@ nefx_status pxs_he_merge(const nefx_job *job, const pxs_he_input *input,
         }
         if (rc != PXS_NEF_READY || pxs_nef_add(&set, &p.frame, input->count) !=
             (i + 1u == input->count ? PXS_NEF_READY : PXS_NEF_MORE)) return NEFX_UNSUPPORTED_FORMAT;
-        g.state[i] = pxs_he_start(&input->streams[i], &p.frame);
-        if (g.state[i] != PXS_HE_MORE) return NEFX_READ_FAILED;
+        uint32_t slot = p.frame.ordinal - 1u;
+        g.file[slot] = (uint8_t)i;
+        g.state[slot] = pxs_he_start(&input->streams[slot], &p.frame);
+        if (g.state[slot] != PXS_HE_MORE) return NEFX_READ_FAILED;
     }
+    nefx_job job;
+    if (!pxs_nef_job(&set, &job)) return NEFX_UNSUPPORTED_FORMAT;
     const nefx_source src = {&g, read_span, finish};
-    status = nefx_merge_run(job, &src, sink, observer, workspace);
+    nefx_status status = nefx_merge_run(&job, &src, sink, observer, workspace);
     return g.cancelled ? NEFX_CANCELLED : status;
 }

@@ -53,12 +53,33 @@ static void test_inputs(void)
 
     for (uint32_t group = 4; group <= 32; group *= 2) {
         pxs_nef_burst burst = {0};
+        nefx_job job;
         for (uint32_t i = group; i > 0; --i) {
+            assert(!pxs_nef_job(&burst, &job));
             make_nef(group, i);
             assert(read_fixture(&f) == PXS_NEF_READY);
             assert(pxs_nef_add(&burst, &f, group) == (i == 1 ? PXS_NEF_READY : PXS_NEF_MORE));
             assert(pxs_nef_add(&burst, &f, group) == PXS_NEF_INVALID);
         }
+        assert(pxs_nef_job(&burst, &job));
+        /* C2.01 command positions in tenths of a pixel, independent of input order. */
+        static const int8_t xy[32][2] = {
+            {0,0},{10,0},{10,-10},{0,-10}, {5,0},{15,0},{15,-10},{5,-10},
+            {5,-5},{15,-5},{15,-15},{5,-15}, {0,-5},{10,-5},{10,-15},{0,-15},
+            {0,-20},{10,-20},{10,-30},{0,-30}, {5,-20},{15,-20},{15,-30},{5,-30},
+            {5,-25},{15,-25},{15,-35},{5,-35}, {0,-25},{10,-25},{10,-35},{0,-35}
+        };
+        const int32_t scale = group < 16 ? 1 : 2;
+        for (uint32_t i = 0; i < group; ++i) {
+            uint32_t k = group == 8 && i >= 4 ? i + 12 : i;
+            assert(job.shift[i].dx * 10 == -xy[k][0] * scale);
+            assert(job.shift[i].dy * 10 == xy[k][1] * scale);
+        }
+        nefx_output image;
+        assert(nefx_merge_plan(&job, &image) == NEFX_OK && image.channels == 3);
+        assert(image.ref_x == (uint32_t)scale);
+        assert(image.ref_y == (group == 8 || group == 32 ? 3u : 1u) * (uint32_t)scale);
+        assert(image.width == (uint32_t)scale * 6063u && image.height == (uint32_t)scale * 4040u - image.ref_y);
     }
     pxs_nef_burst burst = {0};
     make_nef(4, 1);
