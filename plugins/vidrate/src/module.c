@@ -29,7 +29,7 @@ static int ask(uint32_t kind, uint32_t op, const void *data, uint32_t bytes, voi
     const FxServiceReply *r = 0;
     if (!port[kind]) { failed[kind] = FX_CAPABILITY; return 0; }
     const FxResult e = fxh_call(port[kind], op, data, bytes, &r);
-    if (r && r->bytes == room)
+    if (e == FX_OK && r && r->bytes == room)
         for (uint32_t i = 0; i < room; ++i) ((uint8_t *)out)[i] = r->data[i];
     if (e == FX_OK && (!r || r->bytes != room)) { failed[kind] = FX_INTEGRITY; return 0; }
     failed[kind] = (uint32_t)e;
@@ -37,27 +37,86 @@ static int ask(uint32_t kind, uint32_t op, const void *data, uint32_t bytes, voi
 }
 static int look(uint32_t kind)
 {
-    return kind == H265 ? ask(H265, RWHQ_OP_STATUS, 0, 0u, &h265, (uint32_t)sizeof h265)
-                        : ask(PRORES, PRORES_GRADE_STATUS, 0, 0u, &prores, (uint32_t)sizeof prores);
+    if (kind == H265) {
+        if (!ask(H265, RWHQ_OP_STATUS, 0, 0u, &h265, sizeof h265)) return 0;
+        if (h265.size == sizeof h265 && h265.version == RWHQ_VERSION &&
+            h265.available <= 1u && h265.writable <= 1u) return 1;
+    } else {
+        if (!ask(PRORES, PRORES_GRADE_STATUS, 0, 0u, &prores, sizeof prores)) return 0;
+        if (prores.grade < limit[PRORES] && prores.ready <= 1u && prores.active <= 1u &&
+            prores.recording <= 3u) return 1;
+    }
+    failed[kind] = FX_INTEGRITY;
+    return 0;
+}
+
+static int available(uint32_t kind)
+{
+    if (kind == PRORES) return prores.ready == 1u;
+    const uint32_t locks = RWHQ_UNVERIFIED_ROW_COPY | RWHQ_UNVERIFIED_RATE_USERS | RWHQ_UNVERIFIED_SESSION;
+    return h265.available == 1u && !(h265.unverified & locks) &&
+           (h265.blocked_by == RWHQ_REASON_NONE || h265.blocked_by == RWHQ_REASON_RECORDING);
+}
+
+/* A confirmed setting is for the next row. Only the recorder can report an applied row. */
+static int matches(uint32_t kind, uint32_t choice)
+{
+    if (choice && !available(kind)) return 0;
+    if (kind == PRORES)
+        return prores.grade == choice && prores.active == (choice != 0u) && (!choice || !prores.reason);
+    return h265.size == sizeof h265 && h265.version == RWHQ_VERSION && !h265.restoring &&
+           h265.percent == percent[choice] && h265.formats == (choice ? RWHQ_FORMATS_ALL : 0u);
+}
+
+static int request(uint32_t kind, uint32_t choice)
+{
+    if (kind == H265) {
+        const RwhqRequest q = {sizeof q, RWHQ_VERSION, h265.revision, percent[choice], RWHQ_FORMATS_ALL, 0u};
+        return ask(H265, choice ? RWHQ_OP_SET : RWHQ_OP_CLEAR, choice ? &q : 0,
+                   choice ? sizeof q : 0u, &h265, sizeof h265);
+    }
+    ProresGradeSet q = {.grade = choice};
+    RwprPolicyRecord policy;
+    rwpr_build_policy(&policy, 15u);
+    for (uint32_t i = 0; i < sizeof q.policy; ++i) q.policy[i] = ((const uint8_t *)&policy)[i];
+    return ask(PRORES, PRORES_GRADE_SET, &q, sizeof q, &prores, sizeof prores);
+}
+
+static void withdraw(uint32_t kind)
+{
+    if (request(kind, 0u) && matches(kind, 0u)) used[kind] = 0u;
+    failed[kind] = FX_INTEGRITY;
 }
 
 static void apply(uint32_t kind)
 {
-    if (kind == H265) {
-        for (uint32_t tries = 0; tries < 2u; ++tries) {            /* once more with the new revision */
-            if (!look(H265)) return;
-            const RwhqRequest q = {sizeof q, RWHQ_VERSION, h265.revision, percent[set[H265]], RWHQ_FORMATS_ALL, 0u};
-            if (set[H265] ? ask(H265, RWHQ_OP_SET, &q, (uint32_t)sizeof q, &h265, (uint32_t)sizeof h265)
-                          : ask(H265, RWHQ_OP_CLEAR, 0, 0u, &h265, (uint32_t)sizeof h265)) { used[H265] = set[H265]; return; }
-            if (failed[H265] != FX_STALE) return;
+    const uint32_t choice = set[kind];
+    for (uint32_t tries = 0; tries < 2u; ++tries) {
+        if (!look(kind)) break;
+        if (choice && !available(kind)) { failed[kind] = FX_CAPABILITY; break; }
+        if (kind == H265 && !h265.writable) {
+            failed[kind] = h265.blocked_by == RWHQ_REASON_RECORDING ? FX_BUSY : FX_CAPABILITY;
+            break;
         }
+        if (kind == PRORES && prores.recording) { failed[kind] = FX_BUSY; break; }
+        const uint32_t before = h265.revision;
+        if (!request(kind, choice)) {
+            if (kind == H265 && failed[kind] == FX_STALE) continue;
+            if (choice && failed[kind] == FX_INTEGRITY) withdraw(kind);
+            break;
+        }
+        const uint32_t after = h265.revision;
+        if ((kind == H265 && (!after || after == before)) || !matches(kind, choice) ||
+            !look(kind) || !matches(kind, choice) || (kind == H265 && h265.revision != after)) {
+            /* A successful SET can leave an unconfirmed policy installed. */
+            if (choice && failed[kind] != FX_BUSY) withdraw(kind);
+            if (!failed[kind]) failed[kind] = FX_INTEGRITY;
+            break;
+        }
+        used[kind] = choice;
         return;
     }
-    ProresGradeSet q = {.grade = set[PRORES]};
-    RwprPolicyRecord policy;
-    rwpr_build_policy(&policy, 15u);
-    for (uint32_t i = 0; i < sizeof q.policy; ++i) q.policy[i] = ((const uint8_t *)&policy)[i];
-    if (ask(PRORES, PRORES_GRADE_SET, &q, (uint32_t)sizeof q, &prores, (uint32_t)sizeof prores)) used[PRORES] = set[PRORES];
+    if (failed[kind] != FX_BUSY) set[kind] = used[kind];
 }
 
 static void load(void)
@@ -68,11 +127,11 @@ static void load(void)
     for (int i = 0; i < (int)KINDS; ++i)
         if (b[i] >= '0' && (uint32_t)(b[i] - '0') < limit[i]) set[i] = saved[i] = (uint32_t)(b[i] - '0');
 }
-static void save(void)
+static void save(uint32_t changed)
 {
     /* Only store applied grades. Leave each pending or refused grade unchanged. */
-    const uint32_t h = set[H265] == used[H265] ? used[H265] : saved[H265];
-    const uint32_t p = set[PRORES] == used[PRORES] ? used[PRORES] : saved[PRORES];
+    const uint32_t h = (changed & (1u << H265)) && !failed[H265] ? used[H265] : saved[H265];
+    const uint32_t p = (changed & (1u << PRORES)) && !failed[PRORES] ? used[PRORES] : saved[PRORES];
     if (h == saved[H265] && p == saved[PRORES]) return;
     const char b[4] = {(char)('0' + h), (char)('0' + p), '\r', '\n'};
     if (!fxh_save("VIDRATE.CFG", b, sizeof b)) { saved[H265] = h; saved[PRORES] = p; }
@@ -141,10 +200,9 @@ static void body(void)
             presses[k] = p;
             set[k] = (set[k] + n) % limit[k];
             apply(k);
-            if (failed[k] && failed[k] != FX_BUSY) set[k] = used[k];
-            changed = 1;
+            changed |= 1u << k;
         }
-        if (changed) { save(); show(); continue; }
+        if (changed) { save(changed); show(); continue; }
         if (!on || !port[H265] || !port[PRORES] || ++turn % 2u) continue;
         const uint32_t was = prores.recording, result = h265.row_result, ready = prores.ready;
         uint32_t was_busy[KINDS];
@@ -155,15 +213,22 @@ static void body(void)
             continue;
         }
         for (uint32_t k = 0; k < KINDS; ++k) {                     /* refused during the recording that has ended */
-            if (used[k] == set[k] || !was_busy[k]) continue;
+            if (used[k] == set[k] || !was_busy[k]) {
+                if (used[k] && !matches(k, used[k])) {
+                    if (!prores.recording && (k == PRORES || h265.writable)) withdraw(k);
+                    failed[k] = FX_INTEGRITY;
+                    set[k] = used[k] = 0u;
+                    changed |= 1u << k;
+                }
+                continue;
+            }
             if (!prores.recording) {
                 apply(k);
-                if (failed[k] && failed[k] != FX_BUSY) set[k] = used[k];
-                changed = 1;
+                changed |= 1u << k;
             } else failed[k] = FX_BUSY;
         }
         note();
-        if (changed) save();
+        if (changed) save(changed);
         if (changed || prores.recording != was || h265.row_result != result || prores.ready != ready) show();
         if (!prores.recording && was) logged = 1;
         if (logged && !prores.recording) { logged = 0; write_log(); }

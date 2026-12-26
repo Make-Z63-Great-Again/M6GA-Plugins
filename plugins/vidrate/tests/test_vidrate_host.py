@@ -108,7 +108,7 @@ static int g_save_log_count;
 static int g_rows_shown;
 static int g_open_h265_ok;
 static int g_open_prores_ok;
-static int g_inject_stale_once;
+static int g_inject_stale_once, g_bad_readback;
 static int g_h265_set_calls;
 static int g_prores_set_calls;
 static uint32_t g_last_h265_percent;
@@ -166,7 +166,7 @@ static void reset_env(void) {
     g_rows_shown = 0;
     g_open_h265_ok = 1;
     g_open_prores_ok = 1;
-    g_inject_stale_once = 0;
+    g_inject_stale_once = g_bad_readback = 0;
     g_h265_set_calls = 0;
     g_prores_set_calls = 0;
     g_last_h265_percent = 0u;
@@ -210,6 +210,7 @@ void fxh_sleep(uint32_t ms) {
         for (uint32_t i = 0; i < 2u; ++i) g_press_now[i] += g_press_step[g_sleep_count][i];
     }
     ++g_sleep_count;
+    if (g_bad_readback == 2 && g_sleep_count == 2u) g_prores_st.ready = 0u;
     if (g_end_rec_at && g_sleep_count == g_end_rec_at) {
         g_prores_st.recording = 0u;
     }
@@ -240,6 +241,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (binding == 11u) {
         if (operation == RWHQ_OP_STATUS) {
             assert(bytes == 0u);
+            if (g_bad_readback == 1 && g_h265_set_calls) g_h265_st.formats = 0u;
             memcpy(g_reply.data, &g_h265_st, sizeof(g_h265_st));
             g_reply.bytes = (uint32_t)sizeof(g_h265_st);
             if (reply) *reply = &g_reply;
@@ -269,7 +271,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             g_last_h265_percent = q.percent;
             g_h265_st.percent = q.percent;
             g_h265_st.formats = q.formats;
-            g_h265_st.revision++;
+            if (g_bad_readback != 3) g_h265_st.revision++;
             memcpy(g_reply.data, &g_h265_st, sizeof(g_h265_st));
             g_reply.bytes = (uint32_t)sizeof(g_h265_st);
             if (reply) *reply = &g_reply;
@@ -288,6 +290,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (binding == 22u) {
         if (operation == PRORES_GRADE_STATUS) {
             assert(bytes == 0u);
+            if (g_bad_readback == 1 && g_prores_set_calls) g_prores_st.active = 0u;
             memcpy(g_reply.data, &g_prores_st, sizeof(g_prores_st));
             g_reply.bytes = (uint32_t)sizeof(g_prores_st);
             if (reply) *reply = &g_reply;
@@ -311,7 +314,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             g_prores_st.grade = q.grade;
             g_prores_st.active = q.grade != 0u;
             memcpy(g_reply.data, &g_prores_st, sizeof(g_prores_st));
-            g_reply.bytes = (uint32_t)sizeof(g_prores_st);
+            g_reply.bytes = (g_bad_readback == 3 && q.grade) ? 0u : (uint32_t)sizeof(g_prores_st);
             if (reply) *reply = &g_reply;
             return FX_OK;
         }
@@ -466,7 +469,73 @@ static void test_cfg_restore_keeps_class_and_missing_port(void) {
     assert(strstr(g_log_data, "prores 0 ready 0 reason 0\r\n"));
 }
 
+static void test_locked_or_unconfirmed_settings(void) {
+    FxModuleServices base = {1u};
+    reset_env();
+    g_has_cfg = 1;
+    memcpy(g_cfg_data, "23", 2u);
+    g_cfg_len = 2u;
+    g_h265_st.available = g_h265_st.writable = 0u;
+    g_h265_st.blocked_by = RWHQ_REASON_UNVERIFIED;
+    g_h265_st.unverified = RWHQ_UNVERIFIED_RATE_USERS | RWHQ_UNVERIFIED_SESSION;
+    g_prores_st.ready = 0u;
+    g_prores_st.reason = FX_CAPABILITY;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(!g_h265_set_calls && !g_prores_set_calls && !g_save_cfg_count);
+    assert(!set[H265] && !set[PRORES] && !used[H265] && !used[PRORES]);
+    assert(failed[H265] == FX_CAPABILITY && failed[PRORES] == FX_CAPABILITY);
+    assert(saved[H265] == 2u && saved[PRORES] == 3u);
+
+    reset_env();
+    g_bad_readback = 1;
+    g_sleep_limit = g_press_steps = 1u;
+    g_press_step[0][0] = g_press_step[0][1] = 1u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_h265_set_calls == 1 && g_prores_set_calls == 2 && !g_save_cfg_count);
+    assert(g_h265_st.percent == 100u && !g_prores_st.grade);
+    assert(!set[H265] && !set[PRORES] && !used[H265] && !used[PRORES]);
+    assert(failed[H265] == FX_INTEGRITY && failed[PRORES] == FX_INTEGRITY);
+
+    reset_env();
+    g_bad_readback = 2;
+    g_sleep_limit = 3u;
+    g_press_steps = 1u;
+    g_press_step[0][1] = 1u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(!used[PRORES] && !set[PRORES] && failed[PRORES] == FX_INTEGRITY);
+    assert(g_save_cfg_count == 1 && saved[PRORES] == 1u);
+    assert(g_prores_set_calls == 2 && !g_prores_st.grade);
+
+    reset_env();
+    g_bad_readback = 3; /* unchanged H.265 revision and a truncated ProRes SET reply */
+    g_sleep_limit = g_press_steps = 1u;
+    g_press_step[0][0] = g_press_step[0][1] = 1u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_h265_st.percent == 100u && !g_prores_st.grade && !g_save_cfg_count);
+    assert(!used[H265] && !used[PRORES]);
+    assert(failed[H265] == FX_INTEGRITY && failed[PRORES] == FX_INTEGRITY);
+
+    reset_env();
+    g_h265_st.version++;
+    g_sleep_limit = g_press_steps = 1u;
+    g_press_step[0][0] = 2u;
+    g_press_step[0][1] = 3u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(!g_h265_set_calls && failed[H265] == FX_INTEGRITY && !used[H265]);
+    assert(g_save_cfg_count == 1 && !strcmp(g_cfg_data, "03\r\n"));
+
+    reset_env();
+    g_h265_st.unverified = RWHQ_UNVERIFIED_IDLE_ROWS | RWHQ_UNVERIFIED_RATE_CLASS;
+    g_sleep_limit = g_press_steps = 2u;
+    g_press_step[0][0] = g_press_step[0][1] = 1u;
+    g_press_step[1][0] = 4u; g_press_step[1][1] = 3u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_save_cfg_count == 2 && !strcmp(g_cfg_data, "00\r\n"));
+    assert(!used[H265] && !used[PRORES]);
+}
+
 int main(void) {
+    test_locked_or_unconfirmed_settings();
     test_bad_length_and_refused_changes();
     test_default_stock_boot();
     test_prores_capability_log();
