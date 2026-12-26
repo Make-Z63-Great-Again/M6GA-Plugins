@@ -8,7 +8,7 @@ int main(void)
     FxServiceExchange ex = {0};
     FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
         .service_abi = FX_SERVICE_ABI, .exchange = &ex, .capabilities = FX_SDK_CAPS};
-    unsigned polls = 0, events = 0, restores = 0, applies = 0, acks = 0;
+    unsigned polls = 0, events = 0, restores = 0, applies = 0, acks = 0, attempts = 0;
     for (unsigned tick = 0; tick < 80; ++tick) {
         assert(fenestra_module_entry(&api.base) == 0);
         FxServiceRequest *q = &ex.request;
@@ -55,7 +55,14 @@ int main(void)
                 if (++restores == 3) ex.reply.result = FX_IO;
             } else {
                 assert(q->arg[2] == FX_Z63_AI_APPLY);
-                ++applies;
+                FxZ63AiApply attempt;
+                assert(q->bytes == sizeof(attempt));
+                memcpy(&attempt, q->data, sizeof(attempt));
+                assert(attempt.path[0] == (attempts == 0 ? 'A' : 'B'));
+                assert(attempt.spec.slot == FX_Z63_AI_SLOT_AIRPLANE);
+                assert(attempt.payload_crc == attempt.spec.opt_crc);
+                if (++attempts == 1) ex.reply.result = FX_IO;
+                else { assert(attempts == 2); ++applies; }
             }
         }
     }

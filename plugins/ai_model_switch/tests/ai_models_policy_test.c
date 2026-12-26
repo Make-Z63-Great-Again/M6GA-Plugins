@@ -24,6 +24,9 @@ int main(void)
     assert(!ai_model_path_ok(bad_drive));
     assert(!ai_model_path_ok("A:\\FENESTRA\\MODELS\\..\\P754.BIN"));
     assert(!ai_model_path_ok("A:\\FENESTRA\\MODELS\\"));
+    assert(!ai_model_path_ok("B:\\FENESTRA\\MODELS\\extra\\P754.BIN"));
+    assert(!ai_model_path_ok("A:\\FENESTRA\\MODELS\\P754.TXT"));
+    assert(!ai_model_path_ok("B:\\FENESTRA\\MODELS\\.BIN"));
     assert(strcmp(ai_slot_status_prefix(FX_Z63_AI_SLOT_AIRPLANE), "飞机(754)") == 0);
     assert(strstr(ai_slot_unavailable_hint(FX_Z63_AI_SLOT_AIRPLANE), "754") != NULL);
 

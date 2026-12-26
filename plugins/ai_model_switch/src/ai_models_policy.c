@@ -32,7 +32,14 @@ int ai_subject_slot(uint32_t subject)
 
 int ai_models_layout_present(void)
 {
-    return AI_MODELS_LAYOUT_PRESENT;
+    if (!AI_MODELS_LAYOUT_PRESENT || AI_VARIANT_FILE_COUNT != 8u) return 0;
+    for (uint32_t i = 0; i < FX_Z63_AI_SLOT_COUNT; ++i) {
+        const FxZ63AiSpec *s = &k_ai_specs[i];
+        if (s->slot != i || !s->stock_va || !s->model_id || !s->hoff || !s->plen ||
+            !s->stock_crc || !s->opt_crc || s->reserved) return 0;
+        if (i == FX_Z63_AI_SLOT_BIRD && (!s->alt_crc || !s->v3_cal_crc || !s->v4_crc)) return 0;
+    }
+    return 1;
 }
 
 int ai_drive_valid(char drive)
@@ -47,17 +54,17 @@ int ai_model_path_ok(const char *path)
     static const char suffix[] = ":\\FENESTRA\\MODELS\\";
     const uint32_t sl = (uint32_t)(sizeof(suffix) - 1u);
     const uint32_t pl = 1u + sl;
-    uint32_t n = 0u;
+    uint32_t n = pl;
     if (!path || !ai_drive_valid(path[0])) return 0;
     for (uint32_t i = 0u; i < sl; ++i)
         if (path[1u + i] != suffix[i]) return 0;
-    while (n < 64u && path[n] != '\0') {
-        unsigned char c = (unsigned char)path[n];
-        if (c < 0x20u || c >= 0x7fu || (c == ':' && n != 1u)) return 0;
-        if (c == '.' && n + 1u < 64u && path[n + 1u] == '.') return 0;
+    while (n < 64u && path[n] != '.') {
+        const char c = path[n];
+        if (!(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '_') return 0;
         ++n;
     }
-    return n < 64u && n > pl;
+    return n > pl && n + 5u <= 64u && path[n + 1u] == 'B' && path[n + 2u] == 'I' &&
+           path[n + 3u] == 'N' && !path[n + 4u];
 }
 
 const char *ai_subject_label(uint32_t subject)
@@ -130,12 +137,13 @@ static const AiVariantFile *find_file(uint32_t slot, uint32_t variant)
     return 0;
 }
 
-static void append_path(char out[64], const char *prefix, const char *name)
+static int append_path(char out[64], const char *prefix, const char *name)
 {
     uint32_t n = 0u;
     while (prefix && prefix[n] && n + 1u < 64u) { out[n] = prefix[n]; ++n; }
     while (name && *name && n + 1u < 64u) out[n++] = *name++;
     out[n] = '\0';
+    return !*name;
 }
 
 int ai_build_apply_on_drive(FxZ63AiApply *out, uint32_t slot, uint32_t variant,
@@ -145,7 +153,7 @@ int ai_build_apply_on_drive(FxZ63AiApply *out, uint32_t slot, uint32_t variant,
     int normalized = ai_drive_valid(drive);
     const FxZ63AiSpec *spec = ai_spec(slot);
     const AiVariantFile *file = find_file(slot, variant);
-    if (!out || !normalized || !spec || !spec->stock_va || !file ||
+    if (!out || !normalized || !ai_models_layout_present() || !spec || !file ||
         !ai_variant_valid(slot, variant) || variant == FX_Z63_AI_VARIANT_STOCK)
         return 0;
     const char *name = legacy ? file->legacy : file->file;
@@ -158,8 +166,7 @@ int ai_build_apply_on_drive(FxZ63AiApply *out, uint32_t slot, uint32_t variant,
     out->variant = variant;
     out->version = file->version;
     out->payload_crc = file->payload_crc;
-    append_path(out->path, prefix, name);
-    if (!ai_model_path_ok(out->path)) {
+    if (!append_path(out->path, prefix, name) || !ai_model_path_ok(out->path)) {
         out->path[0] = '\0';
         return 0;
     }

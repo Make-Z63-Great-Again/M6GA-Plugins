@@ -32,6 +32,11 @@ Nikon Z6III（C2.01）IPU 主体识别模型切换插件，默认关闭。插件
 
 ## 更新日志
 
+### 未发布
+
+- [compat] 设置 `FENESTRA_SDK_DIR`、`FENESTRA_Z63_ORIGINAL` 和 `FENESTRA_AI_MODELS_DIR` 后运行 `make -C plugins/ai_model_switch build`。配套 Port 的 `host/z63_ai_layout.py` 校验目标原件、5 个槽位和 8 个本地模型，生成表仅保留在构建目录。无表构建仍拒绝切换。
+- [fixed] 只接受 A、B 盘模型目录内的单个模型文件。新版 Port 在 APP_READY 后按请求盘符只读打开，校验第二次读取的数据，失败回退仍需真机验证。
+
 ### v0.1.1 (2026-12-26)
 
 - 修复空轮询、异步恢复和异常回调处理，恢复失败时不再沿用旧模型文件名。

@@ -1,4 +1,7 @@
 /* Synthetic host-only table; never shipped or used for a real model. */
+#ifdef FX_FREESTANDING
+#error "Synthetic AI models are for host tests only"
+#endif
 static const FxZ63AiSpec k_ai_specs[FX_Z63_AI_SLOT_COUNT] = {
     {UINT64_C(0x1000), 0u, 700u, 0x10u, 0x100u, 1u, 2u, 0u, 0u, 0u, 0u},
     {UINT64_C(0x2000), 1u, 740u, 0x10u, 0x100u, 3u, 4u, 0u, 0u, 0u, 0u},
