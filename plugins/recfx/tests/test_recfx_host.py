@@ -24,6 +24,7 @@ typedef int32_t FxResult;
 #define FX_STATE 2
 #define FX_BUSY 5
 #define FX_STALE 6
+#define FX_INTERRUPTED 14
 #define FX_EMPTY 12
 #define FX_INTEGRITY 10
 #define FX_CAPABILITY 3
@@ -73,6 +74,7 @@ int fxh_stopping(void);
 void fxh_sleep(uint32_t ms);
 int fxh_wait_ui(uint32_t max_ms);
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding);
+FxResult fxh_close_service(uint64_t binding);
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply);
 int fxh_load(const char *path, void *buf, uint32_t cap);
@@ -104,6 +106,7 @@ static int g_save_log_count;
 static int g_rows_shown;
 static int g_open_ok;
 static int g_filter_open_ok;
+static uint32_t g_revoke_at, g_closed, g_close_busy, g_open_busy;
 static int g_fail_set;
 static uint32_t g_fail_reason;
 static RecordSet g_sets[32];
@@ -173,6 +176,7 @@ static void reset_env(void) {
     g_rows_shown = 0;
     g_open_ok = 1;
     g_filter_open_ok = 0;
+    g_revoke_at = g_closed = g_close_busy = g_open_busy = 0u;
     g_fail_set = 0;
     g_fail_reason = RECORD_READY;
     memset(g_sets, 0, sizeof(g_sets));
@@ -219,6 +223,10 @@ void fxh_sleep(uint32_t ms) {
         for (uint32_t i = 0; i < ITEMS; ++i) g_press_now[i] += g_press_step[g_sleep_count][i];
     }
     ++g_sleep_count;
+    if (g_revoke_at && g_sleep_count == g_revoke_at) {
+        memset(&g_cur_status, 0, sizeof(g_cur_status));
+        g_filter_status.active = 0u;
+    }
     if (g_inject_rec_at && g_sleep_count == g_inject_rec_at) {
         g_cur_status.recording = 1u;
     }
@@ -240,17 +248,26 @@ void fxh_sleep(uint32_t ms) {
 
 int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return 1; }
 
+FxResult fxh_close_service(uint64_t binding) {
+    assert(g_revoke_at && g_sleep_count > g_revoke_at);
+    assert(binding == 7u || binding == 19u);
+    if (g_close_busy) { --g_close_busy; return FX_BUSY; }
+    g_closed |= binding == 7u ? 1u : 2u;
+    return FX_OK;
+}
+
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding) {
     if (strcmp(name, RECORD_NAME) == 0) {
         assert(version == RECORD_VERSION);
         if (!g_open_ok) { *binding = 0u; return FX_CAPABILITY; }
-        *binding = 7u;
+        if ((g_closed & 1u) && g_open_busy) { --g_open_busy; *binding = 0u; return FX_BUSY; }
+        *binding = (g_closed & 1u) ? 8u : 7u;
         return FX_OK;
     }
     if (strcmp(name, AUDIO_FILTER_NAME) == 0) {
         assert(version == AUDIO_FILTER_VERSION);
         if (!g_filter_open_ok) { *binding = 0u; return FX_CAPABILITY; }
-        *binding = 19u;
+        *binding = (g_closed & 2u) ? 20u : 19u;
         return FX_OK;
     }
     assert(0 && "unexpected service open");
@@ -307,8 +324,12 @@ static FxResult handle_filter_call(uint32_t operation, const void *data,
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply) {
     memset(&g_reply, 0, sizeof(g_reply));
-    if (binding == 19u) return handle_filter_call(operation, data, bytes, reply);
-    assert(binding == 7u);
+    if (g_revoke_at && g_sleep_count >= g_revoke_at) {
+        if (g_sleep_count == g_revoke_at) return FX_INTERRUPTED;
+        if (binding == 7u || binding == 19u) return FX_STALE;
+    }
+    if (binding == 19u || binding == 20u) return handle_filter_call(operation, data, bytes, reply);
+    assert(binding == 7u || binding == 8u);
     if (operation == RECORD_SET) {
         assert(bytes == sizeof(RecordSet));
         RecordSet q;
@@ -559,6 +580,32 @@ static void test_transient_status_and_clear_failures(void) {
     }
 }
 
+static void test_rebind_after_master_off(void) {
+    FxModuleServices base = {1u};
+    reset_env();
+    g_filter_open_ok = g_has_cfg = 1;
+    memcpy(g_cfg_data, "1231", 4u);
+    g_cfg_len = 4u;
+    g_revoke_at = g_close_busy = g_open_busy = 1u;
+    g_sleep_limit = 8u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_closed == 3u && port == 8u && filter_port == 20u);
+    assert(g_set_count == 2u && g_filter_set_count == 2u);
+    assert(g_cur_status.set.channels == RECORD_LEFT && g_cur_status.set.low_cut_hz == 120u);
+    assert(g_cur_status.set.gain_db == 18u && g_filter_status.active);
+    assert(!g_save_cfg_count && !failed && !status_failed && !filter_failed);
+
+    /* No polls while bypassed. The first SET discovers the revoked lease. */
+    reset_env();
+    g_revoke_at = 1u;
+    g_press_steps = 2u;
+    g_press_step[1][0] = 2u;
+    g_sleep_limit = 5u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_closed == 1u && g_cur_status.set.channels == RECORD_RIGHT);
+    assert(g_save_cfg_count == 1 && g_cfg_data[0] == '2');
+}
+
 static void test_taken_failed_and_missing_port(void) {
     reset_env();
     g_fail_set = 1;
@@ -590,6 +637,7 @@ int main(void) {
     test_filter_present_enable_republish_and_clear();
     test_filter_gate_not_ready_then_ready();
     test_transient_status_and_clear_failures();
+    test_rebind_after_master_off();
     test_taken_failed_and_missing_port();
     printf("RECFX HOST TESTS PASS\n");
     return 0;

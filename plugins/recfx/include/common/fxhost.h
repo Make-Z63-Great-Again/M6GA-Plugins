@@ -61,6 +61,7 @@ void fxh_free(void *p);
 
 /* any other named service: one blocking call. The reply stays valid until the next call into this file. */
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding);
+FxResult fxh_close_service(uint64_t binding);
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data, uint32_t bytes, const FxServiceReply **reply);
 
 int fxh_open(const char *path, int mode);          /* HOST_READ / HOST_WRITE; fd >= 0 or -1 */

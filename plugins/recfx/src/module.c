@@ -44,14 +44,35 @@ static int ask(uint32_t op, const void *data, uint32_t bytes, void *out, uint32_
     return ask_on(port, op, data, bytes, out, room, op == RECORD_TAKE ? 0 : &failed);
 }
 
+static int retryable(uint32_t error)
+{
+    return error == FX_INTERRUPTED || error == FX_BUSY || error == FX_STALE;
+}
+
+static int rebind(uint64_t *binding, const char *name, uint32_t version, uint32_t *error)
+{
+    /* OPEN returns the cached lease until Core acknowledges CLOSE. */
+    if (*binding) {
+        const FxResult r = fxh_close_service(*binding);
+        if (r != FX_OK && r != FX_STALE) return 0;
+    }
+    *error = (uint32_t)fxh_open_service(name, version, binding);
+    return *error == FX_OK;
+}
+
 static void apply(void)
 {
     status_failed = 0u;
     const RecordSet q = {set[0], cut_hz[set[1]], gain_db[set[2]], 0u};
-    if (port && !ask(RECORD_SET, &q, (uint32_t)sizeof q, &now, (uint32_t)sizeof now)) {
+    for (uint32_t tries = 0u; tries < 2u; ++tries) {
+        if ((!port || failed == FX_STALE) && !rebind(&port, RECORD_NAME, RECORD_VERSION, &failed)) return;
+        if (ask(RECORD_SET, &q, (uint32_t)sizeof q, &now, (uint32_t)sizeof now)) return;
+        if (failed == FX_STALE) continue;
+        if (retryable(failed)) return;
         const uint32_t why = failed;
         (void)ask(RECORD_STATUS, 0, 0u, &now, (uint32_t)sizeof now);        /* for the reason */
         failed = why;
+        return;
     }
 }
 
@@ -75,9 +96,16 @@ static void fill_filter_set(AudioFilterSet *out, uint32_t revision)
 
 static void apply_filter(void)
 {
-    if (!filter_port) { filter_failed = 0u; return; }
+    if (!filter_port && !rebind(&filter_port, AUDIO_FILTER_NAME, AUDIO_FILTER_VERSION, &filter_failed)) {
+        if (filter_failed == FX_CAPABILITY) filter_failed = 0u;
+        return;
+    }
     for (uint32_t tries = 0u; tries < 2u; ++tries) {
-        if (!filter_status()) return;
+        if (!filter_status()) {
+            /* A stale SET can mean a revision race. Only STATUS confirms a lost lease. */
+            if (filter_failed == FX_STALE && rebind(&filter_port, AUDIO_FILTER_NAME, AUDIO_FILTER_VERSION, &filter_failed)) continue;
+            return;
+        }
         if (!set[3]) {
             if (!filter_now.active) { filter_failed = 0u; return; }
             if (ask_on(filter_port, AUDIO_FILTER_CLEAR, 0, 0u, 0, 0u, &filter_failed))
@@ -189,8 +217,6 @@ static void body(void)
 {
     if (!fxh_wait_ui(180000u)) return;
     load();
-    (void)fxh_open_service(RECORD_NAME, RECORD_VERSION, &port);
-    (void)fxh_open_service(AUDIO_FILTER_NAME, AUDIO_FILTER_VERSION, &filter_port);
     apply();
     apply_filter();
     write_log();
@@ -200,7 +226,7 @@ static void body(void)
     for (uint32_t i = 0; i < ITEMS; ++i) presses[i] = fxh_presses(i);
     while (!fxh_stopping()) {
         const uint32_t rec_on = set[0] || set[1] || set[2];
-        const uint32_t filt_on = filter_port && (set[3] || filter_failed || filter_now.active);
+        const uint32_t filt_on = (filter_port && (set[3] || filter_failed || filter_now.active)) || retryable(filter_failed);
         const uint32_t on = rec_on || filt_on;
         fxh_sleep(on ? 500u : 200u);
         uint32_t rec_changed = 0u, filt_changed = 0u;
@@ -220,11 +246,19 @@ static void body(void)
             continue;
         }
         uint32_t dirty = 0u;
-        if (port && rec_on && !failed) {
+        if (retryable(failed)) {
+            const uint32_t previous_error = failed;
+            apply();
+            dirty = previous_error != failed;
+        } else if (port && rec_on && !failed) {
             const uint32_t was = now.recording, r = now.refused, n = now.takes;
             const uint32_t previous_error = status_failed, reason = now.reason;
             if (!ask_on(port, RECORD_STATUS, 0, 0u, &now, (uint32_t)sizeof now, &status_failed)) {
-                dirty = !previous_error;
+                dirty = previous_error != status_failed;
+                if (status_failed == FX_STALE) {
+                    failed = FX_STALE;
+                    apply();
+                }
             } else {
                 if (previous_error || now.reason != reason || now.recording != was || now.refused != r || now.takes != n) dirty = 1u;
                 if (!now.recording && now.takes != logged) { logged = now.takes; write_log(); }  /* after a recording */

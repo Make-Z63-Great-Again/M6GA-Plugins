@@ -89,6 +89,12 @@ FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
     return r == FX_OK && !*binding ? FX_INTEGRITY : r;
 }
 
+FxResult fxh_close_service(uint64_t binding)
+{
+    const FxResult r = fx_sdk_platform(&client, api, FX_BIND_CLOSE, binding, 0u, 0u, 0, 0u);
+    return r == FX_OK ? finish() : r;
+}
+
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data, uint32_t bytes, const FxServiceReply **reply)
 {
     FxResult r;
