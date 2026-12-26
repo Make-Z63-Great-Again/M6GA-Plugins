@@ -55,6 +55,8 @@ typedef enum {
     NLOG_NR_CALL_MENU_DISPATCH,
     NLOG_NR_CALL_LEVEL_READ,
     NLOG_NR_CALL_LOG_DETECT,
+    NLOG_NR_CALL_FILE_TYPE,
+    NLOG_NR_CALL_TONE,
     NLOG_NR_CALL_LEVEL_BEFORE_APPLY,
     NLOG_NR_CALL_NR_APPLY,
     NLOG_NR_CALL_LEVEL_VERIFY,
@@ -217,13 +219,18 @@ static int submit_menu_dispatch(const FxServiceModule *api)
                      NLOG_NR_CALL_MENU_DISPATCH);
 }
 
-static int submit_tone_get(const FxServiceModule *api, nlog_nr_call call)
+static int submit_get(const FxServiceModule *api, uint32_t key, nlog_nr_call call)
 {
     return submitted(fx_sdk_z63_tone(&runtime.client, api,
                                      runtime.tone_binding,
                                      FX_Z63_TONE_GET,
-                                     FX_Z63_TONE_KEY_NLOG_NR_LEVEL, 0u),
+                                     key, 0u),
                      call);
+}
+
+static int submit_tone_get(const FxServiceModule *api, nlog_nr_call call)
+{
+    return submit_get(api, FX_Z63_TONE_KEY_NLOG_NR_LEVEL, call);
 }
 
 static int submit_log_detect(const FxServiceModule *api)
@@ -254,7 +261,8 @@ static void build_hook_plan(FxZ63NlogNrPlan *plan)
     if (!plan)
         return;
     *plan = (FxZ63NlogNrPlan){0};
-    plan->active = runtime.gate_on && nlog_nr_active(&runtime.policy) ? 1u : 0u;
+    plan->active = runtime.gate_on && !runtime.restore_pending && runtime.native_valid &&
+                   nlog_nr_active(&runtime.policy) ? 1u : 0u;
     plan->r115_stock_result = NLOG_NR_STOCK_TONE_SHARED;
     plan->r115_key0 = NLOG_NR_TONE_KEY_H265;
     plan->r115_key1 = NLOG_NR_TONE_KEY_PRORES;
@@ -329,6 +337,7 @@ static void sync_menu_value(void)
 static void set_gate_on(void)
 {
     runtime.gate_on = 1;
+    runtime.policy = (nlog_nr_state){0};
     runtime.policy.master = 1u;
     runtime.policy.allow_nlog_nr = 1u;
     runtime.native_valid = 0;
@@ -382,10 +391,8 @@ static void finish_restore(const FxServiceModule *api)
     runtime.native_due = 0u;
     runtime.menu_value_valid = 0;
     runtime.wire_sent = 0;
-    if (!runtime.gate_on) {
-        runtime.policy.nlog_nr = NLOG_NR_TIER_OFF;
-        runtime.policy.nlog_nr_selected = 0u;
-    }
+    runtime.policy.nlog_nr = NLOG_NR_TIER_OFF;
+    runtime.policy.nlog_nr_selected = 0u;
     runtime.wait_until = api->time_ms;
 }
 
@@ -412,12 +419,9 @@ static void begin_stop(void)
 
 static int select_tier(uint32_t tier)
 {
-    if (!runtime.gate_on || !nlog_nr_tier_valid(tier))
+    if (!runtime.gate_on || !runtime.wire_sent || !runtime.sent_plan.active ||
+        !nlog_nr_active(&runtime.policy) || !nlog_nr_tier_valid(tier))
         return 0;
-    runtime.policy.master = 1u;
-    runtime.policy.allow_nlog_nr = 1u;
-    runtime.policy.nlog_nr = tier;
-    runtime.policy.nlog_nr_selected = 1u;
     runtime.desired_tier = tier;
     runtime.desired_valid = 1;
     runtime.apply_requested = 1;
@@ -493,6 +497,11 @@ static int step_restore(const FxServiceModule *api)
         finish_restore(api);
         return 0;
     }
+    if (runtime.nr_open && runtime.sent_plan.active) {
+        /* Never let a repeated restore turn into a fresh request after native input. */
+        if (!submit_configure(api)) schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        return 1;
+    }
     nlog_nr_restore_plan plan = nlog_nr_plan_restore(&runtime.policy);
     if (plan.result != NLOG_NR_OK) {
         schedule(api, NLOG_NR_BUSY_RETRY_MS);
@@ -516,6 +525,15 @@ static int step_restore(const FxServiceModule *api)
     return 1;
 }
 
+static void finish_probe(const FxServiceModule *api, int nlog)
+{
+    runtime.policy.allow_log_type = runtime.policy.log_type_selected = nlog ? 1u : 0u;
+    runtime.policy.log_type = NLOG_NR_LOG_NLOG;
+    runtime.log_checked = 1;
+    runtime.log_due = deadline(api, NLOG_NR_LEVEL_POLL_MS);
+    runtime.wait_until = api->time_ms;
+}
+
 static void handle_reply(const FxServiceModule *api,
                          const FxServiceReply *reply)
 {
@@ -534,6 +552,13 @@ static void handle_reply(const FxServiceModule *api,
         return;
     }
 
+    if (reply->result == FX_STALE && done != NLOG_NR_CALL_CLOSE) {
+        /* Master-off detaches service resources even when the saved switch stays on. */
+        set_gate_off(0);
+        runtime.restore_pending = runtime.policy.saved_valid = 0;
+        runtime.wait_until = api->time_ms;
+        return;
+    }
     switch (done) {
     case NLOG_NR_CALL_CLOSE:
         if (reply->result == FX_OK || reply->result == FX_STALE) {
@@ -679,7 +704,10 @@ static void handle_reply(const FxServiceModule *api,
             const uint32_t value = reply_u32(reply);
             runtime.native_level = value;
             runtime.native_valid = nlog_nr_tier_valid(value);
-            if (runtime.native_valid && !runtime.desired_valid) {
+            if (runtime.native_valid && !runtime.apply_requested) {
+                /* A later stock selection supersedes the previous temporary override. */
+                if (runtime.policy.saved_valid && value != runtime.policy.nlog_nr)
+                    nlog_nr_commit_restore(&runtime.policy);
                 (void)nlog_nr_seed_from_native(
                     &runtime.policy, runtime.native_valid, value);
                 runtime.desired_tier =
@@ -696,18 +724,24 @@ static void handle_reply(const FxServiceModule *api,
         }
         break;
     case NLOG_NR_CALL_LOG_DETECT:
-        if (reply->result == (uint32_t)FX_OK &&
-            reply->value[0] < (uint64_t)NLOG_NR_LOG_COUNT) {
-            runtime.policy.allow_log_type = 1u;
-            runtime.policy.log_type_selected = 1u;
-            runtime.policy.log_type = (uint32_t)reply->value[0];
-        } else {
-            runtime.policy.allow_log_type = 0u;
-            runtime.policy.log_type_selected = 0u;
+        /* The curve can be stock even in SDR. Check the current codec's tone too. */
+        if (reply->result == FX_OK && !reply->bytes && reply->value[0] == NLOG_NR_LOG_NLOG &&
+            submit_get(api, FX_Z63_TONE_KEY_FILE_TYPE, NLOG_NR_CALL_FILE_TYPE))
+            break;
+        finish_probe(api, 0);
+        break;
+    case NLOG_NR_CALL_FILE_TYPE:
+        if (reply->result == FX_OK && reply->bytes == 4u &&
+            nlog_nr_file_type_supported(reply_u32(reply))) {
+            const uint32_t key = reply_u32(reply) == NLOG_NR_FILE_H265 ?
+                FX_Z63_TONE_KEY_TONE_H265 : FX_Z63_TONE_KEY_TONE_PRORES;
+            if (submit_get(api, key, NLOG_NR_CALL_TONE)) break;
         }
-        runtime.log_checked = 1;
-        runtime.log_due = deadline(api, NLOG_NR_LEVEL_POLL_MS);
-        runtime.wait_until = api->time_ms;
+        finish_probe(api, 0);
+        break;
+    case NLOG_NR_CALL_TONE:
+        finish_probe(api, reply->result == FX_OK && reply->bytes == 4u &&
+                     reply_u32(reply) == NLOG_NR_STOCK_TONE_SHARED);
         break;
     case NLOG_NR_CALL_LEVEL_BEFORE_APPLY:
         if (reply->result == (uint32_t)FX_OK && reply->bytes == 4u) {
@@ -851,9 +885,9 @@ static void handle_reply(const FxServiceModule *api,
                 runtime.wait_until = api->time_ms;
             }
         } else {
+            runtime.verify_pending = 0;
+            runtime.restore_pending = 1;
             runtime.native_valid = 0;
-            runtime.native_due = deadline(api, NLOG_NR_BUSY_RETRY_MS);
-            schedule(api, NLOG_NR_BUSY_RETRY_MS);
         }
         break;
     case NLOG_NR_CALL_NR_RESTORE:
@@ -868,9 +902,10 @@ static void handle_reply(const FxServiceModule *api,
             finish_restore(api);
         } else {
             ++runtime.restore_attempts;
-            if ((runtime.stopping || !runtime.gate_on) &&
-                runtime.restore_attempts >=
-                    NLOG_NR_STOP_RESTORE_ATTEMPTS) {
+            if (runtime.restore_attempts >= NLOG_NR_STOP_RESTORE_ATTEMPTS) {
+                /* Retire the lease. Port owns any unconfirmed rollback across detach. */
+                runtime.policy.saved_valid = 0u;
+                runtime.gate_on = 0;
                 finish_restore(api);
             } else {
                 schedule(api, runtime.stopping ? 0u : 350u);
@@ -893,7 +928,8 @@ static void step_normal(const FxServiceModule *api)
         (void)step_restore(api);
         return;
     }
-    if (!runtime.gate_on && m2.value_ready && m2.gate_value)
+    if (!runtime.gate_on && !runtime.nr_open && !runtime.log_open && !runtime.tone_open &&
+        m2.value_ready && m2.gate_value)
         set_gate_on();
     if (!runtime.gate_on) {
         if (runtime.menu_registered &&
@@ -947,6 +983,22 @@ static void step_normal(const FxServiceModule *api)
         runtime.policy.log_type_selected = 0u;
         runtime.log_checked = 1;
     }
+    if (!nlog_nr_active(&runtime.policy) || !runtime.native_valid) {
+        if (runtime.nr_open && (runtime.sent_plan.active || !runtime.wire_sent)) {
+            if (!submit_configure(api)) schedule(api, NLOG_NR_BUSY_RETRY_MS);
+            return;
+        }
+        if (runtime.policy.saved_valid) {
+            runtime.restore_pending = 1;
+            (void)step_restore(api);
+            return;
+        }
+        if (!nlog_nr_active(&runtime.policy)) {
+            runtime.apply_requested = runtime.desired_valid = runtime.native_valid = 0;
+            runtime.native_due = 0u;
+            return;
+        }
+    }
     if (!runtime.native_valid || runtime.native_due <= now) {
         if (runtime.native_due <= now) {
             if (submit_tone_get(api, NLOG_NR_CALL_LEVEL_READ))
@@ -977,7 +1029,7 @@ static void step_normal(const FxServiceModule *api)
         schedule(api, NLOG_NR_BUSY_RETRY_MS);
         return;
     }
-    if (runtime.request_due <= now) {
+    if (!runtime.apply_requested && runtime.request_due <= now) {
         if (submit_take_request(api)) {
             runtime.request_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
             schedule(api, 50u);
@@ -993,8 +1045,7 @@ static void step_normal(const FxServiceModule *api)
             nlog_nr_selected_tier(&runtime.policy);
         runtime.desired_valid = 1;
     }
-    if (runtime.apply_requested ||
-        runtime.desired_tier != runtime.native_level) {
+    if (runtime.apply_requested) {
         if (!runtime.nr_open) {
             if (runtime.nr_due <= now) {
                 if (submit_open_nr(api))

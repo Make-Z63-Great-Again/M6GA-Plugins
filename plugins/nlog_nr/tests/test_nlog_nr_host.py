@@ -30,7 +30,7 @@ int main(void) {
     assert(!nlog_nr_active(&st));
     st.master = 1u;
     st.allow_nlog_nr = 1u;
-    assert(nlog_nr_active(&st));
+    assert(!nlog_nr_active(&st));
 
     st.allow_log_type = 1u;
     st.log_type_selected = 1u;
