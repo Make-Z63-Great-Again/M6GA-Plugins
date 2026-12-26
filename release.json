@@ -43,7 +43,7 @@
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle",
-            "note_zh": "当前仍阻塞：待 AF 模式/区域数据采集接线；仅在单点 AF 且检测到有效主体数据时绘制框线"
+            "note_zh": "已采集 AF 模式与区域；当前缺实时温度、性能和带宽数据；仅在单点 AF 且检测到有效主体数据时绘制框线"
           }
         ]
       },
@@ -230,7 +230,8 @@
             "path_en": "Custom Settings > Monitor > Black Level",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "subpage"
+            "control": "subpage",
+            "note_zh": "Port 0f138134 将旧槽位 12 标记为 FX_Z63_MENU_PLACE_RETIRED_12，仍在原厂监看页 2/0x193 兼容投影，待后续迁至独立槽位或真机验收"
           }
         ]
       },
@@ -240,6 +241,10 @@
       "changelog_url": null,
       "assets": [],
       "latest_notes": [
+        {
+          "type": "other",
+          "text": "状态查询间隔与空闲周期均为 100 毫秒时，在收到传感器回复后给菜单一次处理机会，避免注册和事件轮询被持续推迟。"
+        },
         {
           "type": "other",
           "text": "按 `AGENTS.md` §0 恢复 `decd8f5` 误改回 `FX_Z63_MENU_PLACE_CAT_VIDEO` 的监看菜单入口，重新声明 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`（`native_monitor_row`）。"
@@ -1050,7 +1055,16 @@
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle",
-            "note_zh": "仅在 N-Log 下激活；Port 功能码 40/bit39（默认关），四档需插件声明 nlog_nr.level"
+            "note_zh": "nlog_nr.gate（功能码 40/bit39，默认关）与 N-Log 互锁"
+          },
+          {
+            "place": "native_video_tone",
+            "path_zh": "视频拍摄菜单 › 色调模式 › N-Log 降噪档位",
+            "path_en": "Video Recording Menu > Tone Mode > N-Log NR Level",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "nlog_nr.level 四档（关闭/低/标准/高），仅 N-Log 激活时可用，对接 Port 0f138134"
           }
         ]
       },
@@ -1247,7 +1261,7 @@
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "choice",
-            "note_zh": "已迁至延时视频 2/0x0B0（0x800200B0）；Port 配置读写待补齐"
+            "note_zh": "已迁至延时视频 2/0x0B0（0x800200B0）；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
           },
           {
             "place": "native_page:2:0x009f",
@@ -1256,7 +1270,7 @@
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "choice",
-            "note_zh": "已迁至间隔拍摄 2/0x09F（0x8002009F）；Port 配置读写待补齐"
+            "note_zh": "已迁至间隔拍摄 2/0x09F（0x8002009F）；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
           }
         ]
       },
