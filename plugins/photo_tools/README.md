@@ -18,7 +18,7 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/phottool.wlm`。独立构建仍生成 `photo_tools.wlm`。
-- 菜单位置：设定 -> 扩展功能 -> 照片功能 -> **照片画幅工具**（`cat_photo`，`order: 10`）；开启后在原厂照片画幅/影像区域/色调页挂载原生行：
+- 菜单位置：总开关与只读状态位于设定 › 扩展功能 › 照片功能（`cat_photo`）；所有选项行挂载在原厂影像区域 / 图像品质 / 色调页：
   - **RAW 保留完整画幅**（开关）：仅通过 `REPORT` 发布，NEF 保留全 FX 帧、压缩图按选区裁剪。
   - **SDR**（`JPEG / HEIF`）：仅在 Port 报告编码链核对通过（`SDR_WIRED` + `SDR_PREIMAGE` + `PREIMAGE`）时显示；当选了 HEIF 但当前无法保存时，选项文案会显示原因（`HEIF停:RAW完整`、`HEIF停:录像中`、`HEIF停:高速帧`），照片仍按原厂保存 JPEG。
   - **2.39:1 宽幅 / 65:24 超宽幅**（互斥开关）：仅在 stock 画幅为 FX 时生效；经 `ROUTEB_CONFIG` 发布 ROI、LiveView 比例与 AF 框，不向原厂 ImageFrame 键写入退役宽幅值。

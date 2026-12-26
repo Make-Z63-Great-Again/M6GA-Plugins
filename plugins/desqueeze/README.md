@@ -23,7 +23,7 @@ Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/desq.wlm`。独立构建仍生成 `desqueeze.wlm`。
 - 默认状态：关闭（`switch.default=false`，`always_keep=true`）。
-- 菜单位置：设定 -> 扩展功能 -> 视频功能 -> **变形镜头监看**（`cat_video`，`order: 30`）。
+- 菜单位置：原厂监看菜单 `0x193`（`FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`）› **变形反挤压**。
 - 核心策略（`include/desqueeze_policy.h` + `src/desqueeze_policy.c`）：
   - 支持倍率：关闭、`1.25x`、`1.30x`、`1.33x`、`1.50x`、`1.60x`、`1.80x`、`2.00x`（菜单当前暴露 关 / `1.33x` / `1.5x` / `2.0x` 四档选项）。
   - 居中偶数行裁剪（普通 `54..630` 与整窗 `0..682`）、`shown <-> native` 坐标/高度圆整映射与钳位、AF lit 点等比缩放及变化掩码去重。

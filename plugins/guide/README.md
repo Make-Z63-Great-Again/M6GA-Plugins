@@ -19,7 +19,7 @@
 > **菜单职责边界（`AGENTS.md` §0）**：手持辅助选项已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；待配合新 Port 真机回归验收。
 
 - 插件放置：`FENESTRA/PLUGINS/guide.wlm`
-- 菜单位置：设定 -> 扩展功能 -> 拍摄辅助 -> **手持辅助**（`FXH_PLACE_ASSIST`，旧版 Port 自动回退到「照片功能」`FXH_PLACE_PHOTO`）
+- 菜单位置：原厂监看菜单 `0x193`（`FXH_PLACE_NATIVE_MONITOR_ASSIST`）› **手持辅助**
   - **开关**：开启 / 关闭（连拍或长曝光期间保持屏幕常亮并显示方框与圆点，指示相对第一张的偏移）
   - **稳定像素位移**：开启 / 关闭（像素位移时保留机身防抖工作）
   - **记录**：按 OK 保存最近一次连拍数据到 `A:\FENESTRA\GUIDEn.DAT`

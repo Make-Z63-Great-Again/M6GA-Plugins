@@ -35,7 +35,7 @@
   },
   "menu": {
     "id": "nlog_nr.gate",
-    "place": "cat_video",
+    "place": "native_video_tone",
     "order": 20,
     "title_zh": "N-Log 降噪",
     "title_en": "N-Log NR",
@@ -52,12 +52,17 @@
   "description_en": "Adjust high-ISO noise reduction strength specifically for N-Log video recording.",
   "category": "video",
   "menus": {
-    "extensions_switch": {
-      "place": "cat_video",
-      "path_zh": "设定 › 扩展功能 › 视频功能 › N-Log 降噪",
-      "path_en": "Setup > Extensions > Video > N-Log NR",
-      "control": "toggle"
-    },
-    "native_menus": []
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_video_tone",
+        "path_zh": "视频拍摄菜单 › 色调模式 › N-Log 降噪",
+        "path_en": "Video Recording Menu > Tone Mode > N-Log NR",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "toggle",
+        "note_zh": "仅在 N-Log 下激活；档位选择待 Port 补充独立槽位"
+      }
+    ]
   }
 }

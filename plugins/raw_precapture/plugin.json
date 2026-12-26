@@ -36,7 +36,7 @@
   },
   "menu": {
     "id": "rawprec.gate",
-    "place": "cat_photo",
+    "place": "native_photo_image",
     "order": 5,
     "title_zh": "RAW 预拍摄",
     "title_en": "RAW Pre-Capture",
@@ -54,12 +54,17 @@
   "description_en": "Pre-buffer RAW frames before shutter release in high-speed burst modes.",
   "category": "photo",
   "menus": {
-    "extensions_switch": {
-      "place": "cat_photo",
-      "path_zh": "设定 › 扩展功能 › 照片功能 › RAW 预拍摄",
-      "path_en": "Setup > Extensions > Photo > RAW Pre-Capture",
-      "control": "toggle"
-    },
-    "native_menus": []
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_photo_image",
+        "path_zh": "照片拍摄菜单 › 图像品质 › RAW 预拍摄",
+        "path_en": "Photo Shooting Menu > Image Quality > RAW Pre-Capture",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "toggle",
+        "note_zh": "i 菜单双端同步待 Port 补充照片图像品质 i 菜单投影"
+      }
+    ]
   }
 }

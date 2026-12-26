@@ -1066,13 +1066,18 @@
       "source_dir": "plugins/nlog_nr",
       "compat": null,
       "menus": {
-        "extensions_switch": {
-          "place": "cat_video",
-          "path_zh": "设定 › 扩展功能 › 视频功能 › N-Log 降噪",
-          "path_en": "Setup > Extensions > Video > N-Log NR",
-          "control": "toggle"
-        },
-        "native_menus": []
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_video_tone",
+            "path_zh": "视频拍摄菜单 › 色调模式 › N-Log 降噪",
+            "path_en": "Video Recording Menu > Tone Mode > N-Log NR",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle",
+            "note_zh": "仅在 N-Log 下激活；档位选择待 Port 补充独立槽位"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -1608,13 +1613,18 @@
       "source_dir": "plugins/raw_precapture",
       "compat": null,
       "menus": {
-        "extensions_switch": {
-          "place": "cat_photo",
-          "path_zh": "设定 › 扩展功能 › 照片功能 › RAW 预拍摄",
-          "path_en": "Setup > Extensions > Photo > RAW Pre-Capture",
-          "control": "toggle"
-        },
-        "native_menus": []
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_photo_image",
+            "path_zh": "照片拍摄菜单 › 图像品质 › RAW 预拍摄",
+            "path_en": "Photo Shooting Menu > Image Quality > RAW Pre-Capture",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle",
+            "note_zh": "i 菜单双端同步待 Port 补充照片图像品质 i 菜单投影"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
