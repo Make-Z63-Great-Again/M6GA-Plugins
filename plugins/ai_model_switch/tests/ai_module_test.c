@@ -1,0 +1,63 @@
+#include <assert.h>
+#include <string.h>
+#include "module.c"
+
+/* Exercise the real SDK exchange, including idle polls and delayed replies. */
+int main(void)
+{
+    FxServiceExchange ex = {0};
+    FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
+        .service_abi = FX_SERVICE_ABI, .exchange = &ex, .capabilities = FX_SDK_CAPS};
+    unsigned polls = 0, events = 0, restores = 0, applies = 0, acks = 0;
+    for (unsigned tick = 0; tick < 80; ++tick) {
+        assert(fenestra_module_entry(&api.base) == 0);
+        FxServiceRequest *q = &ex.request;
+        if (q->sequence == ex.reply.sequence) continue;
+        ex.reply = (FxServiceReply){.sequence = q->sequence, .result = FX_OK};
+        if (q->operation == FX_S_UI) {
+            if (q->arg[0] != FX_UI_POLL) continue;
+            FxUiEvent ev = {.control = UI_CHOICE_ID, .event = FX_INPUT_CHANGE,
+                            .value = FX_Z63_AI_AIRPLANE};
+            if (events++ == 1) ev = (FxUiEvent){.control = UI_ACTION_ID, .event = FX_INPUT_ACTIVATE};
+            memcpy(ex.reply.data, &ev, sizeof(ev));
+            ex.reply.bytes = sizeof(ev);
+        } else if (q->arg[0] == FX_BIND_OPEN) {
+            ex.reply.value[0] = !strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING) ? 1 : 2;
+        } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_POLL) {
+            if (++polls <= 2) {
+                ex.reply.result = FX_EMPTY;
+            } else {
+                assert(events == 2);
+                if (polls == 3) {
+                    assert(applies == (unsigned)ai_models_layout_present());
+                    assert(restores == 2u * applies);
+                    assert(strstr(g.status, applies ? "优化" : "未内置布局表"));
+                }
+                ex.reply.value[0] = polls;
+                ex.reply.value[1] = polls == 3 ? 99u : FX_Z63_CB_AI_ROLLBACK;
+            }
+        } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_ACK) {
+            FxZ63CallbackAck ack;
+            memcpy(&ack, q->data, sizeof(ack));
+            assert(ack.sequence == polls && ack.result != FX_OK);
+            if (++acks == 1) {
+                assert(ack.result == FX_ARGUMENT && restores == 2u * applies);
+            } else {
+                assert(ack.result == (applies ? FX_IO : FX_CAPABILITY));
+                assert(fenestra_module_entry(&api.base) == 0);
+                assert(strstr(g.status, applies ? "恢复原厂失败" : "未内置布局表"));
+                assert(g.active_mask == (applies << FX_Z63_AI_SLOT_AIRPLANE));
+                return 0;
+            }
+        } else if (q->arg[1] == 2) {
+            assert(ai_models_layout_present());
+            if (q->arg[2] == FX_Z63_AI_RESTORE_ALL) {
+                if (++restores == 3) ex.reply.result = FX_IO;
+            } else {
+                assert(q->arg[2] == FX_Z63_AI_APPLY);
+                ++applies;
+            }
+        }
+    }
+    assert(0 && "callback or UI stalled");
+}

@@ -201,9 +201,17 @@ static void start_action(uint32_t mode, uint32_t subject, uint32_t slot,
 
 static int action_step(const FxServiceModule *api)
 {
-    if (!g.action_active) return 1;
     AI_TAKE();
     AI_START(g.action_line)
+    if (!g.action_mode && g.request_kind != FX_Z63_CB_AI_ROLLBACK) {
+        g.action_ack_result = FX_ARGUMENT;
+        goto done;
+    }
+    if (!ai_models_layout_present()) {
+        g.action_ack_result = FX_CAPABILITY;
+        publish_status_text(ai_slot_unavailable_hint(g.action_slot));
+        goto done;
+    }
     ai_copy_specs(g.specs);
     AI_CALL(g.action_line,
             fx_sdk_z63_ai_restore_all(&g.client, api, g.ai_binding,
@@ -215,14 +223,10 @@ static int action_step(const FxServiceModule *api)
         goto done;
     }
     g.active_mask = 0u;
+    g.last_result = FX_OK;
     for (uint32_t i = 0u; i < FX_Z63_AI_SLOT_COUNT; ++i)
         g.variants[i] = FX_Z63_AI_VARIANT_STOCK;
     if (g.action_want_apply) {
-        if (!ai_models_layout_present()) {
-            g.action_ack_result = (int32_t)FX_ARGUMENT;
-            publish_status_text(ai_slot_unavailable_hint(g.action_slot));
-            goto done;
-        }
         for (;;) {
             if (!ai_build_apply_on_drive(&g.apply, g.action_slot,
                                          g.action_variant,
@@ -234,7 +238,9 @@ static int action_step(const FxServiceModule *api)
             }
             AI_CALL(g.action_line,
                     fx_sdk_z63_ai_apply(&g.client, api, g.ai_binding, &g.apply));
-            if (g.reply.result == FX_IO) {
+            /* An A-only Port rejects B before trying the legacy filename. */
+            if (g.reply.result == FX_IO ||
+                (g.action_drive_try && g.reply.result == FX_ARGUMENT)) {
                 if (!g.action_drive_try) {
                     g.action_drive_try = 1u;
                     continue;
@@ -263,10 +269,7 @@ static int action_step(const FxServiceModule *api)
             g.ui_dirty = 1u;
         }
     } else if (g.action_mode == 1u) {
-        if (!ai_models_layout_present() &&
-            g.action_slot < FX_Z63_AI_SLOT_COUNT) {
-            publish_status_text(ai_slot_unavailable_hint(g.action_slot));
-        } else if (g.action_slot == FX_Z63_AI_SLOT_AIRPLANE) {
+        if (g.action_slot == FX_Z63_AI_SLOT_AIRPLANE) {
             copy_text(g.status, (uint32_t)sizeof(g.status),
                       ai_slot_status_prefix(g.action_slot));
             describe_model();
@@ -282,14 +285,13 @@ done:
                                         FX_Z63_CB_AI_MODEL, g.request_sequence,
                                         g.action_ack_result));
         g.request_sequence = 0u;
-        publish_status_text("已恢复原厂模型");
+        if (g.action_ack_result == FX_OK) publish_status_text("已恢复原厂模型");
     }
     g.action_active = 0u;
     g.action_line = 0u;
     g.ui_dirty = 1u;
-    return 1;
     AI_END()
-    return 1;
+    return 0;
 }
 
 static int main_step(const FxServiceModule *api)
@@ -317,13 +319,13 @@ static int main_step(const FxServiceModule *api)
         AI_CALL(g.main_line,
                 fx_sdk_z63_callback_poll(&g.client, api, g.callback_binding,
                                          FX_Z63_CB_AI_MODEL));
-        if (g.reply.result != FX_OK) return 4;
-        if (g.reply.value[0]) {
+        if (g.reply.result != FX_OK && g.reply.result != FX_EMPTY) return 4;
+        if (g.reply.result == FX_OK && g.reply.value[0]) {
             g.request_sequence = (uint32_t)g.reply.value[0];
             g.request_kind = (uint32_t)g.reply.value[1];
             start_action(0u, g.subject, FX_Z63_AI_SLOT_COUNT,
                          FX_Z63_AI_VARIANT_STOCK);
-            return 0;
+            goto next;
         }
 
         AI_CALL(g.main_line, fx_sdk_events(&g.client, api));
@@ -340,7 +342,7 @@ static int main_step(const FxServiceModule *api)
                              slot >= 0 ? (uint32_t)slot : FX_Z63_AI_SLOT_COUNT,
                              slot >= 0 ? g.variants[(uint32_t)slot]
                                        : FX_Z63_AI_VARIANT_STOCK);
-                return 0;
+                goto next;
             }
             if (event.control == UI_ACTION_ID &&
                 event.event == FX_INPUT_ACTIVATE) {
@@ -349,11 +351,12 @@ static int main_step(const FxServiceModule *api)
                     uint32_t next = ai_next_variant((uint32_t)slot,
                                                     g.variants[(uint32_t)slot]);
                     start_action(1u, g.subject, (uint32_t)slot, next);
-                    return 0;
+                    goto next;
                 }
                 publish_status_text("请选择主体");
             }
         }
+next:
         AI_YIELD(g.main_line);
     }
     AI_END()

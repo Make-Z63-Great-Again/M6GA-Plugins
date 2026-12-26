@@ -56,6 +56,22 @@ class AiModelSwitchHostTests(unittest.TestCase):
         self.assertIn("@Ran-ying", readme)
         self.assertIn("camera.ai.model", readme)
 
+    def test_module_callbacks_and_ui(self) -> None:
+        cc = find_cc()
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("requires host compiler and FENESTRA_SDK_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "ai_module_test.exe"
+            for layout in (True, False):
+                with self.subTest(layout=layout):
+                    subprocess.run([
+                        cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(sdk),
+                        *(["-Itests"] if layout else []), "-Iinclude", "-Isrc",
+                        "src/ai_models_policy.c", "tests/ai_module_test.c", "-o", str(exe),
+                    ], cwd=PLUGIN_DIR, check=True)
+                    subprocess.run([str(exe)], check=True)
+
     def test_c_policy_with_synthetic_layout(self) -> None:
         cc = find_cc()
         if not cc:
