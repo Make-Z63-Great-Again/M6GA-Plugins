@@ -242,7 +242,7 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
-    static const FxhConfig c = {.id = "recfx", .body = body, .rows = 5u, .status_rows = 1u << 4, .place = FXH_PLACE_VIDEO,
+    static const FxhConfig c = {.id = "recfx", .body = body, .rows = 5u, .status_rows = 1u << 4, .place = FXH_PLACE_NATIVE_SOUND_ROW,
                                 .title = "录音处理", .title_en = "Recorded sound"};
     return fxh_entry(base, &c);
 }

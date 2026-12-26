@@ -366,7 +366,7 @@ static void test_abi_and_metadata(void) {
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
     assert(strcmp(g_cfg_seen.id, "photo_look") == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_PHOTO);
+    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_PHOTO_TONE);
     assert(g_cfg_seen.rows == 6u);
     assert(g_cfg_seen.status_rows == (1u << 5));
     assert(g_mod_seen->order == FX_PHOTO_ORDER_LUT);

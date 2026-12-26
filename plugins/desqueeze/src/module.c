@@ -72,7 +72,7 @@ static int queue_ui_page(const FxServiceModule *api) {
     row.size = (uint32_t)sizeof(row);
     row.version = FX_Z63_MENU2_VERSION;
     copy_text(row.id, (uint32_t)sizeof(row.id), "desq.mode");
-    row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    row.place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST;
     row.control = FX_Z63_MENU2_CONTROL_CHOICE;
     row.order = 30;
     copy_u16_d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_zh);

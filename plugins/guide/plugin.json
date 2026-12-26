@@ -41,7 +41,7 @@
   "optimize": "z",
   "menu": {
     "id": "guide.page",
-    "place": "cat_assist",
+    "place": "native_monitor_assist",
     "order": 100,
     "title_zh": "手持辅助",
     "title_en": "Handheld guide",

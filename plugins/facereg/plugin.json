@@ -40,7 +40,7 @@
   "user_stack_bytes": 8192,
   "menu": {
     "id": "facereg.page",
-    "place": "cat_focus",
+    "place": "native_af_row",
     "order": 100,
     "title_zh": "人脸登记",
     "title_en": "Face registration",

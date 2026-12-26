@@ -92,7 +92,7 @@ static FxResult pe_m2_register(FxSdkClient *c, const FxServiceModule *api, uint6
     row.size = (uint32_t)sizeof(row);
     row.version = FX_Z63_MENU2_VERSION;
     pe_m2_copy_id(row.id, k_rows[which].id);
-    row.place = FX_Z63_MENU_PLACE_CAT_PHOTO;
+    row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE;
     row.control = FX_Z63_MENU2_CONTROL_CHOICE;
     row.order = k_rows[which].order;
     pe_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_rows[which].title_zh);

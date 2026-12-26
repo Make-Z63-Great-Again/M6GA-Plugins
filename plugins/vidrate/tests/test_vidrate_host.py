@@ -42,6 +42,18 @@ enum {
     FXH_PLACE_VIDEO,
     FXH_PLACE_FOCUS,
     FXH_PLACE_SYSTEM,
+    FXH_PLACE_NATIVE_SETUP = 6u,
+    FXH_PLACE_NATIVE_VIDEO_NRAW,
+    FXH_PLACE_NATIVE_VIDEO_EXTRA,
+    FXH_PLACE_NATIVE_VIDEO_FILE,
+    FXH_PLACE_NATIVE_VIDEO_TONE,
+    FXH_PLACE_NATIVE_MONITOR_ASSIST,
+    FXH_PLACE_NATIVE_MONITOR_ROW,
+    FXH_PLACE_NATIVE_SOUND_ROW,
+    FXH_PLACE_NATIVE_PHOTO_IMAGE,
+    FXH_PLACE_NATIVE_PHOTO_AREA,
+    FXH_PLACE_NATIVE_PHOTO_TONE,
+    FXH_PLACE_NATIVE_AF_ROW,
     FXH_PLACE_ASSIST = 18u,
     FXH_PLACE_DEBUG = 19u
 };
@@ -348,7 +360,7 @@ static void test_default_stock_boot(void) {
     reset_env();
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_VIDEO);
+    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_VIDEO_FILE);
     assert(g_cfg_seen.rows == 3u);
     assert(g_cfg_seen.status_rows == (1u << 2));
     assert(g_rows_shown == 1);

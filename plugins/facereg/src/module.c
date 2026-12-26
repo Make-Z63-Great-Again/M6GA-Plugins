@@ -586,7 +586,7 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
-    static const FxhConfig c = {.id = "facereg", .body = body, .rows = ROWS, .status_rows = 1u << ROW_STATE, .place = FXH_PLACE_FOCUS,
+    static const FxhConfig c = {.id = "facereg", .body = body, .rows = ROWS, .status_rows = 1u << ROW_STATE, .place = FXH_PLACE_NATIVE_AF_ROW,
                                 .title = "人脸登记", .title_en = "Face registration"};
     return fxh_entry(base, &c);
 }

@@ -34,7 +34,7 @@
   },
   "menu": {
     "id": "compose.menu",
-    "place": "cat_video",
+    "place": "native_monitor_assist",
     "order": 25,
     "title_zh": "构图辅助",
     "title_en": "Frame guide",

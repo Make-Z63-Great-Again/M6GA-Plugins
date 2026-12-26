@@ -35,7 +35,7 @@
   },
   "menu": {
     "id": "desq.mode",
-    "place": "cat_video",
+    "place": "native_monitor_assist",
     "order": 30,
     "title_zh": "变形镜头监看",
     "title_en": "Desqueeze",

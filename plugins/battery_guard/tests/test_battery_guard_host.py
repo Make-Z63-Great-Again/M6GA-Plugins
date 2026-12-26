@@ -75,7 +75,7 @@ class BatteryGuardHostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "battery_guard")
-        self.assertEqual(manifest["menu"]["place"], "cat_system")
+        self.assertEqual(manifest["menu"]["place"], "native_setup")
         self.assertIn("service:camera.power.status", manifest["requires"])
         self.assertIsNone(
             bp.check_pr_paths([

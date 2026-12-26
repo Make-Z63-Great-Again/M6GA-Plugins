@@ -42,7 +42,7 @@
   "optimize": "z",
   "menu": {
     "id": "shutter.page",
-    "place": "cat_assist",
+    "place": "native_sound_row",
     "order": 100,
     "title_zh": "快门声",
     "title_en": "Shutter sound",

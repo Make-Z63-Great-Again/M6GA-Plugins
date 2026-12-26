@@ -65,7 +65,7 @@ static FxResult add_row(const FxServiceModule *api, int status)
     row.size = (uint32_t)sizeof(row);
     row.version = FX_Z63_MENU2_VERSION;
     bytes_copy(row.id, ids[status], sizeof(row.id));
-    row.place = FX_Z63_MENU_PLACE_CAT_SYSTEM;
+    row.place = FX_Z63_MENU_PLACE_NATIVE_SETUP;
     row.order = 40 + status;
     row.visible = row.enabled = 1u;
     if (status) {

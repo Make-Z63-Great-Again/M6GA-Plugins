@@ -35,7 +35,7 @@
   },
   "menu": {
     "id": "batguard.level",
-    "place": "cat_system",
+    "place": "native_setup",
     "order": 40,
     "title_zh": "电池防护",
     "title_en": "Battery guard",

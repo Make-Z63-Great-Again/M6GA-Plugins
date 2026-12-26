@@ -259,7 +259,7 @@ static void body(void)
 int fenestra_module_entry(const FxModuleServices *base)
 {
     static const FxhConfig config = {
-        .id = "guide", .body = body, .rows = 4u, .status_rows = 1u << 3, .place = FXH_PLACE_ASSIST,
+        .id = "guide", .body = body, .rows = 4u, .status_rows = 1u << 3, .place = FXH_PLACE_NATIVE_MONITOR_ASSIST,
         .title = "手持辅助", .title_en = "Handheld guide",
     };
     return fxh_entry(base, &config);
