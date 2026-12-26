@@ -27,9 +27,8 @@ enum {
  * which changes signedness in comparisons and ternaries. */
 #define FX_Z63_NRAW_NONE UINT32_MAX
 
-/* The open_* fields and cap_index belonged to 3:2 recording, which this Port
- * no longer has. They stay so that the layout is unchanged; the Port accepts
- * any value in them and does not read them. */
+/* open_rows == 0 is ordinary-only. A 6K policy must cover 6060 x 4040,
+ * respect the stock factors and fit its fallback in the usable slot. */
 typedef struct {
     uint32_t expected_revision, tier, reserved;
     uint32_t type, index_count, factor_den, bytes_align;

@@ -108,7 +108,7 @@ class NrawTierHostTests(unittest.TestCase):
             ]
             comp = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
-            for mode in ("select", "refused", "status", "disable", "rebind"):
+            for mode in ("select", "refused", "status", "disable", "rebind", "verify"):
                 run = subprocess.run([str(exe), mode], capture_output=True, text=True)
                 self.assertEqual(
                     run.returncode, 0,

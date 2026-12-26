@@ -808,6 +808,9 @@ int main(void)
         put_le32(codec + 4u, 1u);
         put_le32(codec + 8u, 1u);
         put_le32(codec + 12u, 2u);
+        put_le32(codec + 16u, 1u);
+        put_le32(codec + 20u, 11u);
+        put_le32(codec + 24u, 3u);
         put_le32(codec + 28u, 1u);
         put_le32(codec + 60u, 1u);
         memset(&cs, 0, sizeof(cs));
@@ -815,6 +818,40 @@ int main(void)
                    nraw_tier_parse_codec_status(codec, sizeof(codec), &cs) == 1 &&
                    cs.revision == 7u && cs.readable == 1u &&
                    cs.writable == 1u && cs.observed_tier == 2u && cs.bound);
+        put_le32(codec + 16u, 0u);
+        check_true("codec status: bound lease cannot be idle",
+                   !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 16u, 1u);
+        put_le32(codec + 12u, NRAW_TIER_HIGH);
+        put_le32(codec + 32u, NRAW_TIER_TYPE_NRAW);
+        put_le32(codec + 36u, 6060u | (4040u << 16));
+        put_le32(codec + 40u, 1u);
+        put_le32(codec + 44u, 6120960u);
+        put_le32(codec + 52u, 1u);
+        put_le32(codec + 56u, 7u);
+        check_true("codec status: High lease reports a capped open frame from a Normal row",
+                   nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 52u, 0u);
+        check_true("codec status: missing cap flag rejected",
+                   !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 52u, 1u);
+        put_le32(codec + 44u, NRAW_TIER_OPEN_USABLE + 512u);
+        check_true("codec status: inconsistent budget rejected",
+                   !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 44u, 6120960u);
+        put_le32(codec + 40u, 8u);
+        check_true("codec status: uncapped open index rejected",
+                   !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 40u, 1u);
+        put_le32(codec + 56u, 9u);
+        check_true("codec status: invalid stock index rejected",
+                   !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 56u, 7u);
+        put_le32(codec + 12u, NRAW_TIER_NONE);
+        put_le32(codec + 60u, 0u);
+        check_true("codec status: CLEAR may retain the last frame for diagnostics",
+                   nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 60u, 1u);
         put_le32(codec + 12u, 4u);
         check_true("codec status: invalid tier rejected",
                    !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));

@@ -313,23 +313,51 @@ static uint32_t nraw_tier_read_le32(const uint8_t *data)
            (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
 }
 
+/* SET resets the last frame. CLEAR can keep diagnostics from the previous
+ * lease. Only compare an active frame against the published absolute maps. */
+static int nraw_budget_matches(const uint8_t *data, uint32_t tier)
+{
+    if (tier == NRAW_TIER_NONE)
+        return 1;
+    const uint32_t type = nraw_tier_read_le32(data + 32u);
+    const uint32_t dims = nraw_tier_read_le32(data + 36u);
+    const uint32_t index = nraw_tier_read_le32(data + 40u);
+    const uint32_t bytes = nraw_tier_read_le32(data + 44u);
+    const uint32_t capped = nraw_tier_read_le32(data + 52u);
+    const uint32_t source = nraw_tier_read_le32(data + 56u);
+    if (!type)
+        return !(dims | index | bytes | capped | source);
+    if (type != NRAW_TIER_TYPE_NRAW || !(dims & UINT16_MAX) || !(dims >> 16) ||
+        source >= NRAW_TIER_MAP_INDICES)
+        return 0;
+    int limited = 0;
+    const uint32_t expected = nraw_tier_menu_plan(type, dims, tier, &limited);
+    return index == expected && capped == (uint32_t)limited &&
+           bytes == nraw_tier_bytes(expected, dims);
+}
+
 int nraw_tier_parse_codec_status(const uint8_t *data, uint32_t bytes,
                                  nraw_tier_codec_status_t *out)
 {
     if (!data || !out || bytes != NRAW_TIER_CODEC_STATUS_BYTES)
         return 0;
     uint32_t tier = nraw_tier_read_le32(data + 12u);
-    if ((tier != NRAW_TIER_NONE && !nraw_tier_set_tier_valid(tier)) ||
+    const uint32_t bound = nraw_tier_read_le32(data + 28u);
+    if (!nraw_tier_read_le32(data) || bound > 1u || nraw_tier_read_le32(data + 16u) != bound ||
+        (!bound && (tier != NRAW_TIER_NONE || nraw_tier_read_le32(data + 8u))) ||
+        (tier != NRAW_TIER_NONE && !nraw_tier_set_tier_valid(tier)) ||
         nraw_tier_read_le32(data + 60u) != (uint32_t)(tier != NRAW_TIER_NONE) ||
         nraw_tier_read_le32(data + 4u) != 1u || nraw_tier_read_le32(data + 8u) > 1u ||
-        nraw_tier_read_le32(data + 28u) > 1u || nraw_tier_read_le32(data + 64u) ||
-        nraw_tier_read_le32(data + 68u))
+        nraw_tier_read_le32(data + 64u) || nraw_tier_read_le32(data + 68u) ||
+        !nraw_budget_matches(data, tier))
         return 0;
     out->revision = nraw_tier_read_le32(data + 0u);
     out->readable = nraw_tier_read_le32(data + 4u);
     out->writable = nraw_tier_read_le32(data + 8u);
     out->observed_tier = tier;
-    out->bound = nraw_tier_read_le32(data + 28u);
+    out->bound = bound;
+    out->owner = nraw_tier_read_le32(data + 20u);
+    out->generation = nraw_tier_read_le32(data + 24u);
     return 1;
 }
 

@@ -258,8 +258,11 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         nraw_tier_codec_status_t st;
         int valid = reply->result == FX_OK &&
                     nraw_tier_parse_codec_status(reply->data, reply->bytes, &st);
-        writable = valid && st.bound && st.writable;
-        if (valid && st.bound) {
+        const int owned = valid && st.bound && st.owner == api->owner &&
+                          st.generation == api->generation;
+        const int confirmed = owned && (!pending_row || st.revision == observed_revision + 1u);
+        writable = confirmed && st.writable && st.revision != UINT32_MAX;
+        if (confirmed) {
             observed_revision = st.revision;
             observed_tier = st.observed_tier;
             if (pending_row) {
@@ -272,8 +275,10 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
             observed_tier = NRAW_TIER_NONE;
             if (pending_row) { fail_row = pending_row; pending_row = 0u; }
             m2_upd_dirty = 1u;
-            /* A master reset can leave STATUS callable on a detached lease. */
-            if ((valid || reply->result == FX_STALE || reply->result == FX_INTERRUPTED) &&
+            /* Release a stale lease or unconfirmed idle mutation. A malformed
+             * frame report alone must never tear down an ongoing recording. */
+            if (((valid && (!owned || st.writable)) || reply->result == FX_STALE ||
+                 reply->result == FX_INTERRUPTED) &&
                 fx_sdk_platform(&client, api, FX_BIND_CLOSE, svc_binding, 0u, 0u, 0, 0u) == FX_OK) {
                 phase = PH_REBIND;
                 return 0;

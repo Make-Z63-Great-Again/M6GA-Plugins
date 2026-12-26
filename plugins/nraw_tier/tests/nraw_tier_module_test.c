@@ -12,8 +12,8 @@ static const uint32_t tiers[5] = {
     NRAW_TIER_NONE, NRAW_TIER_HIGH, NRAW_TIER_FINE, NRAW_TIER_NORMAL, NRAW_TIER_BASIC
 };
 static uint32_t revision = 1u, tier = NRAW_TIER_NONE;
-static uint32_t sets, sets_ok, clears;
-static uint32_t writable = 1u, bound = 1u;
+static uint32_t sets, sets_ok, clears, stale_ack, wrong_generation;
+static uint32_t writable = 1u, bound = 1u, report_frame;
 static FxResult set_result = FX_OK, status_result = FX_OK;
 
 static int policy_matches(const FxZ63NrawPolicySet *set) {
@@ -51,8 +51,25 @@ static void tier_call(uint32_t op, const FxServiceRequest *request,
         status.readable = 1u;
         status.writable = writable;
         status.bound = bound;
+        status.phase = bound;
+        status.owner = bound ? api.owner : 0u;
+        status.generation = bound ? api.generation : 0u;
+        if (wrong_generation) { ++status.generation; wrong_generation = 0u; }
         status.tier = tier;
         status.active = tier < FX_Z63_NRAW_TIER_COUNT;
+        if (report_frame) {
+            status.last_type = NRAW_TIER_TYPE_NRAW;
+            status.last_dims = 6060u | (4040u << 16);
+            status.last_index = 1u;
+            status.last_bytes = 6120960u;
+            status.source_index = 7u;
+            status.capped = report_frame == 1u;
+        }
+        if (stale_ack && sets) {
+            status.tier = NRAW_TIER_HIGH;
+            status.active = 1u;
+            stale_ack = 0u;
+        }
         reply->result = (uint32_t)status_result;
         if (status_result == FX_OK) {
             memcpy(reply->data, &status, sizeof(status));
@@ -66,7 +83,7 @@ static void tier_call(uint32_t op, const FxServiceRequest *request,
         if (set.reserved || set.tier >= FX_Z63_NRAW_TIER_COUNT ||
             set.expected_revision != revision || !policy_matches(&set)) {
             reply->result = (uint32_t)FX_STALE;
-        } else if (set_result == FX_OK) {
+        } else if (set_result == FX_OK && !stale_ack) {
             tier = set.tier;
             ++revision;
             ++sets_ok;
@@ -152,6 +169,33 @@ static void mode_rebind(void) {
     CHECK(clears == 1u && service_closes == 2u && tier == NRAW_TIER_NONE);
 }
 
+static void mode_verify(void) {
+    boot();
+    wrong_generation = 1u;
+    RUN(160u);
+    CHECK(service_closes == 1u && service_opens == 2u && sets == 0u);
+    stale_ack = 1u;
+    CHECK(fake_menu_press(&menu, ids[1], ROW_ACTIVE));
+    RUN(70u);
+    CHECK(sets == 1u && !sets_ok && tier == NRAW_TIER_NONE);
+    CHECK(service_closes == 2u && service_opens == 3u);
+    CHECK(shown(ids[1]) == ROW_FAILED && shown(ids[0]) == ROW_ACTIVE);
+    CHECK(fake_menu_press(&menu, ids[1], ROW_ACTIVE));
+    RUN(70u);
+    CHECK(sets_ok == 1u && only_active(ids, 1u));
+    writable = 0u;
+    report_frame = 2u; /* Inconsistent frame while recording. */
+    RUN(120u);
+    CHECK(shown(ids[1]) != ROW_ACTIVE && service_closes == 2u && !clears);
+    report_frame = 1u;
+    RUN(120u);
+    CHECK(only_active(ids, 1u) && service_closes == 2u && sets == 2u);
+    writable = 1u;
+    api.event = FX_EVENT_STOP;
+    RUN(40u);
+    CHECK(clears == 1u && service_closes == 3u && menu_opens == 1u);
+}
+
 static void mode_disable(void) {
     service_open = FX_CAPABILITY;
     RUN(200u);
@@ -165,6 +209,8 @@ static void mode_disable(void) {
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     init_api();
+    api.owner = 11u;
+    api.generation = 3u;
     CHECK(fenestra_module_entry(&api.base) == (int)FX_CAPABILITY);
     api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     if (strcmp(argv[1], "select") == 0) mode_select();
@@ -172,6 +218,7 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[1], "status") == 0) mode_status();
     else if (strcmp(argv[1], "rebind") == 0) mode_rebind();
     else if (strcmp(argv[1], "disable") == 0) mode_disable();
+    else if (strcmp(argv[1], "verify") == 0) mode_verify();
     else return 2;
     printf("%s module-%s: %u/%u checks\n", failures ? "FAIL" : "PASS",
            argv[1], checks - failures, checks);
