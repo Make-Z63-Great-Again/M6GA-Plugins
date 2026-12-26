@@ -30,7 +30,7 @@
 ## 测试记录
 
 - 宿主机单元测试：`make -C plugins/vorient test`（覆盖配置恢复、模式循环、`VORIENT.CFG` 保存、自动模式实时姿态刷新、`ORIENTATION_TAKEN` 错误提示及 `port_orientation.h` ABI 一致性校验）。
-- 实机测试：待在 Z6III C2.01 实机验证。
+- 实机测试：**已通过**（2026-12-26，Nikon Z6III C2.01）。
 
 ## 更新日志
 
