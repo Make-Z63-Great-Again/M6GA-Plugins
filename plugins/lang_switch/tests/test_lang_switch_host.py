@@ -213,6 +213,13 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             if (reply) *reply = &g_reply;
             return FX_ARGUMENT;
         }
+        if (g_fail_set) {
+            g_cur_reason = g_fail_set_reason;
+            g_reply.result = FX_STATE;
+            g_reply.bytes = 0u;
+            if (reply) *reply = &g_reply;
+            return FX_STATE;
+        }
         LanguageCustom c;
         memcpy(&c, data, sizeof(c));
         g_last_custom_prop = c.prop;
@@ -285,39 +292,53 @@ static void test_default_off_and_restore(void) {
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_last_cfg && strcmp(g_last_cfg->id, "lang_switch") == 0);
     assert(g_last_cfg->rows == 2u && g_last_cfg->status_rows == 2u);
-    assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_OFF);
+    assert(g_set_count == 0u);
     assert(g_log_saved == 1 && g_rows_shown == 1);
-    assert(strcmp(g_rows[0], "语言: 关闭 (机身默认)") == 0);
-    assert(strcmp(g_rows[1], "状态: 使用机身默认") == 0);
-    assert(g_restore_count == 1);
+    assert(strcmp(g_rows[0], "语言解锁: 关闭") == 0);
+    assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
+    assert(g_restore_count == 2);
 }
 
-static void test_saved_cfg_and_cycle_all_presets(void) {
+static void test_toggle_on_off_and_unlock_only(void) {
+    reset_env();
+    g_press_seq[0] = 1u;
+    g_press_seq[1] = 2u;
+    g_press_total = 2u;
+    FxModuleServices svc = {1u};
+    assert(fenestra_module_entry(&svc) == 0);
+    assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_UNLOCK_ONLY);
+    assert(g_save_cfg_count == 2);
+    assert(strcmp(g_cfg_data, "0\r\n") == 0);
+    assert(strcmp(g_rows[0], "语言解锁: 关闭") == 0);
+    assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
+    assert(g_restore_count == 3);
+}
+
+static void test_saved_legacy_preset_preserved_on_toggle(void) {
     reset_env();
     g_has_cfg = 1;
     strcpy(g_cfg_data, "2\r\n");
     g_cfg_len = 3u;
-    for (uint32_t i = 0u; i < 6u; ++i) g_press_seq[i] = i + 1u;
-    g_press_total = 6u;
+    g_press_seq[0] = 1u;
+    g_press_seq[1] = 2u;
+    g_press_total = 2u;
     FxModuleServices svc = {1u};
     assert(fenestra_module_entry(&svc) == 0);
-    assert(g_set_count == 7u);
+    assert(g_set_count == 2u);
     assert(g_calls_set[0] == LANG_PRESET_ZHCN);
-    assert(g_calls_set[1] == LANG_PRESET_ZHTW);
-    assert(g_calls_set[2] == LANG_PRESET_EN);
-    assert(g_calls_set[3] == LANG_PRESET_JA);
-    assert(g_calls_set[4] == LANG_PRESET_OFF);
-    assert(g_calls_set[5] == LANG_PRESET_UNLOCK_ONLY);
-    assert(g_calls_set[6] == LANG_PRESET_ZHCN);
-    assert(g_save_cfg_count == 6);
+    assert(g_calls_set[1] == LANG_PRESET_ZHCN);
+    assert(g_save_cfg_count == 2);
     assert(strcmp(g_cfg_data, "2\r\n") == 0);
-    assert(strcmp(g_rows[0], "语言: 简体中文 (zh-CN)") == 0);
-    assert(strcmp(g_rows[1], "状态: 已生效 (仅内存)") == 0);
-    assert(g_restore_count == 1);
+    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(strcmp(g_rows[1], "状态: 36种语言已解锁") == 0);
+    assert(g_restore_count == 2);
 }
 
 static void test_lang_taken_queries_status_reason(void) {
     reset_env();
+    g_has_cfg = 1;
+    strcpy(g_cfg_data, "1\r\n");
+    g_cfg_len = 3u;
     g_fail_set = 1;
     g_fail_set_reason = LANG_TAKEN;
     FxModuleServices svc = {1u};
@@ -351,8 +372,8 @@ static void test_manual_selection_detected_and_saved(void) {
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_save_cfg_count == 1);
     assert(strcmp(g_cfg_data, "1 08 3\r\n") == 0);
-    assert(strcmp(g_rows[0], "语言: 手选语言 (已记忆)") == 0);
-    assert(strcmp(g_rows[1], "状态: 已记忆手选") == 0);
+    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(strcmp(g_rows[1], "状态: 36种语言 (已记忆)") == 0);
     assert(g_restore_count == 1);
 }
 
@@ -365,8 +386,8 @@ static void test_restore_custom_from_cfg(void) {
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_custom_calls == 1u);
     assert(g_last_custom_prop == 0x08u && g_last_custom_locale == 3u);
-    assert(strcmp(g_rows[0], "语言: 手选语言 (已记忆)") == 0);
-    assert(strcmp(g_rows[1], "状态: 已记忆手选") == 0);
+    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(strcmp(g_rows[1], "状态: 36种语言 (已记忆)") == 0);
     assert(g_restore_count == 1);
 }
 
@@ -396,11 +417,11 @@ static void test_custom_fallback_on_older_port(void) {
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_custom_calls == 1u);
     assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_UNLOCK_ONLY);
-    assert(strcmp(g_rows[0], "语言: 仅解锁 36 种语言") == 0);
-    assert(strcmp(g_rows[1], "状态: 已生效 (仅内存)") == 0);
+    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(strcmp(g_rows[1], "状态: 36种语言已解锁") == 0);
 }
 
-static void test_ok_press_clears_custom_mode(void) {
+static void test_toggle_off_preserves_custom_cfg(void) {
     reset_env();
     g_has_cfg = 1;
     strcpy(g_cfg_data, "1 08 3\r\n");
@@ -410,11 +431,11 @@ static void test_ok_press_clears_custom_mode(void) {
     FxModuleServices svc = {1u};
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_custom_calls == 1u);
-    assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_ZHCN);
     assert(g_save_cfg_count == 1);
-    assert(strcmp(g_cfg_data, "2\r\n") == 0);
-    assert(strcmp(g_rows[0], "语言: 简体中文 (zh-CN)") == 0);
-    assert(strcmp(g_rows[1], "状态: 已生效 (仅内存)") == 0);
+    assert(strcmp(g_cfg_data, "0 08 3\r\n") == 0);
+    assert(strcmp(g_rows[0], "语言解锁: 关闭") == 0);
+    assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
+    assert(g_restore_count == 2);
 }
 
 static void test_failed_apply_preserves_manual_selection(void) {
@@ -424,8 +445,6 @@ static void test_failed_apply_preserves_manual_selection(void) {
     g_cfg_len = 8u;
     g_fail_set = 1;
     g_fail_set_reason = LANG_TAKEN;
-    g_press_seq[0] = 1u;
-    g_press_total = 1u;
     FxModuleServices svc = {1u};
     assert(fenestra_module_entry(&svc) == 0);
     assert(strcmp(g_rows[1], "状态: 已被占用, 未安装") == 0);
@@ -442,20 +461,21 @@ static void test_manual_selection_save_fails(void) {
     g_sleep_limit = 7u;
     FxModuleServices svc = {1u};
     assert(fenestra_module_entry(&svc) == 0);
-    assert(strcmp(g_rows[0], "语言: 手选语言") == 0);
+    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
     assert(strcmp(g_rows[1], "状态: 已生效, 未保存") == 0);
 }
 
 int main(void) {
     test_default_off_and_restore();
-    test_saved_cfg_and_cycle_all_presets();
+    test_toggle_on_off_and_unlock_only();
+    test_saved_legacy_preset_preserved_on_toggle();
     test_lang_taken_queries_status_reason();
     test_missing_service_message();
     test_manual_selection_detected_and_saved();
     test_restore_custom_from_cfg();
     test_unlocked_zero_does_not_overwrite_cfg();
     test_custom_fallback_on_older_port();
-    test_ok_press_clears_custom_mode();
+    test_toggle_off_preserves_custom_cfg();
     test_failed_apply_preserves_manual_selection();
     test_manual_selection_save_fails();
     puts("LANG_SWITCH_HOST_PASS");
