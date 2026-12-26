@@ -51,11 +51,11 @@ static void scenario(unsigned test) {
         } else if (q->arg[1] == 1u) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "item51.nlog_nr"));
-                r.value[0] = 38u;
+                r.value[0] = 40u;
             } else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(op == FX_Z63_GATE_GET && g.id_code == 38u);
+                assert(op == FX_Z63_GATE_GET && g.id_code == 40u);
                 r.value[0] = !(test == 6 && changed);
             }
         } else if (q->arg[1] == 2u) {
