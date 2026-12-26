@@ -191,3 +191,38 @@ uint32_t af_overlay_build_scene(const Subject *subjects, uint32_t count,
     }
     return used_rects;
 }
+
+uint32_t af_overlay_build_stock_box(const Subject *subjects, uint32_t count,
+                                   int32_t img_w, int32_t img_h, int32_t af_id,
+                                   const AfOverlayViewArea *view,
+                                   uint32_t max_rects, uint32_t max_pixels,
+                                   AfOverlayRect *out, AfOverlayDrawStats *stats)
+{
+    const Subject *best = 0;
+    if (stats) *stats = (AfOverlayDrawStats){0};
+    if (!subjects || count > SUBJECTS_MAX || !view || !out) return 0u;
+    for (uint32_t i = 0; i < count; ++i) {
+        const Subject *s = &subjects[i];
+        const uint32_t c = pick_part(s);
+        if (s->blocked || !s->birth || s->id < 0 || s->number >= SUBJECTS_MAX ||
+            c >= SUBJECT_CLASSES) continue;
+        const SubjectPart *p = &s->part[c];
+        if ((p->source != 1u && p->source != 2u) || p->w > img_w || p->h > img_h ||
+            p->x < 0 || p->x >= img_w || p->y < 0 || p->y >= img_h) continue;
+        if (!best || s->id == af_id) best = s;
+        if (s->id == af_id) break;
+    }
+    if (!best) return 0u;
+    const uint32_t n = af_overlay_build_scene(best, 1u, img_w, img_h, af_id, view,
+                                               max_rects, max_pixels, out, 0);
+    uint32_t pixels = 0u;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t x0 = out[i].x & ~1u;
+        const uint32_t x1 = (out[i].x + out[i].w + 1u) & ~1u;
+        if (x0 < view->x || x1 > view->x + view->w) return 0u;
+        pixels += (x1 - x0) * out[i].h;
+    }
+    if (!n || pixels > max_pixels) return 0u;
+    if (stats) *stats = (AfOverlayDrawStats){n, pixels, 1u};
+    return n;
+}

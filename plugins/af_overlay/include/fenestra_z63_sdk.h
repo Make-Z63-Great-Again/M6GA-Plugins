@@ -70,7 +70,7 @@ _Static_assert(sizeof(FxZ63FeatureEvent) == 8u, "Z63 feature event ABI");
 enum {
     FX_Z63_AF_OP_STATUS=0u,FX_Z63_AF_OP_CONFIGURE=1u,
     FX_Z63_AF_OP_NEXT_EVENT=2u,FX_Z63_AF_OP_SELECT=3u,
-    FX_Z63_AF_OP_ROLLBACK=4u,FX_Z63_AF_OP_TEXT=5u
+    FX_Z63_AF_OP_ROLLBACK=4u,FX_Z63_AF_OP_TEXT=5u,FX_Z63_AF_OP_OBSERVE=6u
 };
 enum { FX_Z63_AF_EVENT_NONE=0u,FX_Z63_AF_EVENT_SELECT=1u,
        FX_Z63_AF_EVENT_RESET=2u };
@@ -91,11 +91,16 @@ typedef struct {
     uint32_t af_area,subject,observation_generation,reserved;
 } FxZ63AfStatus;
 _Static_assert(sizeof(FxZ63AfStatus)==32u,"Z63 AF status ABI");
+typedef struct {
+    uint32_t observation_generation;
+    uint8_t cursor[4];
+} FxZ63AfObservation;
+_Static_assert(sizeof(FxZ63AfObservation) == 8u, "Z63 AF observation ABI");
 typedef struct { uint32_t on,reserved; } FxZ63AfRequest;
 _Static_assert(sizeof(FxZ63AfRequest)==8u,"Z63 AF request ABI");
 static inline FxResult fx_sdk_z63_af_call(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding,uint32_t op,const void *data,uint32_t bytes) {
-    if(op>FX_Z63_AF_OP_TEXT)return FX_ARGUMENT;
+    if(op>FX_Z63_AF_OP_OBSERVE)return FX_ARGUMENT;
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,op,0u,data,bytes);
 }
 static inline FxResult fx_sdk_z63_af_status(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
@@ -117,6 +122,9 @@ static inline FxResult fx_sdk_z63_af_select(FxSdkClient *c,const FxServiceModule
 }
 static inline FxResult fx_sdk_z63_af_rollback(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
     return fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_ROLLBACK,0,0u);
+}
+static inline FxResult fx_sdk_z63_af_observe(FxSdkClient *c,const FxServiceModule *a,uint64_t binding) {
+    return fx_sdk_z63_af_call(c,a,binding,FX_Z63_AF_OP_OBSERVE,0,0u);
 }
 static inline FxResult fx_sdk_z63_af_text(FxSdkClient *c,const FxServiceModule *a,
     uint64_t binding,const FxZ63FeatureTextBatch *batch) {

@@ -9,8 +9,16 @@
 typedef struct {
     afcg_state gate;
     afcg_reason reason;
+    uint32_t stock_context;
+    uint8_t cursor[4];
+    uint64_t sampled_ms, advanced_ms[4];
 } AfOverlayPolicy;
 
+/* The observer authorizes one read of stock metadata only. It cannot
+ * activate a capture plan or supply evidence to afcg_apply. */
+int af_overlay_policy_observe(AfOverlayPolicy *state, uint32_t context,
+                              const uint8_t cursor[4], uint64_t now_ms);
+int af_overlay_policy_fresh(const AfOverlayPolicy *state, uint32_t context, uint64_t now_ms);
 void af_overlay_policy_init(AfOverlayPolicy *state);
 int af_overlay_policy_active(const AfOverlayPolicy *state, int allowed,
                              uint32_t selected);
