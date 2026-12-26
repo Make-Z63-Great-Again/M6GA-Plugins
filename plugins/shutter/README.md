@@ -20,7 +20,8 @@
 ## 功能与使用
 
 1. 将 `shutter.wlm` 放入 `<启动盘>:\FENESTRA\PLUGINS\`。
-2. 新建 `<启动盘>:\FENESTRA\SHUTTER_SOUND\`，放入 `.wav` 文件。
+2. 新建 `<启动盘>:\FENESTRA\SHUTTER_SOUND\`，放入 `.wav` 文件（仓库默认随附 `plugins/shutter/assets/HAJIMI.WAV`）。
+   - 插件启动时自动遍历该目录下的所有 `.wav` 文件（最多 13 个，纯 ASCII 文件名），**无需填写任何配置文件**。
 3. 开机后进入原厂 **设定菜单 › 相机声音 › 类型**：
    - 前 5 项仍为原厂 Type A–E，选中即切回机身原厂快门声。
    - 后续条目为卡上的 `.wav` 文件，选中后立即应用并试听，且上级菜单摘要显示当前文件名。
@@ -34,7 +35,7 @@
 ## 测试记录
 
 - 宿主机单元测试：`make -C plugins/shutter test`（覆盖 48 kHz 立体声直通、16 kHz 单声道上采样、22.05 kHz 立体声重采样、192 B 对齐、尾部淡出、非法格式拒绝、`port_wav_shutter.h` ABI 尺寸校验）。
-- 实机测试：待在 Z6III C2.01 配合新版 `P_236BBD.BIN` 验证。
+- 实机测试：**已通过**（2026-12-26，Nikon Z6III C2.01，配合含原生 `0x2f1`/`0x2ef` 扩展的 `P_236BBD.BIN`）。
 
 ## 更新日志
 
