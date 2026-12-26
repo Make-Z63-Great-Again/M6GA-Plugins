@@ -206,8 +206,13 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (pc.owner != api->owner || pc.generation != api->generation) {
         pc = (RawPcRuntime){.owner = api->owner, .generation = api->generation};
     }
-    if (api->event == FX_EVENT_STOP) pc.stopped = 1u;
-    if (pc.stopped && mm2_waiting(&m2, api)) return 0;
+    if (api->event == FX_EVENT_STOP && !pc.stopped) {
+        pc.stopped = 1u;
+        /* The first grace step can discard the previous reply. Detach is
+         * still authoritative even when CONFIGURE was not acknowledged. */
+        if (!api->exchange->reply.sequence) pc.client.pending = 0u;
+    }
+    if (pc.stopped && api->exchange->reply.sequence && mm2_waiting(&m2, api)) return 0;
     if (pc.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&pc.client, api, &reply);
