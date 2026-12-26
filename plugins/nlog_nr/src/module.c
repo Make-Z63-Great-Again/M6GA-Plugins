@@ -259,7 +259,7 @@ static int level_menu_prereg_ok(void)
     /* Only pre-register once the Port proved feature code 40, gate value is
      * ready, and the gate row is registered. Older Ports must never show it. */
     return m2.menu_open && m2.menu_binding &&
-           m2.feature_code == 40u && m2.value_ready && m2.row_registered;
+           m2.feature_code == FX_Z63_NLOG_NR_GATE_CODE && m2.value_ready && m2.row_registered;
 }
 
 static uint32_t level_menu_enabled(void)

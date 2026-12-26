@@ -18,6 +18,7 @@ static void scenario(unsigned test) {
     unsigned probes = 0, formats = 0, tones = 0, disarmed = 0, closed = 0;
     unsigned sequence = 0, refused = 0, grace = 0;
     unsigned level_reg = 0, level_unreg = 0, level_ev_sent = 0;
+    unsigned lookups = 0;
     unsigned level_en_on = 0, level_en_off = 0, gate_step = 0;
     for (uint32_t i = 0; i < (test == 11 ? 600u : 300u); ++i) {
         if (api.event == FX_EVENT_STOP) {
@@ -53,11 +54,13 @@ static void scenario(unsigned test) {
         } else if (q->arg[1] == 1u) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "item51.nlog_nr"));
-                r.value[0] = (test == 12) ? 38u : 40u;
+                ++lookups;
+                r.value[0] = test == 12 ? 38u : test == 13 ? UINT64_C(0x100000028) : 40u;
+                if (test == 14) r.bytes = 1u;
             } else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(op == FX_Z63_GATE_GET && g.id_code == ((test == 12) ? 38u : 40u));
+                assert(test < 12 && op == FX_Z63_GATE_GET && g.id_code == 40u);
                 if (test == 11) {
                     if (gate_step == 0 && level_reg) gate_step = 1;
                     r.value[0] = (gate_step == 1 || gate_step == 3) ? 1u : 0u;
@@ -186,8 +189,9 @@ static void scenario(unsigned test) {
         }
         ex.reply = r;
     }
-    if (test == 12) {
-        assert(!level_reg && !level_unreg);
+    if (test >= 12) {
+        assert(lookups > 1 && !level_reg && !level_unreg);
+        assert(!probes && !requests && !active && !changed && !restores && !closed);
         return;
     }
     if (test == 11) {
@@ -205,6 +209,6 @@ static void scenario(unsigned test) {
 }
 
 int main(void) {
-    for (unsigned test = 0; test <= 12; ++test) scenario(test);
+    for (unsigned test = 0; test <= 14; ++test) scenario(test);
     return 0;
 }
