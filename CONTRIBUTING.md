@@ -67,7 +67,7 @@ plugins/<id>/
 | `user_stack_bytes` | 否 | WLM v3 EL0 模块栈字节数，范围 `4096..8388608`，4 KiB 页对齐 |
 | `period_ms` | 否 | 空闲轮询周期建议值（ms），范围 `8..5000` |
 | `budget_ms` | 否 | 单 tick 预算建议值（ms），范围 `10..2000` |
-| `min_port_version` | 否 | 最低兼容 Port 版本（SemVer，如 `"v0.4.0-alpha.3"`）；打包进 `.wlm` 扩展头，旧 Port 拒绝加载并提示所需版本 |
+| `min_port_version` | 否 | 最低兼容 Port 版本（SemVer，如 `"v0.4.0-alpha.4"`）；打包进 `.wlm` 扩展头，旧 Port 拒绝加载并提示所需版本 |
 
 完整可复制模板见 [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)。
 

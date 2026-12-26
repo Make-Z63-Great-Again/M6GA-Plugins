@@ -56,5 +56,5 @@
     "help_zh": "套用预设色调、3D LUT 与柔焦照片风格。",
     "help_en": "Apply 3D LUT & film looks."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

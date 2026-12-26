@@ -42,5 +42,5 @@
     "help_zh": "切换主体识别模型，按拍摄题材选识别效果。",
     "help_en": "Switch AF detection model."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

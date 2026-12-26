@@ -46,5 +46,5 @@
     "help_zh": "单点对焦时显示主体识别框，看清认出的目标。",
     "help_en": "Show AF subject boxes."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

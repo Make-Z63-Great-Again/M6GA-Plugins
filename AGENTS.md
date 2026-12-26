@@ -77,7 +77,7 @@ make release-json
 - `user_stack_bytes`：EL0 模块栈，范围 `4096..8388608`，4 KiB 页对齐（`fxhost` 插件业务跑在自身 `.bss` `FXH_STACK_BYTES` 上，硬件 EL0 栈仅跑 trampoline；修改前须先实测函数栈帧，**不得盲缩 `FXH_STACK_BYTES`**）。
 - `period_ms`：空闲轮询周期建议值，范围 `8..5000`（主动请求期间不等待该周期；低频配置插件可用 `100`，实时/热路径/调试桥按需保留 `33` 或更低）。
 - `budget_ms`：单 tick 预算建议值，范围 `10..2000`。
-- `min_port_version`：可选，最低兼容 Port SemVer（如 `"v0.4.0-alpha.3"`），写入 `.wlm` 扩展头偏移 `160..167`（`FX_MODULE_HEADER_FLAG_MIN_PORT = 1<<2`）；旧 Port 会拒绝加载并提示所需最低版本。
+- `min_port_version`：可选，最低兼容 Port SemVer（如 `"v0.4.0-alpha.4"`），写入 `.wlm` 扩展头偏移 `160..167`（`FX_MODULE_HEADER_FLAG_MIN_PORT = 1<<2`）；旧 Port 会拒绝加载并提示所需最低版本。
 - `optimize`：LLVM 优化级别（`"2"`、`"s"`、`"z"`）。热路径/像素/追踪/调试桥插件建议保留 `"2"`，无热路径的轻量壳插件可用 `"z"` 缩小 `.wlm` 体积。
 
 ## 6. 当前插件索引（32 个，以 `release.json` 与各目录 `plugin.json` 为准）

@@ -172,7 +172,7 @@ class RepoSpecTests(unittest.TestCase):
 
     def test_min_port_version_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            for idx, good in enumerate(("v0.4.0-alpha.3", "0.4.0-beta.1", "v1.0.0-rc.2", "1.2.3")):
+            for idx, good in enumerate(("v0.4.0-alpha.4", "0.4.0-beta.1", "v1.0.0-rc.2", "1.2.3")):
                 pdir = write_demo_plugin(Path(tmp), pid=f"mpv_ok_{idx}", min_port_version=good)
                 self.assertEqual(bp.validate_manifest(pdir)["min_port_version"], good)
             for idx, bad in enumerate(("", "0.0.0", "v0.0.0", "v0.4", "0.4.0-dev.1", "0.4.0-alpha.0", "256.0.0", 42)):

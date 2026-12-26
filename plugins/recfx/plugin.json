@@ -47,5 +47,5 @@
     "help_zh": "调整录音的声道、低切降噪与音量增益。",
     "help_en": "Adjust audio filter & gain."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

@@ -46,5 +46,5 @@
     "help_zh": "解锁更多取景网格线，方便对齐水平与比例。",
     "help_en": "Extra framing grid styles."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

@@ -46,5 +46,5 @@
     "help_zh": "微调高光重点测光范围，减少过曝或偏暗。",
     "help_en": "Tune highlight metering."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

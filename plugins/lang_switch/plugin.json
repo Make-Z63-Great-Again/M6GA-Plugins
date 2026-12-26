@@ -46,5 +46,5 @@
     "help_zh": "切换菜单语言，并可临时解锁更多隐藏语言。",
     "help_en": "Switch or unlock languages."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

@@ -118,7 +118,7 @@ def validate_manifest(plugin_dir: Path) -> dict:
             mpv.strip(),
         ) or re.fullmatch(r"[vV]?0\.0\.0", mpv.strip()):
             raise SystemExit(
-                f"build: {pid} invalid min_port_version={mpv!r} (expected SemVer e.g. 'v0.4.0-alpha.3')"
+                f"build: {pid} invalid min_port_version={mpv!r} (expected SemVer e.g. 'v0.4.0-alpha.4')"
             )
     return manifest
 

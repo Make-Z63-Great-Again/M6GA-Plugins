@@ -49,5 +49,5 @@
     "help_zh": "更换自定义快门声音与播放方式。",
     "help_en": "Custom shutter sound mode."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

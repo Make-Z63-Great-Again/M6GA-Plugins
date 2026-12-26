@@ -52,5 +52,5 @@
     "help_zh": "调整 H.265/ProRes 码率，平衡画质与时长。",
     "help_en": "Adjust movie bitrate."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

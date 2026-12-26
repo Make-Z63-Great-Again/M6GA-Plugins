@@ -47,5 +47,5 @@
     "help_zh": "给竖拍视频写入方向标记，导入自动竖放。",
     "help_en": "Tag vertical video orient."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }

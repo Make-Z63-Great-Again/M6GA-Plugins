@@ -26,7 +26,7 @@
     "card.files",
     "z63.menu"
   ],
-  "min_port_version": "v0.4.0-alpha.3",
+  "min_port_version": "v0.4.0-alpha.4",
   "provides": [],
   "conflicts": [],
   "switch": {

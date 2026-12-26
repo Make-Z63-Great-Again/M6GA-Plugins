@@ -48,5 +48,5 @@
     "help_zh": "显示手持抖动与方向提示，帮助端稳相机。",
     "help_en": "Handheld stability prompts."
   },
-  "min_port_version": "v0.4.0-alpha.3"
+  "min_port_version": "v0.4.0-alpha.4"
 }
