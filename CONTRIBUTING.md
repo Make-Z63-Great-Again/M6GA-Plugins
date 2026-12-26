@@ -60,7 +60,11 @@ plugins/<id>/
 | `menu` | 否 | 扩展菜单附加元数据 |
 | `always_keep` | 否 | 布尔值，是否在首启整理中始终保留 |
 | `simd` | 否 | 布尔值，默认 `false` |
-| `optimize` | 否 | 优化级别字符串，默认 `"2"` |
+| `optimize` | 否 | LLVM 优化级别字符串（`"2"`、`"s"`、`"z"`），默认 `"2"` |
+| `native_stack_bytes` | 否 | WLM v3 RTOS worker 栈字节数，范围 `32768..8388608`，4 KiB 页对齐 |
+| `user_stack_bytes` | 否 | WLM v3 EL0 模块栈字节数，范围 `4096..8388608`，4 KiB 页对齐 |
+| `period_ms` | 否 | 空闲轮询周期建议值（ms），范围 `8..5000` |
+| `budget_ms` | 否 | 单 tick 预算建议值（ms），范围 `10..2000` |
 
 完整可复制模板见 [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)。
 
@@ -76,15 +80,20 @@ plugins/<id>/
 
 ## 6. Portable EL0 接口边界
 
-`M6GA-Fenestra` v0.4.x（Milestone 2A + 2B + 3A）当前提供的 Z6III C2.01 扩展与便携服务如下：
+`M6GA-Fenestra` v0.4.x（ABI 3）当前提供的 Z6III C2.01 扩展与便携服务如下（按仓库 32 个插件实际依赖汇总）：
 
-- **核心扩展服务（6 项）**：`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`
-- **便携业务服务（17 项）**：
+- **基础与核心扩展服务**：`card.files`、`camera.card.config`、`camera.assets.font`、`camera.plugin.callback`、`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`
+- **已接入主线底座的便携业务服务**：
   - `camera.system.language` v1、`camera.display.grid` v1、`camera.photo.wav_shutter` v2、`camera.video.orientation` v1
   - `camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1
   - `camera.ui.theme` v1、`camera.audio.record` v1、`camera.photo.finish` v1、`camera.photo.log` v1
   - `camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v1、`camera.video.prores` v1
   - `module.memory` v1（仅 `QUERY` 返回内存池统计；`BORROW` 返回 `FX_CAPABILITY`）
+- **扩展 Port 服务（依赖对齐后的 `M6GA-Fenestra` 扩展 Port）**：
+  - `camera.af.subject_overlay`、`camera.ai.model`、`camera.controls.fn3`、`camera.debug.control`、`camera.motion.gyro`
+  - `camera.photo.enhance`、`camera.photo.pixel_shift`、`camera.photo.tools`、`camera.sensor.black_level`
+  - `camera.video.codec_nraw`、`camera.video.color`、`camera.video.log_display`、`camera.video.photo_log`、`camera.video.r3d_ne`、`camera.video.tone`
+  - 兼容历史命名空间：`z63.log_curve`、`z63.nlog_nr`、`z63.opengate`、`z63.raw.precapture`、`z63.tone`
 
 ## 7. 编译、校验与验收清单
 

@@ -17,7 +17,7 @@
     },
     {
       "id": "ai_model_switch",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -179,7 +179,7 @@
     },
     {
       "id": "gyro_sidecar",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "maintainers": [
         "@Ran-ying"
       ],
