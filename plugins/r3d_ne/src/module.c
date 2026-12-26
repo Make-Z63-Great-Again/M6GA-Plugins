@@ -54,6 +54,7 @@ static uint64_t menu_binding;
 static uint32_t m2_handle;
 static uint64_t r3d_open_retry_at;
 static uint64_t ready_retry_at;
+static uint64_t clear_retry_at;
 
 static uint32_t have_status;
 static uint32_t status_revision;
@@ -309,16 +310,13 @@ static int submit_stop_event(const FxServiceModule *api)
 static void mark_app_ready_from_status(void)
 {
     app_ready = 1u;
-    config_load_pending = 1u;
-    config_load_done = 0u;
+    config_load_pending = !config_load_done;
 }
 
-static void mark_app_ready_from_ui(void)
+static void skip_saved_config(void)
 {
     if (app_ready) return;
-    /* A native menu event proves APP_READY. Skip the boot config replay so a
-     * stale saved preference cannot override the user's explicit action. */
-    app_ready = 1u;
+    /* An early choice supersedes saved settings but cannot authorize card I/O. */
     config_load_pending = 0u;
     config_load_done = 1u;
 }
@@ -330,7 +328,7 @@ static FxResult handle_ui_event(const FxUiEvent *event)
         (event->event == FX_INPUT_CHANGE ||
          event->event == FX_INPUT_ACCEPT ||
          event->event == FX_INPUT_ACTIVATE)) {
-        mark_app_ready_from_ui();
+        skip_saved_config();
         if (!r3d_binding || !have_status) {
             set_text("服务尚未就绪");
             return FX_OK;
@@ -359,7 +357,7 @@ static FxResult handle_ui_event(const FxUiEvent *event)
     }
     if (event->control == R3D_UI_ACTION_ID &&
         event->event == FX_INPUT_ACTIVATE) {
-        mark_app_ready_from_ui();
+        skip_saved_config();
         status_refresh = 1u;
     }
     return FX_OK;
@@ -490,11 +488,14 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
 
     case WAIT_R3D_ACTION:
         if (reply->result == FX_BUSY) {
+            if (action_subop == R3D_NE_SERVICE_CLEAR) {
+                clear_retry_at = api->time_ms + 500u;
+                action_pending = 1u;
+                return FX_OK;
+            }
             if (r3d_ne_retry_busy(&busy_attempts)) {
                 return (FxResult)submit_action_request(api, action_subop);
             }
-            if (action_subop == R3D_NE_SERVICE_CLEAR)
-                (void)r3d_ne_clear_result(1, 0);
             busy_attempts = 0u;
             action_restore = 0u;
             set_text("设备忙，稍后重试");
@@ -683,14 +684,15 @@ static FxResult drive_normal(const FxServiceModule *api)
         ready_retry_at = api->time_ms + 500u;
         return (FxResult)submit_status(api, STATUS_JOB_REFRESH);
     }
-    if (api->time_ms >= config_retry_at &&
+    if (action_pending && (action_target || api->time_ms >= clear_retry_at))
+        return (FxResult)submit_action(api);
+    if (!action_pending && api->time_ms >= config_retry_at &&
         ((config_load_pending && !config_load_done) || config_save_pending)) {
         if (!card_binding) return (FxResult)submit_card_open(api);
         if (config_load_pending && !config_load_done)
             return (FxResult)submit_cfg_load(api);
         return (FxResult)submit_cfg_save(api);
     }
-    if (action_pending) return (FxResult)submit_action(api);
     if (ui_dirty) return (FxResult)submit_ui_put(api);
     return (FxResult)submit_ui_poll(api);
 }

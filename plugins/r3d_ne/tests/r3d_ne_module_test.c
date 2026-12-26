@@ -19,6 +19,7 @@ static FakeMenu menu;
 static r3d_ne_status_t camera = {1u, 1u, 0u, 3u, 0u, 0u};
 static uint8_t card[FX_Z63_CARD_CONFIG_RECORD_BYTES];
 static uint32_t app_ready, card_busy, saves, early_calls, sets;
+static uint32_t recording;
 static unsigned checks, failures;
 
 #define CHECK(expr)                                                       \
@@ -98,7 +99,9 @@ static void answer(void) {
         files_call(q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == R3D_BINDING) {
         a.result = (uint32_t)FX_OK;
-        if (q->arg[2] != R3D_NE_SERVICE_STATUS) {
+        if (recording && q->arg[2] == R3D_NE_SERVICE_CLEAR) {
+            a.result = (uint32_t)FX_BUSY;
+        } else if (q->arg[2] != R3D_NE_SERVICE_STATUS) {
             camera.enabled = q->arg[2] == R3D_NE_SERVICE_SET ? 1u : 0u;
             ++camera.revision;
             ++sets;
@@ -123,7 +126,8 @@ static int saved(uint32_t want) {
     return r3d_ne_config_decode(card, &value, &unused) && value == want;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    (void)argv;
     api.base.abi = FX_ABI;
     api.base.bytes = (uint32_t)sizeof(api);
     api.service_abi = FX_SERVICE_ABI;
@@ -136,6 +140,16 @@ int main(void) {
     r3d_ne_config_encode(1u, 0u, card);
     run(3000u);
     CHECK(early_calls == 0u && camera.enabled == 0u);
+    if (argc > 1) {
+        r3d_ne_config_encode(0u, 0u, card);
+        CHECK(fake_menu_press(&menu, ROW, 1u));
+        run(1500u);
+        CHECK(early_calls == 0u && sets == 0u);
+        app_ready = 1u;
+        run(2000u);
+        CHECK(camera.enabled == 1u && saves == 1u && saved(1u));
+        return failures ? 1 : 0;
+    }
     app_ready = card_busy = 1u;
     run(3000u);
     CHECK(camera.enabled == 0u);
@@ -146,8 +160,12 @@ int main(void) {
     CHECK(fake_menu_press(&menu, ROW, 2u));
     run(500u);
     CHECK(camera.enabled == 1u && saves == 0u);
-    /* A choice in the menu is applied and saved. */
+    /* A long take can outlast the immediate retries. Save only after CLEAR. */
+    recording = 1u;
     CHECK(fake_menu_press(&menu, ROW, 0u));
+    run(3000u);
+    CHECK(camera.enabled == 1u && saves == 0u);
+    recording = 0u;
     run(2000u);
     CHECK(camera.enabled == 0u && saves == 1u && saved(0u));
 

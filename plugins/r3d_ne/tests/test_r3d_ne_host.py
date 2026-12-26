@@ -31,6 +31,7 @@ def _compile_and_run(
     sources: list[Path],
     include_dirs: list[Path],
     extra_flags: list[str] | None = None,
+    runs: tuple[tuple[str, ...], ...] = ((),),
 ) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "test.exe"
@@ -43,10 +44,11 @@ def _compile_and_run(
         cmd.extend(["-o", str(exe)])
         comp = subprocess.run(cmd, capture_output=True, text=True)
         test_case.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
-        run = subprocess.run([str(exe)], capture_output=True, text=True)
-        test_case.assertEqual(
-            run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}"
-        )
+        for args in runs:
+            run = subprocess.run([str(exe), *args], capture_output=True, text=True)
+            test_case.assertEqual(
+                run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}"
+            )
         return run
 
 
@@ -104,6 +106,7 @@ class R3dNeHostTests(unittest.TestCase):
             ],
             [PLUGIN_DIR / "include", TESTS_DIR, sdk_inc],
             ["-Wno-unused-function", "-Wno-unused-but-set-global"],
+            runs=(("early-action",), ()),
         )
 
 
