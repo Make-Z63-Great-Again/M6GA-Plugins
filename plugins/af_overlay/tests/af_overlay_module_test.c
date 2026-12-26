@@ -15,6 +15,7 @@ static uint32_t status_result, last_seen, looks, submits, hides, rollbacks;
 static uint32_t live_flags = FX_SCENE_VIEW_LIVE, look_result, rollback_busy, hide_busy;
 static uint32_t select_event, observations, stalled, frozen_frame, frame, bad_context, closed[5];
 static uint32_t draw_us = 100u, missed, refused, no_progress, not_shown, no_rect;
+static uint32_t m2_gate_reg, m2_gate_val, m2_gate_ev_pending, m2_gate_ev_val, m2_gate_set_calls;
 static FxResult observation_result;
 
 static void dispatch(void)
@@ -28,14 +29,57 @@ static void dispatch(void)
     if (result) return;
     uint32_t op = (uint32_t)q->arg[2];
     if (q->arg[0] == FX_BIND_OPEN) {
-        static const char *const names[4] = {"camera.af.subject_overlay", "z63.menu",
-            "camera.af.subjects", "camera.display.scene"};
+        static const char *const names[5] = {"camera.af.subject_overlay", "z63.menu",
+            "camera.af.subjects", "camera.display.scene", "z63.gate"};
         ex.reply.value[0] = 0;
-        for (unsigned i = 0; i < 4; ++i)
+        for (unsigned i = 0; i < 5; ++i)
             if (!strcmp((const char *)q->data, names[i])) ex.reply.value[0] = i + 1;
     } else if (q->arg[0] == FX_BIND_CLOSE) {
         assert(q->arg[1] && q->arg[1] < 5);
         ++closed[q->arg[1]];
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 2) {
+        uint32_t m2op = op & 0xffu;
+        assert((op >> 8) == FX_Z63_MENU2_VERSION);
+        if (m2op == FX_Z63_MENU2_REGISTER) {
+            FxZ63Menu2Row row;
+            assert(q->bytes == sizeof(row));
+            memcpy(&row, q->data, sizeof(row));
+            assert(!strcmp(row.id, "af_overlay.gate"));
+            assert(row.place == FX_Z63_MENU_PLACE_CAT_FOCUS);
+            assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
+            m2_gate_reg = 1u;
+            ex.reply.value[0] = 10u;
+        } else if (m2op == FX_Z63_MENU2_EVENT) {
+            if (m2_gate_ev_pending) {
+                FxZ63Menu2Event ev = {10u, 1u, m2_gate_ev_val, 0u};
+                memcpy(ex.reply.data, &ev, sizeof(ev));
+                ex.reply.bytes = sizeof(ev);
+                m2_gate_ev_pending = 0u;
+            } else {
+                ex.reply.result = FX_EMPTY;
+            }
+        } else if (m2op == FX_Z63_MENU2_UPDATE) {
+            FxZ63Menu2Update upd;
+            assert(q->bytes == sizeof(upd));
+            memcpy(&upd, q->data, sizeof(upd));
+            assert(upd.handle == 10u);
+        } else {
+            assert(0 && "unexpected menu2 op");
+        }
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 5) {
+        FxZ63GateRequest req;
+        assert(q->bytes == sizeof(req));
+        memcpy(&req, q->data, sizeof(req));
+        assert(req.id_code == AF_FEATURE_ID);
+        if (op == FX_Z63_GATE_GET) {
+            ex.reply.value[0] = m2_gate_val;
+        } else if (op == FX_Z63_GATE_SET) {
+            assert(req.value <= 1u);
+            m2_gate_val = req.value;
+            ++m2_gate_set_calls;
+        } else {
+            assert(0 && "unexpected gate op");
+        }
     } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 1) {
         if (op == FX_Z63_AF_OP_STATUS) {
             memcpy(ex.reply.data, &af, sizeof(af));
@@ -289,5 +333,10 @@ int main(void)
     no_rect = 1; select_event = 1; old = submits;
     tick(&now, 2600);
     assert(scene_refused && !scene_binding && !subjects_binding && submits == old);
+    /* Verify v2 Extensions switch registers in CAT_FOCUS and writes fixed gate code 22. */
+    assert(m2_gate_reg == 1u);
+    m2_gate_ev_pending = 1u; m2_gate_ev_val = 1u;
+    for (unsigned i = 0; i < 3000 && !m2_gate_set_calls; ++i) tick(&now, 1);
+    assert(m2_gate_set_calls == 1u && m2_gate_val == 1u);
     return 0;
 }

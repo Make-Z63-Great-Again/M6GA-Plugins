@@ -18,7 +18,8 @@
 
 enum {
     OP_NONE = 0u,
-    OP_OPEN_MENU, OP_MENU_REGISTER, OP_MENU_SHOW,
+    OP_OPEN_MENU, OP_OPEN_GATE, OP_GATE_GET, OP_MENU_REGISTER,
+    OP_MENU_EVENT, OP_GATE_SET, OP_MENU_UPDATE,
     OP_OPEN_SERVICE, OP_CONFIGURE, OP_TEXT_HANS, OP_TEXT_HANT,
     OP_QUERY, OP_NEXT_EVENT, OP_SELECT,
     /* Optional overlay pipeline: camera.af.subjects + camera.display.scene */
@@ -31,10 +32,11 @@ static FxSdkClient client;
 static AfOverlayPolicy policy;
 static AfOverlayMenuPlan plan;
 static uint32_t owner, generation, op, setup_step;
-static uint64_t service_binding, menu_binding;
+static uint64_t service_binding, menu_binding, gate_binding;
 static uint64_t subjects_binding, scene_binding;
-static uint64_t retry_menu_at, retry_opt_at, next_poll_at, next_observe_at, status_at, observed_at;
+static uint64_t retry_menu_at, retry_opt_at, next_poll_at, next_observe_at, status_at, observed_at, menu_next_poll_at;
 static uint32_t menu_handle, menu_visible, requested_on, selected_mirror, stopping, rollback_pending;
+static uint32_t gate_val, gate_val_ready, gate_pending_val;
 static uint64_t rollback_at;
 static uint32_t subjects_tried, subjects_refused;
 static uint32_t scene_tried, scene_able, scene_refused, scene_max_cmds, scene_drawn, view_live;
@@ -66,8 +68,9 @@ static void reset_runtime(void)
     stopping = rollback_pending = 0u;
     rollback_at = 0u;
     selected_mirror = 0u;
-    service_binding = menu_binding = subjects_binding = scene_binding = 0u;
-    retry_menu_at = retry_opt_at = next_poll_at = next_observe_at = status_at = 0u;
+    service_binding = menu_binding = gate_binding = subjects_binding = scene_binding = 0u;
+    retry_menu_at = retry_opt_at = next_poll_at = next_observe_at = status_at = observed_at = menu_next_poll_at = 0u;
+    gate_val = gate_val_ready = gate_pending_val = 0u;
     subjects_tried = subjects_refused = 0u;
     scene_tried = scene_able = scene_refused = scene_max_cmds = scene_drawn = 0u;
     status_valid = rebind = 0u;
@@ -123,8 +126,42 @@ static uint64_t later_ms(const FxServiceModule *api, uint32_t delta)
 
 static void schedule_menu(const FxServiceModule *api)
 {
-    menu_binding = menu_handle = menu_visible = 0u;
+    menu_binding = gate_binding = menu_handle = menu_visible = 0u;
+    gate_val_ready = 0u;
     retry_menu_at = later_ms(api, AF_RETRY_MS);
+}
+
+static void af_m2_copy_id(char *dst, const char *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < FX_Z63_MENU2_ID_BYTES && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < FX_Z63_MENU2_ID_BYTES) dst[i++] = '\0';
+}
+
+static void af_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static void af_m2_build_gate(FxZ63Menu2Row *row)
+{
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(*row); ++i)
+        ((uint8_t *)row)[i] = 0u;
+    row->size = (uint32_t)sizeof(*row);
+    row->version = FX_Z63_MENU2_VERSION;
+    af_m2_copy_id(row->id, "af_overlay.gate");
+    row->place = FX_Z63_MENU_PLACE_CAT_FOCUS;
+    row->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row->order = 20;
+    af_m2_copy_u16(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, u"单点 AF 主体叠加");
+    af_m2_copy_u16(row->title_en, FX_Z63_MENU2_TEXT_UTF16, u"AF subject box");
+    af_m2_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"单点对焦时显示主体识别框，看清认出的目标。");
+    af_m2_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Show AF subject boxes.");
+    row->value = gate_val ? 1u : 0u;
+    row->visible = 1u;
+    row->enabled = 1u;
 }
 
 static void schedule_poll(const FxServiceModule *api)
@@ -299,8 +336,40 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
     case OP_OPEN_MENU:
         if (r->result == FX_OK && r->value[0]) {
             menu_binding = r->value[0];
-            if (fx_sdk_z63_menu_register(&client, api, menu_binding,
-                                          AF_FEATURE_ID) == FX_OK)
+            if (fx_sdk_open(&client, api, FX_Z63_GATE_BINDING,
+                            FX_Z63_GATE_VERSION) == FX_OK)
+                op = OP_OPEN_GATE;
+            else {
+                schedule_menu(api);
+                op = OP_NONE;
+            }
+        } else {
+            schedule_menu(api);
+            op = OP_NONE;
+        }
+        break;
+    case OP_OPEN_GATE:
+        if (r->result == FX_OK && r->value[0]) {
+            gate_binding = r->value[0];
+            if (fx_sdk_z63_gate_get(&client, api, gate_binding,
+                                    AF_FEATURE_ID) == FX_OK)
+                op = OP_GATE_GET;
+            else {
+                schedule_menu(api);
+                op = OP_NONE;
+            }
+        } else {
+            schedule_menu(api);
+            op = OP_NONE;
+        }
+        break;
+    case OP_GATE_GET:
+        if (r->result == FX_OK) {
+            FxZ63Menu2Row row;
+            gate_val = r->value[0] ? 1u : 0u;
+            gate_val_ready = 1u;
+            af_m2_build_gate(&row);
+            if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) == FX_OK)
                 op = OP_MENU_REGISTER;
             else {
                 schedule_menu(api);
@@ -314,28 +383,52 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
     case OP_MENU_REGISTER:
         if (r->result == FX_OK && r->value[0]) {
             menu_handle = (uint32_t)r->value[0];
-            if (fx_sdk_z63_menu_show(&client, api, menu_binding,
-                                     menu_handle, 1u) == FX_OK)
-                op = OP_MENU_SHOW;
-            else {
-                schedule_menu(api);
-                op = OP_NONE;
-            }
-        } else if (r->result == FX_STATE) {
-            retry_menu_at = UINT64_MAX;
-            op = OP_NONE;
-        } else {
-            schedule_menu(api);
-            op = OP_NONE;
-        }
-        break;
-    case OP_MENU_SHOW:
-        if (r->result == FX_OK) {
             menu_visible = 1u;
             retry_menu_at = UINT64_MAX;
+            menu_next_poll_at = later_ms(api, AF_POLL_MS);
+        } else if (r->result == FX_STATE) {
+            retry_menu_at = UINT64_MAX;
         } else {
             schedule_menu(api);
         }
+        op = OP_NONE;
+        break;
+    case OP_MENU_EVENT:
+        op = OP_NONE;
+        menu_next_poll_at = later_ms(api, AF_POLL_MS);
+        if (r->result == FX_STALE) {
+            schedule_menu(api);
+        } else if (r->result == FX_OK && r->bytes == (uint32_t)sizeof(FxZ63Menu2Event)) {
+            FxZ63Menu2Event ev;
+            for (uint32_t i = 0u; i < (uint32_t)sizeof(ev); ++i)
+                ((uint8_t *)&ev)[i] = r->data[i];
+            if (ev.handle == menu_handle && ev.event == 1u && ev.value <= 1u) {
+                gate_pending_val = ev.value;
+                if (fx_sdk_z63_gate_set(&client, api, gate_binding,
+                                        AF_FEATURE_ID, gate_pending_val) == FX_OK)
+                    op = OP_GATE_SET;
+            }
+        }
+        break;
+    case OP_GATE_SET: {
+        FxZ63Menu2Update upd;
+        if (r->result == FX_OK)
+            gate_val = gate_pending_val;
+        for (uint32_t i = 0u; i < (uint32_t)sizeof(upd); ++i)
+            ((uint8_t *)&upd)[i] = 0u;
+        upd.handle = menu_handle;
+        upd.value = gate_val ? 1u : 0u;
+        upd.visible = 1u;
+        upd.enabled = 1u;
+        if (menu_handle && fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) == FX_OK)
+            op = OP_MENU_UPDATE;
+        else
+            op = OP_NONE;
+        break;
+    }
+    case OP_MENU_UPDATE:
+        if (r->result == FX_STALE)
+            schedule_menu(api);
         op = OP_NONE;
         break;
     case OP_OPEN_SERVICE:
@@ -659,6 +752,11 @@ static void submit_next(const FxServiceModule *api)
         if (fx_sdk_open(&client, api, FX_Z63_MENU_BINDING,
                         FX_Z63_MENU_VERSION) == FX_OK)
             op = OP_OPEN_MENU;
+        return;
+    }
+    if (menu_handle && gate_binding && now >= menu_next_poll_at) {
+        if (fx_sdk_z63_menu2_event(&client, api, menu_binding, menu_handle) == FX_OK)
+            op = OP_MENU_EVENT;
         return;
     }
 }
