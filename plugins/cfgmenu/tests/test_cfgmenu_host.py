@@ -43,8 +43,8 @@ int main(void) {
     assert(row.visible == 1u && row.enabled == 1u && row.reserved == 0u);
     assert(text_eq(row.title_zh, u"Z63 配置菜单", FX_Z63_MENU2_TEXT_UTF16));
     assert(text_eq(row.title_en, u"Z63 Config Menu", FX_Z63_MENU2_TEXT_UTF16));
-    assert(text_eq(row.help_zh, u"查看与管理卡内扩展配置参数", FX_Z63_MENU2_HELP_UTF16));
-    assert(text_eq(row.help_en, u"Manage card extension settings", FX_Z63_MENU2_HELP_UTF16));
+    assert(text_eq(row.help_zh, u"开关扩展配置菜单，并记住此项选择。", FX_Z63_MENU2_HELP_UTF16));
+    assert(text_eq(row.help_en, u"Remember config menu setting.", FX_Z63_MENU2_HELP_UTF16));
 
     cfgmenu_menu_row(&row, 1u);
     assert(row.value == 1u);

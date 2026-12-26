@@ -215,6 +215,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 persist_after_update = 0;
                 persist_pending = 1;
             }
+        } else if (result == FX_STALE || result == FX_CAPABILITY) {
+            row_registered = 0;
+            menu_handle = 0u;
+            update_pending = 0;
+            persist_pending = persist_after_update;
+            persist_after_update = 0;
         } else {
             retry_later(api, 500u);
             update_pending = 1;

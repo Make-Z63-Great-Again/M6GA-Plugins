@@ -20,7 +20,7 @@ static uint32_t set_before_get;
 static uint32_t gate_set_calls;
 static uint32_t persist_calls;
 static uint32_t lookup_calls;
-static uint32_t menu_registered;
+static uint32_t menu_registered, stale_update;
 static uint32_t update_value = UINT32_MAX;
 static uint32_t event_polls;
 static uint32_t pending_event;
@@ -135,7 +135,7 @@ static void respond(const FxServiceRequest *request)
         if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER &&
             request->bytes == sizeof(FxZ63Menu2Row)) {
             memcpy(&registered_row, request->data, sizeof(registered_row));
-            menu_registered = 1u;
+            ++menu_registered;
             reply.result = FX_OK;
             reply.value[0] = ROW_HANDLE;
         } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT &&
@@ -154,7 +154,8 @@ static void respond(const FxServiceRequest *request)
             FxZ63Menu2Update update;
             memcpy(&update, request->data, sizeof(update));
             update_value = update.value;
-            reply.result = update.handle == ROW_HANDLE ? FX_OK : FX_STALE;
+            reply.result = update.handle == ROW_HANDLE && !stale_update ? FX_OK : FX_STALE;
+            stale_update = 0u;
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -209,6 +210,7 @@ int main(void)
     check(gate_on == 0u && update_value == 0u && persist_calls == 1u,
           "cfgmenu menu event writes gate 2, updates row and persists");
 
+    stale_update = 1u;
     injected_event.value = 1u;
     pending_event = 1u;
     for (uint32_t i = 0u; i < 40u &&
@@ -217,6 +219,8 @@ int main(void)
     check(gate_on == 1u && update_value == 1u && persist_calls == 2u &&
           gate_set_calls == 2u,
           "cfgmenu toggle-on keeps gate 2 and row state in sync");
+    check(menu_registered == 2u && registered_row.value == 1u,
+          "stale update re-registers with the current value");
     check(event_polls >= 2u, "cfgmenu polls menu v2 events");
 
     api.event = FX_EVENT_STOP;
