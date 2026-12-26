@@ -13,7 +13,7 @@
 
 - **分支命名**：从最新 `main` 切出，命名为 `plugin/<id>`（首次收录）或 `plugin/<id>/<topic>`（后续更新/修复）。
 - **单目录修改约束**：插件 PR **只能改动 `plugins/<id>/` 内部文件**，严禁同时修改其他插件目录或根目录共享文件（`release.json`、`Makefile`、`scripts/`、`CONTRIBUTING.md` 等）。不同插件的 PR 合并时互相零冲突。
-- **自动校验**：提交前可运行：
+- **自动校验（CI 强制拦截）**：`.github/workflows/plugin-ci.yml` 会在每个针对 `main` 的 PR 上自动执行 `python3 -B scripts/build_plugin.py --check-pr origin/main`（未打 `infra` 标签的 PR 若改动了 `plugins/<id>/` 以外文件或跨多个插件目录，CI 会直接失败）。配合 `.github/CODEOWNERS` 与 GitHub 分支保护规则（Required status check + Require review from Code Owners），可硬性保证插件 PR 绝不改动外部文件。提交前本地可先运行：
   ```sh
   python3 -B scripts/build_plugin.py --check-pr main
   ```
@@ -25,6 +25,7 @@
 plugins/<id>/
 ├── plugin.json    # 构建与元数据清单（必填）
 ├── README.md      # 唯一文档：维护者、依赖、使用、测试记录、更新日志（必填）
+├── Makefile       # 插件独立构建/校验/测试入口（推荐）
 ├── src/           # 源码与入口（必填）
 ├── include/       # 私有头文件（可选）
 └── tests/         # 宿主机单元测试（可选）
@@ -93,6 +94,8 @@ python3 -B scripts/build_plugin.py <id>
 
 # 2. 编译单个插件（生成 build/<id>/<id>.wlm 与 <id>.manifest.json）
 FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=<id>
+#    或直接进入插件目录使用独立 Makefile：
+#    make -C plugins/<id> validate test build FENESTRA_SDK_DIR=/path/to/M6GA-Fenestra
 
 # 3. 校验 PR 只改了单个插件目录
 python3 -B scripts/build_plugin.py --check-pr main

@@ -1,5 +1,34 @@
 {
   "schema": "m6ga.release/v1",
   "generated_by": "scripts/build_plugin.py --gen-release",
-  "plugins": []
+  "plugins": [
+    {
+      "id": "grid_unlock",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.display.grid",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/grid_unlock"
+    },
+    {
+      "id": "lang_switch",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.system.language",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/lang_switch"
+    }
+  ]
 }

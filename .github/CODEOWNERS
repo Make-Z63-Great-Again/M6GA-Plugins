@@ -9,4 +9,5 @@
 /.github/ @Ran-ying
 
 # Per-plugin maintainers (added when each verified plugin lands on main)
-# /plugins/<id>/ @maintainer
+/plugins/lang_switch/ @Ran-ying
+/plugins/grid_unlock/ @Ran-ying

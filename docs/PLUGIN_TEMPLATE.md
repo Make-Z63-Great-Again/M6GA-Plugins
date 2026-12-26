@@ -1,6 +1,6 @@
 # 插件目录模板
 
-新建插件时，复制以下两份文件到 `plugins/<id>/` 并替换占位符。
+新建插件时，复制以下三份文件到 `plugins/<id>/` 并替换占位符。参考仓库内已验收的模板插件：`plugins/lang_switch/` 与 `plugins/grid_unlock/`。
 
 ## `plugins/<id>/plugin.json`
 
@@ -52,7 +52,7 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：`M6GA-Fenestra` v0.4.0-dev.6（ABI 3）
+- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.2（ABI 3）
 - 依赖服务：`card.files`、`z63.menu`
 - 冲突插件：无
 - 闪存 / NVM：不写入，仅会话级生效
@@ -73,4 +73,28 @@
 ### v0.1.0 (YYYY-MM-DD)
 
 - 初始版本，接入 M6GA-Plugins v1 规范。
+```
+
+## `plugins/<id>/Makefile`
+
+```makefile
+PYTHON ?= python3
+REPO_ROOT := $(abspath ../..)
+PLUGIN_ID := example_plugin
+FENESTRA_SDK_DIR ?= $(REPO_ROOT)/../M6GA-Fenestra
+
+.PHONY: all build validate test clean
+all: build
+
+build:
+	$(MAKE) -C "$(REPO_ROOT)" plugins PLUGINS="$(PLUGIN_ID)" PYTHON="$(PYTHON)" FENESTRA_SDK_DIR="$(abspath $(FENESTRA_SDK_DIR))"
+
+validate:
+	$(PYTHON) -B "$(REPO_ROOT)/scripts/build_plugin.py" "$(PLUGIN_ID)"
+
+test:
+	$(PYTHON) -B -m unittest discover -s tests -v
+
+clean:
+	rm -rf "$(REPO_ROOT)/build/$(PLUGIN_ID)"
 ```

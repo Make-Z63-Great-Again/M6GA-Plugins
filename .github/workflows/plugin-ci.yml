@@ -1,0 +1,35 @@
+name: Plugin CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Enforce single-plugin-folder PR scope
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'infra')
+        run: python3 -B scripts/build_plugin.py --check-pr origin/main
+
+      - name: Validate plugin manifests and READMEs
+        run: make validate
+
+      - name: Run repository and plugin host tests
+        run: make test
+
+      - name: Public export sanitization check
+        run: make check

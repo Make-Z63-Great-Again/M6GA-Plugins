@@ -1,5 +1,7 @@
 PYTHON ?= python3
 FENESTRA_SDK_DIR ?= ../M6GA-Fenestra
+# Maintainer-controlled plugin list for full/release builds. Leave empty to build all plugins/*/.
+# Individual plugin PRs must never edit this file; use plugins/<id>/Makefile for local builds.
 PLUGINS ?=
 
 .PHONY: all plugins validate release-json test check clean
@@ -13,6 +15,12 @@ release-json:
 
 test:
 	$(PYTHON) -B -m unittest discover -s tests -v
+	@for d in plugins/*/tests; do \
+		if [ -d "$$d" ]; then \
+			echo "==> Running tests in $$d"; \
+			$(PYTHON) -B -m unittest discover -s "$$d" -v || exit 1; \
+		fi; \
+	done
 
 check:
 	$(PYTHON) -B tools/check_public_export.py
