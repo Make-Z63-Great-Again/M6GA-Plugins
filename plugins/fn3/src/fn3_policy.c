@@ -53,6 +53,7 @@ int fn3_cfg_parse(Fn3PolicyCfg *out, const uint8_t *raw, uint32_t bytes)
     copy_bytes(out, raw, bytes);
     if (!equal_bytes(out->magic, magic, 8u) ||
         out->enabled > 1u || out->reserved[0] || out->reserved[1] || out->valid_mask > 7u ||
+        (out->enabled && !out->valid_mask) ||
         out->crc32 != fn3_crc32(out, offsetof(Fn3PolicyCfg, crc32))) {
         for (uint32_t i = 0u; i < sizeof(*out); ++i)
             ((uint8_t *)out)[i] = 0u;

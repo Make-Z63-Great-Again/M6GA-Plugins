@@ -80,9 +80,14 @@ static void set_state(int32_t state)
     g.applied = state == FN3_ON ? 1u : 0u;
 }
 
-static FxResult read_config(const FxServiceReply *reply)
+static void forget_config(void)
 {
     g.cfg_valid = g.cfg_enabled = g.action_enabled = g.cfg_ready = g.settings_seen = 0u;
+}
+
+static FxResult read_config(const FxServiceReply *reply)
+{
+    forget_config();
     if (reply->result == FX_EMPTY) return FX_OK;
     if (reply->result != FX_OK) return reply->result;
     if (reply->bytes == 1u && reply->data[0] == '0') return FX_OK;
@@ -205,7 +210,7 @@ static int work_step(const FxServiceModule *api)
     goto publish;
 
 rollback:
-    g.cfg_ready = g.settings_seen = 0u;
+    forget_config();
     set_state(FN3_OFF);
     CO_CALL(g.work_line,
             fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
@@ -555,7 +560,7 @@ static int main_step(const FxServiceModule *api)
                 }
             } else {
 stop_observing:
-                g.cfg_ready = g.settings_seen = 0u;
+                forget_config();
                 set_state(FN3_ERR_WRITE);
                 CO_CALL(g.main_line,
                         fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
