@@ -53,5 +53,23 @@
     "help_zh": "切换菜单配色主题与自定义中文字体。",
     "help_en": "Switch theme & CJK font."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "显示风格与中文字体",
+  "name_en": "Display Theme & Font",
+  "description_zh": "切换自定义界面配色风格文件与中文字体显示，让菜单外观更合个人习惯。",
+  "description_en": "Switch custom UI color themes and load an optional Chinese menu font from the card.",
+  "category": "display",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_setup",
+        "path_zh": "设定菜单 › 显示风格",
+        "path_en": "Setup Menu > Display Style",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage"
+      }
+    ]
+  }
 }

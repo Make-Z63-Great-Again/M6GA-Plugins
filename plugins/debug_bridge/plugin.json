@@ -27,9 +27,9 @@
   "conflicts": [],
   "switch": {
     "id": "debug_bridge",
-  "card_stem": "dbgbrdg",
+    "card_stem": "dbgbrdg",
     "name_zh": "调试桥",
-    "description": "EL0 驻卡 FDBG v2 与卡 FS 业务插件（Port 仅提供精简特权接口，默认关闭，不写 Flash/NVM）",
+    "description": "连接电脑端工具查看运行日志与排查问题，默认关闭，不写入机身闪存",
     "default": false,
     "group": "debug"
   },
@@ -42,5 +42,19 @@
     "help_zh": "连接电脑调试查看日志，平时拍摄保持关闭。",
     "help_en": "PC debug link; keep off."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "USB 调试桥",
+  "name_en": "USB Debug Bridge",
+  "description_zh": "连接电脑端工具查看运行日志与进行问题排查，平时拍摄请保持关闭。",
+  "description_en": "Connect to desktop diagnostic tools to inspect logs; keep off during normal shooting.",
+  "category": "tools",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_debug",
+      "path_zh": "设定 › 扩展功能 › 调试 › USB 调试桥",
+      "path_en": "Setup > Extensions > Debug > Debug Bridge",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
 }

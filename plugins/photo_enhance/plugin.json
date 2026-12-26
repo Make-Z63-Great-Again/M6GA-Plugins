@@ -27,7 +27,7 @@
   "conflicts": [],
   "switch": {
     "id": "photo_enhance",
-  "card_stem": "photenh",
+    "card_stem": "photenh",
     "name_zh": "照片增强",
     "description": "延时曝光平滑、长曝暗电流门限、色彩/裁切/ROI/NEF 纯策略（默认关闭）",
     "default": false,
@@ -44,5 +44,28 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "照片拍摄增强",
+  "name_en": "Photo Enhancement",
+  "description_zh": "优化延时摄影的曝光过渡平滑度，并辅助估算长曝降噪的剩余时间。",
+  "description_en": "Smooth timelapse exposure transitions and estimate remaining long-exposure NR time.",
+  "category": "photo",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片功能 › 照片增强",
+      "path_en": "Setup > Extensions > Photo > Photo Enhance",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_photo_image",
+        "path_zh": "照片拍摄菜单 › 照片增强选项",
+        "path_en": "Photo Shooting Menu > Photo Enhance",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice"
+      }
+    ]
+  }
 }

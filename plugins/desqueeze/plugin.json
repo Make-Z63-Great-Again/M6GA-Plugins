@@ -27,9 +27,9 @@
   "conflicts": [],
   "switch": {
     "id": "desqueeze",
-  "card_stem": "desq",
+    "card_stem": "desq",
     "name_zh": "变形反挤压监看",
-    "description": "变形镜头监看按倍率还原（portable WLM 运行时服务接线，功能默认关闭）",
+    "description": "使用变形宽银幕镜头时按所选倍率还原监看画面比例，默认关闭",
     "default": false,
     "group": "video"
   },
@@ -46,5 +46,23 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "变形镜头反挤压监看",
+  "name_en": "Anamorphic Desqueeze",
+  "description_zh": "使用变形宽银幕镜头时，在监看画面按所选倍率还原正常比例取景。",
+  "description_en": "Restore normal framing proportions on live view when using anamorphic lenses.",
+  "category": "display",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_monitor_assist",
+        "path_zh": "自定义设定菜单 › 监看 › 变形反挤压",
+        "path_en": "Custom Settings > Monitor > Anamorphic Desqueeze",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice"
+      }
+    ]
+  }
 }

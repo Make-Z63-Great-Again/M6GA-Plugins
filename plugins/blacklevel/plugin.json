@@ -26,7 +26,7 @@
   "conflicts": [],
   "switch": {
     "id": "blacklevel",
-  "card_stem": "blklvl",
+    "card_stem": "blklvl",
     "name_zh": "黑电平序列",
     "description": "C2.01 黑电平快慢稳定序列与 Stills 黑电平显式开关（纯策略，默认关闭）",
     "default": false,
@@ -45,5 +45,23 @@
   "user_stack_bytes": 12288,
   "optimize": "z",
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "黑电平稳定",
+  "name_en": "Black Level Sequence",
+  "description_zh": "控制照片暗部基准校正时机，帮助排查长曝或高感暗部偏色问题。",
+  "description_en": "Control static black-level stabilization timing to inspect shadow color casts.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_monitor_row",
+        "path_zh": "自定义设定菜单 › 监看 › 黑电平静态",
+        "path_en": "Custom Settings > Monitor > Black Level",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage"
+      }
+    ]
+  }
 }

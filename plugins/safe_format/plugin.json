@@ -24,9 +24,9 @@
   "conflicts": [],
   "switch": {
     "id": "safe_format",
-  "card_stem": "safefmt",
+    "card_stem": "safefmt",
     "name_zh": "格卡保护",
-    "description": "格式化时保留插件文件夹（插件默认关闭；Port 内置保护默认开启且尚未与 z63.gate 位 31 联动）",
+    "description": "格式化存储卡时保留插件目录，照片和视频仍按原厂流程清除，默认关闭",
     "default": false,
     "group": "system"
   },
@@ -43,5 +43,19 @@
   "user_stack_bytes": 12288,
   "optimize": "z",
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "格式化保护插件",
+  "name_en": "Safe Format Guard",
+  "description_zh": "格式化存储卡时保留 FENESTRA 插件目录，照片和视频仍按原厂流程清除。",
+  "description_en": "Preserve the FENESTRA plugin folder when formatting the memory card; photos and videos are still erased.",
+  "category": "system",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_system",
+      "path_zh": "设定 › 扩展功能 › 系统设置 › 格卡保护",
+      "path_en": "Setup > Extensions > System > Safe Format",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
 }

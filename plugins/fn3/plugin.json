@@ -41,5 +41,19 @@
     "help_zh": "同时按 Fn1+Fn2 作为第三个自定义按键。",
     "help_en": "Fn1+Fn2 combo as Fn3 key."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "Fn3 组合按键",
+  "name_en": "Fn3 Custom Button",
+  "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键，扩展机身操作。",
+  "description_en": "Use simultaneous Fn1+Fn2 press as a third customizable function button.",
+  "category": "assist",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_assist",
+      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › Fn3 自定义控制",
+      "path_en": "Setup > Extensions > Assist > Fn3 Custom Button",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
 }

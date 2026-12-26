@@ -41,5 +41,24 @@
   "user_stack_bytes": 12288,
   "optimize": "z",
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "C40 连拍状态",
+  "name_en": "C40 Burst Status",
+  "description_zh": "在原厂释放模式菜单 C30 与 C60 之间查看独立 C40 连拍是否可用，保留全部原厂档位。",
+  "description_en": "Show independent C40 burst availability between C30 and C60 in the Release Mode menu.",
+  "category": "photo",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_release",
+        "path_zh": "照片拍摄菜单 › 释放模式 › C40 连拍",
+        "path_en": "Photo Shooting Menu > Release Mode > C40 Burst",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "status",
+        "note_zh": "当前版本为只读可用性页面，尚未提供 40fps 实拍服务"
+      }
+    ]
+  }
 }

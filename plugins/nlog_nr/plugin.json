@@ -45,5 +45,19 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "N-Log 高感降噪",
+  "name_en": "N-Log High ISO NR",
+  "description_zh": "独立调节 N-Log 视频拍摄时的高感降噪强度，兼顾细节保留与画面纯净度。",
+  "description_en": "Adjust high-ISO noise reduction strength specifically for N-Log video recording.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频功能 › N-Log 降噪",
+      "path_en": "Setup > Extensions > Video > N-Log NR",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
 }

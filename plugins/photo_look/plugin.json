@@ -41,7 +41,7 @@
   ],
   "switch": {
     "id": "photo_look",
-  "card_stem": "photlook",
+    "card_stem": "photlook",
     "name_zh": "照片风格",
     "description": "三合一照片处理：3D LUT（.cube）、镜头特效（微缩/柔光/留色）、影像风格（色调/噪点/通透去雾），单次读写流水线",
     "default": false,
@@ -58,5 +58,23 @@
     "help_zh": "套用预设色调、3D LUT 与柔焦照片风格。",
     "help_en": "Apply 3D LUT & film looks."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "照片风格与 LUT",
+  "name_en": "Photo Look & 3D LUT",
+  "description_zh": "在机内套用预设色调、3D LUT 调色文件与柔焦效果，直出个性照片风格。",
+  "description_en": "Apply preset color looks, 3D LUT files, and soft-focus styling directly in camera.",
+  "category": "photo",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_photo_tone",
+        "path_zh": "照片拍摄菜单 › 色调模式 › 照片风格",
+        "path_en": "Photo Shooting Menu > Tone Mode > Photo Look",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage"
+      }
+    ]
+  }
 }

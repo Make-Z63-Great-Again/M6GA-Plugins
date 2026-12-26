@@ -29,7 +29,6 @@
   "conflicts": [],
   "switch": {
     "id": "lang_switch",
-  "card_stem": "langsw",
     "name_zh": "语言切换",
     "description": "扩展功能菜单仅保留开关，开启后解锁原厂菜单中的 36 种语言并自动记忆，不写闪存",
     "default": false,
@@ -48,5 +47,29 @@
     "help_zh": "开启后在原厂菜单选择 36 种语言。",
     "help_en": "Unlock 36 stock languages."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "语言解锁",
+  "name_en": "Language Unlock",
+  "description_zh": "开启后在原厂语言菜单解锁全部 36 种机身语言并自动记忆，不写入闪存。",
+  "description_en": "Unlock all 36 stock camera languages in the native Language menu with automatic memory.",
+  "category": "system",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_system",
+      "path_zh": "设定 › 扩展功能 › 系统设置 › 语言解锁",
+      "path_en": "Setup > Extensions > System > Language Unlock",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "camera.system.language",
+        "path_zh": "设定菜单 › 语言（Language）",
+        "path_en": "Setup Menu > Language",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "list",
+        "note_zh": "选择后自动记忆到 LANG.CFG，关闭开关即还原开机语言"
+      }
+    ]
+  }
 }

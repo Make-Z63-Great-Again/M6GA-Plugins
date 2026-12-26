@@ -647,11 +647,11 @@ def build_catalog_entry(
         compat = manifest["compat"]
         min_port = compat["min_port_version"]
     else:
-        name_zh = str(switch.get("name_zh") or menu.get("title_zh") or pid)
-        name_en = str(menu.get("title_en") or pid)
-        desc_zh = str(switch.get("description") or menu.get("help_zh") or name_zh)
-        desc_en = str(menu.get("help_en") or name_en)
-        raw_group = str(switch.get("group") or "")
+        name_zh = str(manifest.get("name_zh") or switch.get("name_zh") or menu.get("title_zh") or pid)
+        name_en = str(manifest.get("name_en") or menu.get("title_en") or pid)
+        desc_zh = str(manifest.get("description_zh") or switch.get("description") or menu.get("help_zh") or name_zh)
+        desc_en = str(manifest.get("description_en") or menu.get("help_en") or name_en)
+        raw_group = str(manifest.get("category") or switch.get("group") or "")
         category = raw_group if raw_group in ALLOWED_CATEGORIES else "tools"
         menus = manifest.get("menus") or infer_menus_from_v1(manifest)
         compat = manifest.get("compat")

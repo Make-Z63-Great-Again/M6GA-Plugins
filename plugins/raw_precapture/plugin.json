@@ -28,9 +28,9 @@
   "conflicts": [],
   "switch": {
     "id": "raw_precapture",
-  "card_stem": "rawprec",
+    "card_stem": "rawprec",
     "name_zh": "高速连拍 RAW",
-    "description": "C15/C30/C60/C120 预拍 RAW 策略与 8 槽保活账本（portable WLM 运行时接线，功能默认关闭）",
+    "description": "在高速连拍模式下提前缓存按下快门前的 RAW 画面，默认关闭",
     "default": false,
     "group": "capture"
   },
@@ -47,5 +47,19 @@
   "user_stack_bytes": 12288,
   "optimize": "z",
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "高速连拍 RAW 预拍",
+  "name_en": "RAW Pre-Release Capture",
+  "description_zh": "在高速连拍模式下提前缓存按下快门前的 RAW 画面，轻松留住决定性瞬间。",
+  "description_en": "Pre-buffer RAW frames before shutter release in high-speed burst modes.",
+  "category": "photo",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片功能 › RAW 预拍摄",
+      "path_en": "Setup > Extensions > Photo > RAW Pre-Capture",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
 }

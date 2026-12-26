@@ -12,10 +12,10 @@
       "card_file": "afoverly.wlm",
       "card_path": "FENESTRA/PLUGINS/afoverly.wlm",
       "name_zh": "单点 AF 主体叠加",
-      "name_en": "AF subject box",
-      "description_zh": "单点 AF 时叠加主体识别框，证据未知或不安全时默认关闭",
-      "description_en": "Show AF subject boxes.",
-      "category": "tools",
+      "name_en": "AF Subject Box Overlay",
+      "description_zh": "单点对焦时在取景画面叠加识别到的主体框，方便看清当前跟踪目标。",
+      "description_en": "Overlay detected subject boxes on live view during single-point AF.",
+      "category": "focus",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -31,11 +31,21 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_focus",
-          "path_zh": "设定 › 扩展功能 › 单点 AF 主体叠加",
-          "path_en": "Setup > Extensions > AF subject box",
+          "path_zh": "设定 › 扩展功能 › 对焦与模型 › 单点 AF 主体叠加",
+          "path_en": "Setup > Extensions > Focus > AF Subject Box",
           "control": "toggle"
         },
-        "native_menus": []
+        "native_menus": [
+          {
+            "place": "native_af_row",
+            "path_zh": "照片/视频拍摄菜单 › AF 主体侦测",
+            "path_en": "Shooting Menu > AF Subject Detection",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle",
+            "note_zh": "仅在单点 AF 且检测到有效主体数据时绘制框线"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -74,11 +84,11 @@
       "date": "2026-12-26",
       "card_file": "aimodels.wlm",
       "card_path": "FENESTRA/PLUGINS/aimodels.wlm",
-      "name_zh": "AI 模型切换",
-      "name_en": "AI AF model",
-      "description_zh": "AF 主体模型与多个模型版本（默认关闭）",
-      "description_en": "Switch AF detection model.",
-      "category": "tools",
+      "name_zh": "AI 主体识别模型切换",
+      "name_en": "AI AF Model Switch",
+      "description_zh": "按拍摄题材切换人物、动物、鸟类、车辆和飞机的主体识别模型版本。",
+      "description_en": "Switch subject-detection model versions for people, animals, birds, vehicles, and airplanes.",
+      "category": "focus",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -94,8 +104,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_focus",
-          "path_zh": "设定 › 扩展功能 › AI 对焦模型",
-          "path_en": "Setup > Extensions > AI AF model",
+          "path_zh": "设定 › 扩展功能 › 对焦与模型 › AI 模型切换",
+          "path_en": "Setup > Extensions > Focus > AI AF Model",
           "control": "toggle"
         },
         "native_menus": []
@@ -129,10 +139,10 @@
       "date": "2026-12-26",
       "card_file": "batguard.wlm",
       "card_path": "FENESTRA/PLUGINS/batguard.wlm",
-      "name_zh": "电池防护",
-      "name_en": "Battery guard",
-      "description_zh": "电量低于所选百分比时，Fenestra 和插件不再新建照片、录像目录里的文件；相机自己的拍摄不受影响（默认关闭）",
-      "description_en": "Pause files when battery low.",
+      "name_zh": "低电量防护",
+      "name_en": "Battery Guard",
+      "description_zh": "电量低于设定阈值时暂停写入插件数据，不影响相机正常拍摄、录像与关机。",
+      "description_en": "Pause plugin file writes below a battery threshold without affecting camera shooting.",
       "category": "system",
       "maintainers": [
         "@Ran-ying"
@@ -152,11 +162,12 @@
         "native_menus": [
           {
             "place": "native_setup",
-            "path_zh": "电池防护",
-            "path_en": "Battery guard",
+            "path_zh": "设定菜单 › 电池防护",
+            "path_en": "Setup Menu > Battery Guard",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "choice",
+            "note_zh": "支持关闭 / 低于10% / 低于20% / 低于30% 及只读电量状态"
           }
         ]
       },
@@ -193,10 +204,10 @@
       "date": "2026-12-26",
       "card_file": "blklvl.wlm",
       "card_path": "FENESTRA/PLUGINS/blklvl.wlm",
-      "name_zh": "黑电平序列",
-      "name_en": "Black level",
-      "description_zh": "C2.01 黑电平快慢稳定序列与 Stills 黑电平显式开关（纯策略，默认关闭）",
-      "description_en": "Toggle stills black level.",
+      "name_zh": "黑电平稳定",
+      "name_en": "Black Level Sequence",
+      "description_zh": "控制照片暗部基准校正时机，帮助排查长曝或高感暗部偏色问题。",
+      "description_en": "Control static black-level stabilization timing to inspect shadow color casts.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -215,11 +226,11 @@
         "native_menus": [
           {
             "place": "native_monitor_row",
-            "path_zh": "黑电平静态",
-            "path_en": "Black level",
+            "path_zh": "自定义设定菜单 › 监看 › 黑电平静态",
+            "path_en": "Custom Settings > Monitor > Black Level",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -244,11 +255,11 @@
       "date": "2026-12-26",
       "card_file": "burstc40.wlm",
       "card_path": "FENESTRA/PLUGINS/burstc40.wlm",
-      "name_zh": "C40 连拍",
-      "name_en": "C40 Burst",
-      "description_zh": "在释放模式中查看独立 C40 的可用状态，保留所有原厂档位",
-      "description_en": "Check if C40 is available.",
-      "category": "tools",
+      "name_zh": "C40 连拍状态",
+      "name_en": "C40 Burst Status",
+      "description_zh": "在原厂释放模式菜单 C30 与 C60 之间查看独立 C40 连拍是否可用，保留全部原厂档位。",
+      "description_en": "Show independent C40 burst availability between C30 and C60 in the Release Mode menu.",
+      "category": "photo",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -265,11 +276,12 @@
         "native_menus": [
           {
             "place": "native_release",
-            "path_zh": "C40 连拍",
-            "path_en": "C40 Burst",
+            "path_zh": "照片拍摄菜单 › 释放模式 › C40 连拍",
+            "path_en": "Photo Shooting Menu > Release Mode > C40 Burst",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "status",
+            "note_zh": "当前版本为只读可用性页面，尚未提供 40fps 实拍服务"
           }
         ]
       },
@@ -298,10 +310,10 @@
       "date": "2026-12-26",
       "card_file": "cfgmenu.wlm",
       "card_path": "FENESTRA/PLUGINS/cfgmenu.wlm",
-      "name_zh": "配置菜单",
-      "name_en": "Z63 Config Menu",
-      "description_zh": "Fenestra 扩展总开关/功能开关策略与 FXMC 配置格式（默认关闭）",
-      "description_en": "Remember config menu setting.",
+      "name_zh": "配置菜单开关",
+      "name_en": "Config Menu Toggle",
+      "description_zh": "开关并自动记忆扩展配置菜单状态，重启后保持上次选择。",
+      "description_en": "Toggle and remember the extended configuration menu state across reboots.",
       "category": "system",
       "maintainers": [
         "@Ran-ying"
@@ -320,8 +332,8 @@
         "native_menus": [
           {
             "place": "native_setup",
-            "path_zh": "Z63 配置菜单",
-            "path_en": "Z63 Config Menu",
+            "path_zh": "设定菜单 › Z63 配置菜单",
+            "path_en": "Setup Menu > Z63 Config Menu",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle"
@@ -365,11 +377,11 @@
       "date": "2026-12-26",
       "card_file": "compose.wlm",
       "card_path": "FENESTRA/PLUGINS/compose.wlm",
-      "name_zh": "构图辅助",
-      "name_en": "Frame guide",
-      "description_zh": "实时显示上的画幅框线与中心准星（portable WLM，功能默认关闭）",
-      "description_en": "Show frame guides on view.",
-      "category": "video",
+      "name_zh": "构图辅助框线",
+      "name_en": "Composition Guides",
+      "description_zh": "在取景画面显示多种画幅比例框线与中心准星，支持竖拍自动切换构图框。",
+      "description_en": "Display aspect-ratio frame lines and center crosshairs on live view with optional auto-vertical framing.",
+      "category": "assist",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -389,11 +401,11 @@
         "native_menus": [
           {
             "place": "native_monitor_assist",
-            "path_zh": "构图辅助",
-            "path_en": "Frame guide",
+            "path_zh": "自定义设定菜单 › 监看 › 构图辅助",
+            "path_en": "Custom Settings > Monitor > Composition Guides",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -426,10 +438,10 @@
       "date": "2026-12-26",
       "card_file": "dbgbrdg.wlm",
       "card_path": "FENESTRA/PLUGINS/dbgbrdg.wlm",
-      "name_zh": "调试桥",
-      "name_en": "Debug bridge",
-      "description_zh": "EL0 驻卡 FDBG v2 与卡 FS 业务插件（Port 仅提供精简特权接口，默认关闭，不写 Flash/NVM）",
-      "description_en": "PC debug link; keep off.",
+      "name_zh": "USB 调试桥",
+      "name_en": "USB Debug Bridge",
+      "description_zh": "连接电脑端工具查看运行日志与进行问题排查，平时拍摄请保持关闭。",
+      "description_en": "Connect to desktop diagnostic tools to inspect logs; keep off during normal shooting.",
       "category": "tools",
       "maintainers": [
         "@Ran-ying"
@@ -445,8 +457,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_debug",
-          "path_zh": "设定 › 扩展功能 › 调试桥",
-          "path_en": "Setup > Extensions > Debug bridge",
+          "path_zh": "设定 › 扩展功能 › 调试 › USB 调试桥",
+          "path_en": "Setup > Extensions > Debug > Debug Bridge",
           "control": "toggle"
         },
         "native_menus": []
@@ -500,11 +512,11 @@
       "date": "2026-12-26",
       "card_file": "desq.wlm",
       "card_path": "FENESTRA/PLUGINS/desq.wlm",
-      "name_zh": "变形反挤压监看",
-      "name_en": "Desqueeze",
-      "description_zh": "变形镜头监看按倍率还原（portable WLM 运行时服务接线，功能默认关闭）",
-      "description_en": "Desqueeze anamorphic view.",
-      "category": "video",
+      "name_zh": "变形镜头反挤压监看",
+      "name_en": "Anamorphic Desqueeze",
+      "description_zh": "使用变形宽银幕镜头时，在监看画面按所选倍率还原正常比例取景。",
+      "description_en": "Restore normal framing proportions on live view when using anamorphic lenses.",
+      "category": "display",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -523,11 +535,11 @@
         "native_menus": [
           {
             "place": "native_monitor_assist",
-            "path_zh": "变形镜头监看",
-            "path_en": "Desqueeze",
+            "path_zh": "自定义设定菜单 › 监看 › 变形反挤压",
+            "path_en": "Custom Settings > Monitor > Anamorphic Desqueeze",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "choice"
           }
         ]
       },
@@ -560,10 +572,10 @@
       "date": "2026-12-26",
       "card_file": "facereg.wlm",
       "card_path": "FENESTRA/PLUGINS/facereg.wlm",
-      "name_zh": "人脸登记",
-      "name_en": "Face registration",
-      "description_zh": "登记人脸，自动对焦时优先此人（试验）",
-      "description_en": "Prioritize registered faces.",
+      "name_zh": "人脸登记与优先对焦",
+      "name_en": "Face Registration",
+      "description_zh": "登记常拍人物的面部信息，在多人合影或抓拍时优先锁定并跟踪该人物。",
+      "description_en": "Register frequent faces to prioritize locking and tracking them in group scenes.",
       "category": "focus",
       "maintainers": [
         "@Ran-ying"
@@ -584,11 +596,11 @@
         "native_menus": [
           {
             "place": "native_af_row",
-            "path_zh": "人脸登记",
-            "path_en": "Face registration",
-            "i_menu_path_zh": null,
-            "i_menu_path_en": null,
-            "control": "toggle"
+            "path_zh": "照片/视频拍摄菜单 › AF 主体侦测 › 人脸登记",
+            "path_en": "Shooting Menu > AF Subject Detection > Face Registration",
+            "i_menu_path_zh": "i 菜单 › AF 主体侦测",
+            "i_menu_path_en": "i menu > AF Subject Detection",
+            "control": "subpage"
           }
         ]
       },
@@ -633,11 +645,11 @@
       "date": "2026-12-26",
       "card_file": "fn3.wlm",
       "card_path": "FENESTRA/PLUGINS/fn3.wlm",
-      "name_zh": "Fn3 自定义控制",
-      "name_en": "Fn3 combo key",
-      "description_zh": "Fn1+Fn2 组合键（默认关闭）",
-      "description_en": "Fn1+Fn2 combo as Fn3 key.",
-      "category": "tools",
+      "name_zh": "Fn3 组合按键",
+      "name_en": "Fn3 Custom Button",
+      "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键，扩展机身操作。",
+      "description_en": "Use simultaneous Fn1+Fn2 press as a third customizable function button.",
+      "category": "assist",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -653,8 +665,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_assist",
-          "path_zh": "设定 › 扩展功能 › Fn3 组合键",
-          "path_en": "Setup > Extensions > Fn3 combo key",
+          "path_zh": "设定 › 扩展功能 › 拍摄辅助 › Fn3 自定义控制",
+          "path_en": "Setup > Extensions > Assist > Fn3 Custom Button",
           "control": "toggle"
         },
         "native_menus": []
@@ -697,9 +709,9 @@
       "card_file": "gridunlk.wlm",
       "card_path": "FENESTRA/PLUGINS/gridunlk.wlm",
       "name_zh": "参考线解锁",
-      "name_en": "Framing grid",
-      "description_zh": "会话级覆盖拍照/视频参考线比例（含 2.35:1、1.85:1、4:3、1:1 等），不写闪存",
-      "description_en": "Extra framing grid styles.",
+      "name_en": "Grid Lines Unlock",
+      "description_zh": "解锁原厂拍照与视频网格线菜单中的全部 9 种构图参考线并自动记忆选择。",
+      "description_en": "Unlock all 9 framing grid lines in native d16 and g17 menus with automatic memory.",
       "category": "assist",
       "maintainers": [
         "@Ran-ying"
@@ -717,11 +729,21 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_assist",
-          "path_zh": "设定 › 扩展功能 › 参考线解锁",
-          "path_en": "Setup > Extensions > Framing grid",
+          "path_zh": "设定 › 扩展功能 › 拍摄辅助 › 参考线解锁",
+          "path_en": "Setup > Extensions > Assist > Grid Lines Unlock",
           "control": "toggle"
         },
-        "native_menus": []
+        "native_menus": [
+          {
+            "place": "camera.display.grid",
+            "path_zh": "自定义设定菜单 › d16 拍照网格线 / g17 视频网格线",
+            "path_en": "Custom Settings > d16 Photo Grid / g17 Video Grid",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "共解锁 9 种参考线，切回原厂菜单选择后自动记忆到 GRID.CFG"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -768,10 +790,10 @@
       "date": "2026-12-26",
       "card_file": "guide.wlm",
       "card_path": "FENESTRA/PLUGINS/guide.wlm",
-      "name_zh": "手持辅助",
-      "name_en": "Handheld guide",
-      "description_zh": "像素位移连拍和长曝光时显示方框和点，并可让防抖继续工作",
-      "description_en": "Handheld stability prompts.",
+      "name_zh": "手持稳定辅助",
+      "name_en": "Handheld Guide",
+      "description_zh": "连拍或长曝光时保持屏幕常亮并显示机身偏移与方向提示，帮助端稳相机。",
+      "description_en": "Keep the screen awake and show camera-drift cues during bursts or long exposures.",
       "category": "assist",
       "maintainers": [
         "@Ran-ying"
@@ -791,11 +813,11 @@
         "native_menus": [
           {
             "place": "native_monitor_assist",
-            "path_zh": "手持辅助",
-            "path_en": "Handheld guide",
+            "path_zh": "自定义设定菜单 › 监看 › 手持辅助",
+            "path_en": "Custom Settings > Monitor > Handheld Guide",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -836,10 +858,10 @@
       "date": "2026-12-26",
       "card_file": "gyroside.wlm",
       "card_path": "FENESTRA/PLUGINS/gyroside.wlm",
-      "name_zh": "动作数据导出",
-      "name_en": "Gyro sidecar",
-      "description_zh": "录像结束后在视频旁生成 Gyroflow .gcsv 数据（默认关闭）",
-      "description_en": "Save gyro data for video.",
+      "name_zh": "陀螺仪动作数据导出",
+      "name_en": "Gyro Data Sidecar",
+      "description_zh": "录像时同步记录机身抖动轨迹文件，方便导入后期软件进行画面增稳。",
+      "description_en": "Record companion camera-motion sidecar files during video recording for post stabilization.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -858,8 +880,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_video",
-          "path_zh": "设定 › 扩展功能 › 动作数据导出",
-          "path_en": "Setup > Extensions > Gyro sidecar",
+          "path_zh": "设定 › 扩展功能 › 视频功能 › 动作数据导出",
+          "path_en": "Setup > Extensions > Video > Gyro Data Export",
           "control": "toggle"
         },
         "native_menus": []
@@ -898,9 +920,9 @@
       "card_file": "hlrange.wlm",
       "card_path": "FENESTRA/PLUGINS/hlrange.wlm",
       "name_zh": "高光测光扩展",
-      "name_en": "Highlight metering",
-      "description_zh": "高光重点测光的微调范围再加正负 2 EV",
-      "description_en": "Tune highlight metering.",
+      "name_en": "Highlight Metering Range",
+      "description_zh": "微调高光重点测光的保护范围，帮助大光比场景减少过曝或整体偏暗。",
+      "description_en": "Fine-tune highlight-weighted metering range to prevent blown highlights or dark frames.",
       "category": "photo",
       "maintainers": [
         "@Ran-ying"
@@ -920,11 +942,11 @@
         "native_menus": [
           {
             "place": "native_photo_image",
-            "path_zh": "高光测光扩展",
-            "path_en": "Highlight metering",
+            "path_zh": "照片拍摄菜单 › 高光测光扩展",
+            "path_en": "Photo Shooting Menu > Highlight Metering Range",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "choice"
           }
         ]
       },
@@ -961,10 +983,10 @@
       "date": "2026-12-26",
       "card_file": "langsw.wlm",
       "card_path": "FENESTRA/PLUGINS/langsw.wlm",
-      "name_zh": "语言切换",
-      "name_en": "Language",
-      "description_zh": "扩展功能菜单仅保留开关，开启后解锁原厂菜单中的 36 种语言并自动记忆，不写闪存",
-      "description_en": "Unlock 36 stock languages.",
+      "name_zh": "语言解锁",
+      "name_en": "Language Unlock",
+      "description_zh": "开启后在原厂语言菜单解锁全部 36 种机身语言并自动记忆，不写入闪存。",
+      "description_en": "Unlock all 36 stock camera languages in the native Language menu with automatic memory.",
       "category": "system",
       "maintainers": [
         "@Ran-ying"
@@ -982,11 +1004,21 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_system",
-          "path_zh": "设定 › 扩展功能 › 语言解锁",
-          "path_en": "Setup > Extensions > Language",
+          "path_zh": "设定 › 扩展功能 › 系统设置 › 语言解锁",
+          "path_en": "Setup > Extensions > System > Language Unlock",
           "control": "toggle"
         },
-        "native_menus": []
+        "native_menus": [
+          {
+            "place": "camera.system.language",
+            "path_zh": "设定菜单 › 语言（Language）",
+            "path_en": "Setup Menu > Language",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "list",
+            "note_zh": "选择后自动记忆到 LANG.CFG，关闭开关即还原开机语言"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -1013,10 +1045,10 @@
       "date": "2026-12-26",
       "card_file": "nlog_nr.wlm",
       "card_path": "FENESTRA/PLUGINS/nlog_nr.wlm",
-      "name_zh": "N-Log 高 ISO 降噪",
-      "name_en": "N-Log NR",
-      "description_zh": "N-Log 高 ISO 降噪档位、Log 互锁与回滚策略（纯业务模块，功能默认关闭）",
-      "description_en": "Adjust N-Log high ISO NR.",
+      "name_zh": "N-Log 高感降噪",
+      "name_en": "N-Log High ISO NR",
+      "description_zh": "独立调节 N-Log 视频拍摄时的高感降噪强度，兼顾细节保留与画面纯净度。",
+      "description_en": "Adjust high-ISO noise reduction strength specifically for N-Log video recording.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -1036,8 +1068,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_video",
-          "path_zh": "设定 › 扩展功能 › N-Log 降噪",
-          "path_en": "Setup > Extensions > N-Log NR",
+          "path_zh": "设定 › 扩展功能 › 视频功能 › N-Log 降噪",
+          "path_en": "Setup > Extensions > Video > N-Log NR",
           "control": "toggle"
         },
         "native_menus": []
@@ -1075,10 +1107,10 @@
       "date": "2026-12-26",
       "card_file": "nrawtier.wlm",
       "card_path": "FENESTRA/PLUGINS/nrawtier.wlm",
-      "name_zh": "N-RAW 档位",
-      "name_en": "N-RAW quality",
-      "description_zh": "N-RAW 档位映射、6K Open Gate 码率上限与剩余时长行码率策略（纯业务模块，功能默认关闭）",
-      "description_en": "Pick N-RAW quality tier.",
+      "name_zh": "N-RAW 压缩档位",
+      "name_en": "N-RAW Quality Tier",
+      "description_zh": "提供 High、Fine、Normal、Basic 多档 N-RAW 压缩选择，灵活平衡画质与存储容量。",
+      "description_en": "Choose among High, Fine, Normal, and Basic N-RAW tiers to balance quality and file size.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -1097,11 +1129,11 @@
         "native_menus": [
           {
             "place": "native_video_nraw",
-            "path_zh": "N-RAW 画质",
-            "path_en": "N-RAW quality",
+            "path_zh": "视频拍摄菜单 › N-RAW 档位",
+            "path_en": "Video Recording Menu > N-RAW Quality Tier",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -1138,10 +1170,10 @@
       "date": "2026-12-26",
       "card_file": "opengate.wlm",
       "card_path": "FENESTRA/PLUGINS/opengate.wlm",
-      "name_zh": "N-RAW/H.265 开放式画幅",
-      "name_en": "Open Gate 3:2",
-      "description_zh": "N-RAW 4K/6K 与 H.265 3:2 Open Gate 格式/档位策略与 plan 联动（默认关闭）",
-      "description_en": "Full 3:2 open gate video.",
+      "name_zh": "3:2 开放式画幅录像",
+      "name_en": "Open Gate 3:2 Video",
+      "description_zh": "使用传感器完整 3:2 区域录制 N-RAW 或 H.265 视频，方便后期同时裁出横屏与竖屏。",
+      "description_en": "Record N-RAW or H.265 using the full 3:2 sensor area for flexible horizontal/vertical cropping.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -1161,8 +1193,8 @@
         "native_menus": [
           {
             "place": "native_video_file",
-            "path_zh": "Open Gate 3:2",
-            "path_en": "Open Gate 3:2",
+            "path_zh": "视频拍摄菜单 › 视频文件类型 › Open Gate 3:2",
+            "path_en": "Video Recording Menu > Video File Type > Open Gate 3:2",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle"
@@ -1202,10 +1234,10 @@
       "date": "2026-12-26",
       "card_file": "photenh.wlm",
       "card_path": "FENESTRA/PLUGINS/photenh.wlm",
-      "name_zh": "照片增强",
-      "name_en": "Photo enhance",
-      "description_zh": "延时曝光平滑、长曝暗电流门限、色彩/裁切/ROI/NEF 纯策略（默认关闭）",
-      "description_en": "Smooth timelapse & NR ETA.",
+      "name_zh": "照片拍摄增强",
+      "name_en": "Photo Enhancement",
+      "description_zh": "优化延时摄影的曝光过渡平滑度，并辅助估算长曝降噪的剩余时间。",
+      "description_en": "Smooth timelapse exposure transitions and estimate remaining long-exposure NR time.",
       "category": "photo",
       "maintainers": [
         "@Ran-ying"
@@ -1223,11 +1255,20 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_photo",
-          "path_zh": "设定 › 扩展功能 › 照片增强",
-          "path_en": "Setup > Extensions > Photo enhance",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › 照片增强",
+          "path_en": "Setup > Extensions > Photo > Photo Enhance",
           "control": "toggle"
         },
-        "native_menus": []
+        "native_menus": [
+          {
+            "place": "native_photo_image",
+            "path_zh": "照片拍摄菜单 › 照片增强选项",
+            "path_en": "Photo Shooting Menu > Photo Enhance",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -1262,10 +1303,10 @@
       "date": "2026-12-26",
       "card_file": "photlook.wlm",
       "card_path": "FENESTRA/PLUGINS/photlook.wlm",
-      "name_zh": "照片风格",
-      "name_en": "Photo look",
-      "description_zh": "三合一照片处理：3D LUT（.cube）、镜头特效（微缩/柔光/留色）、影像风格（色调/噪点/通透去雾），单次读写流水线",
-      "description_en": "Apply 3D LUT & film looks.",
+      "name_zh": "照片风格与 LUT",
+      "name_en": "Photo Look & 3D LUT",
+      "description_zh": "在机内套用预设色调、3D LUT 调色文件与柔焦效果，直出个性照片风格。",
+      "description_en": "Apply preset color looks, 3D LUT files, and soft-focus styling directly in camera.",
       "category": "photo",
       "maintainers": [
         "@Ran-ying"
@@ -1290,11 +1331,11 @@
         "native_menus": [
           {
             "place": "native_photo_tone",
-            "path_zh": "照片风格",
-            "path_en": "Photo look",
+            "path_zh": "照片拍摄菜单 › 色调模式 › 照片风格",
+            "path_en": "Photo Shooting Menu > Tone Mode > Photo Look",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -1327,10 +1368,10 @@
       "date": "2026-12-26",
       "card_file": "phottool.wlm",
       "card_path": "FENESTRA/PLUGINS/phottool.wlm",
-      "name_zh": "照片画幅与格式",
-      "name_en": "Photo tools",
-      "description_zh": "SDR HEIF、宽幅裁切、RAW 不裁切与 Route B 纯业务策略（默认关闭）",
-      "description_en": "Extra photo crops and tone.",
+      "name_zh": "照片画幅与格式扩展",
+      "name_en": "Photo Area & Format Tools",
+      "description_zh": "扩展更多照片画幅裁剪比例与色调选项，满足多样化直出构图需求。",
+      "description_en": "Add extra photo crop aspect ratios and tone options for straight-out-of-camera framing.",
       "category": "photo",
       "maintainers": [
         "@Ran-ying"
@@ -1348,11 +1389,36 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_photo",
-          "path_zh": "设定 › 扩展功能 › 照片画幅工具",
-          "path_en": "Setup > Extensions > Photo tools",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › 照片画幅与格式",
+          "path_en": "Setup > Extensions > Photo > Photo Tools",
           "control": "toggle"
         },
-        "native_menus": []
+        "native_menus": [
+          {
+            "place": "native_photo_area",
+            "path_zh": "照片拍摄菜单 › 影像区域",
+            "path_en": "Photo Shooting Menu > Image Area",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          },
+          {
+            "place": "native_photo_image",
+            "path_zh": "照片拍摄菜单 › 图像品质",
+            "path_en": "Photo Shooting Menu > Image Quality",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          },
+          {
+            "place": "native_photo_tone",
+            "path_zh": "照片拍摄菜单 › 色调模式",
+            "path_en": "Photo Shooting Menu > Tone Mode",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -1395,10 +1461,10 @@
       "date": "2026-12-26",
       "card_file": "pixshift.wlm",
       "card_path": "FENESTRA/PLUGINS/pixshift.wlm",
-      "name_zh": "像素变化合成",
-      "name_en": "Pixel shift",
-      "description_zh": "像素位移帧组选择、NEFX 元数据与合成事务策略（默认关闭）",
-      "description_en": "Merge pixel shift in camera.",
+      "name_zh": "机内像素位移合成",
+      "name_en": "In-Camera Pixel Shift Merge",
+      "description_zh": "直接在相机内合并多张像素位移照片，无需电脑即可生成高分辨率成片。",
+      "description_en": "Merge multi-shot pixel-shift frames directly in camera without a computer.",
       "category": "photo",
       "maintainers": [
         "@Ran-ying"
@@ -1416,8 +1482,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_photo",
-          "path_zh": "设定 › 扩展功能 › 像素位移合成",
-          "path_en": "Setup > Extensions > Pixel shift",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › 像素变化合成",
+          "path_en": "Setup > Extensions > Photo > Pixel Shift",
           "control": "toggle"
         },
         "native_menus": []
@@ -1459,10 +1525,10 @@
       "date": "2026-12-26",
       "card_file": "r3d_ne.wlm",
       "card_path": "FENESTRA/PLUGINS/r3d_ne.wlm",
-      "name_zh": "R3D NE",
-      "name_en": "R3D NE",
-      "description_zh": "R3D NE 命名与格式策略（默认关闭）",
-      "description_en": "Enable R3D NE recording.",
+      "name_zh": "R3D NE 视频格式",
+      "name_en": "R3D NE Video Format",
+      "description_zh": "启用 R3D NE 视频录制格式选项，提供更宽广的后期调色与动态范围空间。",
+      "description_en": "Enable R3D NE video recording format options for expanded color-grading latitude.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -1482,8 +1548,8 @@
         "native_menus": [
           {
             "place": "native_video_file",
-            "path_zh": "R3D NE",
-            "path_en": "R3D NE",
+            "path_zh": "视频拍摄菜单 › 视频文件类型 › R3D NE",
+            "path_en": "Video Recording Menu > Video File Type > R3D NE",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle"
@@ -1523,11 +1589,11 @@
       "date": "2026-12-26",
       "card_file": "rawprec.wlm",
       "card_path": "FENESTRA/PLUGINS/rawprec.wlm",
-      "name_zh": "高速连拍 RAW",
-      "name_en": "RAW Pre-Capture",
-      "description_zh": "C15/C30/C60/C120 预拍 RAW 策略与 8 槽保活账本（portable WLM 运行时接线，功能默认关闭）",
-      "description_en": "Buffer RAW pre-capture.",
-      "category": "tools",
+      "name_zh": "高速连拍 RAW 预拍",
+      "name_en": "RAW Pre-Release Capture",
+      "description_zh": "在高速连拍模式下提前缓存按下快门前的 RAW 画面，轻松留住决定性瞬间。",
+      "description_en": "Pre-buffer RAW frames before shutter release in high-speed burst modes.",
+      "category": "photo",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -1544,8 +1610,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_photo",
-          "path_zh": "设定 › 扩展功能 › RAW 预拍摄",
-          "path_en": "Setup > Extensions > RAW Pre-Capture",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › RAW 预拍摄",
+          "path_en": "Setup > Extensions > Photo > RAW Pre-Capture",
           "control": "toggle"
         },
         "native_menus": []
@@ -1583,11 +1649,11 @@
       "date": "2026-12-26",
       "card_file": "recfx.wlm",
       "card_path": "FENESTRA/PLUGINS/recfx.wlm",
-      "name_zh": "录音处理",
-      "name_en": "Recorded sound",
-      "description_zh": "录像时选择声道、切低频、加增益与可选底噪陷波",
-      "description_en": "Adjust audio filter & gain.",
-      "category": "video",
+      "name_zh": "录音增强处理",
+      "name_en": "Audio Recording FX",
+      "description_zh": "提供录音通道切换、低切与底噪陷波滤波以及音量增益调节，提升收音清晰度。",
+      "description_en": "Adjust audio channel routing, low-cut/notch noise filtering, and recording gain.",
+      "category": "audio",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -1608,11 +1674,11 @@
         "native_menus": [
           {
             "place": "native_sound_row",
-            "path_zh": "录音处理",
-            "path_en": "Recorded sound",
+            "path_zh": "设定菜单 › 相机声音 › 录音处理",
+            "path_en": "Setup Menu > Camera Sounds > Recording FX",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -1645,10 +1711,10 @@
       "date": "2026-12-26",
       "card_file": "safefmt.wlm",
       "card_path": "FENESTRA/PLUGINS/safefmt.wlm",
-      "name_zh": "格卡保护",
-      "name_en": "Safe format",
-      "description_zh": "格式化时保留插件文件夹（插件默认关闭；Port 内置保护默认开启且尚未与 z63.gate 位 31 联动）",
-      "description_en": "Keep plugins. Erases media.",
+      "name_zh": "格式化保护插件",
+      "name_en": "Safe Format Guard",
+      "description_zh": "格式化存储卡时保留 FENESTRA 插件目录，照片和视频仍按原厂流程清除。",
+      "description_en": "Preserve the FENESTRA plugin folder when formatting the memory card; photos and videos are still erased.",
       "category": "system",
       "maintainers": [
         "@Ran-ying"
@@ -1665,8 +1731,8 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_system",
-          "path_zh": "设定 › 扩展功能 › 格卡保护",
-          "path_en": "Setup > Extensions > Safe format",
+          "path_zh": "设定 › 扩展功能 › 系统设置 › 格卡保护",
+          "path_en": "Setup > Extensions > System > Safe Format",
           "control": "toggle"
         },
         "native_menus": []
@@ -1708,11 +1774,11 @@
       "date": "2026-12-26",
       "card_file": "shutter.wlm",
       "card_path": "FENESTRA/PLUGINS/shutter.wlm",
-      "name_zh": "快门声",
-      "name_en": "Shutter sound",
-      "description_zh": "在原厂声音类型菜单中列出 FENESTRA/SHUTTER_SOUND 下的 WAV 自定义快门声，并支持 3 种播放方式",
-      "description_en": "Custom shutter sound mode.",
-      "category": "assist",
+      "name_zh": "自定义快门声",
+      "name_en": "Custom Shutter Sound",
+      "description_zh": "在原厂相机声音菜单中列出卡内 WAV 快门声，支持即时试听与 3 种播放方式。",
+      "description_en": "List custom WAV shutter sounds in the native Camera Sound menu with live preview and 3 play modes.",
+      "category": "audio",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -1733,11 +1799,12 @@
         "native_menus": [
           {
             "place": "native_sound_row",
-            "path_zh": "快门声",
-            "path_en": "Shutter sound",
+            "path_zh": "设定菜单 › 相机声音 › 类型",
+            "path_en": "Setup Menu > Camera Sounds > Type",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "list",
+            "note_zh": "前 5 项保持原厂 Type A–E，其后自动列出 FENESTRA/SHUTTER_SOUND/ 下的 WAV 文件及播放方式"
           }
         ]
       },
@@ -1745,7 +1812,17 @@
       "sha256": null,
       "download_url": null,
       "changelog_url": null,
-      "assets": [],
+      "assets": [
+        {
+          "source": "assets/HAJIMI.WAV",
+          "card_path": "FENESTRA/SHUTTER_SOUND/HAJIMI.WAV",
+          "required": false,
+          "size_bytes": null,
+          "sha256": null,
+          "download_url": null,
+          "description_zh": "示例自定义快门声文件"
+        }
+      ],
       "latest_notes": [
         {
           "type": "other",
@@ -1767,10 +1844,10 @@
       "card_file": "theme.wlm",
       "card_path": "FENESTRA/PLUGINS/theme.wlm",
       "name_zh": "显示风格与中文字体",
-      "name_en": "Display style",
-      "description_zh": "更换相机界面的图标、配色、字体、布局与背景，并独立开关 FONTS/ZH_CN.HIF 中文字体",
-      "description_en": "Switch theme & CJK font.",
-      "category": "system",
+      "name_en": "Display Theme & Font",
+      "description_zh": "切换自定义界面配色风格文件与中文字体显示，让菜单外观更合个人习惯。",
+      "description_en": "Switch custom UI color themes and load an optional Chinese menu font from the card.",
+      "category": "display",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -1793,11 +1870,11 @@
         "native_menus": [
           {
             "place": "native_setup",
-            "path_zh": "显示风格",
-            "path_en": "Display style",
+            "path_zh": "设定菜单 › 显示风格",
+            "path_en": "Setup Menu > Display Style",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -1842,10 +1919,10 @@
       "date": "2026-12-26",
       "card_file": "videocol.wlm",
       "card_path": "FENESTRA/PLUGINS/videocol.wlm",
-      "name_zh": "视频色彩 LUT",
-      "name_en": "Log format",
-      "description_zh": "Log 曲线、监看 LUT 与 tone/file 互锁（纯业务模块，功能默认关闭）",
-      "description_en": "Video Log curve & LUT view.",
+      "name_zh": "视频 Log 与 LUT 预览",
+      "name_en": "Video Log & LUT Assist",
+      "description_zh": "选择 N-Log、S-Log3 或 Log3G10 曲线并加载 3D LUT 进行监看还原与色彩预览。",
+      "description_en": "Select N-Log, S-Log3, or Log3G10 curves and apply 3D LUTs for monitor view assist.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -1870,11 +1947,19 @@
         "native_menus": [
           {
             "place": "native_video_tone",
-            "path_zh": "Log 格式",
-            "path_en": "Log format",
+            "path_zh": "视频拍摄菜单 › 色调模式 › Log 格式",
+            "path_en": "Video Recording Menu > Tone Mode > Log Format",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "choice"
+          },
+          {
+            "place": "native_monitor_assist",
+            "path_zh": "自定义设定菜单 › 监看 › 视图辅助",
+            "path_en": "Custom Settings > Monitor > View Assist",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
           }
         ]
       },
@@ -1911,10 +1996,10 @@
       "date": "2026-12-26",
       "card_file": "vidrate.wlm",
       "card_path": "FENESTRA/PLUGINS/vidrate.wlm",
-      "name_zh": "录像码率",
-      "name_en": "Movie data rate",
-      "description_zh": "降低 H.265 码率，或选 ProRes 422 的较小档位",
-      "description_en": "Adjust movie bitrate.",
+      "name_zh": "录像码率调节",
+      "name_en": "Video Bitrate Control",
+      "description_zh": "调整 H.265 百分比码率与 ProRes 422 档位，在画质和录制时长间灵活取舍。",
+      "description_en": "Adjust H.265 bitrate percentage and ProRes 422 tiers to balance quality and recording time.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -1938,11 +2023,11 @@
         "native_menus": [
           {
             "place": "native_video_file",
-            "path_zh": "录像码率",
-            "path_en": "Movie data rate",
+            "path_zh": "视频拍摄菜单 › 视频文件类型 › 录像码率",
+            "path_en": "Video Recording Menu > Video File Type > Movie Data Rate",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "subpage"
           }
         ]
       },
@@ -1987,10 +2072,10 @@
       "date": "2026-12-26",
       "card_file": "vorient.wlm",
       "card_path": "FENESTRA/PLUGINS/vorient.wlm",
-      "name_zh": "视频方向数据",
-      "name_en": "Video direction",
-      "description_zh": "录制开始时锁定机身姿态并在视频头写入带 tx/ty 平移的旋转矩阵，使竖拍视频自动正向显示",
-      "description_en": "Tag vertical video orient.",
+      "name_zh": "视频方向标记",
+      "name_en": "Video Orientation Tag",
+      "description_zh": "为竖拍或倒置录制的视频写入旋转方向标记，导入剪辑软件后自动摆正。",
+      "description_en": "Write rotation metadata into vertical or inverted videos so editors auto-orient them.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -2012,11 +2097,11 @@
         "native_menus": [
           {
             "place": "native_video_extra",
-            "path_zh": "视频方向数据",
-            "path_en": "Video direction",
+            "path_zh": "视频拍摄菜单 › 视频方向数据",
+            "path_en": "Video Recording Menu > Video Direction",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "toggle"
+            "control": "choice"
           }
         ]
       },

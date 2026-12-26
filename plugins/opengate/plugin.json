@@ -44,5 +44,23 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "3:2 开放式画幅录像",
+  "name_en": "Open Gate 3:2 Video",
+  "description_zh": "使用传感器完整 3:2 区域录制 N-RAW 或 H.265 视频，方便后期同时裁出横屏与竖屏。",
+  "description_en": "Record N-RAW or H.265 using the full 3:2 sensor area for flexible horizontal/vertical cropping.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_video_file",
+        "path_zh": "视频拍摄菜单 › 视频文件类型 › Open Gate 3:2",
+        "path_en": "Video Recording Menu > Video File Type > Open Gate 3:2",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "toggle"
+      }
+    ]
+  }
 }

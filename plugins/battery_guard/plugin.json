@@ -27,7 +27,7 @@
   "conflicts": [],
   "switch": {
     "id": "battery_guard",
-  "card_stem": "batguard",
+    "card_stem": "batguard",
     "name_zh": "电池防护",
     "description": "电量低于所选百分比时，Fenestra 和插件不再新建照片、录像目录里的文件；相机自己的拍摄不受影响（默认关闭）",
     "default": false,
@@ -45,5 +45,24 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 12288,
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "低电量防护",
+  "name_en": "Battery Guard",
+  "description_zh": "电量低于设定阈值时暂停写入插件数据，不影响相机正常拍摄、录像与关机。",
+  "description_en": "Pause plugin file writes below a battery threshold without affecting camera shooting.",
+  "category": "system",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_setup",
+        "path_zh": "设定菜单 › 电池防护",
+        "path_en": "Setup Menu > Battery Guard",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "支持关闭 / 低于10% / 低于20% / 低于30% 及只读电量状态"
+      }
+    ]
+  }
 }

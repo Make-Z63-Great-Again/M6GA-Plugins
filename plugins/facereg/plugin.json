@@ -47,5 +47,23 @@
     "help_zh": "登记常拍的人脸，合影时优先对焦该人物。",
     "help_en": "Prioritize registered faces."
   },
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "人脸登记与优先对焦",
+  "name_en": "Face Registration",
+  "description_zh": "登记常拍人物的面部信息，在多人合影或抓拍时优先锁定并跟踪该人物。",
+  "description_en": "Register frequent faces to prioritize locking and tracking them in group scenes.",
+  "category": "focus",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_af_row",
+        "path_zh": "照片/视频拍摄菜单 › AF 主体侦测 › 人脸登记",
+        "path_en": "Shooting Menu > AF Subject Detection > Face Registration",
+        "i_menu_path_zh": "i 菜单 › AF 主体侦测",
+        "i_menu_path_en": "i menu > AF Subject Detection",
+        "control": "subpage"
+      }
+    ]
+  }
 }

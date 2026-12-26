@@ -26,7 +26,7 @@
   "conflicts": [],
   "switch": {
     "id": "nraw_tier",
-  "card_stem": "nrawtier",
+    "card_stem": "nrawtier",
     "name_zh": "N-RAW 档位",
     "description": "N-RAW 档位映射、6K Open Gate 码率上限与剩余时长行码率策略（纯业务模块，功能默认关闭）",
     "default": false,
@@ -46,5 +46,23 @@
   "user_stack_bytes": 12288,
   "optimize": "z",
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "N-RAW 压缩档位",
+  "name_en": "N-RAW Quality Tier",
+  "description_zh": "提供 High、Fine、Normal、Basic 多档 N-RAW 压缩选择，灵活平衡画质与存储容量。",
+  "description_en": "Choose among High, Fine, Normal, and Basic N-RAW tiers to balance quality and file size.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": null,
+    "native_menus": [
+      {
+        "place": "native_video_nraw",
+        "path_zh": "视频拍摄菜单 › N-RAW 档位",
+        "path_en": "Video Recording Menu > N-RAW Quality Tier",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage"
+      }
+    ]
+  }
 }

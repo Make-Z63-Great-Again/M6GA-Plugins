@@ -29,7 +29,7 @@
   "conflicts": [],
   "switch": {
     "id": "gyro_sidecar",
-  "card_stem": "gyroside",
+    "card_stem": "gyroside",
     "name_zh": "动作数据导出",
     "description": "录像结束后在视频旁生成 Gyroflow .gcsv 数据（默认关闭）",
     "default": false,
@@ -46,5 +46,19 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 16384,
-  "min_port_version": "v0.4.0-alpha.4"
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "陀螺仪动作数据导出",
+  "name_en": "Gyro Data Sidecar",
+  "description_zh": "录像时同步记录机身抖动轨迹文件，方便导入后期软件进行画面增稳。",
+  "description_en": "Record companion camera-motion sidecar files during video recording for post stabilization.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频功能 › 动作数据导出",
+      "path_en": "Setup > Extensions > Video > Gyro Data Export",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
 }
