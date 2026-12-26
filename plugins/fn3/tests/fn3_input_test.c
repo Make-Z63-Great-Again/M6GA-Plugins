@@ -9,6 +9,9 @@ static FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
 static uint32_t seq, kind, live, reads, saves, sets, acks, result, fail, probes, effects;
 static uint64_t route, length;
 static uint32_t payload, unavailable;
+static uint32_t menu_gate_reg, menu_native_mask, menu_gate_lookup, menu_gate_set_calls;
+static uint32_t menu_gate_ev_pending, menu_gate_ev_val, menu_gate_live;
+static uint32_t menu_native_status[3], reject_gate, gate_repaired;
 static uint32_t current[3];
 static Fn3PolicyCfg file;
 static FxResult load_result;
@@ -22,6 +25,10 @@ static void reset(void)
     route = UINT32_C(0x67928301); /* verified input v1 wire response */
     length = 208;
     payload = unavailable = 0;
+    menu_gate_reg = menu_native_mask = menu_gate_lookup = menu_gate_set_calls = 0;
+    menu_gate_ev_pending = menu_gate_ev_val = menu_gate_live = 0;
+    memset(menu_native_status, 0, sizeof(menu_native_status));
+    reject_gate = gate_repaired = 0;
     load_result = FX_OK;
     current[0] = 9; current[1] = 0; current[2] = 18;
     const uint32_t values[3] = {0, 24, 0};
@@ -38,10 +45,87 @@ static void tick(void)
     *a = (FxServiceReply){.sequence = q->sequence, .result = FX_OK};
     if (q->arg[0] == FX_BIND_OPEN) {
         if (!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING)) a->value[0] = 1;
-        else {
-            assert(!strcmp((const char *)q->data, FX_Z63_FN3_BINDING));
+        else if (!strcmp((const char *)q->data, FX_Z63_FN3_BINDING)) {
             if (unavailable) a->result = FX_CAPABILITY;
             else a->value[0] = 2;
+        } else if (!strcmp((const char *)q->data, FX_Z63_MENU_BINDING)) a->value[0] = 3;
+        else if (!strcmp((const char *)q->data, FX_Z63_GATE_BINDING)) a->value[0] = 4;
+        else assert(0 && "unexpected open");
+        return;
+    }
+    if (q->arg[1] == 3) {
+        uint32_t op = (uint32_t)(q->arg[2] & 0xffu);
+        assert((q->arg[2] >> 8) == FX_Z63_MENU2_VERSION);
+        if (op == FX_Z63_MENU2_REGISTER) {
+            FxZ63Menu2Row row;
+            memcpy(&row, q->data, sizeof(row));
+            if (!strcmp(row.id, "fn3.gate")) {
+                assert(row.place == FX_Z63_MENU_PLACE_CAT_ASSIST);
+                assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE && row.value == 0u);
+                menu_gate_reg = 1u;
+                a->value[0] = 10u;
+            } else if (!strcmp(row.id, "fn3.f2")) {
+                assert(row.place == FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x1E5u));
+                assert(row.control == FX_Z63_MENU2_CONTROL_STATUS);
+                menu_native_mask |= 1u;
+                a->value[0] = 11u;
+            } else if (!strcmp(row.id, "fn3.f3")) {
+                assert(row.place == FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x1EEu));
+                assert(row.control == FX_Z63_MENU2_CONTROL_STATUS);
+                menu_native_mask |= 2u;
+                a->value[0] = 12u;
+            } else if (!strcmp(row.id, "fn3.g2")) {
+                assert(row.place == FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x211u));
+                assert(row.control == FX_Z63_MENU2_CONTROL_STATUS);
+                menu_native_mask |= 4u;
+                a->value[0] = 13u;
+            } else {
+                assert(0 && "unexpected menu row");
+            }
+        } else if (op == FX_Z63_MENU2_UPDATE) {
+            FxZ63Menu2Update upd;
+            memcpy(&upd, q->data, sizeof(upd));
+            if (upd.handle == 10u) {
+                assert(upd.value == menu_gate_live && upd.visible && upd.enabled);
+                ++gate_repaired;
+                return;
+            }
+            assert(upd.handle >= 11u && upd.handle <= 13u);
+            menu_native_status[upd.handle - 11u] = 1u;
+        } else if (op == FX_Z63_MENU2_EVENT) {
+            uint32_t handle = 0u;
+            memcpy(&handle, q->data, sizeof(handle));
+            assert(handle == 10u);
+            if (menu_gate_ev_pending) {
+                FxZ63Menu2Event ev = {10u, FX_Z63_MENU2_CONTROL_TOGGLE, menu_gate_ev_val, 0u};
+                memcpy(a->data, &ev, sizeof(ev));
+                a->bytes = sizeof(ev);
+                menu_gate_ev_pending = 0u;
+            } else {
+                a->result = FX_EMPTY;
+            }
+        } else {
+            assert(0 && "unexpected menu2 op");
+        }
+        return;
+    }
+    if (q->arg[1] == 4) {
+        if (q->arg[2] == FX_Z63_GATE_LOOKUP) {
+            assert(menu_gate_reg && !strcmp((const char *)q->data, "fn3.gate"));
+            menu_gate_lookup = 1u;
+            a->value[0] = 1000u;
+        } else if (q->arg[2] == FX_Z63_GATE_GET) {
+            a->value[0] = menu_gate_live;
+            a->value[1] = 1;
+        } else if (q->arg[2] == FX_Z63_GATE_SET) {
+            FxZ63GateRequest req;
+            memcpy(&req, q->data, sizeof(req));
+            assert(req.id_code == 1000u && req.value <= 1u);
+            if (reject_gate) a->result = FX_ARGUMENT;
+            else menu_gate_live = req.value;
+            ++menu_gate_set_calls;
+        } else {
+            assert(0 && "unexpected gate op");
         }
         return;
     }
@@ -115,6 +199,12 @@ static void wait_ack(void)
 
 int main(void)
 {
+    /* A rejected toggle must undo the UI's optimistic value without work. */
+    reset(); kind = 0; reject_gate = 1;
+    menu_gate_ev_pending = menu_gate_ev_val = 1;
+    for (unsigned i = 0; i < 48 && !gate_repaired; ++i) tick();
+    assert(gate_repaired == 1 && menu_gate_set_calls == 1 && !g.gate_on && !menu_gate_live);
+    assert(!effects && !reads && !live);
     reset(); unavailable = 1; wait_ack();
     assert(result == FX_CAPABILITY && !probes && !effects);
     for (unsigned i = 0; i < 8; ++i) {
@@ -171,7 +261,17 @@ int main(void)
     for (unsigned i = 0; i < 32; ++i) tick();
     assert(saves == 2 && live && g.save_count == 1 && !g.save_rc);
     assert(file.valid_mask == 6 && file.values[1] == 24 && file.values[2] == 34);
+    for (unsigned i = 0; i < 40 && menu_native_mask != 7u; ++i) tick();
+    assert(menu_gate_reg && menu_gate_lookup && menu_native_mask == 7u);
+    menu_gate_ev_pending = 1u; menu_gate_ev_val = 1u;
+    for (unsigned i = 0; i < 30 && !menu_gate_set_calls; ++i) tick();
+    tick();
+    assert(menu_gate_set_calls == 1u && menu_gate_live == 1u && g.gate_on == 1u);
+    for (unsigned i = 0; i < 20 && !(menu_native_status[0] && menu_native_status[1] && menu_native_status[2]); ++i) tick();
+    assert(menu_native_status[0] && menu_native_status[1] && menu_native_status[2]);
+    menu_gate_live = 0;
     ++seq; kind = FX_Z63_CB_FN3_RESTORE; wait_ack();
+    assert(!g.gate_on);
     assert(!result && !live && !g.cfg_ready && !g.applied);
     return 0;
 }

@@ -13,8 +13,14 @@ typedef struct {
     FxSdkClient client;
     FxServiceReply reply;
     uint32_t main_line, work_line;
-    uint64_t callback_binding, fn3_binding;
+    uint64_t callback_binding, fn3_binding, menu_binding, gate_binding;
     uint32_t route_verified, request_sequence, request_kind;
+    uint32_t menu_open, gate_open, gate_handle, gate_code, gate_on, gate_refresh;
+    uint32_t native_handle[3], native_blocked[3], native_status_seen[3];
+    uint32_t menu_idx, menu_want_status;
+    uint64_t next_menu_ms, next_menu_retry_ms;
+    FxZ63Menu2Row menu_row;
+    FxZ63Menu2Update menu_upd;
     Fn3PolicyCfg cfg;
     Fn3PolicyCfg saved_cfg;
     uint32_t cfg_valid, cfg_enabled, cfg_ready, cfg_restoring;
@@ -218,6 +224,27 @@ publish:
         }
     }
 finish_without_publish:
+    /* The input probe requires an open gate. If activation was refused,
+     * retract our request and keep the original failure for the ACK. */
+    if (g.result && g.gate_on && g.gate_code &&
+        (g.request_kind == FX_Z63_CB_FN3_BOOT || g.request_kind == FX_Z63_CB_FN3_ARM)) {
+        CO_CALL(g.work_line,
+                fx_sdk_z63_gate_set(&g.client, api, g.gate_binding, g.gate_code, 0u));
+        if (g.reply.result == FX_OK) {
+            g.gate_on = 0u;
+            g.gate_refresh = 1u;
+        }
+    }
+    /* An external gate reset can request RESTORE without a menu click.
+     * A master-off GET masks the dynamic bit, so leave it alone then. */
+    if (g.request_kind == FX_Z63_CB_FN3_RESTORE && g.gate_on && g.gate_code) {
+        CO_CALL(g.work_line,
+                fx_sdk_z63_gate_get(&g.client, api, g.gate_binding, g.gate_code));
+        if (g.reply.result == FX_OK && g.reply.value[1] == 1u && !g.reply.value[0]) {
+            g.gate_on = 0u;
+            g.gate_refresh = 1u;
+        }
+    }
     CO_CALL(g.work_line,
             fx_sdk_z63_callback_ack(&g.client, api, g.callback_binding,
                                     FX_Z63_CB_FN3, g.request_sequence,
@@ -237,6 +264,88 @@ finish_without_publish:
     return 0;
     CO_END()
     return 0;
+}
+
+static void fn3_menu_zero(void *p, uint32_t n)
+{
+    uint8_t *b = (uint8_t *)p;
+    for (uint32_t i = 0u; i < n; ++i) b[i] = 0u;
+}
+
+static void fn3_menu_copy_id(char *dst, const char *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < FX_Z63_MENU2_ID_BYTES && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < FX_Z63_MENU2_ID_BYTES) dst[i++] = '\0';
+}
+
+static void fn3_menu_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static uint32_t fn3_menu_status_code(void)
+{
+    if (!g.gate_on) return 1u;
+    if (!g.route_verified) return 0u;
+    if (g.applied) return 2u;
+    if (g.cfg_ready) return 3u;
+    return 0u;
+}
+
+static const uint16_t *fn3_menu_status_text(uint32_t code)
+{
+    switch (code) {
+    case 1u: return u"未开启";
+    case 2u: return u"已启用";
+    case 3u: return u"未分配";
+    default: return u"不可用";
+    }
+}
+
+static void fn3_menu_build_gate(FxZ63Menu2Row *row)
+{
+    fn3_menu_zero(row, (uint32_t)sizeof(*row));
+    row->size = (uint32_t)sizeof(*row);
+    row->version = FX_Z63_MENU2_VERSION;
+    fn3_menu_copy_id(row->id, "fn3.gate");
+    row->place = FX_Z63_MENU_PLACE_CAT_ASSIST;
+    row->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row->order = 50;
+    fn3_menu_copy_u16(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, u"Fn3 组合键");
+    fn3_menu_copy_u16(row->title_en, FX_Z63_MENU2_TEXT_UTF16, u"Fn3 combo key");
+    fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关 Fn1+Fn2 组合按键。");
+    fn3_menu_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle Fn1+Fn2 combo key.");
+    row->value = g.gate_on ? 1u : 0u;
+    row->visible = 1u;
+    row->enabled = 1u;
+}
+
+static void fn3_menu_build_native_status(FxZ63Menu2Row *row, uint32_t idx, uint32_t status_code)
+{
+    static const char *const k_ids[3] = {"fn3.f2", "fn3.f3", "fn3.g2"};
+    static const uint32_t k_pages[3] = {
+        FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x1E5u),
+        FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x1EEu),
+        FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x211u),
+    };
+    fn3_menu_zero(row, (uint32_t)sizeof(*row));
+    row->size = (uint32_t)sizeof(*row);
+    row->version = FX_Z63_MENU2_VERSION;
+    fn3_menu_copy_id(row->id, k_ids[idx]);
+    row->place = k_pages[idx];
+    row->control = FX_Z63_MENU2_CONTROL_STATUS;
+    row->order = 90;
+    fn3_menu_copy_u16(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, u"Fn3 组合键");
+    fn3_menu_copy_u16(row->title_en, FX_Z63_MENU2_TEXT_UTF16, u"Fn3 combo key");
+    fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"仅显示 Fn3 组合键状态。");
+    fn3_menu_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Show Fn3 combo key status.");
+    row->option_count = 1u;
+    fn3_menu_copy_u16(row->options[0], FX_Z63_MENU2_OPTION_UTF16, fn3_menu_status_text(status_code));
+    row->visible = 1u;
+    row->enabled = 1u;
 }
 
 static int main_step(const FxServiceModule *api)
@@ -264,6 +373,114 @@ static int main_step(const FxServiceModule *api)
             g.work_line = 0u;
             CO_YIELD(g.main_line);
             continue;
+        }
+        if (api->time_ms >= g.next_menu_retry_ms) {
+            if (!g.menu_open) {
+                CO_CALL(g.main_line,
+                        fx_sdk_open(&g.client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION));
+                if (g.reply.result == FX_OK && g.reply.value[0]) {
+                    g.menu_binding = g.reply.value[0];
+                    g.menu_open = 1u;
+                } else {
+                    g.next_menu_retry_ms = api->time_ms + 5000u;
+                }
+            } else if (!g.gate_open) {
+                CO_CALL(g.main_line,
+                        fx_sdk_open(&g.client, api, FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION));
+                if (g.reply.result == FX_OK && g.reply.value[0]) {
+                    g.gate_binding = g.reply.value[0];
+                    g.gate_open = 1u;
+                } else {
+                    g.next_menu_retry_ms = api->time_ms + 5000u;
+                }
+            } else if (!g.gate_handle) {
+                fn3_menu_build_gate(&g.menu_row);
+                CO_CALL(g.main_line,
+                        fx_sdk_z63_menu2_register(&g.client, api, g.menu_binding, &g.menu_row));
+                if (g.reply.result == FX_OK && g.reply.value[0]) {
+                    g.gate_handle = (uint32_t)g.reply.value[0];
+                } else {
+                    g.next_menu_retry_ms = api->time_ms + 5000u;
+                }
+            } else if (!g.gate_code) {
+                CO_CALL(g.main_line,
+                        fx_sdk_z63_gate_lookup(&g.client, api, g.gate_binding, "fn3.gate"));
+                if (g.reply.result == FX_OK && g.reply.value[0]) {
+                    g.gate_code = (uint32_t)g.reply.value[0];
+                } else {
+                    g.next_menu_retry_ms = api->time_ms + 5000u;
+                }
+            } else {
+                g.menu_want_status = fn3_menu_status_code();
+                for (g.menu_idx = 0u; g.menu_idx < 3u; ++g.menu_idx) {
+                    if (!g.native_handle[g.menu_idx] && !g.native_blocked[g.menu_idx]) {
+                        fn3_menu_build_native_status(&g.menu_row, g.menu_idx, g.menu_want_status);
+                        CO_CALL(g.main_line,
+                                fx_sdk_z63_menu2_register(&g.client, api, g.menu_binding, &g.menu_row));
+                        if (g.reply.result == FX_OK && g.reply.value[0]) {
+                            g.native_handle[g.menu_idx] = (uint32_t)g.reply.value[0];
+                            g.native_status_seen[g.menu_idx] = g.menu_want_status;
+                        } else if (g.reply.result == FX_ARGUMENT || g.reply.result == FX_CAPABILITY) {
+                            g.native_blocked[g.menu_idx] = 1u;
+                        } else {
+                            g.next_menu_retry_ms = api->time_ms + 1000u;
+                            break;
+                        }
+                    } else if (g.native_handle[g.menu_idx] &&
+                               g.native_status_seen[g.menu_idx] != g.menu_want_status) {
+                        fn3_menu_zero(&g.menu_upd, (uint32_t)sizeof(g.menu_upd));
+                        g.menu_upd.handle = g.native_handle[g.menu_idx];
+                        g.menu_upd.visible = 1u;
+                        g.menu_upd.enabled = 1u;
+                        fn3_menu_copy_u16(g.menu_upd.options[0], FX_Z63_MENU2_OPTION_UTF16,
+                                          fn3_menu_status_text(g.menu_want_status));
+                        CO_CALL(g.main_line,
+                                fx_sdk_z63_menu2_update(&g.client, api, g.menu_binding, &g.menu_upd));
+                        if (g.reply.result == FX_OK) {
+                            g.native_status_seen[g.menu_idx] = g.menu_want_status;
+                        } else if (g.reply.result == FX_STALE) {
+                            g.native_handle[g.menu_idx] = 0u;
+                        }
+                    }
+                }
+                if (api->time_ms >= g.next_menu_ms) {
+                    g.next_menu_ms = api->time_ms + 250u;
+                    CO_CALL(g.main_line,
+                            fx_sdk_z63_menu2_event(&g.client, api, g.menu_binding, g.gate_handle));
+                    if (g.reply.result == FX_OK && g.reply.bytes == sizeof(FxZ63Menu2Event)) {
+                        FxZ63Menu2Event ev;
+                        for (g.i = 0u; g.i < sizeof(ev); ++g.i)
+                            ((uint8_t *)&ev)[g.i] = g.reply.data[g.i];
+                        if (ev.handle == g.gate_handle && ev.event == FX_Z63_MENU2_CONTROL_TOGGLE &&
+                            !ev.reserved && ev.value <= 1u) {
+                            g.menu_want_status = ev.value;
+                            CO_CALL(g.main_line,
+                                    fx_sdk_z63_gate_set(&g.client, api, g.gate_binding,
+                                                        g.gate_code, g.menu_want_status));
+                            if (g.reply.result == FX_OK) {
+                                g.gate_on = g.menu_want_status;
+                                if (!g.gate_on) g.cfg_ready = g.settings_seen = 0u;
+                            } else {
+                                g.gate_refresh = 1u;
+                            }
+                        }
+                    } else if (g.reply.result == FX_STALE) {
+                        g.gate_handle = g.gate_code = g.gate_on = g.gate_refresh = 0u;
+                    }
+                }
+                /* The UI toggles before SET. Repair its value on rejection. */
+                if (g.gate_refresh) {
+                    fn3_menu_zero(&g.menu_upd, (uint32_t)sizeof(g.menu_upd));
+                    g.menu_upd.handle = g.gate_handle;
+                    g.menu_upd.value = g.gate_on;
+                    g.menu_upd.visible = g.menu_upd.enabled = 1u;
+                    CO_CALL(g.main_line,
+                            fx_sdk_z63_menu2_update(&g.client, api, g.menu_binding, &g.menu_upd));
+                    if (g.reply.result == FX_OK) g.gate_refresh = 0u;
+                    else if (g.reply.result == FX_STALE)
+                        g.gate_handle = g.gate_code = g.gate_on = g.gate_refresh = 0u;
+                }
+            }
         }
         if (g.route_verified && g.cfg_ready &&
             api->time_ms >= g.next_settings_ms) {

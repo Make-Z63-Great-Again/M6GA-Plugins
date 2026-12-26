@@ -43,6 +43,20 @@ class Fn3HostTests(unittest.TestCase):
         self.assertIn("@Ran-ying", manifest["maintainers"])
         self.assertIn("service:camera.plugin.callback", manifest["requires"])
         self.assertIn("service:camera.controls.fn3", manifest["requires"])
+        self.assertIn("service:z63.menu", manifest["requires"])
+        self.assertIn("service:z63.gate", manifest["requires"])
+        self.assertIs(manifest["switch"]["default"], False)
+        self.assertEqual(manifest["menu"]["id"], "fn3.gate")
+        for lang in ("zh", "en"):
+            help_text = manifest["menu"][f"help_{lang}"]
+            self.assertTrue(help_text)
+            self.assertLessEqual(len(help_text.encode("utf-16-le")), 60)
+        menus = manifest["menus"]
+        self.assertEqual(menus["extensions_switch"]["control"], "toggle")
+        self.assertEqual([(r["place"], r["control"]) for r in menus["native_menus"]], [
+            ("native_page:2:0x01e5", "status"), ("native_page:2:0x01ee", "status"),
+            ("native_page:2:0x0211", "status"),
+        ])
         for req in manifest["requires"]:
             self.assertTrue(req.startswith("service:"), req)
         for key in ("includes", "sources"):
