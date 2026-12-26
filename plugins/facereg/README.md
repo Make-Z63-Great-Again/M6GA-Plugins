@@ -9,7 +9,7 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 必需依赖：`service:card.files`（写入）、`service:camera.af.subjects` v1、`service:camera.af.prefer` v1、`service:z63.menu`
 - 可选依赖：`service:camera.display.scene` v1（需含 `FX_SCENE_CAP_VIEW`，缺失时自动降级，不影响优先对焦与菜单）
 - 冲突插件：无
@@ -45,6 +45,7 @@
 
 ### v0.4.0 (2026-12-26)
 
+- 修复只读文件服务返回字节数的读取，服务忙时重试，禁止对只读绑定发出写请求。
 - 新增多帧置信度滞回防抖（`TargetLock`：`SWITCH_STREAK_NEEDED=3`、`SWITCH_MARGIN=50`、`HOLD_SCORE_MIN=750`）。
 - 强化短时遮挡重连（`RECONNECT_MS=3500ms`），明确区分短暂丢失与相机复用 `id`（`track_clear_reused` + `id_reused`）。
 - `FACEREG.CFG` 增加 CRC-16 校验（12 字节新格式，向后兼容旧版 4～6 字节格式，坏卡脏数据自动拒绝）。
