@@ -47,7 +47,7 @@ static uint32_t last_tone_mode, last_area;
 static uint32_t last_report_flags, last_report_area, last_report_custom;
 static FxZ63PhotoToolsRouteB last_routeb;
 static uint32_t xmp_received, xmp_committed_aspect, xmp_bad;
-static char xmp_first[17];
+static char xmp_packet[4096];
 
 /* What the Port does when no wide crop is in force any more. */
 static void xmp_clear(void)
@@ -56,6 +56,7 @@ static void xmp_clear(void)
     xmp_committed_aspect = 0u;
 }
 static uint32_t bad_requests, closed_tools, closed_menu, closed_gate;
+static uint32_t sdr_update_busy;
 static FxResult tools_status_result, tone_result, area_result, restore_result;
 static FxResult report_result, routeb_result, xmp_result;
 
@@ -96,8 +97,9 @@ static void reset_module(uint32_t gate_on)
     last_report_area = last_report_custom = UINT32_MAX;
     memset(&last_routeb, 0, sizeof(last_routeb));
     xmp_received = xmp_committed_aspect = xmp_bad = 0u;
-    memset(xmp_first, 0, sizeof(xmp_first));
+    memset(xmp_packet, 0, sizeof(xmp_packet));
     closed_tools = closed_menu = closed_gate = 0u;
+    sdr_update_busy = 0u;
     tools_status_result = tone_result = area_result = FX_OK;
     restore_result = report_result = routeb_result = xmp_result = FX_OK;
 }
@@ -154,6 +156,10 @@ static void respond_tools(const FxServiceRequest *request,
              report.selected_custom != FX_Z63_PHOTO_TOOLS_AREA_239 &&
              report.selected_custom != FX_Z63_PHOTO_TOOLS_AREA_6524))
             return;
+        if (report_result != FX_OK) {
+            reply->result = (uint32_t)report_result;
+            return;
+        }
         last_report_flags = report.flags;
         last_report_area = report.image_area;
         last_report_custom = report.selected_custom;
@@ -218,15 +224,13 @@ static void respond_tools(const FxServiceRequest *request,
                 (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data);
         ++xmp_chunk_calls;
         /* Port bridge: contiguous, byte-exact, bounded by 4096. */
-        if (chunk.total == 0u || chunk.total > 4096u ||
+        if (chunk.total == 0u || chunk.total > sizeof(xmp_packet) ||
+            xmp_received > chunk.total ||
             chunk.offset != xmp_received || bytes > chunk.total - xmp_received)
             ++xmp_bad;
         else {
-            if (xmp_received == 0u) {
-                memcpy(xmp_first, request->data +
-                       (size_t)offsetof(FxZ63PhotoToolsXmpChunk, data), 16u);
-                xmp_first[16] = 0;
-            }
+            memcpy(xmp_packet + xmp_received, request->data +
+                   offsetof(FxZ63PhotoToolsXmpChunk, data), bytes);
             xmp_received += bytes;
         }
         reply->result = (uint32_t)xmp_result;
@@ -238,7 +242,7 @@ static void respond_tools(const FxServiceRequest *request,
                (size_t)offsetof(FxZ63PhotoToolsXmpChunk, data));
         ++xmp_commit_calls;
         if (xmp_received == 0u || xmp_bad ||
-            strcmp(xmp_first, "<?xpacket begin=") != 0)
+            strncmp(xmp_packet, "<?xpacket begin=", 16u) != 0)
             return;
         xmp_committed_aspect = commit.aspect;
         reply->result = (uint32_t)xmp_result;
@@ -312,6 +316,11 @@ static void respond_menu(const FxServiceRequest *request, FxServiceReply *reply)
     reply->result = FX_OK;
     if (op == FX_Z63_MENU2_UPDATE) {
         FxZ63Menu2Update item;
+        if (sdr_update_busy && !strcmp(row->id, "phototls.sdr")) {
+            --sdr_update_busy;
+            reply->result = FX_BUSY;
+            return;
+        }
         memcpy(&item, request->data, sizeof(item));
         row->value = item.value;
         row->visible = item.visible;
@@ -425,7 +434,7 @@ static void press(const char *id, uint32_t value)
             if (rows[i].place == row->place)
                 rows[i].value = 0u;
     row->value = value;
-    row->event = row->control;
+    row->event = 1u; /* C2.01 uses activation for every control. */
     row->event_value = value;
     run_ms(4000u);
 }
@@ -518,6 +527,15 @@ static void test_sdr(void)
     press("phototls.sdr", 1u);
     const uint32_t chosen = PT_REPORT_F_SDR_HEIF, ready = chosen | PT_REPORT_F_SDR_READY;
     check(last_report_flags == ready && option_is("HEIF"), "HEIF is ready");
+    sdr_update_busy = 1u;
+    status_now.flags &= ~FX_Z63_PT_F_SDR_PREIMAGE;
+    run_ms(2500u);
+    check(!sdr_update_busy && !shown("phototls.sdr") && last_report_flags == 0u,
+          "losing the SDR preimage withdraws HEIF and retries a busy row update");
+    status_now.flags |= FX_Z63_PT_F_SDR_PREIMAGE;
+    run_ms(2500u);
+    check(shown("phototls.sdr") && last_report_flags == ready,
+          "HEIF resumes when the complete chain returns");
     status_now.flags &= ~FX_Z63_PT_F_ORDINARY;
     run_ms(2500u);
     check(last_report_flags == chosen && option_is("HEIF停:高速帧"), "high-speed frame capture");
@@ -549,6 +567,9 @@ static void test_sdr(void)
     run_ms(4000u);
     check(!shown("phototls.sdr") && shown("phototls.raw"),
           "without the encode chain the HEIF row stays hidden");
+    turn(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
+    run_ms(2500u);
+    check(tone_calls == 0u, "direct HEIF action also needs the SDR preimage");
 
     reset_module(1u);
     run_ms(4000u);
@@ -579,6 +600,15 @@ static void test_wide(void)
     check(xmp_commit_calls == 1u && xmp_chunk_calls >= 1u && xmp_bad == 0u &&
               xmp_committed_aspect == XMP_META_ASPECT_239_100,
           "2.39:1 uploads one complete XMP packet");
+    check(xmp_received && xmp_packet[xmp_received - 1u] == '\0' &&
+              strlen(xmp_packet) + 1u == xmp_received &&
+              !strstr(xmp_packet, "<?xml ") &&
+              strstr(xmp_packet, "</x:xmpmeta>\n<?xpacket end=\"w\"?>"),
+          "XMP has one terminator after its trailer and no nested XML declaration");
+    press("phototls.sdr", 1u);
+    check(xmp_committed_aspect == XMP_META_ASPECT_239_100 && xmp_bad == 0u,
+          "tone REPORT clearing the non-RAW packet republishes the crop");
+    press("phototls.sdr", 0u);
     check(value_of("phototls.239") == 1u && value_of("phototls.xpan") == 0u,
           "only the 2.39:1 row is on");
 
@@ -607,6 +637,23 @@ static void test_wide(void)
     press("phototls.239", 1u);
     check(last_routeb.selector == 0u && value_of("phototls.239") == 0u,
           "a wide crop is refused on DX and the row goes back to off");
+
+    reset_module(1u);
+    run_ms(4000u);
+    press("phototls.239", 1u);
+    turn(FX_EVENT_ACTION, PT_ACTION_AREA_DX);
+    run_ms(4000u);
+    check(last_area == FX_Z63_PHOTO_TOOLS_AREA_DX && !last_routeb.selector &&
+              !last_report_custom && !value_of("phototls.239"),
+          "direct stock area change withdraws the independent crop");
+
+    reset_module(1u);
+    run_ms(4000u);
+    report_result = FX_IO;
+    press("phototls.239", 1u);
+    check(routeb_calls && restore_calls == 1u && !last_routeb.selector &&
+              !value_of("phototls.239"),
+          "failed REPORT rolls back an already accepted crop once");
 
     reset_module(1u);
     run_ms(4000u);
@@ -666,6 +713,16 @@ static void test_refusals(void)
     check(status_calls >= 1u && report_calls == 0u && gate_state == 1u &&
               !shown("phototls.raw"),
           "without STATUS nothing is published and the switch stays");
+
+    reset_module(1u);
+    status_now.flags &= ~FX_Z63_PT_F_ADMITTED;
+    const uint32_t before = bad_requests;
+    run_ms(4000u);
+    check(bad_requests == before && !report_calls && !shown("phototls.raw"),
+          "a valid but unadmitted STATUS waits without a module error");
+    status_now.flags |= FX_Z63_PT_F_ADMITTED;
+    run_ms(4000u);
+    check(report_calls == 1u && shown("phototls.raw"), "admission restores the rows");
 
     reset_module(1u);
     status_now.reserved = 1u;

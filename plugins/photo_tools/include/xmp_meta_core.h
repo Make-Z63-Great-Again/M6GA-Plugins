@@ -15,6 +15,7 @@ extern "C" {
 #define XMP_META_MAX_COPY_BYTES UINT32_C(268435456)
 #define XMP_META_CRS_NS "http://ns.adobe.com/camera-raw-settings/1.0/"
 #define XMP_META_PRIVATE_NS "urn:z63-wave2:raw-edit:1.0"
+#define XMP_META_XML_DECL "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
 
 typedef enum {
     XMP_META_OK = 0,

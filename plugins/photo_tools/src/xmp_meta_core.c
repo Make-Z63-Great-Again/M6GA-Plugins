@@ -22,7 +22,7 @@ static void *core_memcpy(void *dst, const void *src, size_t n)
 }
 
 static const char xml_start[] =
-    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    XMP_META_XML_DECL
     "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n"
     " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n"
     "  <rdf:Description rdf:about=\"\"\n"

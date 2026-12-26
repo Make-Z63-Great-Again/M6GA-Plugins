@@ -201,6 +201,7 @@ typedef struct {
     uint32_t nrow_op_idx;
     uint32_t stop_nrow_idx;
     uint64_t next_nrow_poll_at;
+    uint64_t nrow_retry_at;
     PhotoStatus status;
 } PhotoRuntime;
 
@@ -241,7 +242,8 @@ static pt_state policy_state(const PhotoStatus *status)
 {
     pt_state state = {0};
     state.feature_allowed = (status->flags & FX_Z63_PT_F_ADMITTED) ? 1 : 0;
-    state.sdr_wired = (status->flags & FX_Z63_PT_F_SDR_WIRED) ? 1 : 0;
+    state.sdr_wired = (status->flags & FX_Z63_PT_F_SDR_WIRED) &&
+                      (status->flags & FX_Z63_PT_F_SDR_PREIMAGE);
     state.preimage_ok = (status->flags & FX_Z63_PT_F_PREIMAGE) ? 1 : 0;
     state.routeb_preimage_ok =
         (status->flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ? 1 : 0;
@@ -408,7 +410,7 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
 {
     *vis = 0u;
     *val = 0u;
-    if (!photo.gate_on || !photo.status_valid)
+    if (!photo.gate_on || !photo.status_valid || !(photo.status.flags & FX_Z63_PT_F_ADMITTED))
         return;
     switch (idx) {
     case PT_NROW_RAW:
@@ -559,8 +561,12 @@ static int finish_nrow_upd(const FxServiceModule *api, const FxServiceReply *rep
     FxResult result = (FxResult)reply->result;
     if (result == FX_STALE && idx < PT_NROW_COUNT) {
         photo.nrow_handles[idx] = 0u;
-    } else if (result != FX_OK) {
-        schedule_retry(api, result == FX_BUSY ? PT_BUSY_RETRY_MS : PT_RETRY_MS);
+    } else if (result != FX_OK && idx < PT_NROW_COUNT) {
+        /* The Port did not accept the cached value. Retry the row without
+         * blocking gate and status checks when the menu stays busy. */
+        photo.nrow_vis[idx] = 0u;
+        photo.nrow_val[idx] = UINT32_MAX;
+        photo.nrow_retry_at = later(api, result == FX_BUSY ? PT_BUSY_RETRY_MS : PT_RETRY_MS);
     }
     return 0;
 }
@@ -574,7 +580,8 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
         photo.nrow_handles[idx] = 0u;
         return 0;
     }
-    if (r != FX_OK || idx >= PT_NROW_COUNT || ev.handle != photo.nrow_handles[idx])
+    if (r != FX_OK || idx >= PT_NROW_COUNT || ev.handle != photo.nrow_handles[idx] ||
+        ev.reserved || ev.value > 1u)
         return 0;
     uint32_t act = 0u;
     switch (idx) {
@@ -583,7 +590,7 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
             act = PT_ACTION_RAW_TOGGLE;
         break;
     case PT_NROW_SDR:
-        if (ev.event == FX_Z63_MENU2_CONTROL_CHOICE && ev.value <= 1u)
+        if (ev.event == 1u || ev.event == FX_Z63_MENU2_CONTROL_CHOICE)
             act = ev.value ? PT_ACTION_SDR_HEIF : PT_ACTION_SDR_JPEG;
         break;
     case PT_NROW_239:
@@ -614,7 +621,7 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
 /* Returns 1 after it sent a request; the caller must then stop for this turn. */
 static int nrow_sync_step(const FxServiceModule *api)
 {
-    if (!photo.menu_binding)
+    if (!photo.menu_binding || api->time_ms < photo.nrow_retry_at)
         return 0;
     for (uint32_t i = 0u; i < PT_NROW_COUNT; ++i) {
         uint32_t vis = 0u, val = 0u;
@@ -716,8 +723,9 @@ static int submit_report(const FxServiceModule *api)
     report.wide_stage = 0u;
     report.wide_failed_stage = 0u;
     report.reserved = 0u;
-    /* The same crop with the same RAW choice keeps the XMP packet the Port has. */
-    photo.xmp_wanted = !photo.reported_once || photo.xmp_active || photo.reported_custom != report.selected_custom ||
+    /* REPORT clears the Port's packet whenever RAW uncropped is off. */
+    photo.xmp_wanted = !(flags & PT_REPORT_F_RAW_UNCROPPED) || !photo.reported_once ||
+                       photo.xmp_active || photo.reported_custom != report.selected_custom ||
                        ((photo.reported_flags ^ flags) & PT_REPORT_F_RAW_UNCROPPED) != 0u;
     photo.reported_flags = flags;
     photo.reported_area = report.image_area;
@@ -943,6 +951,12 @@ static int finish_status(const FxServiceModule *api,
         }
         photo.status = decoded;
         photo.status_valid = 1u;
+        photo.next_gate_at = later(api, PT_POLL_MS);
+        photo.next_status_at = later(api, PT_STATUS_MS);
+        if (!(decoded.flags & FX_Z63_PT_F_ADMITTED)) {
+            photo.pending_action = 0u;
+            return 0;
+        }
         /* The Port drops its published REPORT when the gate arms; publish
          * our (possibly all-stock) selection once per enabled session so its
          * menu projection reflects the real stock key instead of assuming FX. */
@@ -958,8 +972,6 @@ static int finish_status(const FxServiceModule *api,
                 (flags != photo.reported_flags || pt_effective_image_area(&state) != photo.reported_area))
                 photo.report_dirty = 1u;
         }
-        photo.next_gate_at = later(api, PT_POLL_MS);
-        photo.next_status_at = later(api, PT_STATUS_MS);
         /* A wide crop only exists on the FX frame: choosing DX, 1:1 or 16:9
          * on the camera page cancels it instead of leaving it armed. */
         if (photo.gate_on && photo.selected_custom && !photo.pending_action &&
@@ -1091,12 +1103,12 @@ static int finish_apply(const FxServiceModule *api,
     /* The stock write succeeded. Adopt the plugin-side mirror of the choice
      * and republish the REPORT so the Port hooks see the new selection. The
      * stock key itself was already written with read-back by the Port. */
+    apply_settled(api, 1u);
     if (photo.apply_kind == PT_APPLY_WRITE_TONE)
         photo.sdr_heif = photo.apply_value;
-    else if (photo.apply_kind == PT_APPLY_WRITE_AREA)
-        photo.selected_custom = 0u;
+    else if (photo.apply_kind == PT_APPLY_WRITE_AREA && photo.selected_custom)
+        photo.pending_action = PT_ACTION_WIDE_OFF; /* WRITE_AREA leaves ROUTEB_CONFIG armed. */
     photo.apply_kind = PT_APPLY_NONE;
-    apply_settled(api, 1u);
     return 0;
 }
 
@@ -1142,31 +1154,27 @@ static int submit_xmp_step(const FxServiceModule *api)
     if (!photo.xmp_active)
         return 0;
     if (photo.xmp_total == 0u) {
-        static char meta[PT_XMP_PACKET_MAX];
-        size_t meta_bytes;
-        size_t begin_bytes = sizeof(packet_begin) - 1u;
-        size_t end_bytes = sizeof(packet_end) - 1u;
+        /* Overwrite the standalone XML declaration with the packet header
+         * and the writer's terminating NUL with the trailer. */
+        _Static_assert(sizeof(packet_begin) >= sizeof(XMP_META_XML_DECL), "XMP header size");
+        const size_t start = sizeof(packet_begin) - sizeof(XMP_META_XML_DECL);
         request.width = PT_FX_WIDTH;
         request.height = PT_FX_HEIGHT;
         request.aspect = photo.selected_custom == (uint32_t)PT_IMAGE_AREA_239
             ? XMP_META_ASPECT_239_100 : XMP_META_ASPECT_65_24;
         request.desqueeze_milli = 0u;
         if (xmp_meta_measure(&request, NULL, 0u, &required) != XMP_META_OK ||
-            required == 0u || required > sizeof(meta) ||
-            required + begin_bytes + end_bytes + 1u > sizeof(packet) ||
-            xmp_meta_write(&request, NULL, 0u, meta, sizeof(meta)) !=
+            required <= sizeof(XMP_META_XML_DECL) ||
+            required > sizeof(packet) - start - (sizeof(packet_end) - 1u) ||
+            xmp_meta_write(&request, NULL, 0u, packet + start, sizeof(packet) - start) !=
                 XMP_META_OK) {
             photo.xmp_active = 0u;
             return 0;
         }
-        /* The Port only accepts a real XMP packet: xpacket wrappers around
-         * the x:xmpmeta core, NUL-terminated, like the stock record. */
-        meta_bytes = required;
-        memcpy(packet, packet_begin, begin_bytes);
-        memcpy(packet + begin_bytes, meta, meta_bytes);
-        memcpy(packet + begin_bytes + meta_bytes, packet_end, end_bytes);
-        packet[begin_bytes + meta_bytes + end_bytes] = '\0';
-        photo.xmp_total = (uint32_t)(begin_bytes + meta_bytes + end_bytes + 1u);
+        const size_t trailer = start + required - 1u;
+        memcpy(packet, packet_begin, sizeof(packet_begin) - 1u);
+        memcpy(packet + trailer, packet_end, sizeof(packet_end));
+        photo.xmp_total = (uint32_t)(trailer + sizeof(packet_end));
         photo.xmp_offset = 0u;
     }
     if (photo.xmp_offset >= photo.xmp_total) {
@@ -1233,15 +1241,19 @@ static int finish_report(const FxServiceModule *api,
         photo.xmp_total = 0u;
         return 0;
     }
-    /* A refused REPORT means the Port disagrees with our selection; withdraw
-     * the private selector so the menu falls back to stock. */
+    /* REPORT and ROUTEB_CONFIG are independent. Undo any accepted changes
+     * before publishing stock again. A failed initial report needs no RESTORE. */
+    photo.need_restore = photo.dirty;
+    photo.report_published = 0u;
     photo.report_dirty = 0u;
     photo.selected_custom = 0u;
     photo.sdr_heif = 0u;
     photo.raw_uncropped = 0u;
     photo.xmp_active = 0u;
     photo.xmp_total = 0u;
-    photo.status_valid = 0u;
+    /* Keep the last valid STATUS so rows can show the rollback even when
+     * the next stock REPORT is refused too. Retry it on the next poll. */
+    photo.next_status_at = later(api, PT_STATUS_MS);
     schedule_retry(api, PT_RETRY_MS);
     return 0;
 }
@@ -1467,10 +1479,12 @@ static int active_step(const FxServiceModule *api)
 
     /* Publish a changed selection only from a fresh STATUS, so the Port
      * menu projection never combines our selector with a stale stock area. */
-    if (photo.report_dirty)
-        return submit_report(api);
-    if (photo.xmp_active && photo.gate_on)
-        return submit_xmp_step(api);
+    if (photo.status.flags & FX_Z63_PT_F_ADMITTED) {
+        if (photo.report_dirty)
+            return submit_report(api);
+        if (photo.xmp_active)
+            return submit_xmp_step(api);
+    }
     if (nrow_sync_step(api))
         return 0;
 

@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "photo_tools",
+  "card_stem": "phottool",
   "version": "0.1.2",
   "kind": "portable",
   "target": "portable",
@@ -27,6 +28,7 @@
   "conflicts": [],
   "switch": {
     "id": "photo_tools",
+  "card_stem": "phottool",
     "name_zh": "照片画幅与格式",
     "description": "SDR HEIF、宽幅裁切、RAW 不裁切与 Route B 纯业务策略（默认关闭）",
     "default": false,
