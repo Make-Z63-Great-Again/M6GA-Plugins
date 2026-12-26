@@ -157,9 +157,9 @@ static void test_frames_paths_and_sort(void)
     memset(output, 'Q', sizeof(output));
     CHECK(pxs_output_path("A:\\DCIM\\100NIKON\\DSC_0001.NEF",
                           output, (uint32_t)sizeof(output)));
-    CHECK(strcmp(output, "A:\\DCIM\\100NIKON\\DSC_0001_MERGED.NEFX") == 0);
+    CHECK(strcmp(output, "A:\\DCIM\\100NIKON\\DSC_0001_MERGED.FNX1") == 0);
     CHECK(pxs_output_path("a.nef", output, 14u));
-    CHECK(strcmp(output, "a_MERGED.NEFX") == 0);
+    CHECK(strcmp(output, "a_MERGED.FNX1") == 0);
     memset(output, 'Q', sizeof(output));
     CHECK(!pxs_output_path("a.nef", output, 13u));
     CHECK(output[0] == 'Q');
@@ -233,13 +233,13 @@ static void test_frames_paths_and_sort(void)
 
     char final_copy[PXS_PATH_BYTES];
     char temp_path[PXS_PATH_BYTES + 5u];
-    const char *final_path = "A:\\DCIM\\DSC_0001_MERGED.NEFX";
+    const char *final_path = "A:\\DCIM\\DSC_0001_MERGED.FNX1";
     CHECK(pxs_sink_prepare_paths(final_path, 8u, final_copy,
                                  (uint32_t)sizeof(final_copy), temp_path,
                                  (uint32_t)sizeof(temp_path)));
     CHECK(strcmp(final_copy, final_path) == 0);
     CHECK(strcmp(temp_path,
-                 "A:\\DCIM\\DSC_0001_MERGED.NEFX.TMP") == 0);
+                 "A:\\DCIM\\DSC_0001_MERGED.FNX1.TMP") == 0);
     CHECK(!pxs_sink_prepare_paths(final_path, 5u, final_copy,
                                   (uint32_t)sizeof(final_copy), temp_path,
                                   (uint32_t)sizeof(temp_path)));
@@ -307,6 +307,11 @@ static void test_nefx_header_and_sink(void)
     bad = metadata;
     bad.layout = 2u;
     CHECK(!pxs_nefx_header_encode(&bad, header));
+    bad.channels = 3u;
+    bad.byte_count *= 3u;
+    CHECK(!pxs_nefx_header_encode(&bad, header));
+    bad.frame_count = 16u;
+    CHECK(pxs_nefx_header_encode(&bad, header));
     bad = metadata;
     bad.cfa = 4u;
     CHECK(!pxs_nefx_header_encode(&bad, header));

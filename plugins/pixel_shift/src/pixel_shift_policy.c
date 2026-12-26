@@ -300,7 +300,7 @@ static int nefx_metadata_valid(const pxs_nefx_metadata *metadata)
     if (metadata->layout == 0u) {
         if (metadata->channels != 1u)
             return 0;
-    } else if (metadata->layout == 1u) {
+    } else if (metadata->layout == 1u || (metadata->layout == 2u && metadata->frame_count >= 16u)) {
         if (metadata->channels != 3u)
             return 0;
     } else {
@@ -348,7 +348,9 @@ int pxs_sink_prepare_paths(const char *final_path, uint32_t frame_count,
         !pxs_supported_group(frame_count))
         return 0;
     size_t length = text_len(final_path);
-    if (length == 0u || length >= PXS_PATH_BYTES ||
+    if (length < sizeof(PXS_NEFX_SUFFIX) || length >= PXS_PATH_BYTES ||
+        memcmp(final_path + length + 1u - sizeof(PXS_NEFX_SUFFIX),
+               PXS_NEFX_SUFFIX, sizeof(PXS_NEFX_SUFFIX)) != 0 ||
         length >= final_capacity ||
         length + sizeof(suffix) > temp_capacity)
         return 0;

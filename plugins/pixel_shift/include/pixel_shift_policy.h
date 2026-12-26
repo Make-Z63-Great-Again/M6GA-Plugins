@@ -22,7 +22,7 @@ extern "C" {
 #define PXS_NEFX_HEADER_BYTES     64u
 #define PXS_NEFX_MAGIC            "FNX1"
 #define PXS_NEFX_VERSION          1u
-#define PXS_NEFX_SUFFIX           "_MERGED.NEFX"
+#define PXS_NEFX_SUFFIX           "_MERGED.FNX1"
 #define PXS_NEFX_TEMP_SUFFIX      ".TMP"
 
 enum {
@@ -84,7 +84,7 @@ int pxs_set_frames(pxs_frame *frames, const char *const *paths,
                    uint32_t *frame_count);
 int pxs_sort_frames(pxs_frame *frames, uint32_t count);
 
-/* NEFX v1 header values. CFA 0..3 and layout 0 (Bayer) / 1 (RGB). */
+/* Internal FNX1 header. Layout 0 = Bayer, 1 = RGB, 2 = half-pixel RGB grid. */
 typedef struct {
     uint32_t width;
     uint32_t height;

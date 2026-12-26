@@ -2,6 +2,7 @@
 #include "fenestra_z63_sdk.h"
 #include "nefx_merge_core.h"
 #include "pixel_shift_file.h"
+#include "pixel_shift_nef.h"
 #include "pixel_shift_menu.h"
 #include "pixel_shift_policy.h"
 #include "m6ga_menu2_toggle.h"
@@ -81,6 +82,7 @@ static FxResult px_m2_update(FxSdkClient *c, const FxServiceModule *api, uint64_
     return fx_sdk_z63_menu2_update(c, api, b, &upd);
 }
 _Static_assert(FX_Z63_PIXEL_SHIFT_VERSION == 2u, "pixel_shift service ABI");
+_Static_assert(PXS_NEF_CHUNK <= FX_SERVICE_BYTES, "NEF input window fits a reply");
 _Static_assert(FX_Z63_PIXEL_SHIFT_MAX_FRAMES == PXS_MAX_FRAMES,
                "pixel_shift frame limit");
 _Static_assert(FX_Z63_PIXEL_SHIFT_PATH_BYTES == PXS_PATH_BYTES,
@@ -106,7 +108,7 @@ enum {
     PX_OP_SCAN_NEXT,
     PX_OP_STATUS,
     PX_OP_ACTION_SELECT,
-    PX_OP_RUN_REPLY,
+    PX_OP_READ,
     PX_OP_STEP,
     PX_OP_DISPATCH,
     PX_OP_ACTIVE,
@@ -133,13 +135,16 @@ typedef struct {
     uint64_t gate_binding, pixel_binding, menu_binding;
 
     uint32_t frame_count, raw_count, group_size, selected_mask;
-    uint32_t preferred_raw, last_completion_sequence, runner_present;
+    uint32_t preferred_raw, last_completion_sequence;
     uint32_t busy, merge_state, last_result;
     uint32_t progress_staged, progress_total, run_active;
     uint32_t merge_unsupported, requested_action, requested_index;
     pxs_frame raw_frames[PXS_MAX_FRAMES];
     pxs_frame frames[PXS_MAX_FRAMES];
     uint32_t order[PXS_MAX_FRAMES];
+    pxs_nef_probe probe;
+    pxs_nef_burst burst;
+    uint32_t probe_index;
 
     uint32_t pending_kind, pending_index, pending_group, pending_mask;
     uint32_t stop_select_done;
@@ -280,7 +285,7 @@ static int policy_self_check(void)
         !pxs_set_frames(frames, paths, bytes, 2u, &count) || count != 2u ||
         !pxs_sort_frames(frames, count) || frames[0].path[0] != 'A' ||
         !pxs_nefx_header_encode(&meta, header) || header[0] != 'F' ||
-        !pxs_sink_prepare_paths("A:\\DCIM\\X_MERGED.NEFX", 4u, final_copy,
+        !pxs_sink_prepare_paths("A:\\DCIM\\X_MERGED.FNX1", 4u, final_copy,
                                 (uint32_t)sizeof(final_copy), temp_path,
                                 (uint32_t)sizeof(temp_path)))
         return 0;
@@ -310,7 +315,7 @@ static int policy_self_check(void)
         planned.width != 3u || planned.height != 3u)
         return 0;
     if (!fx_pixel_nefx_file_sink_prepare(
-            &file_sink, &ops, "A:\\DCIM\\X_MERGED.NEFX", 4u))
+            &file_sink, &ops, "A:\\DCIM\\X_MERGED.FNX1", 4u))
         return 0;
     fx_pixel_nefx_file_sink_bind(&file_sink, &bound);
     if (!bound.begin || !bound.stage || !bound.commit || !bound.abort)
@@ -377,9 +382,6 @@ static int apply_status(const FxZ63PixelShiftStatus *status)
     px.last_result = status->last_result;
     px.progress_staged = status->progress_staged;
     px.progress_total = status->progress_total;
-    px.runner_present = status->runner_present;
-    if (status->runner_present)
-        px.merge_unsupported = 0u;
     int notified = status->completion_sequence != px.last_completion_sequence;
     px.last_completion_sequence = status->completion_sequence;
     if (status->busy || notified)
@@ -455,8 +457,16 @@ static void fail_to_stock(const FxServiceModule *api)
         px.op = PX_OP_ACTIVE;
 }
 
+static void clear_probe(void)
+{
+    memset(&px.probe, 0, sizeof(px.probe));
+    memset(&px.burst, 0, sizeof(px.burst));
+    px.probe_index = 0;
+}
+
 static void clear_local_state(void)
 {
+    clear_probe();
     px.gate_on = 0u;
     px.need_scan = 0u;
     px.scanned = 0u;
@@ -472,7 +482,6 @@ static void clear_local_state(void)
     px.progress_total = 0u;
     px.run_active = 0u;
     px.merge_unsupported = 0u;
-    px.runner_present = 0u;
     px.requested_action = 0u;
 }
 
@@ -555,31 +564,52 @@ static void finish_action_select(const FxServiceModule *api, FxResult result)
     fail_to_stock(api);
 }
 
-static void finish_run(const FxServiceModule *api, FxResult result,
-                       const FxServiceReply *reply)
+static void reject_input(const FxServiceModule *api, FxResult result)
 {
-    if (result == FX_OK) {
-        FxZ63PixelShiftStatus status;
-        if (!decode_status(reply, &status) || !apply_status(&status)) {
-            fail_to_stock(api);
-            return;
-        }
-        px.merge_unsupported = 0u;
-        if (px.run_active) {
-            if (!maybe_dispatch(api))
-                px.op = PX_OP_STEP;
-        } else if (!maybe_dispatch(api)) {
-            px.op = PX_OP_GATE_GET;
-        }
-        return;
-    }
-    px.run_active = 0u;
-    px.busy = 0u;
+    clear_probe();
     px.last_result = (uint32_t)result;
     px.merge_state = PXS_MERGE_FAILED;
-    if (result == FX_CAPABILITY)
-        px.merge_unsupported = PXM_MENU_MERGE_UNSUPPORTED;
+    px.merge_unsupported = result == FX_CAPABILITY ? PXM_MENU_MERGE_UNSUPPORTED : 0u;
+    if (result == FX_INTERRUPTED || result == FX_IO || result == FX_CLOSE || result == FX_STATE) {
+        px.need_scan = 1u;
+        px.scanned = px.selected_mask = 0u;
+        fail_to_stock(api);
+        return;
+    }
     settle(api);
+}
+
+static void probe_next_frame(const FxServiceModule *api)
+{
+    while (px.probe_index < px.frame_count && !(px.selected_mask & (UINT32_C(1) << px.probe_index)))
+        ++px.probe_index;
+    if (px.probe_index == px.frame_count ||
+        pxs_nef_start(&px.probe, px.frames[px.probe_index].bytes) != PXS_NEF_MORE) {
+        reject_input(api, FX_INTEGRITY);
+        return;
+    }
+    px.op = PX_OP_READ;
+}
+
+static void finish_read(const FxServiceModule *api, const FxServiceReply *reply)
+{
+    if (px.stopping) return;
+    if (reply->result != FX_OK) {
+        /* The original scan-only v2 service rejected unknown operations. */
+        reject_input(api, reply->result == FX_ARGUMENT ? FX_CAPABILITY : (FxResult)reply->result);
+        return;
+    }
+    int rc = pxs_nef_feed(&px.probe, reply->data, reply->bytes);
+    if (rc == PXS_NEF_MORE) return;
+    if (rc == PXS_NEF_READY) rc = pxs_nef_add(&px.burst, &px.probe.frame, px.group_size);
+    if (rc == PXS_NEF_MORE) {
+        ++px.probe_index;
+        probe_next_frame(api);
+        return;
+    }
+    /* v2 has no measured displacements. Even a complete burst and a runner
+     * flag cannot authorize RUN without that evidence. */
+    reject_input(api, rc == PXS_NEF_READY ? FX_CAPABILITY : FX_INTEGRITY);
 }
 
 static void execute_action(const FxServiceModule *api)
@@ -622,31 +652,17 @@ static void execute_action(const FxServiceModule *api)
             px.op = PX_OP_SCAN_BEGIN;
         return;
     } else if (action == PXM_ACTION_MERGE) {
-        uint32_t selected = 0u;
-        pxs_run_result run = pxs_run_preflight(
-            1, px.group_size, px.selected_mask, px.frame_count,
-            px.busy != 0u, px.runner_present != 0u, &selected);
-        (void)selected;
-        if (run == PXS_RUN_STATE) {
+        if (!pxs_group_valid(1, px.group_size, px.selected_mask, px.frame_count, NULL)) {
             px.merge_unsupported = 0u;
             settle(api);
             return;
         }
-        if (run == PXS_RUN_CAPABILITY) {
-            px.merge_unsupported = PXM_MENU_MERGE_UNSUPPORTED;
-            px.last_result = (uint32_t)FX_CAPABILITY;
-            px.merge_state = PXS_MERGE_FAILED;
-            settle(api);
+        if (!(api->capabilities & FX_SDK_FILES)) {
+            reject_input(api, FX_CAPABILITY);
             return;
         }
-        if (fx_sdk_z63_pixel_shift_run(&px.client, api,
-                                       px.pixel_binding) == FX_OK) {
-            px.op = PX_OP_RUN_REPLY;
-            return;
-        }
-        px.last_result = (uint32_t)FX_STATE;
-        px.merge_state = PXS_MERGE_FAILED;
-        settle(api);
+        clear_probe();
+        probe_next_frame(api);
         return;
     }
     if (!submit) {
@@ -719,6 +735,7 @@ invalid:
 
 static void begin_stop(void)
 {
+    clear_probe();
     px.stopping = 1u;
     px.requested_action = 0u;
     px.stop_select_done = 0u;
@@ -771,6 +788,8 @@ static void finish_reply(const FxServiceModule *api,
             px.op = PX_OP_SCAN_BEGIN;
         else if (!px.scanned)
             px.op = PX_OP_SCAN_NEXT;
+        else if (px.probe.phase)
+            px.op = PX_OP_READ;
         else if (px.run_active)
             px.op = PX_OP_STEP;
         else
@@ -842,8 +861,8 @@ static void finish_reply(const FxServiceModule *api,
     case PX_OP_ACTION_SELECT:
         finish_action_select(api, result);
         break;
-    case PX_OP_RUN_REPLY:
-        finish_run(api, result, reply);
+    case PX_OP_READ:
+        finish_read(api, reply);
         break;
     case PX_OP_STEP: {
         FxZ63PixelShiftStatus status;
@@ -925,7 +944,7 @@ static void finish_reply(const FxServiceModule *api,
     }
     /* Recheck between completed steps. After a successful gate poll, let
      * one step run even if other service calls already took 250 ms. */
-    if ((op == PX_OP_SCAN_NEXT || op == PX_OP_STEP) && px.op == op &&
+    if ((op == PX_OP_SCAN_NEXT || op == PX_OP_STEP || op == PX_OP_READ) && px.op == op &&
         api->time_ms >= px.gate_check_at)
         px.op = PX_OP_GATE_GET;
     if (px.stopping && !is_stop_op(px.op)) {
@@ -1074,7 +1093,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (!px.stopped)
             begin_stop();
     } else if (api->event == FX_EVENT_ACTION && !px.stopping &&
-               !px.stopped && !px.run_active) {
+               !px.stopped && !px.run_active && !px.probe.phase) {
         uint32_t action = PXM_ACTION_NONE;
         uint32_t index = UINT32_MAX;
         if (pxm_decode_action(api->event_value, &action, &index)) {
@@ -1124,6 +1143,11 @@ int fenestra_module_entry(const FxModuleServices *base)
     case PX_OP_SCAN_NEXT:
         (void)fx_sdk_z63_pixel_shift_scan_next(
             &px.client, api, px.pixel_binding, 16u);
+        break;
+    case PX_OP_READ:
+        if (fx_sdk_z63_pixel_shift_read(&px.client, api, px.pixel_binding,
+                px.order[px.probe_index], px.probe.offset, px.probe.bytes) != FX_OK)
+            reject_input(api, FX_STATE);
         break;
     case PX_OP_STATUS:
         (void)fx_sdk_z63_pixel_shift_status(
