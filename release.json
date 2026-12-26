@@ -43,7 +43,7 @@
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle",
-            "note_zh": "仅在单点 AF 且检测到有效主体数据时绘制框线"
+            "note_zh": "当前仍阻塞：待 AF 模式/区域数据采集接线；仅在单点 AF 且检测到有效主体数据时绘制框线"
           }
         ]
       },
@@ -514,8 +514,8 @@
       "card_path": "FENESTRA/PLUGINS/desq.wlm",
       "name_zh": "变形镜头反挤压监看",
       "name_en": "Anamorphic Desqueeze",
-      "description_zh": "使用变形宽银幕镜头时，在监看画面按所选倍率还原正常比例取景。",
-      "description_en": "Restore normal framing proportions on live view when using anamorphic lenses.",
+      "description_zh": "使用变形宽银幕镜头时，仅在后屏实时取景按所选倍率还原画面比例。",
+      "description_en": "Restore anamorphic framing proportions on rear LCD live view only.",
       "category": "display",
       "maintainers": [
         "@Ran-ying"
@@ -539,7 +539,8 @@
             "path_en": "Custom Settings > Monitor > Anamorphic Desqueeze",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "choice"
+            "control": "choice",
+            "note_zh": "仅作用于后屏 LCD 实时取景"
           }
         ]
       },
@@ -648,8 +649,8 @@
       "card_path": "FENESTRA/PLUGINS/fn3.wlm",
       "name_zh": "Fn3 组合按键",
       "name_en": "Fn3 Custom Button",
-      "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键，扩展机身操作。",
-      "description_en": "Use simultaneous Fn1+Fn2 press as a third customizable function button.",
+      "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键（当前缺机型布局表，暂不可用）。",
+      "description_en": "Use Fn1+Fn2 press as a third custom button (blocked until model layout table is present).",
       "category": "assist",
       "maintainers": [
         "@Ran-ying"
@@ -1397,7 +1398,8 @@
             "path_en": "Photo Shooting Menu > Image Quality",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "choice"
+            "control": "choice",
+            "note_zh": "RAW 保留完整画幅行仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（当前未置位，默认隐藏）"
           },
           {
             "place": "native_photo_tone",
@@ -1452,8 +1454,8 @@
       "card_path": "FENESTRA/PLUGINS/pixshift.wlm",
       "name_zh": "机内像素位移合成",
       "name_en": "In-Camera Pixel Shift Merge",
-      "description_zh": "直接在相机内合并多张像素位移照片，无需电脑即可生成高分辨率成片。",
-      "description_en": "Merge multi-shot pixel-shift frames directly in camera without a computer.",
+      "description_zh": "扫描像素位移照片分组；当前底座仅提供只读扫描，机内合成暂不可用。",
+      "description_en": "Scan pixel-shift frame groups; read-only for now, merge is unavailable.",
       "category": "photo",
       "maintainers": [
         "@Ran-ying"
@@ -1708,7 +1710,7 @@
       "card_path": "FENESTRA/PLUGINS/safefmt.wlm",
       "name_zh": "格式化保护插件",
       "name_en": "Safe Format Guard",
-      "description_zh": "格式化存储卡时保留 FENESTRA 插件目录，照片和视频仍按原厂流程清除。",
+      "description_zh": "格式化存储卡时保留 FENESTRA 插件目录（与底座共用真实开关状态），照片和视频仍会清除。",
       "description_en": "Preserve the FENESTRA plugin folder when formatting the memory card; photos and videos are still erased.",
       "category": "system",
       "maintainers": [

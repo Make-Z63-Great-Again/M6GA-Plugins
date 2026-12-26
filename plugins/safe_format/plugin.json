@@ -46,7 +46,7 @@
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "格式化保护插件",
   "name_en": "Safe Format Guard",
-  "description_zh": "格式化存储卡时保留 FENESTRA 插件目录，照片和视频仍按原厂流程清除。",
+  "description_zh": "格式化存储卡时保留 FENESTRA 插件目录（与底座共用真实开关状态），照片和视频仍会清除。",
   "description_en": "Preserve the FENESTRA plugin folder when formatting the memory card; photos and videos are still erased.",
   "category": "system",
   "menus": {

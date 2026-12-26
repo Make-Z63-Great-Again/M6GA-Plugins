@@ -39,8 +39,8 @@
     "order": 30,
     "title_zh": "变形镜头监看",
     "title_en": "Desqueeze",
-    "help_zh": "变形宽银幕镜头按倍率还原正常取景比例。",
-    "help_en": "Desqueeze anamorphic view."
+    "help_zh": "后屏实时取景按倍率还原变形画面比例。",
+    "help_en": "LCD live view desqueeze only."
   },
   "always_keep": true,
   "native_stack_bytes": 32768,
@@ -49,8 +49,8 @@
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "变形镜头反挤压监看",
   "name_en": "Anamorphic Desqueeze",
-  "description_zh": "使用变形宽银幕镜头时，在监看画面按所选倍率还原正常比例取景。",
-  "description_en": "Restore normal framing proportions on live view when using anamorphic lenses.",
+  "description_zh": "使用变形宽银幕镜头时，仅在后屏实时取景按所选倍率还原画面比例。",
+  "description_en": "Restore anamorphic framing proportions on rear LCD live view only.",
   "category": "display",
   "menus": {
     "extensions_switch": null,
@@ -61,7 +61,8 @@
         "path_en": "Custom Settings > Monitor > Anamorphic Desqueeze",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "choice",
+        "note_zh": "仅作用于后屏 LCD 实时取景"
       }
     ]
   }

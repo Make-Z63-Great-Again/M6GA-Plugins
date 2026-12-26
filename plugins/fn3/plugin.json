@@ -44,8 +44,8 @@
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "Fn3 组合按键",
   "name_en": "Fn3 Custom Button",
-  "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键，扩展机身操作。",
-  "description_en": "Use simultaneous Fn1+Fn2 press as a third customizable function button.",
+  "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键（当前缺机型布局表，暂不可用）。",
+  "description_en": "Use Fn1+Fn2 press as a third custom button (blocked until model layout table is present).",
   "category": "assist",
   "menus": {
     "extensions_switch": {

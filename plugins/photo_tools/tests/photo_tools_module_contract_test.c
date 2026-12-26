@@ -84,6 +84,7 @@ static void reset_module(uint32_t gate_on)
     api.exchange = &exchange;
     status_now.flags = FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
                       FX_Z63_PT_F_ORDINARY | FX_Z63_PT_F_SDR_WIRED |
+                      FX_Z63_PT_F_RAW_WIRED |
                       FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_ROUTEB_PREIMAGE;
     status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
     status_now.tone_mode = PT_TONE_MODE_HLG;
@@ -567,6 +568,10 @@ static void test_sdr(void)
     run_ms(4000u);
     check(!shown("phototls.sdr") && shown("phototls.raw"),
           "without the encode chain the HEIF row stays hidden");
+    status_now.flags &= ~FX_Z63_PT_F_RAW_WIRED;
+    run_ms(4000u);
+    check(!shown("phototls.raw"),
+          "without FX_Z63_PT_F_RAW_WIRED the RAW row stays hidden");
     turn(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
     run_ms(2500u);
     check(tone_calls == 0u, "direct HEIF action also needs the SDR preimage");

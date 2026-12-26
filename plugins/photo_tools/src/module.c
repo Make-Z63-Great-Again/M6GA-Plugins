@@ -414,7 +414,9 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
         return;
     switch (idx) {
     case PT_NROW_RAW:
-        *vis = 1u;
+        /* Hide the RAW uncropped row unless the Port wires full-frame RAW. */
+        *vis = ((photo.status.flags & FX_Z63_PT_F_RAW_WIRED) &&
+                (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
         *val = photo.raw_uncropped ? 1u : 0u;
         break;
     case PT_NROW_SDR:
