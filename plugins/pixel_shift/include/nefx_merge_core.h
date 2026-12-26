@@ -43,9 +43,12 @@ typedef enum {
        contributes the same CFA site at each pixel. */
     NEFX_LAYOUT_BAYER = 0,
     /* RGB output: caller supplies integer shifts (including odd shifts).
-       Average R, G, B independently, combine both green site types, and
-       require every output pixel to have all three colors. No interpolation. */
-    NEFX_LAYOUT_RGB
+       Each 2x2 phase must occur equally often. Average R, G, B independently
+       and combine both green site types without interpolation. */
+    NEFX_LAYOUT_RGB,
+    /* Measured shifts in half-pixel units. Each 4x4 phase modulo the
+       Bayer cell must occur equally often. No inferred shot order. */
+    NEFX_LAYOUT_RGB_2X
 } nefx_layout;
 
 typedef struct { int32_t dx, dy; } nefx_shift;
@@ -55,14 +58,15 @@ typedef struct {
     uint32_t frame_count;
     uint32_t sample_bits; /* All frames are identical 14- or 16-bit unsigned samples. */
     nefx_cfa cfa;
-    /* Source position in frame i = reference position + shift[i].
+    /* Source position in frame i = (reference position + shift[i]) / scale.
+       scale = 2 for RGB_2X, 1 otherwise. Only integral sites contribute.
        Frame 0 is the reference and must have zero shift. */
     nefx_shift shift[NEFX_MAX_FRAMES];
     nefx_layout layout;  /* Zero-initialization selects Bayer output. */
 } nefx_job;
 
 typedef struct {
-    uint32_t ref_x, ref_y;  /* Common crop origin in frame 0. */
+    uint32_t ref_x, ref_y;  /* Common crop origin in output-grid units. */
     uint32_t width, height;
     uint32_t sample_bits;
     nefx_cfa cfa;         /* Input CFA; also the output CFA in Bayer mode. */
@@ -133,9 +137,9 @@ nefx_status nefx_merge_plan(const nefx_job *job, nefx_output *output);
 /* Same-exposure, same-CFA, same-dimension input. Arithmetic mean of registered
    samples per output channel with round-half-up, output at the original
    bit depth in LE words. A single Bayer plane or interleaved RGB is returned
-   at native spatial sampling. RGB is direct CFA-sample fusion, not demosaic.
+   on the requested grid. RGB uses direct CFA samples.
    This does not decode/encode NEF, register frames, demosaic, interpolate,
-   perform outlier rejection, or expand spatial resolution. Caller owns all
+   or perform outlier rejection. Caller owns all
    pointers for duration; don't alias scratch with inputs/callback objects or
    mutate descriptors/scratch in callbacks, except through read_span bytes. */
 nefx_status nefx_merge_run(const nefx_job *job, const nefx_source *source,

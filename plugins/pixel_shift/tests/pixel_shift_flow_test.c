@@ -129,7 +129,7 @@ static void test_policy_and_file_flow(void)
 
     char output[PXS_PATH_BYTES];
     assert(pxs_output_path(inputs[1], output, (uint32_t)sizeof(output)));
-    assert(strcmp(output, "A:\\DCIM\\DSC_0001_MERGED.NEFX") == 0);
+    assert(strcmp(output, "A:\\DCIM\\DSC_0001_MERGED.FNX1") == 0);
     char temp[PXS_PATH_BYTES + 8u];
     strcpy(temp, output);
     strcat(temp, ".TMP");
@@ -204,7 +204,7 @@ static void test_policy_and_file_flow(void)
                NEFX_COMMIT_FAILED);
     assert(find_file(&fs, second_output) == NULL);
     assert(find_file(&fs, third.temp_path) == NULL);
-    puts("PASS pixel-shift selection, NEFX sink and merge flow");
+    puts("PASS pixel-shift selection, FNX1 sink and merge flow");
 }
 
 int main(void)

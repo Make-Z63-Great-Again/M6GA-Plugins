@@ -809,8 +809,7 @@ static int submit_pending_action(const FxServiceModule *api)
             drop_pending(api);
             return 0;
         }
-        /* RAW uncropped is a plugin decision with no stock write: the Port
-         * NEF hooks only read the published REPORT. */
+        /* Leave the FX NEF with the camera and crop only the paired output. */
         photo.raw_uncropped = photo.raw_uncropped ? 0u : 1u;
         photo.pending_action = 0u;
         photo.apply_attempts = 0u;
@@ -974,7 +973,8 @@ static int finish_status(const FxServiceModule *api,
             photo.pending_action = 0u;
             return 0;
         }
-        if (!(decoded.flags & FX_Z63_PT_F_RAW_WIRED) || !(decoded.flags & FX_Z63_PT_F_PREIMAGE))
+        if (!(decoded.flags & FX_Z63_PT_F_RAW_WIRED) || !(decoded.flags & FX_Z63_PT_F_PREIMAGE) ||
+            decoded.stock_area != FX_Z63_PHOTO_TOOLS_AREA_FX)
             photo.raw_uncropped = 0u;
         /* The Port drops its published REPORT when the gate arms; publish
          * our (possibly all-stock) selection once per enabled session so its
@@ -1149,7 +1149,7 @@ static int finish_routeb(const FxServiceModule *api,
         photo.xmp_total = 0u;
         return 0;
     }
-    /* The Port accepted and published the geometry; the selector is ours. */
+    /* The next REPORT activates this staged geometry. */
     photo.selected_custom = photo.apply_value;
     photo.apply_kind = PT_APPLY_NONE;
     apply_settled(api, 1u);

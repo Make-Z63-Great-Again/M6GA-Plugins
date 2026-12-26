@@ -11,6 +11,7 @@
   "entry": "src/module.c",
   "sources": [
     "src/pixel_shift_policy.c",
+    "src/pixel_shift_nef.c",
     "src/nefx_merge_core.c",
     "src/pixel_shift_file.c",
     "src/pixel_shift_menu.c"
@@ -19,7 +20,7 @@
     "include"
   ],
   "required": "0x310000",
-  "optional": "0x0",
+  "optional": "0x40000",
   "feature_id": "org.m6ga.pixel_shift",
   "requires": [
     "service:camera.photo.pixel_shift",

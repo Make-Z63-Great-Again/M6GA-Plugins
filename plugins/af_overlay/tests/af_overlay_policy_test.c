@@ -182,6 +182,36 @@ static void test_menu_and_text(void)
     assert(u16eq(hant[1].text, u"單點 AF 主體疊加: 開啟"));
 }
 
+static void test_stock_freshness(void)
+{
+    AfOverlayPolicy p;
+    af_overlay_policy_init(&p);
+    uint8_t c[4] = {3, 0, 1, 2};
+    assert(!af_overlay_policy_observe(&p, 1, c, 100));
+    af_overlay_policy_selected(&p, 1, 1);
+    assert(!af_overlay_policy_observe(&p, 1, c, 100));
+    c[0] = 0; c[1] = 1; c[2] = 2;
+    assert(!af_overlay_policy_observe(&p, 1, c, 300));
+    c[3] = 3;
+    assert(af_overlay_policy_observe(&p, 1, c, 500));
+    assert(af_overlay_policy_fresh(&p, 1, 999));
+    assert(!af_overlay_policy_fresh(&p, 1, 1000));
+    assert(!af_overlay_policy_fresh(&p, 2, 501));
+    assert(!af_overlay_policy_fresh(&p, 1, 499));
+    for (uint64_t t = 700; t <= 2100; t += 200)
+        assert(af_overlay_policy_observe(&p, 1, c, t));
+    assert(af_overlay_policy_fresh(&p, 1, 2299));
+    assert(!af_overlay_policy_fresh(&p, 1, 2300)); /* Oldest rail expires. */
+    assert(!af_overlay_policy_observe(&p, 2, c, 2301));
+    c[0] = 2; /* Skipped a position during a short polling interval. */
+    assert(!af_overlay_policy_observe(&p, 2, c, 2400) && !p.stock_context);
+    c[0] = 4;
+    assert(!af_overlay_policy_observe(&p, 2, c, 2500));
+    assert(!p.gate.custom_active);
+    af_overlay_policy_rollback(&p);
+    assert(!af_overlay_policy_fresh(&p, 2, 2500));
+}
+
 static void test_scene_overlay_budget(void)
 {
     Subject subs[6];
@@ -235,12 +265,30 @@ static void test_scene_overlay_budget(void)
     n = af_overlay_build_scene(subs, 6u, 320, 240, 13, &view,
                                4u, AF_OVERLAY_DS_PIXELS, rects, &stats);
     assert(n <= 4u && stats.subjects_drawn == 1u);
+
+    /* An observer draws one validated detection. Include chroma-pair rounding. */
+    assert(!af_overlay_build_stock_box(subs, 6, 320, 240, 13, &view, 8, 2048, rects, &stats));
+    assert(!stats.subjects_drawn);
+    subs[1].part[2].source = 1; subs[3].part[0].source = 2;
+    n = af_overlay_build_stock_box(subs, 6, 320, 240, 13, &view, 8, 2048, rects, &stats);
+    assert(n == 8 && stats.subjects_drawn == 1 && stats.pixels <= 2048);
+    assert(rects[0].rgb == AF_OVERLAY_COLOR_ACTIVE);
+    subs[3].blocked = 1;
+    n = af_overlay_build_stock_box(subs, 6, 320, 240, 13, &view, 8, 2048, rects, &stats);
+    assert(n == 4 && stats.subjects_drawn == 1 && rects[0].rgb == AF_OVERLAY_COLOR_OTHER);
+    subs[1].part[2].x = 0;
+    const AfOverlayViewArea odd = {1u, 0u, 1022u, 682u};
+    assert(!af_overlay_build_stock_box(subs, 6, 320, 240, 13, &odd, 8, 2048, rects, &stats));
+    assert(!stats.rects && !stats.pixels);
+    subs[1].part[2].x = -1;
+    assert(!af_overlay_build_stock_box(subs, 6, 320, 240, 13, &view, 8, 2048, rects, &stats));
 }
 
 int main(void)
 {
     test_core();
     test_policy();
+    test_stock_freshness();
     test_menu_and_text();
     test_scene_overlay_budget();
     printf("ALL AF OVERLAY POLICY TESTS PASSED!\n");

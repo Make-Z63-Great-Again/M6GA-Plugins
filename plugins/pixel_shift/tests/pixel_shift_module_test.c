@@ -3,6 +3,7 @@
 #include "menu2_fake_host.h"
 #include "pixel_shift_file.h"
 #include "pixel_shift_menu.h"
+#include "pixel_shift_nef_fixture.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +22,7 @@ static uint32_t menu_opens, pixel_opens, pixel_closes, scans, scan_ends, statuse
 static uint32_t scanning, running, steps;
 static uint32_t frames, cursor, duplicate, bad_count, invalid_busy, runs, selections;
 static uint32_t done, incomplete, empty_file, wrong_type;
+static uint32_t reads, completed_inputs, old_port, short_reply, mixed, runner_flag;
 static FxZ63PixelShiftSelection selected;
 static unsigned checks, failures;
 
@@ -60,7 +62,9 @@ static void test_private_staging(void) {
     nefx_sink sink;
     const nefx_output out = {.width = 2u, .height = 2u, .sample_bits = 14u,
                              .channels = 1u, .byte_count = 8u};
-    CHECK(fx_pixel_nefx_file_sink_prepare(&file, &ops, "X.NEFX", 4u));
+    CHECK(!fx_pixel_nefx_file_sink_prepare(&file, &ops, "X.NEF", 4u));
+    CHECK(!fx_pixel_nefx_file_sink_prepare(&file, &ops, "X_MERGED.NEFX", 4u));
+    CHECK(fx_pixel_nefx_file_sink_prepare(&file, &ops, "X_MERGED.FNX1", 4u));
     fx_pixel_nefx_file_sink_bind(&file, &sink);
     for (temp_exists = -1; temp_exists <= 1; temp_exists += 2) {
         CHECK(sink.begin(sink.ctx, &out) != 0);
@@ -90,7 +94,7 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         if (cursor < frames) {
             entry.index = cursor++;
             entry.has_entry = 1u;
-            entry.bytes_low = empty_file ? 0u : 1024u;
+            entry.bytes_low = empty_file ? 0u : FIX_SIZE;
             snprintf(entry.path, sizeof(entry.path), "A:\\DCIM\\DSC_%04u.%s",
                      duplicate ? 1u : frames - cursor, wrong_type ? "jpg" : "nef");
         }
@@ -102,7 +106,8 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         FxZ63PixelShiftStatus status = {0};
         if (q->arg[2] == FX_Z63_PIXEL_SHIFT_STEP) ++steps;
         else ++statuses;
-        status.runner_present = status.busy = running;
+        status.busy = running;
+        status.runner_present = running || runner_flag;
         if (invalid_busy) status.runner_present = 0u;
         status.merge_state = running ? FX_Z63_PIXEL_SHIFT_RUNNING : FX_Z63_PIXEL_SHIFT_IDLE;
         if (done) {
@@ -117,6 +122,20 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         ++selections;
         CHECK(q->bytes == sizeof(selected));
         memcpy(&selected, q->data, sizeof(selected));
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_READ) {
+        FxZ63PixelShiftRead r;
+        CHECK(q->bytes == sizeof(r) && !scanning);
+        if (!gate_on) { a->result = FX_INTERRUPTED; return; }
+        memcpy(&r, q->data, sizeof(r));
+        CHECK(!r.reserved && r.bytes && r.bytes <= sizeof(a->data) && r.offset <= FIX_SIZE - r.bytes);
+        CHECK(r.scan_index == selected.scan_index[completed_inputs]);
+        ++reads;
+        if (old_port) { a->result = FX_ARGUMENT; return; }
+        make_nef(selected.count - completed_inputs);
+        if (mixed && completed_inputs == 1u) word(FIX_DATA + 1604, 124u);
+        memcpy(a->data, nef + r.offset, r.bytes);
+        a->bytes = r.bytes - short_reply;
+        if (r.offset == FIX_SIZE - 2u) ++completed_inputs;
     } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_RUN) {
         ++runs;
         a->result = (uint32_t)FX_CAPABILITY;
@@ -252,9 +271,34 @@ int main(void) {
         for (uint32_t i = 0u; i < group; ++i) act(16u + i);
         CHECK(selected.count == group);
         for (uint32_t i = 0u; i < group; ++i) CHECK(selected.scan_index[i] == 31u - i);
+        CHECK(!reads);
+        if (group == 4u) {
+            /* The scan and selection remain available without file access. */
+            act(PXM_ACTION_MERGE);
+            CHECK(!reads && !runs);
+            api.capabilities |= FX_SDK_FILES;
+        }
+        completed_inputs = 0;
         act(PXM_ACTION_MERGE);
-        CHECK(!runs);
+        run(12000u);
+        CHECK(!runs && completed_inputs == group && reads == group * 9u);
+        reads = 0;
     }
+    /* A runner bit is not evidence of group membership or displacement. */
+    runner_flag = mixed = 1u;
+    completed_inputs = 0;
+    act(PXM_ACTION_MERGE);
+    run(1500u);
+    CHECK(completed_inputs == 2u && reads == 18u && !runs);
+    runner_flag = mixed = reads = completed_inputs = 0;
+    old_port = 1;
+    act(PXM_ACTION_MERGE);
+    CHECK(reads == 1 && !runs);
+    old_port = 0;
+    short_reply = 1;
+    act(PXM_ACTION_MERGE);
+    CHECK(reads == 2 && !runs);
+    short_reply = 0;
     uint32_t prior = steps;
     invalid_busy = running = 1u;
     run(2000u);
@@ -298,12 +342,38 @@ int main(void) {
     bad_count = 0u;
     run(2000u);
 
+    frames = 4;
+    act(4u);
+    for (uint32_t i = 0; i < 4; ++i) act(16u + i);
+    reads = completed_inputs = 0;
+    api.event = FX_EVENT_ACTION;
+    api.event_value = PXM_ACTION_MERGE;
+    run(step_ms);
+    api.event = 0;
+    run(120u);
+    CHECK(reads && !completed_inputs);
+    before = reads;
+    gate_on = 0;
+    run(1500u);
+    CHECK(pixel_closes == 3u && !runs && reads == before);
+    gate_on = 1;
+    run(2000u);
+    CHECK(reads == before);
+    for (uint32_t i = 0; i < 4; ++i) act(16u + i);
+    api.event = FX_EVENT_ACTION;
+    api.event_value = PXM_ACTION_MERGE;
+    run(step_ms);
+    api.event = 0;
+    run(110u);
+    CHECK(reads > before && !completed_inputs);
+    before = reads;
+
     /* STOP closes the service and leaves the user's switch alone. */
     api.event = FX_EVENT_STOP;
     run(10u);
     api.event = 0u;
     run(1000u);
-    CHECK(pixel_closes == 3u && scan_ends >= 1u);
+    CHECK(pixel_closes == 4u && scan_ends >= 1u && reads == before && !runs);
     CHECK(gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
 
     printf("%s pixel_shift module: %u checks, %u failures\n",

@@ -32,6 +32,13 @@ typedef struct {
     uint32_t subjects_drawn;
 } AfOverlayDrawStats;
 
+/* One reported detection/tracking box, including the display's 4:2:2 rounding. */
+uint32_t af_overlay_build_stock_box(const Subject *subjects, uint32_t count,
+                                   int32_t img_w, int32_t img_h, int32_t af_id,
+                                   const AfOverlayViewArea *view,
+                                   uint32_t max_rects, uint32_t max_pixels,
+                                   AfOverlayRect *out, AfOverlayDrawStats *stats);
+
 /* Selects up to AF_OVERLAY_MAX_SUBJECTS unblocked subjects (active af_id first, then face/head/area),
  * maps tracking coordinates onto `view`, and emits zero-overdraw corner brackets / thin boxes strictly
  * within max_rects (<= AF_OVERLAY_MAX_RECTS) and max_pixels (<= AF_OVERLAY_DS_PIXELS). */

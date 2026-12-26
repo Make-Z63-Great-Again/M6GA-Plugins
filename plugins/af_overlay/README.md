@@ -18,27 +18,27 @@ Nikon Z6III（C2.01）单点 AF 主体叠加插件，默认关闭。插件负责
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/afoverly.wlm`。独立构建仍生成 `af_overlay.wlm`。
-- 功能说明：
-  - 在单点 AF 模式下按条件叠加主体识别框；缺少新鲜 telemetry、非单点 AF、过热、带宽不足或原厂接口异常时自动保持关闭并回退原厂行为。
-  - 当主门控与叠加开关开启（`allowed && selected`）且检测到可选服务 `camera.af.subjects` v1 与 `camera.display.scene` v1 时，实时读取主体列表（约 100 ms 周期）与画面区域（`FX_SCENE_VIEW`，200 ms 周期），绘制最多 **4 个主体**的轻量叠加框：
-    - 当前 AF 跟踪主体（`id == af_id`）：绿色 4 角 L 型角标（8 个无重叠矩形）。
-    - 其他检测主体：青色（人脸）或黄色（头部/其他）细矩形框（4 个无重叠矩形）。
-    - 严格遵守渲染预算：`DS_COMMANDS=32`（含 1 条 `FX_SCENE_CLEAR`，最多 31 个矩形）、`DS_PIXELS=32768`，超预算时自动降细线宽或跳过次要主体。
-  - 菜单挂接在原厂 AF 主体页（`0x92`），提供开启/关闭切换与中英文（简体/繁体）文案。
-- 回滚：关闭开关、退出实时显示或退出插件时自动隐藏叠加场景（`FX_SCENE_HIDE`）并向 `camera.af.subject_overlay` 发送 `FX_Z63_AF_OP_ROLLBACK`。
+- 默认关闭。先开启扩展功能中的「单点 AF 主体叠加」，再在原厂照片拍摄菜单的 AF 主体侦测页开启叠加。选择 AF-S 或 AF-C、单点 AF、单张释放和有效的主体类别，回到实时取景。
+- 只观察相机已经输出的主体。要求配套 Port 提供 `FX_Z63_AF_OP_OBSERVE`，并确认启动完成、总开关和功能开启、照片模式、录像空闲、原厂温度监测已就绪且无警告。旧 Port 缺此操作或任一可选服务时不画框。
+- 原厂四路温度采样都推进后才读取取景区和主体表。两次观察相隔达到 500 毫秒须重新建立基准，任一路 2 秒未推进即失效。主体帧号也必须前进。只请求 `SUBJECTS_LOOK`，不读图像像素，不启动检测，不移动焦点，不更改拍摄设置。
+- 每次观察至少间隔 200 毫秒。最多绘制一个框，优先显示当前跟踪主体的绿色四角，其余有效人脸用青色、其他主体用黄色。每次最多 8 个矩形，双像素对齐后合计不超过 2048 像素。首次提交后检查本图层的帧号和显示状态，继续绘制还要求显示服务有新绘制、单次耗时不超过 1 毫秒且无拒绝或漏绘。
+- 没有有效主体时隐藏框。停用、退出实时取景、模式变化或观察失效时清理自身图层并回滚。Port 在提交前复核当前模式、温度和取景区域，观察满 250 毫秒不得提交。任务停顿时，Port 在距该次观察满 500 毫秒后的服务检查中清框。重新启用需重新取得观察数据。
+- 扩展采集计划仍受 `af_codec_gate_core` 限制。尚无经验证的编码、读出、尺寸、帧率、位深组合及传感器、编码器、介质的持续与预留带宽，保持关闭。显示层耗时仅用于限制观察框开销。
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/af_overlay/tests -v`（覆盖清单/README/无越界校验、`port_subjects.h`/`port_scene_view.h` ABI 一致性、`af_codec_gate_core`/`af_overlay_policy`/`af_overlay_menu`/`af_overlay_scene`/`af_text` C 单元测试）
-- 构建校验：本阶段仅完成移植实现，待统一验证阶段执行 `python -B scripts/build_plugin.py af_overlay --compile`。
-- 待扩展 Port / 真机验证：Nikon Z6III C2.01 上配合提供 `camera.af.subject_overlay`、`camera.af.subjects`、`camera.display.scene` 的 Port 验证菜单显示、叠加框对齐、预算限制、无可选服务降级与开关回退。
+- 设置 `FENESTRA_SDK_DIR` 为配套 Port 根目录，`M6GA_PLUGINS_DIR` 为插件仓的 `plugins` 目录。
+- 插件仓运行 `python -B -m unittest discover -s plugins/af_overlay/tests -v` 和 `python -B scripts/build_plugin.py af_overlay --compile`。已通过宿主用例和独立 WLM 编译。
+- Port 仓运行 `python -B -m unittest tests.test_ms_photo_af_overlay tests.test_af_overlay_runtime -v`。联测使用模拟的相机内存和时钟，链接实际插件、Port 服务和显示代码，验证绘制位置、时效、资源争用、清框与任务退出。
+- 尚未真机验收。需在 Z6III C2.01 确认原厂在单点 AF 下是否持续输出有效主体、坐标是否对齐、实际刷新成本以及停用和切换模式后的恢复。没有原厂数据时应保持无框。
 
 ## 更新日志
 
 ### 未发布
 
-- [fixed] 未通过当前模式、叠加能力、温度与三路带宽校验时禁止绘制。状态丢失或退出实时显示时清除场景并请求回滚，停止时处理未完成的请求。
-- [compat] 当前 Port 能读取对焦模式、区域和主体类别，尚缺完整的实时性能数据。生产叠框仍阻塞待验收，宿主测试使用合成数据。
+- [added] 增加只读原厂主体单框观察，检查原厂热状态、取景区、主体帧和显示服务反馈。
+- [fixed] 证据过期、停用和任务退出时回收本插件的场景与读取绑定，保留其他用户的图层。
+- [compat] 旧版 Port 保持仅状态模式，扩展采集计划仍待完整性能证据和真机验收。
 
 ### v0.2.0 (2026-12-26)
 

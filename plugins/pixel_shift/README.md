@@ -1,6 +1,6 @@
 # 像素变化合成（pixel_shift）
 
-Nikon Z6III C2.01 像素变化合成 portable WLM 插件（默认关闭），拥有帧组档位、选择掩码、校验策略、菜单状态、扫描排序与 `FNX1` 临时文件合并事务元数据。
+Nikon Z6III C2.01 的 portable WLM 插件，默认关闭。已接入只读扫描和选帧后的 NEF 输入预检。机内合成仍阻塞，不会生成文件。
 
 ## 维护者
 
@@ -10,10 +10,10 @@ Nikon Z6III C2.01 像素变化合成 portable WLM 插件（默认关闭），拥
 
 - 机型 / 固件：Nikon Z6III C2.01
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
-- 配套底座注册了像素变化合成 v2 服务。实际生成 NEF 仍需要可用的合成执行器。
+- 扫描和选帧沿用 v2 服务。读取所选 NEF 还需配套 Port 的可选 `READ` 操作、文件权限 `FX_SDK_FILES` 和可用的 64 位定位接口。旧版服务或未授权时保留扫描能力，预检返回能力不足。
 - 依赖服务：`service:camera.photo.pixel_shift` v2、`service:z63.gate` v1、`service:z63.menu` v2
 - 冲突插件：无
-- 闪存 / NVM：不直接写入；目录扫描与有界合并步进全部经 `camera.photo.pixel_shift` v2 服务由 Port 代理。
+- 存储访问限于 Port 代理的只读目录和文件窗口。插件不写卡或机身存储。
 
 ## 功能与使用
 
@@ -22,22 +22,25 @@ Nikon Z6III C2.01 像素变化合成 portable WLM 插件（默认关闭），拥
 - 职责与流程：
   - 门控默认关闭时仅轮询 `z63.gate`，不打开 `camera.photo.pixel_shift`、不访问目录或存储卡。
   - 开启后经 `SCAN_BEGIN` / `SCAN_NEXT` 分页扫描（每批最多 16 项），由插件排序并维护排序名次到原始 `scan_index` 的映射。
-  - 帧组支持 `4 / 8 / 16 / 32` 循环切换，勾选/清空变更经 `SELECT` 同步给 Port。
-  - 合并预检要求已选数量等于帧组、非 busy 且 `runner_present=1`；满足后调用 `RUN` 并按每周期一次 `STEP` 分片推进。若 Port 暂无原生 NEF 解码 runner，则如实报告能力缺口（bit 30 / `FX_CAPABILITY`），不伪称已完成合并。
-- Port R4 说明：`camera.photo.pixel_shift` v2 已注册，但目前仅支持只读扫描与选帧（`runner_present=0`），**合成功能必须保持关闭**；C2.01 静态核对拍摄页 `2/0x0C9`、旧润饰 `2/0x33B`、回放 i 润饰 `3/0x60E` 均无原厂合成入口。
-- 停用与回滚：收到 `FX_EVENT_STOP` 时取消/清空 Port 侧选择并关闭绑定，不会在停止时把开关保存为关闭。
-- 格式说明：`FNX1` 为本项目内部流式容器格式，不宣称与 Nikon / NX Studio `.NEFX` 格式兼容。
+  - 现有动作协议支持 4 / 8 / 16 / 32 帧组，勾选和清空经 `SELECT` 同步给 Port。原厂菜单及 i 菜单的选帧和合成入口尚未接通。仅开启扩展开关不会触发原片内容读取。
+  - 选满一组且空闲时，`FX_EVENT_ACTION` 值 3 触发预检。每次只读本轮扫描的一个已选索引，最多 768 字节，每张最多 15 次。Port 每次核对文件大小和实际定位，短读、关停或介质异常时拒绝返回数据。
+  - 当前只识别已验证的 C2.01 小端 NEF 结构，检查 6064 × 4040、14 位 RGGB 单条带及 JPEG XS 头尾。对照机身、连拍编号、帧序号、快门计数、曝光、焦距、方向、黑电平和裁剪等信息，排除重复帧与不一致输入。普通连拍也能通过这些检查，不能据此判定位移、推断拍摄顺序或认定像素流完整。
+  - 预检完成仍缺可靠的逐帧位移、保持原始精度的机内流式解码和可安全创建新文件的输出执行器。`runner_present=0`，插件不发 `RUN`，Port 拒绝执行。收到停用事件后清空预检状态和选帧，关闭绑定，保留原开关设置。
+- 合成核心只接受调用方提供的已解码样本和明确位移。整像素 RGB 校验 2 × 2 相位，16 / 32 帧半像素 RGB 校验 4 × 4 相位，每个相位须等次数覆盖。共同有效区域按每块至多 4096 个输出像素处理，工作区固定 72 KiB，无插值。当前仅经宿主验证，未接入机内执行。
+- 内部事务测试只允许 `_MERGED.FNX1` 后缀。禁止用该内部格式输出 `.NEF` 或 `.NEFX`。
 
 ## 测试记录
 
 - 构建校验：`python -B scripts/build_plugin.py pixel_shift` / `--compile`（见本次适配验证结果）
-- 宿主机测试：`python -B -m unittest discover -s plugins/pixel_shift/tests -v`（覆盖清单/README 校验、`pixel_shift_policy_test.c`、`pixel_shift_module_test.c`）
-- 真机状态：待配合含 `camera.photo.pixel_shift` v2 服务的扩展 Port（以及原生 NEF 解码 runner）在 Nikon Z6III C2.01 上完成真机验收。
+- 设置 `FENESTRA_SDK_DIR` 指向配套 Port 仓库，在插件仓库运行 `python -B -m unittest discover -s plugins/pixel_shift/tests -v`。可将 `PXS_NEF_SAMPLE` 指向本地备份的上述规格原片，以只读方式额外验证实际文件。配套 Port 仓库运行 `python -B -m unittest tests.test_z63_pixel_shift -v`。
+- 宿主验证覆盖真实普通连拍的结构读取、异常目录和偏移、混组、权限、关闭与中止，以及内存样本的相位、跨块逐像素比对和事务回滚。尚无可靠的像素位移正样本和兼容输出，未通过机内合成或真机验收。
 
 ## 更新日志
 
 ### 未发布
 
+- [added] 选帧后可按索引分段预检 NEF，核对连拍一致性。缺少实测位移时仍拒绝启动合成。
+- [fixed] 拒绝覆盖次数不均的 RGB 相位组，增加 16 / 32 帧半像素采样核心，内部 FNX1 事务拒绝使用原片和 NEFX 后缀。
 - [changed] 配套 Port 通过目录式服务注册 camera.photo.pixel_shift v2，开关获准且 APP_READY 后只读扫描启动盘 DCIM 及下两层目录，最多返回 32 个非空 NEF 候选。文件名和大小无法确认同组关系、位移量或曝光一致性。
 - [fixed] 拒绝重复路径、错误分页计数和没有执行器却报告运行中的状态。宿主用内存采样验证 4、8、16、32 帧合成、取消和暂存回滚。
 - [compat] 仍缺真实 NEF 解码、位移元数据和机内输出执行器，runner_present 保持 0，RUN 拒绝执行。FNX1 宿主结果不代表相机或 NX Studio 可读。

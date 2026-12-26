@@ -110,6 +110,7 @@ class PixelShiftHostTests(unittest.TestCase):
                     f"-I{sdk_inc}",
                     str(PLUGIN_DIR / "src/pixel_shift_policy.c"),
                     str(PLUGIN_DIR / "src/nefx_merge_core.c"),
+                    str(PLUGIN_DIR / "src/pixel_shift_nef.c"),
                     str(PLUGIN_DIR / "src/pixel_shift_file.c"),
                     str(PLUGIN_DIR / "src/pixel_shift_menu.c"),
                     str(PLUGIN_DIR / "src/module.c"),
@@ -122,6 +123,23 @@ class PixelShiftHostTests(unittest.TestCase):
             run = subprocess.run([str(exe)], capture_output=True, text=True, env=host_env(cc))
             self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
             self.assertIn("PASS pixel_shift module:", run.stdout)
+
+    def test_nef_structure_and_burst(self) -> None:
+        cc = find_cc()
+        if not cc:
+            self.skipTest("no host C compiler available")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / ("pixel_shift_nef_test.exe" if os.name == "nt" else "pixel_shift_nef_test")
+            subprocess.run([
+                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                "-Wconversion", "-Wshadow", f"-I{PLUGIN_DIR / 'include'}",
+                str(PLUGIN_DIR / "src/pixel_shift_nef.c"),
+                str(PLUGIN_DIR / "src/pixel_shift_policy.c"),
+                str(TESTS_DIR / "pixel_shift_nef_test.c"), "-o", str(exe),
+            ], check=True, env=host_env(cc))
+            subprocess.run([str(exe)], check=True, env=host_env(cc))
+            if sample := os.environ.get("PXS_NEF_SAMPLE"):
+                subprocess.run([str(exe), sample], check=True, env=host_env(cc))
 
 
 if __name__ == "__main__":

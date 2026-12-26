@@ -173,7 +173,79 @@ static void test_rgb(void)
                       memory_commit, memory_abort};
     assert(nefx_merge_run(&job, &reader, &sink, NULL, &workspace) == NEFX_OK);
     assert(state.length == 3u * 3u * 3u * 2u);
+    job.frame_count = 8;
+    memcpy(job.shift + 4, job.shift, 4 * sizeof(job.shift[0]));
+    nefx_output out;
+    assert(nefx_merge_plan(&job, &out) == NEFX_OK);
+    /* All colors are still present but one phase is overrepresented. */
+    job.shift[5] = job.shift[6];
+    assert(nefx_merge_run(&job, &reader, &sink, NULL, &workspace) == NEFX_INCOMPLETE_COLOR);
+    assert(state.begins == 1);
+    job.layout = NEFX_LAYOUT_RGB_2X;
+    assert(nefx_merge_plan(&job, &out) == NEFX_INCOMPLETE_COLOR);
     puts("PASS RGB direct CFA fusion");
+}
+
+/* A spatial ramp per primary distinguishes phase swaps from color swaps. */
+static int shifted_span(void *ctx, uint32_t frame, uint32_t y, uint32_t x,
+                        uint32_t n, uint8_t *bytes)
+{
+    const nefx_job *job = ctx;
+    assert(frame < job->frame_count && y < job->height && x < job->width && n && n <= job->width - x);
+    for (uint32_t i = 0; i < n; ++i) {
+        int32_t u = (int32_t)(2u * (x + i)) - job->shift[frame].dx;
+        int32_t v = (int32_t)(2u * y) - job->shift[frame].dy;
+        assert(u >= 0 && v >= 0);
+        uint32_t cfa = (uint32_t)job->cfa;
+        uint32_t color = (((x + i) ^ cfa) & 1u) + ((y ^ (cfa >> 1)) & 1u);
+        uint32_t value = 1000u + 5000u * color + (uint32_t)u + 16u * (uint32_t)v + frame / 16u;
+        bytes[2u*i] = (uint8_t)value;
+        bytes[2u*i+1u] = (uint8_t)(value >> 8);
+    }
+    return 0;
+}
+
+static void test_half_grid(void)
+{
+    static nefx_workspace workspace;
+    assert(sizeof(workspace) == 72u * 1024u);
+    for (uint32_t n = 16; n <= 32; n *= 2) {
+        for (uint32_t cfa = 0; cfa < 4; ++cfa) {
+            nefx_job job = {.frame_count = n, .sample_bits = 14, .layout = NEFX_LAYOUT_RGB_2X,
+                            .cfa = (nefx_cfa)cfa, .width = cfa < 2 ? 2050u : 11u,
+                            .height = cfa < 2 ? 2u : 7u};
+            for (uint32_t i = 0; i < n; ++i) {
+                uint32_t phase = (7u * i) % 16u;
+                int32_t dx = (int32_t)(phase % 4u), dy = (int32_t)(phase / 4u);
+                job.shift[i].dx = (cfa & 1u) && dx >= 2 ? dx - 4 : dx;
+                job.shift[i].dy = (cfa & 1u) && dy >= 2 ? dy - 4 : dy;
+            }
+            nefx_output out;
+            assert(nefx_merge_plan(&job, &out) == NEFX_OK);
+            assert(out.ref_x == (cfa & 1u) && out.ref_y == (cfa & 1u));
+            assert(out.width == 2u * job.width - 3u + out.ref_x);
+            assert(out.height == 2u * job.height - 3u + out.ref_y);
+            nefx_source src = {&job, shifted_span};
+            MemorySink state = {0};
+            nefx_sink sink = {&state, memory_begin, memory_stage, memory_commit, memory_abort};
+            assert(nefx_merge_run(&job, &src, &sink, NULL, &workspace) == NEFX_OK);
+            assert(state.published_length == 6u * out.width * out.height);
+            for (uint32_t y = 0; y < out.height; ++y)
+                for (uint32_t x = 0; x < out.width; ++x)
+                    for (uint32_t ch = 0; ch < 3; ++ch) {
+                        uint32_t k = 6u * (y * out.width + x) + 2u * ch;
+                        uint32_t expected = 1000u + 5000u * ch + out.ref_x + x +
+                                            16u * (out.ref_y + y) + (n == 32u);
+                        expect_samples(state.published + k, 2, expected);
+                    }
+            job.shift[1] = job.shift[2];
+            assert(nefx_merge_run(&job, &src, &sink, NULL, &workspace) == NEFX_INCOMPLETE_COLOR);
+            assert(state.begins == 1);
+            job.width = UINT32_MAX;
+            assert(nefx_merge_plan(&job, &out) == NEFX_SIZE_OVERFLOW);
+        }
+    }
+    puts("PASS shuffled signed half-pixel phases, exact RGB, 16/32 frames, all CFA patterns");
 }
 
 static void test_failure_and_cancel(void)
@@ -227,6 +299,7 @@ int main(void)
 {
     test_groups();
     test_rgb();
+    test_half_grid();
     test_failure_and_cancel();
     test_validation();
     return 0;
