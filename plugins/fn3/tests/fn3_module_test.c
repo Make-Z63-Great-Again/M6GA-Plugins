@@ -27,6 +27,9 @@ int main(void)
         ex.reply = (FxServiceReply){.sequence = q->sequence, .result = FX_OK};
         if (q->arg[0] == FX_BIND_OPEN) {
             if (!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING)) ex.reply.value[0] = 1;
+            else if (!strcmp((const char *)q->data, FX_Z63_MENU_BINDING) ||
+                     !strcmp((const char *)q->data, FX_Z63_GATE_BINDING))
+                ex.reply.result = FX_CAPABILITY;
             else {
                 assert(!strcmp((const char *)q->data, FX_Z63_FN3_BINDING));
                 ex.reply.value[0] = 2;
