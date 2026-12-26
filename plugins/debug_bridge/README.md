@@ -18,14 +18,14 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/debug_bridge.wlm`
+- 插件放置时将构建输出 `debug_bridge.wlm` 重命名为 `FENESTRA/PLUGINS/dbgbrdg.wlm`。BOOTPKG 索引必须使用同一短名。若使用目录缓存，将 `BOOTPKG.BIN` 与插件放在同一目录。
 - 菜单项：`Debug bridge` 页面（状态查询、启用/停用 USB 调试、模式说明）
 
 ## 测试记录
 
 - 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（设置 FENESTRA_SDK_DIR 指向 Port 源码后通过 3/3，覆盖实际 WLM 请求处理、清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
 - 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（v0.3.3，通过，`-O2 --period-ms 8 -Wall -Wextra -Wconversion -Wshadow -Werror`，`debug_bridge.wlm` 32,568 B，SHA-256 `16d93afc400e150e5444f9738da7e10b9cff675315a445c4080e4806674db47a`，portable EL0，5 目标预检通过）
-- 配套 Port 完成离线链接。内存文件系统联测覆盖删除、回滚、拒绝损坏的备份、改名失败恢复与诊断导出。未验证 QEMU 冷启、USB/IP 联调和真机行为。
+- 配套 Port 完成离线链接。内存文件系统联测覆盖删除、回滚、拒绝损坏的备份、改名失败恢复与诊断导出。QEMU 使用 v0.16 Loader 和 alpha.4 Port 自然冷启，未注入 APP_READY。短名包达到 phase=4、stage=8、result=0，单个 dbgbrdg 工作线程运行，服务已挂接。长名包的同一 WLM 在模拟器里未被加载。未验证 USB/IP 联调和真机行为。
 
 ## 更新日志
 
