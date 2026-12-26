@@ -13,7 +13,7 @@
 #ifndef FXH_LOG_BYTES
 #define FXH_LOG_BYTES 4096u
 #endif
-#define FILES_MAX 40u
+#define FILES_MAX 1u /* VIDRATE.CFG and VIDRATE.LOG are opened and closed sequentially. */
 #define BUSY_TRIES 200u
 #define MENU_TRIES 50u                   /* 5 s for the menu service to answer */
 
