@@ -75,6 +75,21 @@ class PixelShiftHostTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
             self.assertIsNotNone(re.search(r"PASS pixel_shift_policy: \d+/\d+ assertions", run.stdout), run.stdout)
 
+    def test_merge_and_file_transactions(self) -> None:
+        cc = find_cc()
+        if not cc:
+            self.skipTest("no host C compiler available")
+        for name in ("nefx_merge_core_test", "pixel_shift_flow_test"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                exe = Path(tmp) / (name + (".exe" if os.name == "nt" else ""))
+                subprocess.run([
+                    cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-Wshadow",
+                    f"-I{PLUGIN_DIR / 'include'}", str(PLUGIN_DIR / "src/nefx_merge_core.c"),
+                    str(PLUGIN_DIR / "src/pixel_shift_policy.c"), str(PLUGIN_DIR / "src/pixel_shift_file.c"),
+                    str(TESTS_DIR / (name + ".c")), "-o", str(exe),
+                ], check=True, env=host_env(cc))
+                subprocess.run([str(exe)], check=True, env=host_env(cc))
+
     def test_module_contract_on_host(self) -> None:
         sdk_dir = os.environ.get("FENESTRA_SDK_DIR")
         if not sdk_dir:

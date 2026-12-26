@@ -2,6 +2,7 @@
  * it follows the switch, opens the service once and scans the card once. */
 #include "menu2_fake_host.h"
 #include "pixel_shift_file.h"
+#include "pixel_shift_menu.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +19,9 @@ static FakeMenu menu;
 static uint32_t gate_on, gate_sets, gate_saves, no_card;
 static uint32_t menu_opens, pixel_opens, pixel_closes, scans, scan_ends, statuses;
 static uint32_t scanning, running, steps;
+static uint32_t frames, cursor, duplicate, bad_count, invalid_busy, runs, selections;
+static uint32_t done, incomplete, empty_file, wrong_type;
+static FxZ63PixelShiftSelection selected;
 static unsigned checks, failures;
 
 #define CHECK(expr)                                                       \
@@ -70,10 +74,10 @@ static void test_private_staging(void) {
 }
 
 static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
-    /* The Port checks the master switch, not this plugin's gate. */
     a->result = (uint32_t)FX_OK;
     if (q->arg[2] == FX_Z63_PIXEL_SHIFT_SCAN_BEGIN) {
         ++scans;
+        cursor = 0u;
         if (no_card) {
             a->result = (uint32_t)FX_IO;
             return;
@@ -82,7 +86,16 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
     } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_SCAN_NEXT) {
         FxZ63PixelShiftScanEntry entry;
         memset(&entry, 0, sizeof(entry));
-        entry.done = !scanning;
+        entry.index = UINT32_MAX;
+        if (cursor < frames) {
+            entry.index = cursor++;
+            entry.has_entry = 1u;
+            entry.bytes_low = empty_file ? 0u : 1024u;
+            snprintf(entry.path, sizeof(entry.path), "A:\\DCIM\\DSC_%04u.%s",
+                     duplicate ? 1u : frames - cursor, wrong_type ? "jpg" : "nef");
+        }
+        entry.count = cursor + bad_count;
+        entry.done = !scanning && cursor == frames;
         memcpy(a->data, &entry, sizeof(entry));
         a->bytes = (uint32_t)sizeof(entry);
     } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_STATUS || q->arg[2] == FX_Z63_PIXEL_SHIFT_STEP) {
@@ -90,9 +103,23 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         if (q->arg[2] == FX_Z63_PIXEL_SHIFT_STEP) ++steps;
         else ++statuses;
         status.runner_present = status.busy = running;
+        if (invalid_busy) status.runner_present = 0u;
         status.merge_state = running ? FX_Z63_PIXEL_SHIFT_RUNNING : FX_Z63_PIXEL_SHIFT_IDLE;
+        if (done) {
+            status.merge_state = FX_Z63_PIXEL_SHIFT_DONE;
+            status.runner_present = incomplete;
+            status.progress_total = 8u;
+            status.progress_staged = 8u - incomplete;
+        }
         memcpy(a->data, &status, sizeof(status));
         a->bytes = (uint32_t)sizeof(status);
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_SELECT) {
+        ++selections;
+        CHECK(q->bytes == sizeof(selected));
+        memcpy(&selected, q->data, sizeof(selected));
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_RUN) {
+        ++runs;
+        a->result = (uint32_t)FX_CAPABILITY;
     } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_SCAN_END) {
         ++scan_ends;
     }
@@ -156,6 +183,14 @@ static void run(uint32_t ms) {
     }
 }
 
+static void act(uint32_t value) {
+    api.event = FX_EVENT_ACTION;
+    api.event_value = value;
+    run(step_ms);
+    api.event = 0u;
+    run(500u);
+}
+
 int main(void) {
     test_private_staging();
     api.base.abi = FX_ABI;
@@ -207,6 +242,61 @@ int main(void) {
     no_card = 0u;
     run(3000u);
     CHECK(statuses > 2u);
+
+    /* Exercise the real client against paged, reverse-order wire entries. */
+    frames = 32u;
+    act(4u);
+    run(2000u);
+    for (uint32_t group = 4u; group <= 32u; group *= 2u) {
+        if (group > 4u) act(PXM_ACTION_CYCLE_SIZE);
+        for (uint32_t i = 0u; i < group; ++i) act(16u + i);
+        CHECK(selected.count == group);
+        for (uint32_t i = 0u; i < group; ++i) CHECK(selected.scan_index[i] == 31u - i);
+        act(PXM_ACTION_MERGE);
+        CHECK(!runs);
+    }
+    uint32_t prior = steps;
+    invalid_busy = running = 1u;
+    run(2000u);
+    CHECK(steps == prior);
+    invalid_busy = running = 0u;
+    run(2000u);
+    /* A full count without a runner and a partial count with one both fail. */
+    uint32_t last = selections;
+    done = 1u;
+    act(PXM_ACTION_CLEAR);
+    run(1500u);
+    CHECK(selections == last);
+    incomplete = 1u;
+    act(PXM_ACTION_CLEAR);
+    run(1500u);
+    CHECK(selections == last);
+    done = incomplete = 0u;
+    run(2000u);
+    frames = 4u;
+    duplicate = 1u;
+    act(4u);
+    run(2500u);
+    act(16u);
+    CHECK(selections == last);
+    duplicate = 0u;
+    empty_file = 1u;
+    before = scans;
+    run(3500u);
+    CHECK(scans > before + 1u);
+    empty_file = 0u;
+    wrong_type = 1u;
+    before = scans;
+    run(3500u);
+    CHECK(scans > before + 1u);
+    wrong_type = 0u;
+    frames = 0u;
+    bad_count = 1u;
+    before = scans;
+    run(3500u);
+    CHECK(scans > before + 1u);
+    bad_count = 0u;
+    run(2000u);
 
     /* STOP closes the service and leaves the user's switch alone. */
     api.event = FX_EVENT_STOP;

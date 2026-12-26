@@ -345,6 +345,11 @@ static int status_fields_valid(const FxZ63PixelShiftStatus *status)
 {
     return status->busy <= 1u &&
            status->merge_state <= PXS_MERGE_CANCELLED &&
+           status->busy == (status->merge_state == PXS_MERGE_RUNNING) &&
+           (!status->busy || (status->runner_present && !status->scan_active)) &&
+           (status->merge_state != PXS_MERGE_DONE ||
+            (status->runner_present && status->last_result == FX_OK && status->progress_total &&
+             status->progress_staged == status->progress_total)) &&
            status->progress_staged <= status->progress_total &&
            status->runner_present <= 1u &&
            status->scan_active <= 1u &&
@@ -686,13 +691,17 @@ static void finish_scan_reply(const FxServiceModule *api,
     if (entry.has_entry) {
         if (entry.index != px.raw_count || entry.index >= PXS_MAX_FRAMES ||
             entry.count != px.raw_count + 1u ||
-            !pxs_frame_path_valid(entry.path))
+            (!entry.bytes_low && !entry.bytes_high) || !pxs_is_nef_name(entry.path))
             goto invalid;
+        for (uint32_t i = 0u; i < px.raw_count; ++i)
+            if (text_eq(px.raw_frames[i].path, entry.path)) goto invalid;
         memcpy(px.raw_frames[entry.index].path, entry.path,
                sizeof(px.raw_frames[entry.index].path));
         px.raw_frames[entry.index].bytes =
             (uint64_t)entry.bytes_low | (uint64_t)entry.bytes_high << 32;
         px.raw_count = entry.count;
+    } else if (entry.count != px.raw_count) {
+        goto invalid;
     }
     if (entry.done) {
         if (!finish_scan())
