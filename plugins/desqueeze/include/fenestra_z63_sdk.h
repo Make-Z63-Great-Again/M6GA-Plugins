@@ -2,7 +2,7 @@
 #define FENESTRA_Z63_SDK_H
 
 /* Self-contained Z6III plugin wire ABI subset for desqueeze.
- * Aligned with M6GA-Fenestra v0.4.0-alpha.3 (z63_ext_abi.h). */
+ * Aligned with M6GA-Fenestra v0.4.0-alpha.4 (z63_ext_abi.h, port_desqueeze.h). */
 
 #include <stdint.h>
 #include "fenestra_sdk.h"
@@ -148,5 +148,38 @@ static inline FxResult fx_sdk_z63_gate_persist(FxSdkClient *c, const FxServiceMo
     uint64_t binding) {
     return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GATE_PERSIST, 0u, 0, 0u);
 }
+
+static inline FxResult fx_sdk_z63_gate_lookup(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, const char *id) {
+    char request[FX_Z63_MENU2_ID_BYTES] = {0};
+    if (!id || !id[0]) return FX_ARGUMENT;
+    for (uint32_t i = 0u; i < sizeof(request); ++i) {
+        request[i] = id[i];
+        if (!id[i]) break;
+        if (i == sizeof(request) - 1u) return FX_ARGUMENT;
+    }
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GATE_LOOKUP, 0u,
+                           request, sizeof(request));
+}
+
+/* --- camera.video.desqueeze v1 --- */
+#define FX_DESQUEEZE_BINDING "camera.video.desqueeze"
+#define FX_DESQUEEZE_VERSION 1u
+enum {
+    FX_DESQUEEZE_STATUS = 0u,
+    FX_DESQUEEZE_SET = 1u,
+    FX_DESQUEEZE_CLEAR = 2u
+};
+typedef struct {
+    uint32_t packed_rows;
+    uint32_t h265_open_allowed;
+    uint32_t reserved[2];
+} FxDesqueezeSet;
+typedef struct {
+    uint32_t active, packed_rows, policy_rows, window_rows_lo, window_rows_hi;
+    uint32_t h265_view, generation, route_status;
+} FxDesqueezeStatus;
+_Static_assert(sizeof(FxDesqueezeSet) == 16u, "camera.video.desqueeze set ABI");
+_Static_assert(sizeof(FxDesqueezeStatus) == 32u, "camera.video.desqueeze status ABI");
 
 #endif

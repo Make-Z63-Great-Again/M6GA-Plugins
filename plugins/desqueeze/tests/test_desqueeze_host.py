@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -84,6 +85,63 @@ int main(void) {
 """
 
 
+MODULE_TEST_C = r"""
+#include "module.c"
+#include <assert.h>
+#include <string.h>
+
+/* Replay the Port's v2 choice event (action 1), without a fixed feature code. */
+static void exercise(int stop, int invalid_status) {
+    FxServiceExchange x = {0};
+    FxServiceModule api = {.service_abi=FX_SERVICE_ABI, .exchange=&x, .owner=1u,
+                           .generation=1u, .event=FX_EVENT_TICK};
+    api.base.abi = FX_ABI; api.base.bytes = sizeof api;
+    desq = (DesqRuntime){0};
+    int selected = 0, applied = 0, closed = 0;
+    for (unsigned i=0; i<60; ++i) {
+        api.time_ms += 100u;
+        assert(fenestra_module_entry(&api.base) == 0);
+        FxServiceRequest *q = &x.request;
+        if (q->sequence == x.reply.sequence) continue;
+        FxServiceReply *r = &x.reply;
+        *r = (FxServiceReply){.sequence=q->sequence, .result=FX_OK};
+        if (q->arg[0] == FX_BIND_OPEN) {
+            const char *name = (const char *)q->data;
+            if (!strcmp(name, "z63.menu")) r->value[0] = 1;
+            else if (!strcmp(name, "z63.gate")) r->value[0] = 2;
+            else { assert(selected && !strcmp(name,"camera.video.desqueeze")); r->value[0] = 3; }
+        } else if (q->arg[0] == FX_BIND_CLOSE) {
+            assert(q->arg[1] == 3 && applied); closed++; break;
+        } else if (q->arg[1] == 2) {
+            if (q->arg[2] == FX_Z63_GATE_LOOKUP) r->result = FX_EMPTY;
+            else { assert(q->arg[2] == FX_Z63_GATE_GET); r->value[1] = !applied || stop || invalid_status; }
+        } else if (q->arg[1] == 1) {
+            if (q->arg[2] == 512u + FX_Z63_MENU2_REGISTER) r->value[0] = 11;
+            if (q->arg[2] == 512u + FX_Z63_MENU2_EVENT) {
+                if (!selected) {
+                    FxZ63Menu2Event ev = {11u, 1u, 2u, 0u};
+                    r->bytes = sizeof ev; memcpy(r->data, &ev, sizeof ev); selected = 1;
+                } else r->result = FX_EMPTY;
+            }
+        } else {
+            assert(q->arg[1] == 3 && q->arg[2] == FX_DESQUEEZE_SET && !applied);
+            FxDesqueezeSet req;
+            assert(q->bytes == sizeof req); memcpy(&req, q->data, sizeof req);
+            uint32_t expected;
+            assert(fx_z63_desq_pack_selection(150,534,114,568,&expected));
+            assert(req.packed_rows == expected && !req.h265_open_allowed);
+            FxDesqueezeStatus st = {.active=1u,.packed_rows=expected};
+            r->bytes = invalid_status ? 4u : sizeof st; memcpy(r->data, &st, sizeof st);
+            applied++;
+            if (stop) api.event = FX_EVENT_STOP;
+        }
+    }
+    assert(selected && applied == 1 && closed == 1);
+}
+int main(void) { exercise(0,0); exercise(1,0); exercise(0,1); return 0; }
+"""
+
+
 class DesqueezeHostTests(unittest.TestCase):
     def test_manifest_and_readme_valid(self) -> None:
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -107,18 +165,27 @@ class DesqueezeHostTests(unittest.TestCase):
         )
 
     def test_policy_on_host(self) -> None:
+        self.compile_and_run(POLICY_TEST_C)
+
+    def test_module_choice_and_rollback(self) -> None:
+        sdk = os.environ.get("FENESTRA_SDK_DIR")
+        if not sdk:
+            self.skipTest("FENESTRA_SDK_DIR not set")
+        self.compile_and_run(MODULE_TEST_C, f"-I{Path(sdk) / 'include'}", f"-I{PLUGIN_DIR / 'src'}")
+
+    def compile_and_run(self, source: str, *flags: str) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
         if not cc:
             self.skipTest("no host C compiler available")
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
             driver = tdir / "driver.c"
-            driver.write_text(POLICY_TEST_C, encoding="utf-8")
+            driver.write_text(source, encoding="utf-8")
             exe = tdir / "desqueeze_test.exe"
             comp = subprocess.run(
                 [
                     cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
-                    f"-I{PLUGIN_DIR / 'include'}",
+                    f"-I{PLUGIN_DIR / 'include'}", *flags,
                     str(PLUGIN_DIR / "src/desqueeze_policy.c"),
                     str(driver),
                     "-o", str(exe),
@@ -128,7 +195,8 @@ class DesqueezeHostTests(unittest.TestCase):
             self.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
             run = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
-            self.assertIn("DESQUEEZE HOST TESTS PASS", run.stdout)
+            if source == POLICY_TEST_C:
+                self.assertIn("DESQUEEZE HOST TESTS PASS", run.stdout)
 
 
 if __name__ == "__main__":

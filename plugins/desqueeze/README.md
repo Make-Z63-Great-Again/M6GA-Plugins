@@ -1,9 +1,9 @@
 # 变形反挤压监看（desqueeze）
 
-Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默认关闭。策略计算保留在 WLM 内，运行时通过 `z63.menu` 与 `z63.gate` 服务接线。
+Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默认关闭。插件计算裁剪行，通过 `camera.video.desqueeze` v1 应用到监看画面。
 
 > [!IMPORTANT]
-> 本插件在首次发布前已从主线 Port（`M6GA-Fenestra` v0.4.0-alpha.3 `99d60bb3`）移除，需配合 `thin-all-20261223` 或后续重新合入相应变形监看路由与 `Z63_FEATURE_DESQUEEZE` 门控服务的 Port 使用。
+> 需要提供反挤压服务和相应监看路由的 Port。服务不可用或未确认所选倍率时回到关闭状态。
 
 ## 维护者
 
@@ -12,32 +12,34 @@ Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 编译底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
-- 运行时依赖：`thin-all-20261223` 或后续重新合入相应服务的 Port
-- 依赖服务：`service:z63.menu` v1/v2、`service:z63.gate` v1（目录码 `23u`）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 依赖服务：`service:z63.menu` v1/v2、`service:z63.gate` v1、`service:camera.video.desqueeze` v1
 - 冲突插件：无
-- 闪存 / NVM：不写入；不含固件地址、路由汇编或直接卡 I/O，仅在已就绪后经 `z63.gate PERSIST` 持久化门控。
-- 兼容性说明：`M6GA-Fenestra` v0.4.0-alpha.3 的 `z63_ext_abi.h` 特性目录已不含 `Z63_FEATURE_DESQUEEZE`（目录码 `23u`），且主线已移除 `desqueeze_routes.S` 钩子。
+- 倍率仅在当前会话生效，不写卡或闪存。按名称查询独立开关，Port 明确返回无此目录项时读取总开关，仍须手动选择倍率。
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/desqueeze.wlm`
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/desq.wlm`。独立构建仍生成 `desqueeze.wlm`。
 - 默认状态：关闭（`switch.default=false`，`always_keep=true`）。
 - 菜单位置：设定 -> 扩展功能 -> 视频功能 -> **变形镜头监看**（`cat_video`，`order: 30`）。
 - 核心策略（`include/desqueeze_policy.h` + `src/desqueeze_policy.c`）：
   - 支持倍率：关闭、`1.25x`、`1.30x`、`1.33x`、`1.50x`、`1.60x`、`1.80x`、`2.00x`（菜单当前暴露 关 / `1.33x` / `1.5x` / `2.0x` 四档选项）。
   - 居中偶数行裁剪（普通 `54..630` 与整窗 `0..682`）、`shown <-> native` 坐标/高度圆整映射与钳位、AF lit 点等比缩放及变化掩码去重。
   - 将普通/整窗偶数行压缩进 32 位选择值（7/9/7/9 位），作用域严格限制在后屏 LCD（output 0、class 1、1024 宽、`54..630` 行）。
-- 停用与回滚：退出时关闭门控、在已确认就绪时持久化并注销菜单行；也可保持开关关闭或重命名为 `desqueeze.wlm.disabled`。
+- 选「关」、关闭总开关或退出插件时释放独占监看服务，由 Port 恢复原画面。重新开启后需再选倍率。
 
 ## 测试记录
 
 - 清单校验：`python -B scripts/build_plugin.py desqueeze`（通过）
-- 编译产物：`python -B scripts/build_plugin.py desqueeze --compile`（通过，`desqueeze.wlm` 9,484 B，portable EL0，`required=0x310000`）
-- 宿主机测试：`python -B -m unittest discover -s plugins/desqueeze/tests -v`（通过，2/2）
-- 真机验证：未验证（需配合含变形反挤压路由与目录码 `23u` 门控的 Port）。
+- 编译产物：`python -B scripts/build_plugin.py desqueeze --compile`（通过，portable EL0，`required=0x310000`）
+- 宿主机测试：`python -B -m unittest discover -s plugins/desqueeze/tests -v`（设置 `FENESTRA_SDK_DIR` 后含菜单、倍率下发与关闭回滚模拟）。
+- 真机验证：未验证，待确认监看倍率和关闭恢复。
 
 ## 更新日志
+
+### 未发布
+
+- 修复选择倍率后只更新菜单、未发送裁剪行的问题。校验返回状态和行值，失败、停用或停止时释放监看服务。
 
 ### v0.1.0 (2026-12-26)
 
