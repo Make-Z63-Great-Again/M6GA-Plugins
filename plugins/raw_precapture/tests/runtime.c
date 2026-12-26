@@ -47,12 +47,12 @@ static void scenario(unsigned stop) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "raw_precapture"));
                 if (i < 12) r.result = FX_EMPTY;
-                else r.value[0] = 36; /* Deliberately different from the old fixed code. */
+                else r.value[0] = 39; /* Deliberately different from the old fixed code. */
             } else if (op == FX_Z63_GATE_PERSIST) ++saves;
             else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(g.id_code == 36);
+                assert(g.id_code == 39);
                 if (op == FX_Z63_GATE_GET) r.value[0] = gate;
                 else { assert(op == FX_Z63_GATE_SET && rows && g.value != gate); gate = g.value; }
             }
