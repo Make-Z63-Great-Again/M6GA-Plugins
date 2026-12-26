@@ -249,7 +249,17 @@ static uint32_t level_menu_value(void)
 
 static uint32_t level_menu_visible(void)
 {
-    return runtime.gate_on ? 1u : 0u;
+    /* Keep slot.visible = 1 so Port's 2/0x117 page always collects the row even
+     * when toggled while staying on 0x117; Port hides it via fx_z63_nlog_nr_menu_level. */
+    return 1u;
+}
+
+static int level_menu_prereg_ok(void)
+{
+    /* Only pre-register once the Port proved feature code 40, gate value is
+     * ready, and the gate row is registered. Older Ports must never show it. */
+    return m2.menu_open && m2.menu_binding &&
+           m2.feature_code == 40u && m2.value_ready && m2.row_registered;
 }
 
 static uint32_t level_menu_enabled(void)
@@ -1116,19 +1126,27 @@ static void step_normal(const FxServiceModule *api)
                 return;
             runtime.menu_due = deadline(api, 300u);
         }
-        if (m2.menu_open && m2.menu_binding && runtime.level_registered &&
-            runtime.level_shown_valid &&
-            (runtime.level_vis_shown != 0u || runtime.level_en_shown != 0u) &&
+        if (level_menu_prereg_ok() && !runtime.level_registered &&
             runtime.level_menu_due <= now) {
+            if (submit_level_menu_reg(api))
+                return;
+            runtime.level_menu_due = deadline(api, 1000u);
+            return;
+        }
+        if (m2.menu_open && m2.menu_binding && runtime.level_registered &&
+            runtime.level_menu_due <= now &&
+            (!runtime.level_shown_valid ||
+             runtime.level_vis_shown != 1u || runtime.level_en_shown != 0u)) {
             if (submit_level_menu_upd(api))
                 return;
             runtime.level_menu_due = deadline(api, NLOG_NR_RETRY_MS);
+            return;
         }
         /* Closing the NR lease also removes its active frame policy. */
         close_next_binding(api);
         return;
     }
-    if (m2.menu_open && m2.menu_binding && !runtime.level_registered &&
+    if (level_menu_prereg_ok() && !runtime.level_registered &&
         runtime.level_menu_due <= now) {
         if (submit_level_menu_reg(api))
             return;

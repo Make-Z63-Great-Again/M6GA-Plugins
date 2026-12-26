@@ -18,7 +18,8 @@ static void scenario(unsigned test) {
     unsigned probes = 0, formats = 0, tones = 0, disarmed = 0, closed = 0;
     unsigned sequence = 0, refused = 0, grace = 0;
     unsigned level_reg = 0, level_unreg = 0, level_ev_sent = 0;
-    for (uint32_t i = 0; i < 300; ++i) {
+    unsigned level_en_on = 0, level_en_off = 0, gate_step = 0;
+    for (uint32_t i = 0; i < (test == 11 ? 600u : 300u); ++i) {
         if (api.event == FX_EVENT_STOP) {
             if (++grace > 16u) break;
             ++api.time_ms;
@@ -52,12 +53,17 @@ static void scenario(unsigned test) {
         } else if (q->arg[1] == 1u) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "item51.nlog_nr"));
-                r.value[0] = 40u;
+                r.value[0] = (test == 12) ? 38u : 40u;
             } else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(op == FX_Z63_GATE_GET && g.id_code == 40u);
-                r.value[0] = !(test == 6 && changed);
+                assert(op == FX_Z63_GATE_GET && g.id_code == ((test == 12) ? 38u : 40u));
+                if (test == 11) {
+                    if (gate_step == 0 && level_reg) gate_step = 1;
+                    r.value[0] = (gate_step == 1 || gate_step == 3) ? 1u : 0u;
+                } else {
+                    r.value[0] = !(test == 6 && changed);
+                }
             }
         } else if (q->arg[1] == 2u) {
             if (op == 512u + FX_Z63_MENU2_REGISTER) {
@@ -65,9 +71,12 @@ static void scenario(unsigned test) {
                 assert(q->bytes == sizeof(row));
                 memcpy(&row, q->data, sizeof(row));
                 if (!strcmp(row.id, "nlog_nr.level")) {
+                    assert(test != 12);
                     assert(row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
                     assert(row.control == FX_Z63_MENU2_CONTROL_CHOICE);
                     assert(row.option_count == 4u && row.value < 4u);
+                    assert(row.visible == 1u);
+                    if (test == 11) assert(gate_step == 0 && row.enabled == 0u);
                     ++level_reg;
                     r.value[0] = 8u;
                 } else {
@@ -84,7 +93,22 @@ static void scenario(unsigned test) {
                     FxZ63Menu2Update upd;
                     assert(q->bytes == sizeof(upd));
                     memcpy(&upd, q->data, sizeof(upd));
-                    if (upd.handle == 8u) assert(upd.value < 4u);
+                    if (upd.handle == 8u) {
+                        assert(upd.value < 4u && upd.visible == 1u);
+                        if (test == 11) {
+                            if (gate_step == 1 && upd.enabled == 1u) {
+                                ++level_en_on;
+                                gate_step = 2;
+                            } else if (gate_step == 2 && upd.enabled == 0u) {
+                                ++level_en_off;
+                                gate_step = 3;
+                            } else if (gate_step == 3 && upd.enabled == 1u) {
+                                ++level_en_on;
+                                gate_step = 4;
+                                api.event = FX_EVENT_STOP;
+                            }
+                        }
+                    }
                 }
                 if (changed && test == 0) {
                     api.event = FX_EVENT_STOP;
@@ -156,11 +180,20 @@ static void scenario(unsigned test) {
             if (test != 10 && !requests++) r.value[0] = 3u;
             else r.result = FX_EMPTY;
         }
-        if (changed && api.event != FX_EVENT_STOP && (test == 7 || (test >= 8 && q->arg[1] == 2))) {
+        if (changed && api.event != FX_EVENT_STOP && (test == 7 || (test >= 8 && test <= 10 && q->arg[1] == 2))) {
             api.event = FX_EVENT_STOP;
             r = (FxServiceReply){0}; /* STOP replaces a pending service or gate-client reply. */
         }
         ex.reply = r;
+    }
+    if (test == 12) {
+        assert(!level_reg && !level_unreg);
+        return;
+    }
+    if (test == 11) {
+        assert(level_reg == 1u && level_unreg == 1u &&
+               level_en_on == 2u && level_en_off == 1u && gate_step == 4);
+        return;
     }
     assert(probes && level == 2u);
     if (!test) assert(changed && restores == 2u && reads == 2u && closed == 3u && level_reg == 1u && level_unreg == 1u);
@@ -172,6 +205,6 @@ static void scenario(unsigned test) {
 }
 
 int main(void) {
-    for (unsigned test = 0; test <= 10; ++test) scenario(test);
+    for (unsigned test = 0; test <= 12; ++test) scenario(test);
     return 0;
 }
