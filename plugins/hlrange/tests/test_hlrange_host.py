@@ -78,7 +78,7 @@ HOST_DRIVER_C = r"""
 #include <string.h>
 #include "module.c"
 
-static int g_has_cfg, g_open_ok, g_fail_set, g_sleeps, g_sleep_limit;
+static int g_has_cfg, g_open_ok, g_fail_set, g_fail_save, g_sleeps, g_sleep_limit;
 static uint32_t g_fail_reason, g_press[ROWS], g_now_ms;
 static uint32_t g_seq_row, g_seq_count;
 static char g_cfg[16], g_rows[ROWS][128];
@@ -94,7 +94,7 @@ static void reset_env(void) {
     memset(&g_reply, 0, sizeof(g_reply));
     port = 0u;
     now = (HighlightStatus){.reason = HIGHLIGHT_FAILED};
-    g_has_cfg = 0; g_open_ok = 1; g_fail_set = 0;
+    g_has_cfg = 0; g_open_ok = 1; g_fail_set = g_fail_save = 0;
     g_fail_reason = HIGHLIGHT_READY;
     g_sleeps = 0; g_sleep_limit = 0; g_now_ms = 1000u;
     g_seq_row = 0u; g_seq_count = 0u;
@@ -158,6 +158,7 @@ int fxh_load(const char *path, void *buf, uint32_t cap) {
 }
 int fxh_save(const char *path, const void *buf, uint32_t len) {
     assert(strcmp(path, "HLRANGE.CFG") == 0 && len < sizeof(g_cfg));
+    if (g_fail_save) return -1;
     memcpy(g_cfg, buf, len);
     g_cfg[len] = '\0';
     g_has_cfg = 1;
@@ -197,17 +198,34 @@ int main(void) {
     assert(fenestra_module_entry(&base) == 0);
     assert(g_last_extra == 12);
     assert(strcmp(g_cfg, "+12\r\n") == 0);
+    strcpy(g_cfg, "+02"); assert(load() == 2);
+    strcpy(g_cfg, "-12\n"); assert(load() == -12);
+    strcpy(g_cfg, "+120"); assert(load() == 0);
+    strcpy(g_cfg, "-04\r\nextra"); assert(load() == 0);
+
+    reset_env();
+    g_fail_save = 1;
+    g_sleep_limit = 2; g_seq_row = ROW_MORE; g_seq_count = 1u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_last_extra == 2 && !g_has_cfg);
+    assert(strstr(g_rows[ROW_STATE], "未保存"));
 
     /* taken & missing service */
     reset_env();
     g_fail_set = 1; g_fail_reason = HIGHLIGHT_TAKEN;
+    g_has_cfg = 1; strcpy(g_cfg, "+04\r\n");
+    g_sleep_limit = 2; g_seq_row = ROW_MORE; g_seq_count = 1u;
     assert(fenestra_module_entry(&base) == 0);
     assert(strcmp(g_rows[ROW_STATE], "状态: 已被占用, 未安装") == 0);
+    assert(strcmp(g_cfg, "+04\r\n") == 0);
+    assert(strcmp(g_rows[ROW_EXTRA], "状态: 额外 0 (原厂)") == 0);
 
     reset_env();
     g_open_ok = 0;
+    g_sleep_limit = 2; g_seq_row = ROW_LESS; g_seq_count = 1u;
     assert(fenestra_module_entry(&base) == 0);
     assert(strcmp(g_rows[ROW_STATE], "状态: 需要新版 Port") == 0);
+    assert(!g_has_cfg);
 
     printf("HLRANGE HOST TESTS PASS\n");
     return 0;

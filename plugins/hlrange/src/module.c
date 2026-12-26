@@ -22,14 +22,15 @@ static HighlightStatus now = {.reason = HIGHLIGHT_FAILED};
 static int ask(uint32_t op, const void *data, uint32_t bytes)
 {
     const FxServiceReply *r;
-    if (fxh_call(port, op, data, bytes, &r) != FX_OK || r->bytes < sizeof now) return 0;
+    if (fxh_call(port, op, data, bytes, &r) != FX_OK || r->bytes != sizeof now) return 0;
     for (uint32_t i = 0; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
     return 1;
 }
 static int set(int32_t extra)
 {
     const HighlightSet q = {extra, 0u};
-    if (ask(HIGHLIGHT_SET, &q, (uint32_t)sizeof q)) return now.extra == extra;
+    if (ask(HIGHLIGHT_SET, &q, (uint32_t)sizeof q))
+        return !now.reserved && now.reason == HIGHLIGHT_READY && now.extra == extra;
     (void)ask(HIGHLIGHT_STATUS, 0, 0u);       /* for the reason */
     return 0;
 }
@@ -37,16 +38,18 @@ static int set(int32_t extra)
 static int32_t load(void)
 {
     char b[8];
-    if (fxh_load("HLRANGE.CFG", b, sizeof b) < 3 || (b[0] != '+' && b[0] != '-')) return 0;
+    const int n = fxh_load("HLRANGE.CFG", b, sizeof b);
+    if (n != 3 && !(n == 4 && b[3] == '\n') && !(n == 5 && b[3] == '\r' && b[4] == '\n')) return 0;
+    if (b[0] != '+' && b[0] != '-') return 0;
     if (b[1] < '0' || b[1] > '9' || b[2] < '0' || b[2] > '9') return 0;
     const int32_t v = (b[1] - '0') * 10 + (b[2] - '0');
     return v > FURTHEST || v % STEP ? 0 : b[0] == '-' ? -v : v;
 }
-static void save(int32_t v)
+static int save(int32_t v)
 {
     const int32_t m = v < 0 ? -v : v;
     const char b[5] = {v < 0 ? '-' : '+', (char)('0' + m / 10), (char)('0' + m % 10), '\r', '\n'};
-    (void)fxh_save("HLRANGE.CFG", b, 5);
+    return fxh_save("HLRANGE.CFG", b, sizeof b) == 0;
 }
 
 /* "-1 1/3" */
@@ -60,7 +63,7 @@ static char *ev(char *o, int32_t sixths)
     return fxh_put(o, part[m % 6u]);
 }
 
-static void show(int32_t extra, int ok)
+static void show(int32_t extra, int ok, int saved)
 {
     char t[64];                               /* the camera's menu shows twelve characters of a value */
     if (extra) fxh_put(ev(fxh_put(t, "状态: 额外 "), extra), " EV"); else fxh_put(t, "状态: 额外 0 (原厂)");
@@ -70,6 +73,7 @@ static void show(int32_t extra, int ok)
     fxh_row(ROW_ZERO, "恢复为 0");
     if (!port) fxh_row(ROW_STATE, "状态: 需要新版 Port");
     else if (!ok) fxh_row(ROW_STATE, now.reason == HIGHLIGHT_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
+    else if (!saved) fxh_row(ROW_STATE, "状态: 设置未保存");
     else if (now.photo == HIGHLIGHT_NO && now.video == HIGHLIGHT_NO) fxh_row(ROW_STATE, "状态: 未选择高光测光");
     else if (!now.updates) fxh_row(ROW_STATE, "状态: 等待测光");
     else {
@@ -84,12 +88,14 @@ static void body(void)
     int32_t extra = load();
     (void)fxh_open_service(HIGHLIGHT_NAME, HIGHLIGHT_VERSION, &port);
     int ok = port && set(extra);
+    int saved = 1;
+    if (!ok) extra = 0;
     fxh_log_num("port ", port != 0u);
     fxh_log_num("reason ", now.reason);
     fxh_log_num("sixths ", (uint64_t)(extra < 0 ? -extra : extra));
     fxh_log_num("negative ", extra < 0);
     fxh_log_save();
-    show(extra, ok);
+    show(extra, ok, saved);
     (void)fxh_rows_show();
     uint32_t seen[ROWS], looked = fxh_ms();
     for (uint32_t r = 0; r < ROWS; ++r) seen[r] = fxh_presses(r);
@@ -104,13 +110,14 @@ static void body(void)
             }
         if (extra != was) {
             ok = port && set(extra);
-            save(extra);
-            show(extra, ok);
+            if (ok) saved = save(extra);
+            else extra = was;
+            show(extra, ok, saved);
         } else if (ok && fxh_ms() - looked >= 1000u) {
             const HighlightStatus old = now;
             looked = fxh_ms();
             if (ask(HIGHLIGHT_STATUS, 0, 0u) && (old.camera != now.camera || old.total != now.total ||
-                old.photo != now.photo || old.video != now.video || !old.updates != !now.updates)) show(extra, ok);
+                old.photo != now.photo || old.video != now.video || !old.updates != !now.updates)) show(extra, ok, saved);
         }
     }
 }
