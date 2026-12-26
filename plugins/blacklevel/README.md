@@ -13,13 +13,13 @@ Nikon Z6III C2.01 黑电平快慢稳定序列与静态照片黑电平（Stills b
 - 依赖服务：`service:camera.sensor.black_level` v1、`service:z63.menu` v1/v2
 - 冲突插件：无（独占 `camera.sensor.black_level` 策略绑定）
 - 闪存 / NVM：不写入；不含固件地址、路由汇编或卡 I/O
-- 菜单兼容性：已从 `CAT_VIDEO` 恢复为 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`（槽位 12，对应监看页 `0x193` 第 29 行 `monitor_native_pages.c`）；待 Port 侧完成 `monitor_native_pages.c` 与 `z63_menu2_place_slots()` 接线后真机验收。
+- 菜单兼容性：插件仍使用槽位 12（`FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`）；Port `0f138134` 已将该槽位标记为 `FX_Z63_MENU_PLACE_RETIRED_12`，并在 `z63_menu_svc.c` 与 `native_menus/menu2_projection.c` 中保留对原厂监看页 `2/0x193` 的兼容投影，待真机验收或后续迁出。
 
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/blklvl.wlm`。独立构建仍生成 `blacklevel.wlm`。
 - 默认状态：关闭（`switch.default=false`），关闭时不向传感器发送快/慢稳定包。
-- 菜单位置：`FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`（原厂监看菜单 `0x193` 第 29 行 `黑电平静态`）；遵守 `AGENTS.md` §0，不再挂入扩展功能「视频」分类页。
+- 菜单位置：槽位 12（`FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`，Port `0f138134` 中标为 `FX_Z63_MENU_PLACE_RETIRED_12` 并在原厂监看菜单 `2/0x193` 兼容投影 `黑电平静态`）；遵守 `AGENTS.md` §0，不再挂入扩展功能「视频」分类页。
 - 策略规则（`include/blacklevel_policy.h` + `src/blacklevel_policy.c`）：
   - 有效模式范围为 `8..16`；`publish`、`pass`、`start` 要求 `inhibit == 0`。
   - `gain`：启用且原厂调用成功时发送 fast 包（`0x81 0x28 0x30 0x08`）。

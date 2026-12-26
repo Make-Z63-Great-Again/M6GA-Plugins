@@ -53,6 +53,10 @@ typedef enum {
     NLOG_NR_CALL_MENU_SHOW,
     NLOG_NR_CALL_MENU_UNREGISTER,
     NLOG_NR_CALL_MENU_DISPATCH,
+    NLOG_NR_CALL_LEVEL_MENU_REG,
+    NLOG_NR_CALL_LEVEL_MENU_UPD,
+    NLOG_NR_CALL_LEVEL_MENU_POLL,
+    NLOG_NR_CALL_LEVEL_MENU_UNREG,
     NLOG_NR_CALL_LEVEL_READ,
     NLOG_NR_CALL_LOG_DETECT,
     NLOG_NR_CALL_FILE_TYPE,
@@ -87,6 +91,14 @@ typedef struct {
     uint32_t menu_handle;
     int menu_registered;
     int menu_visible;
+    uint32_t level_handle;
+    int level_registered;
+    uint32_t level_shown;
+    uint32_t level_vis_shown;
+    uint32_t level_en_shown;
+    int level_shown_valid;
+    uint64_t level_menu_due;
+    uint64_t level_poll_due;
     int gate_on;
     uint32_t desired_tier;
     int desired_valid;
@@ -217,6 +229,87 @@ static int submit_menu_dispatch(const FxServiceModule *api)
                          runtime.menu_handle, runtime.menu_event,
                          runtime.menu_value),
                      NLOG_NR_CALL_MENU_DISPATCH);
+}
+
+static void fill_nr_level_options(uint16_t out[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16])
+{
+    static const uint16_t *const k_opts[NLOG_NR_TIER_COUNT] = {
+        u"关闭", u"低", u"标准", u"高",
+    };
+    for (uint32_t i = 0u; i < NLOG_NR_TIER_COUNT; ++i)
+        mm2_copy_u16(out[i], FX_Z63_MENU2_OPTION_UTF16, k_opts[i]);
+}
+
+static uint32_t level_menu_value(void)
+{
+    if (runtime.native_valid && runtime.native_level < NLOG_NR_TIER_COUNT)
+        return runtime.native_level;
+    return NLOG_NR_TIER_OFF;
+}
+
+static uint32_t level_menu_visible(void)
+{
+    return runtime.gate_on ? 1u : 0u;
+}
+
+static uint32_t level_menu_enabled(void)
+{
+    return (runtime.gate_on && runtime.wire_sent && runtime.sent_plan.active &&
+            runtime.native_valid && nlog_nr_active(&runtime.policy)) ? 1u : 0u;
+}
+
+static int submit_level_menu_reg(const FxServiceModule *api)
+{
+    FxZ63Menu2Row row;
+    mm2_zero(&row, (uint32_t)sizeof(row));
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    mm2_copy_id(row.id, "nlog_nr.level");
+    row.place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE;
+    row.order = 21;
+    row.control = FX_Z63_MENU2_CONTROL_CHOICE;
+    mm2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"N-Log 降噪档位");
+    mm2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"N-Log NR level");
+    mm2_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"调节 N-Log 高感降噪强度，仅 N-Log 有效。");
+    mm2_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"N-Log high ISO NR level.");
+    fill_nr_level_options(row.options);
+    row.option_count = NLOG_NR_TIER_COUNT;
+    row.value = level_menu_value();
+    row.visible = level_menu_visible();
+    row.enabled = level_menu_enabled();
+    return submitted(fx_sdk_z63_menu2_register(&runtime.client, api,
+                                               m2.menu_binding, &row),
+                     NLOG_NR_CALL_LEVEL_MENU_REG);
+}
+
+static int submit_level_menu_upd(const FxServiceModule *api)
+{
+    FxZ63Menu2Update upd;
+    mm2_zero(&upd, (uint32_t)sizeof(upd));
+    upd.handle = runtime.level_handle;
+    upd.value = level_menu_value();
+    upd.visible = level_menu_visible();
+    upd.enabled = level_menu_enabled();
+    fill_nr_level_options(upd.options);
+    return submitted(fx_sdk_z63_menu2_update(&runtime.client, api,
+                                             m2.menu_binding, &upd),
+                     NLOG_NR_CALL_LEVEL_MENU_UPD);
+}
+
+static int submit_level_menu_poll(const FxServiceModule *api)
+{
+    return submitted(fx_sdk_z63_menu2_event(&runtime.client, api,
+                                            m2.menu_binding, runtime.level_handle),
+                     NLOG_NR_CALL_LEVEL_MENU_POLL);
+}
+
+static int submit_level_menu_unreg(const FxServiceModule *api)
+{
+    const uint32_t request[2] = {runtime.level_handle, 0u};
+    return submitted(fx_sdk_z63_menu2(&runtime.client, api, m2.menu_binding,
+                                      FX_Z63_MENU2_UNREGISTER,
+                                      request, (uint32_t)sizeof(request)),
+                     NLOG_NR_CALL_LEVEL_MENU_UNREG);
 }
 
 static int submit_get(const FxServiceModule *api, uint32_t key, nlog_nr_call call)
@@ -548,8 +641,22 @@ static void handle_reply(const FxServiceModule *api,
         done != NLOG_NR_CALL_CONFIGURE &&
         done != NLOG_NR_CALL_CLOSE &&
         done != NLOG_NR_CALL_MENU_UNREGISTER &&
+        done != NLOG_NR_CALL_LEVEL_MENU_UNREG &&
         done != NLOG_NR_CALL_NR_RESTORE &&
         done != NLOG_NR_CALL_RESTORE_VERIFY) {
+        runtime.wait_until = api->time_ms;
+        return;
+    }
+
+    if (reply->result == FX_STALE &&
+        (done == NLOG_NR_CALL_LEVEL_MENU_REG ||
+         done == NLOG_NR_CALL_LEVEL_MENU_UPD ||
+         done == NLOG_NR_CALL_LEVEL_MENU_POLL ||
+         done == NLOG_NR_CALL_LEVEL_MENU_UNREG)) {
+        runtime.level_registered = 0;
+        runtime.level_handle = 0u;
+        runtime.level_shown_valid = 0;
+        runtime.level_menu_due = deadline(api, NLOG_NR_RETRY_MS);
         runtime.wait_until = api->time_ms;
         return;
     }
@@ -706,6 +813,58 @@ static void handle_reply(const FxServiceModule *api,
             runtime.menu_visible = 0;
             runtime.menu_handle = 0u;
         }
+        runtime.wait_until = api->time_ms;
+        break;
+    case NLOG_NR_CALL_LEVEL_MENU_REG:
+        if (reply->result == (uint32_t)FX_OK &&
+            reply->value[0] != 0u && reply->value[0] <= UINT32_MAX) {
+            runtime.level_handle = (uint32_t)reply->value[0];
+            runtime.level_registered = 1;
+            runtime.level_shown = level_menu_value();
+            runtime.level_vis_shown = level_menu_visible();
+            runtime.level_en_shown = level_menu_enabled();
+            runtime.level_shown_valid = 1;
+            runtime.level_menu_due = 0u;
+            runtime.level_poll_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+        } else {
+            runtime.level_registered = 0;
+            runtime.level_handle = 0u;
+            runtime.level_shown_valid = 0;
+            runtime.level_menu_due = deadline(api, 1000u);
+        }
+        runtime.wait_until = api->time_ms;
+        break;
+    case NLOG_NR_CALL_LEVEL_MENU_UPD:
+        if (reply->result == (uint32_t)FX_OK) {
+            runtime.level_shown = level_menu_value();
+            runtime.level_vis_shown = level_menu_visible();
+            runtime.level_en_shown = level_menu_enabled();
+            runtime.level_shown_valid = 1;
+        } else {
+            runtime.level_shown_valid = 0;
+            runtime.level_menu_due = deadline(api, NLOG_NR_RETRY_MS);
+        }
+        runtime.wait_until = api->time_ms;
+        break;
+    case NLOG_NR_CALL_LEVEL_MENU_POLL: {
+        FxServiceReply rcopy = *reply;
+        FxZ63Menu2Event event;
+        if (fx_sdk_z63_menu2_take_event(&rcopy, &event) == FX_OK &&
+            event.handle == runtime.level_handle && !event.reserved &&
+            (event.event == 1u || event.event == FX_Z63_MENU2_CONTROL_CHOICE) &&
+            event.value < NLOG_NR_TIER_COUNT) {
+            (void)select_tier(event.value);
+            runtime.level_poll_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+        } else {
+            runtime.level_poll_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+        }
+        runtime.wait_until = api->time_ms;
+        break;
+    }
+    case NLOG_NR_CALL_LEVEL_MENU_UNREG:
+        runtime.level_registered = 0;
+        runtime.level_handle = 0u;
+        runtime.level_shown_valid = 0;
         runtime.wait_until = api->time_ms;
         break;
     case NLOG_NR_CALL_LEVEL_READ:
@@ -957,8 +1116,34 @@ static void step_normal(const FxServiceModule *api)
                 return;
             runtime.menu_due = deadline(api, 300u);
         }
+        if (m2.menu_open && m2.menu_binding && runtime.level_registered &&
+            runtime.level_shown_valid &&
+            (runtime.level_vis_shown != 0u || runtime.level_en_shown != 0u) &&
+            runtime.level_menu_due <= now) {
+            if (submit_level_menu_upd(api))
+                return;
+            runtime.level_menu_due = deadline(api, NLOG_NR_RETRY_MS);
+        }
         /* Closing the NR lease also removes its active frame policy. */
         close_next_binding(api);
+        return;
+    }
+    if (m2.menu_open && m2.menu_binding && !runtime.level_registered &&
+        runtime.level_menu_due <= now) {
+        if (submit_level_menu_reg(api))
+            return;
+        runtime.level_menu_due = deadline(api, 1000u);
+        return;
+    }
+    if (m2.menu_open && m2.menu_binding && runtime.level_registered &&
+        runtime.level_menu_due <= now &&
+        (!runtime.level_shown_valid ||
+         runtime.level_shown != level_menu_value() ||
+         runtime.level_vis_shown != level_menu_visible() ||
+         runtime.level_en_shown != level_menu_enabled())) {
+        if (submit_level_menu_upd(api))
+            return;
+        runtime.level_menu_due = deadline(api, NLOG_NR_RETRY_MS);
         return;
     }
     if (!runtime.tone_open) {
@@ -1053,6 +1238,15 @@ static void step_normal(const FxServiceModule *api)
         schedule(api, 50u);
         return;
     }
+    if (!runtime.apply_requested && m2.menu_open && m2.menu_binding &&
+        runtime.level_registered && runtime.level_poll_due <= now) {
+        if (submit_level_menu_poll(api)) {
+            runtime.level_poll_due = deadline(api, NLOG_NR_REQUEST_POLL_MS);
+            return;
+        }
+        runtime.level_poll_due = deadline(api, NLOG_NR_BUSY_RETRY_MS);
+        return;
+    }
 
     if (!runtime.desired_valid) {
         runtime.desired_tier =
@@ -1093,6 +1287,12 @@ static void step_stop(const FxServiceModule *api)
         return;
     if (runtime.nr_open || runtime.log_open || runtime.tone_open) {
         close_next_binding(api);
+        return;
+    }
+    if (runtime.level_registered && m2.menu_open && m2.menu_binding) {
+        if (submit_level_menu_unreg(api))
+            return;
+        schedule(api, 100u);
         return;
     }
     if (runtime.menu_registered) {

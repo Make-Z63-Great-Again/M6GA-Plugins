@@ -17,6 +17,7 @@ static void scenario(unsigned test) {
     uint32_t level = 2u, active = 0, changed = 0, restores = 0, reads = 0, requests = 0;
     unsigned probes = 0, formats = 0, tones = 0, disarmed = 0, closed = 0;
     unsigned sequence = 0, refused = 0, grace = 0;
+    unsigned level_reg = 0, level_unreg = 0, level_ev_sent = 0;
     for (uint32_t i = 0; i < 300; ++i) {
         if (api.event == FX_EVENT_STOP) {
             if (++grace > 16u) break;
@@ -59,15 +60,49 @@ static void scenario(unsigned test) {
                 r.value[0] = !(test == 6 && changed);
             }
         } else if (q->arg[1] == 2u) {
-            if (op == 512u + FX_Z63_MENU2_REGISTER) r.value[0] = 7u;
-            else {
+            if (op == 512u + FX_Z63_MENU2_REGISTER) {
+                FxZ63Menu2Row row;
+                assert(q->bytes == sizeof(row));
+                memcpy(&row, q->data, sizeof(row));
+                if (!strcmp(row.id, "nlog_nr.level")) {
+                    assert(row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
+                    assert(row.control == FX_Z63_MENU2_CONTROL_CHOICE);
+                    assert(row.option_count == 4u && row.value < 4u);
+                    ++level_reg;
+                    r.value[0] = 8u;
+                } else {
+                    r.value[0] = 7u;
+                }
+            } else if (op == 512u + FX_Z63_MENU2_UNREGISTER) {
+                uint32_t h = 0u;
+                memcpy(&h, q->data, 4u);
+                assert(h == 8u);
+                ++level_unreg;
+            } else {
                 assert(op == 512u + FX_Z63_MENU2_EVENT || op == 512u + FX_Z63_MENU2_UPDATE);
+                if (op == 512u + FX_Z63_MENU2_UPDATE) {
+                    FxZ63Menu2Update upd;
+                    assert(q->bytes == sizeof(upd));
+                    memcpy(&upd, q->data, sizeof(upd));
+                    if (upd.handle == 8u) assert(upd.value < 4u);
+                }
                 if (changed && test == 0) {
                     api.event = FX_EVENT_STOP;
                     assert(fenestra_module_entry(&api.base) == 0);
                     assert(q->sequence == r.sequence);
                 }
-                if (op == 512u + FX_Z63_MENU2_EVENT) r.result = FX_EMPTY;
+                if (op == 512u + FX_Z63_MENU2_EVENT) {
+                    uint32_t h = 0u;
+                    memcpy(&h, q->data, 4u);
+                    if (test == 10 && h == 8u && active && !level_ev_sent) {
+                        FxZ63Menu2Event ev = {.handle = 8u, .event = FX_Z63_MENU2_CONTROL_CHOICE, .value = 3u};
+                        memcpy(r.data, &ev, sizeof(ev));
+                        r.bytes = sizeof(ev);
+                        ++level_ev_sent;
+                    } else {
+                        r.result = FX_EMPTY;
+                    }
+                }
             }
         } else if (q->arg[1] == 3u) {
             uint32_t kv[2];
@@ -118,7 +153,7 @@ static void scenario(unsigned test) {
             }
         } else {
             assert(active && op == FX_Z63_NLOG_NR_TAKE_REQUEST);
-            if (!requests++) r.value[0] = 3u;
+            if (test != 10 && !requests++) r.value[0] = 3u;
             else r.result = FX_EMPTY;
         }
         if (changed && api.event != FX_EVENT_STOP && (test == 7 || (test >= 8 && q->arg[1] == 2))) {
@@ -128,7 +163,8 @@ static void scenario(unsigned test) {
         ex.reply = r;
     }
     assert(probes && level == 2u);
-    if (!test) assert(changed && restores == 2u && reads == 2u && closed == 3u);
+    if (!test) assert(changed && restores == 2u && reads == 2u && closed == 3u && level_reg == 1u && level_unreg == 1u);
+    else if (test == 10) assert(level_reg == 1u && level_ev_sent == 1u && changed && restores == 1u && reads == 1u && disarmed && !active);
     else if (test == 9) assert(changed && refused == 3u && !restores && !active && closed == 3u);
     else if (test <= 2) assert(changed && restores == 1u && reads == 1u && disarmed && !active);
     else if (test >= 6) assert(changed && restores == 1u && reads == 1u && disarmed && !active && closed == 3u);
@@ -136,6 +172,6 @@ static void scenario(unsigned test) {
 }
 
 int main(void) {
-    for (unsigned test = 0; test <= 9; ++test) scenario(test);
+    for (unsigned test = 0; test <= 10; ++test) scenario(test);
     return 0;
 }
