@@ -14,6 +14,9 @@ Nikon Z6III C2.01 的 portable WLM 插件，默认关闭。已接入只读扫描
 - 依赖服务：`service:camera.photo.pixel_shift` v2、`service:z63.gate` v1、`service:z63.menu` v2
 - 冲突插件：无
 - 存储访问限于 Port 代理的只读目录和文件窗口。插件不写卡或机身存储。
+- 离线 HE 解码器改编自 Aurora Studio 的 `c1_raw_he.rs`、`nikon_he_bitstream.rs` 和 `c1_nikon_he.rs`。原代码采用 MIT 许可，Copyright (c) 2026 J-X-C-Z，完整声明保留在 `src/pixel_shift_he.c`。编译插件无需 Rust 或外部解码库。
+- `pxs_he_start` 接收预检通过的 `pxs_nef_frame`。返回 `PXS_HE_MORE` 时按绝对偏移 `offset` 向 `pxs_he_feed` 提供恰好 `bytes` 字节（最多 768）。返回 `PXS_HE_ROW` 时读取第 `row` 行的 `samples`，再调用 `pxs_he_advance`。仅 `PXS_HE_DONE` 表示整帧成功，出错须丢弃此前各行。
+- 每路调用方提供一个栈外 `pxs_he_workspace`（252,180 字节），含复用的 16 KiB 输入与行缓冲。仅支持实测的 VCGH 头、权重和编码方式，单个编码块体连同末尾标记须能放入缓冲。解码器本身不分配堆内存，不访问设备。
 
 ## 功能与使用
 
@@ -39,6 +42,7 @@ Nikon Z6III C2.01 的 portable WLM 插件，默认关闭。已接入只读扫描
 
 ### 未发布
 
+- [added] 离线分段解码 6064 × 4040 Nikon HE 条带，逐行输出右对齐 14 位 RGGB，不裁剪、不扣黑电平。宿主对照 3 张真实 NEF 与 Aurora 全帧结果，73,495,680 个样本逐个一致。宿主测试可同时指定 `PXS_NEF_SAMPLE` 与 `PXS_HE_REFERENCE`（无头、未裁剪的小端 16 位参考帧）复核。
 - [fixed] 预检合并读取同一张原片的连拍与像素位移记录，校验 4、8、16、32 张组。8 张组后半段的原厂帧码为 17 至 20。普通连拍首帧即可排除，不再继续读完整组。
 - [changed] 选帧时把目录索引与文件一起排序，只保留一份最多 32 张的候选表。
 - [fixed] 重新扫描会采用原厂像素位移拍摄的当前张数。仍须独立核对每帧的位移。
@@ -47,7 +51,7 @@ Nikon Z6III C2.01 的 portable WLM 插件，默认关闭。已接入只读扫描
 - [fixed] 拒绝覆盖次数不均的 RGB 相位组，增加 16 / 32 帧半像素采样核心，内部 FNX1 事务拒绝使用原片和 NEFX 后缀。
 - [changed] 配套 Port 通过目录式服务注册 camera.photo.pixel_shift v2，开关获准且 APP_READY 后只读扫描启动盘 DCIM 及下两层目录，最多返回 32 个非空 NEF 候选。文件名和大小无法确认同组关系、位移量或曝光一致性。
 - [fixed] 拒绝重复路径、错误分页计数和没有执行器却报告运行中的状态。宿主用内存采样验证 4、8、16、32 帧合成、取消和暂存回滚。
-- [compat] 仍缺真实 NEF 解码、位移元数据和机内输出执行器，runner_present 保持 0，RUN 拒绝执行。FNX1 宿主结果不代表相机或 NX Studio 可读。
+- [compat] HE 解码尚未接入机内流程，仍缺可靠位移和机内输出执行器，runner_present 保持 0，RUN 拒绝执行。FNX1 宿主结果不代表相机或 NX Studio 可读。
 
 ### v0.1.0 (2026-12-26)
 

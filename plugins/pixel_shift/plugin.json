@@ -12,6 +12,7 @@
   "sources": [
     "src/pixel_shift_policy.c",
     "src/pixel_shift_nef.c",
+    "src/pixel_shift_he.c",
     "src/nefx_merge_core.c",
     "src/pixel_shift_file.c",
     "src/pixel_shift_menu.c"
