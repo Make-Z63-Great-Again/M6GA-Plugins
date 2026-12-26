@@ -74,7 +74,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "RAW 保留完整画幅行仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（当前未置位，默认隐藏）"
+        "note_zh": "RAW 保留完整画幅行仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（配套 Alpha 5 在实际与设置画幅均为 FX 且路由已核实时提供）"
       },
       {
         "place": "native_photo_tone",
