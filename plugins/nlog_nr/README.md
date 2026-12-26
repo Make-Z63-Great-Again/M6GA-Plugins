@@ -18,7 +18,9 @@ Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与�
 
 - 插件放置：`FENESTRA/PLUGINS/nlog_nr.wlm`
 - 默认状态：关闭（`switch.default=false`），关闭时保持原厂降噪路径。
-- 菜单位置：原厂视频色调菜单 `2/0x117`（`FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE`，`order: 20`）› **N-Log 降噪**（Port `c0d4b873` 分配功能码 `40`/`bit39` 默认关，写入 `FXGT5`，降级前请先关闭保存回 `FXGT4`；四档读写需后续插件声明 `nlog_nr.level`）。
+- 菜单位置：原厂视频色调菜单 `2/0x117`（`FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE`）：
+  - `nlog_nr.gate`（`order: 20`，`toggle`）：N-Log 降噪开关，对接功能码 `40`/`bit39`（默认关，写 `FXGT5`，降级前请先关闭保存回 `FXGT4`）。
+  - `nlog_nr.level`（`order: 21`，`choice`，4 档：`关闭` / `低` / `标准` / `高`）：仅在开关开启且处于 N-Log 激活态时可用，对接 Port `0f138134` 四档读写与停用恢复。
 - 核心策略（`include/nlog_nr_policy.h` + `src/nlog_nr_policy.c`）：
   - 档位：关(0) / 低(1) / 标准(2) / 高(3)，越界档位一律拒绝。
   - Log 互锁：仅在 N-Log（或 Log 类型未选/不可读）时激活；S-Log3 / Log3G10 保持原厂路径。
@@ -34,6 +36,10 @@ Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与�
 - 真机验证：未验证（需配合含 `z63.nlog_nr` v2、`z63.tone`、`z63.log_curve` 服务的 Port）。
 
 ## 更新日志
+
+### 未发布
+
+- [fixed] 收紧上述 Log 互锁条件。仅在曲线、H.265 10-bit 或 ProRes 格式与相应色调均确认是 N-Log 时启用。读取失败、切换色调或离开 Log 时停用，已改档位按备份恢复并回读。独立四档入口和真机效果仍待验收。
 
 ### v0.1.0 (2026-12-26)
 

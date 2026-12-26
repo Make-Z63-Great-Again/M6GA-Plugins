@@ -4,23 +4,29 @@
 
 extern int fenestra_module_entry(const FxModuleServices *);
 
-int main(void) {
+static void scenario(unsigned test) {
     FxServiceExchange ex = {0};
     FxServiceModule api = {0};
     api.base.abi = FX_ABI;
     api.base.bytes = sizeof(api);
     api.service_abi = FX_SERVICE_ABI;
-    api.owner = api.generation = 1u;
+    api.owner = api.generation = test + 1u;
     api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     api.exchange = &ex;
     api.event = FX_EVENT_TICK;
     uint32_t level = 2u, active = 0, changed = 0, restores = 0, reads = 0, requests = 0;
-    for (uint32_t i = 0; i < 600; ++i) {
-        api.time_ms += 10;
+    unsigned probes = 0, formats = 0, tones = 0, disarmed = 0, closed = 0;
+    unsigned sequence = 0, refused = 0, grace = 0;
+    unsigned level_reg = 0, level_unreg = 0, level_ev_sent = 0;
+    for (uint32_t i = 0; i < 300; ++i) {
+        if (api.event == FX_EVENT_STOP) {
+            if (++grace > 16u) break;
+            ++api.time_ms;
+        } else api.time_ms += 100;
         assert(fenestra_module_entry(&api.base) == 0);
         FxServiceRequest *q = &ex.request;
-        if (q->sequence == ex.reply.sequence) continue;
-        assert(q->sequence == ex.reply.sequence + 1u);
+        if (q->sequence == sequence) continue;
+        assert(q->sequence == ++sequence);
         assert(q->operation == FX_S_PLATFORM);
         FxServiceReply r = {.sequence = q->sequence, .result = FX_OK};
         uint32_t op = (uint32_t)q->arg[2];
@@ -36,32 +42,86 @@ int main(void) {
                 assert(!strcmp(name, FX_Z63_NLOG_NR_BINDING) && q->arg[1] == 2u);
                 r.value[0] = 5u;
             }
+        } else if (q->arg[0] == FX_BIND_CLOSE) {
+            assert(q->arg[1] >= 3 && q->arg[1] <= 5);
+            if (q->arg[1] == 5) {
+                active = 0;
+                if (test == 9) level = 2; /* guarded service rollback on detach */
+            }
+            ++closed;
         } else if (q->arg[1] == 1u) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "item51.nlog_nr"));
-                r.value[0] = 27u;
+                r.value[0] = 40u;
             } else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(op == FX_Z63_GATE_GET && g.id_code == 27u);
-                r.value[0] = 1u;
+                assert(op == FX_Z63_GATE_GET && g.id_code == 40u);
+                r.value[0] = !(test == 6 && changed);
             }
         } else if (q->arg[1] == 2u) {
-            if (op == 512u + FX_Z63_MENU2_REGISTER) r.value[0] = 7u;
-            else {
-                assert(op == 512u + FX_Z63_MENU2_EVENT);
-                if (changed) {
+            if (op == 512u + FX_Z63_MENU2_REGISTER) {
+                FxZ63Menu2Row row;
+                assert(q->bytes == sizeof(row));
+                memcpy(&row, q->data, sizeof(row));
+                if (!strcmp(row.id, "nlog_nr.level")) {
+                    assert(row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
+                    assert(row.control == FX_Z63_MENU2_CONTROL_CHOICE);
+                    assert(row.option_count == 4u && row.value < 4u);
+                    ++level_reg;
+                    r.value[0] = 8u;
+                } else {
+                    r.value[0] = 7u;
+                }
+            } else if (op == 512u + FX_Z63_MENU2_UNREGISTER) {
+                uint32_t h = 0u;
+                memcpy(&h, q->data, 4u);
+                assert(h == 8u);
+                ++level_unreg;
+            } else {
+                assert(op == 512u + FX_Z63_MENU2_EVENT || op == 512u + FX_Z63_MENU2_UPDATE);
+                if (op == 512u + FX_Z63_MENU2_UPDATE) {
+                    FxZ63Menu2Update upd;
+                    assert(q->bytes == sizeof(upd));
+                    memcpy(&upd, q->data, sizeof(upd));
+                    if (upd.handle == 8u) assert(upd.value < 4u);
+                }
+                if (changed && test == 0) {
                     api.event = FX_EVENT_STOP;
                     assert(fenestra_module_entry(&api.base) == 0);
                     assert(q->sequence == r.sequence);
                 }
-                r.result = FX_EMPTY;
+                if (op == 512u + FX_Z63_MENU2_EVENT) {
+                    uint32_t h = 0u;
+                    memcpy(&h, q->data, 4u);
+                    if (test == 10 && h == 8u && active && !level_ev_sent) {
+                        FxZ63Menu2Event ev = {.handle = 8u, .event = FX_Z63_MENU2_CONTROL_CHOICE, .value = 3u};
+                        memcpy(r.data, &ev, sizeof(ev));
+                        r.bytes = sizeof(ev);
+                        ++level_ev_sent;
+                    } else {
+                        r.result = FX_EMPTY;
+                    }
+                }
             }
         } else if (q->arg[1] == 3u) {
             uint32_t kv[2];
             memcpy(kv, q->data, sizeof(kv));
-            assert(kv[0] == FX_Z63_TONE_KEY_NLOG_NR_LEVEL);
-            if (op == FX_Z63_TONE_GET) {
+            if (kv[0] == FX_Z63_TONE_KEY_FILE_TYPE || kv[0] == FX_Z63_TONE_KEY_TONE_H265 ||
+                kv[0] == FX_Z63_TONE_KEY_TONE_PRORES) {
+                assert(op == FX_Z63_TONE_GET && !kv[1]);
+                uint32_t value;
+                if (kv[0] == FX_Z63_TONE_KEY_FILE_TYPE) {
+                    value = test == 4 ? 6u : test == 2 ? 4u : 3u;
+                    ++formats;
+                } else {
+                    assert(kv[0] == (test == 2 ? FX_Z63_TONE_KEY_TONE_PRORES : FX_Z63_TONE_KEY_TONE_H265));
+                    value = (test == 2 && changed) || test == 5 ? 0u : 2u;
+                    ++tones;
+                }
+                memcpy(r.data, &value, 4); r.bytes = 4;
+            } else if (op == FX_Z63_TONE_GET) {
+                assert(kv[0] == FX_Z63_TONE_KEY_NLOG_NR_LEVEL);
                 if (restores) ++reads;
                 memcpy(r.data, &level, sizeof(level));
                 r.bytes = sizeof(level);
@@ -70,24 +130,48 @@ int main(void) {
                 level = 3u;
                 ++changed;
             } else {
-                assert(kv[1] == 2u && changed);
-                if (++restores == 2u) level = 2u; /* first SET acknowledged but ignored */
+                assert(kv[1] == 2u && changed && !active);
+                if (++restores == 2u || test) level = 2u; /* first SET acknowledged but ignored */
             }
         } else if (q->arg[1] == 4u) {
             assert(op == FX_Z63_LOG_CURVE_DETECT);
-            r.value[0] = FX_Z63_LOG_CURVE_NLOG;
+            ++probes;
+            if (test == 3) r.result = FX_INTEGRITY;
+            else r.value[0] = test == 1 && changed ? FX_Z63_LOG_CURVE_SLOG3 : FX_Z63_LOG_CURVE_NLOG;
         } else if (op == FX_Z63_NLOG_NR_CONFIGURE) {
             FxZ63NlogNrPlan plan;
             assert(q->bytes == sizeof(plan));
             memcpy(&plan, q->data, sizeof(plan));
-            active = plan.active;
+            if (plan.active) assert(formats && tones && (test < 3 || test >= 6));
+            if (!plan.active && test >= 8 && (test == 9 || !refused)) {
+                ++refused;
+                r.result = FX_BUSY;
+            }
+            else {
+                if (!plan.active && active) ++disarmed;
+                active = plan.active;
+            }
         } else {
-            assert(op == FX_Z63_NLOG_NR_TAKE_REQUEST);
-            if (!requests++) r.value[0] = 3u;
+            assert(active && op == FX_Z63_NLOG_NR_TAKE_REQUEST);
+            if (test != 10 && !requests++) r.value[0] = 3u;
             else r.result = FX_EMPTY;
+        }
+        if (changed && api.event != FX_EVENT_STOP && (test == 7 || (test >= 8 && q->arg[1] == 2))) {
+            api.event = FX_EVENT_STOP;
+            r = (FxServiceReply){0}; /* STOP replaces a pending service or gate-client reply. */
         }
         ex.reply = r;
     }
-    assert(changed && restores == 2u && reads == 2u && level == 2u);
+    assert(probes && level == 2u);
+    if (!test) assert(changed && restores == 2u && reads == 2u && closed == 3u && level_reg == 1u && level_unreg == 1u);
+    else if (test == 10) assert(level_reg == 1u && level_ev_sent == 1u && changed && restores == 1u && reads == 1u && disarmed && !active);
+    else if (test == 9) assert(changed && refused == 3u && !restores && !active && closed == 3u);
+    else if (test <= 2) assert(changed && restores == 1u && reads == 1u && disarmed && !active);
+    else if (test >= 6) assert(changed && restores == 1u && reads == 1u && disarmed && !active && closed == 3u);
+    else assert(!active && !requests && !changed && !restores);
+}
+
+int main(void) {
+    for (unsigned test = 0; test <= 10; ++test) scenario(test);
     return 0;
 }

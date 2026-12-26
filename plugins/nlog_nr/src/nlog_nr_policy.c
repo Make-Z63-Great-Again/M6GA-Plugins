@@ -30,9 +30,7 @@ int nlog_nr_active(const nlog_nr_state *state)
     uint32_t log = NLOG_NR_LOG_NLOG;
     if (!state || !state->master || !state->allow_nlog_nr)
         return 0;
-    if (nlog_nr_log_type_effective(state, &log) && log != NLOG_NR_LOG_NLOG)
-        return 0;
-    return 1;
+    return nlog_nr_log_type_effective(state, &log) && log == NLOG_NR_LOG_NLOG;
 }
 
 int nlog_nr_seed_from_native(nlog_nr_state *state, int readable,
