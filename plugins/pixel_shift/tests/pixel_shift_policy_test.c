@@ -227,6 +227,9 @@ static void test_frames_paths_and_sort(void)
     CHECK(strcmp(frames[0].path, sort_paths[1]) == 0 && frames[0].bytes == 1u);
     CHECK(strcmp(frames[1].path, sort_paths[2]) == 0 && frames[1].bytes == 2u);
     CHECK(strcmp(frames[2].path, sort_paths[0]) == 0 && frames[2].bytes == 3u);
+    CHECK(frames[0].scan_index == 1u && frames[1].scan_index == 2u && frames[2].scan_index == 0u);
+    memset(frames[1].path, 'a', sizeof(frames[1].path));
+    CHECK(!pxs_sort_frames(frames, frame_count));
     CHECK(pxs_sort_frames(NULL, 0u));
     CHECK(!pxs_sort_frames(NULL, 2u));
     CHECK(!pxs_sort_frames(frames, 33u));

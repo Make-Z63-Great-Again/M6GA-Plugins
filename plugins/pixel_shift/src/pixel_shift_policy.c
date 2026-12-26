@@ -267,6 +267,7 @@ int pxs_set_frames(pxs_frame *frames, const char *const *paths,
         size_t length = text_len(paths[i]);
         memcpy(frames[i].path, paths[i], length + 1u);
         frames[i].bytes = bytes[i];
+        frames[i].scan_index = i;
     }
     *frame_count = count;
     return 1;
@@ -274,8 +275,10 @@ int pxs_set_frames(pxs_frame *frames, const char *const *paths,
 
 int pxs_sort_frames(pxs_frame *frames, uint32_t count)
 {
-    if (count > PXS_MAX_FRAMES || (count > 1u && !frames))
+    if (count > PXS_MAX_FRAMES || (count && !frames))
         return 0;
+    for (uint32_t i = 0u; i < count; ++i)
+        if (!pxs_frame_path_valid(frames[i].path)) return 0;
     for (uint32_t i = 1u; i < count; ++i) {
         pxs_frame key = frames[i];
         uint32_t j = i;

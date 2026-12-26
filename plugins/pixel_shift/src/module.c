@@ -139,9 +139,7 @@ typedef struct {
     uint32_t busy, merge_state, last_result;
     uint32_t progress_staged, progress_total, run_active;
     uint32_t merge_unsupported, requested_action, requested_index;
-    pxs_frame raw_frames[PXS_MAX_FRAMES];
     pxs_frame frames[PXS_MAX_FRAMES];
-    uint32_t order[PXS_MAX_FRAMES];
     pxs_nef_probe probe;
     pxs_nef_burst burst;
     uint32_t probe_index;
@@ -495,42 +493,16 @@ static int build_selection(uint32_t mask, FxZ63PixelShiftSelection *selection)
             continue;
         if (selection->count >= PXS_MAX_FRAMES)
             return 0;
-        selection->scan_index[selection->count++] = px.order[i];
+        selection->scan_index[selection->count++] = px.frames[i].scan_index;
     }
     return 1;
 }
 
 static int finish_scan(void)
 {
-    const char *paths[PXS_MAX_FRAMES];
-    uint64_t bytes[PXS_MAX_FRAMES];
-    for (uint32_t i = 0u; i < px.raw_count; ++i) {
-        if (!pxs_frame_path_valid(px.raw_frames[i].path))
-            return 0;
-        paths[i] = px.raw_frames[i].path;
-        bytes[i] = px.raw_frames[i].bytes;
-        memcpy(px.frames[i].path, px.raw_frames[i].path,
-               sizeof(px.frames[i].path));
-        px.frames[i].bytes = px.raw_frames[i].bytes;
-    }
-    uint32_t frame_count = 0u;
-    if (!pxs_set_frames(px.frames, paths, bytes, px.raw_count, &frame_count) ||
-        frame_count != px.raw_count ||
-        !pxs_sort_frames(px.frames, frame_count))
-        return 0;
-    for (uint32_t i = 0u; i < frame_count; ++i) {
-        uint32_t found = UINT32_MAX;
-        for (uint32_t j = 0u; j < px.raw_count; ++j) {
-            if (text_eq(px.frames[i].path, px.raw_frames[j].path)) {
-                found = j;
-                break;
-            }
-        }
-        if (found == UINT32_MAX)
-            return 0;
-        px.order[i] = found;
-    }
-    px.frame_count = frame_count;
+    /* Keep the service index with the path; the card is not in name order. */
+    if (!pxs_sort_frames(px.frames, px.raw_count)) return 0;
+    px.frame_count = px.raw_count;
     px.selected_mask = 0u;
     {
         uint32_t preferred_group = pxs_preferred_group(px.preferred_raw);
@@ -702,10 +674,11 @@ static void finish_scan_reply(const FxServiceModule *api,
             (!entry.bytes_low && !entry.bytes_high) || !pxs_is_nef_name(entry.path))
             goto invalid;
         for (uint32_t i = 0u; i < px.raw_count; ++i)
-            if (text_eq(px.raw_frames[i].path, entry.path)) goto invalid;
-        memcpy(px.raw_frames[entry.index].path, entry.path,
-               sizeof(px.raw_frames[entry.index].path));
-        px.raw_frames[entry.index].bytes =
+            if (text_eq(px.frames[i].path, entry.path)) goto invalid;
+        memcpy(px.frames[entry.index].path, entry.path,
+               sizeof(px.frames[entry.index].path));
+        px.frames[entry.index].scan_index = entry.index;
+        px.frames[entry.index].bytes =
             (uint64_t)entry.bytes_low | (uint64_t)entry.bytes_high << 32;
         px.raw_count = entry.count;
     } else if (entry.count != px.raw_count) {
@@ -1140,7 +1113,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         break;
     case PX_OP_READ:
         if (fx_sdk_z63_pixel_shift_read(&px.client, api, px.pixel_binding,
-                px.order[px.probe_index], px.probe.offset, px.probe.bytes) != FX_OK)
+                px.frames[px.probe_index].scan_index, px.probe.offset, px.probe.bytes) != FX_OK)
             reject_input(api, FX_STATE);
         break;
     case PX_OP_STATUS:

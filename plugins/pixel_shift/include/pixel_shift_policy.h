@@ -42,6 +42,7 @@ typedef enum {
 typedef struct {
     char path[PXS_PATH_BYTES];
     uint64_t bytes;
+    uint32_t scan_index;
 } pxs_frame;
 
 int pxs_allowed(int master_on, int gate_allowed);
