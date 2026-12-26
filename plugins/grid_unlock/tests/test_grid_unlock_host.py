@@ -290,7 +290,7 @@ static void test_toggle_on_auto_memory_and_stop_restore(void) {
     assert(g_save_cfg_count == 2); /* once on toggle, once on d16/g17 change */
     assert(strcmp(g_cfg_data, "1 2 4\r\n") == 0);
     assert(strcmp(g_rows[0], "参考线解锁: 开启") == 0);
-    assert(strcmp(g_rows[1], "状态: 已开启 (原厂 d16/g17 选)") == 0);
+    assert(strcmp(g_rows[1], "状态: d16/g17 已解锁") == 0);
 }
 
 static void test_boot_recovery_and_stop_keeps_cfg(void) {
@@ -306,7 +306,7 @@ static void test_boot_recovery_and_stop_keeps_cfg(void) {
     assert(g_save_cfg_count == 0);
     assert(strcmp(g_cfg_data, "1 5 7\r\n") == 0);
     assert(strcmp(g_rows[0], "参考线解锁: 开启") == 0);
-    assert(strcmp(g_rows[1], "状态: 已开启 (原厂 d16/g17 选)") == 0);
+    assert(strcmp(g_rows[1], "状态: d16/g17 已解锁") == 0);
 }
 
 static void test_legacy_cfg_and_malformed_cfg(void) {

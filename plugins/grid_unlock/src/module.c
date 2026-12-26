@@ -90,7 +90,7 @@ static void show(int enabled, int ok)
     if (!port || (!ok && unsupported_port)) fxh_row(1, "状态: 需要新版 Port");
     else if (!ok) fxh_row(1, now.reason == GRID_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
     else if (!enabled) fxh_row(1, "状态: 已关闭 (机身默认)");
-    else fxh_row(1, "状态: 已开启 (原厂 d16/g17 选)");
+    else fxh_row(1, "状态: d16/g17 已解锁");
 }
 
 static void body(void)
