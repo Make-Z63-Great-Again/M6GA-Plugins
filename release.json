@@ -50,7 +50,7 @@
     },
     {
       "id": "blacklevel",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "card_file": "blklvl.wlm",
       "maintainers": [
         "@Ran-ying"
@@ -239,7 +239,7 @@
     },
     {
       "id": "lang_switch",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "card_file": "langsw.wlm",
       "maintainers": [
         "@Ran-ying"
@@ -486,7 +486,7 @@
     },
     {
       "id": "vidrate",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "card_file": "vidrate.wlm",
       "maintainers": [
         "@Ran-ying"
