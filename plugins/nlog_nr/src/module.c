@@ -25,9 +25,6 @@ static const M6gaMenu2Spec k_m2_spec = {
     .help_en = u"Adjust N-Log high ISO NR.",
 };
 
-/* Z6III C2.01 catalog identity for item51.nlog_nr. */
-#define NLOG_NR_FEATURE_ID 18u
-#define NLOG_NR_GATE_POLL_MS 500u
 #define NLOG_NR_LEVEL_POLL_MS 2000u
 #define NLOG_NR_RETRY_MS 500u
 #define NLOG_NR_BUSY_RETRY_MS 250u
@@ -49,11 +46,9 @@ _Static_assert(NLOG_NR_LOG_LOG3G10 == FX_Z63_LOG_CURVE_LOG3G10,
 typedef enum {
     NLOG_NR_CALL_NONE = 0,
     NLOG_NR_CALL_OPEN_MENU,
-    NLOG_NR_CALL_OPEN_GATE,
     NLOG_NR_CALL_OPEN_TONE,
     NLOG_NR_CALL_OPEN_LOG,
     NLOG_NR_CALL_OPEN_NR,
-    NLOG_NR_CALL_GATE_GET,
     NLOG_NR_CALL_MENU_REGISTER,
     NLOG_NR_CALL_MENU_SHOW,
     NLOG_NR_CALL_MENU_UNREGISTER,
@@ -64,6 +59,8 @@ typedef enum {
     NLOG_NR_CALL_NR_APPLY,
     NLOG_NR_CALL_LEVEL_VERIFY,
     NLOG_NR_CALL_NR_RESTORE,
+    NLOG_NR_CALL_RESTORE_VERIFY,
+    NLOG_NR_CALL_CLOSE,
     NLOG_NR_CALL_CONFIGURE,
     NLOG_NR_CALL_TAKE_REQUEST
 } nlog_nr_call;
@@ -76,14 +73,12 @@ typedef struct {
     uint32_t generation;
     int session_ready;
     uint64_t menu_binding;
-    uint64_t gate_binding;
     uint64_t tone_binding;
     uint64_t log_binding;
     uint64_t nr_binding;
     FxZ63NlogNrPlan sent_plan;
     int wire_sent;
     int menu_open;
-    int gate_open;
     int tone_open;
     int log_open;
     int nr_open;
@@ -110,7 +105,6 @@ typedef struct {
     int menu_value_valid;
     uint32_t menu_value_last;
     uint64_t wait_until;
-    uint64_t gate_due;
     uint64_t menu_due;
     uint64_t tone_due;
     uint64_t log_due;
@@ -167,13 +161,6 @@ __attribute__((unused)) static int submit_open_menu(const FxServiceModule *api)
                      NLOG_NR_CALL_OPEN_MENU);
 }
 
-static int submit_open_gate(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_open(&runtime.client, api, FX_Z63_GATE_BINDING,
-                                 FX_Z63_GATE_VERSION),
-                     NLOG_NR_CALL_OPEN_GATE);
-}
-
 static int submit_open_tone(const FxServiceModule *api)
 {
     return submitted(fx_sdk_open(&runtime.client, api, FX_Z63_TONE_BINDING,
@@ -197,19 +184,11 @@ static int submit_open_nr(const FxServiceModule *api)
                      NLOG_NR_CALL_OPEN_NR);
 }
 
-static int submit_gate_get(const FxServiceModule *api)
-{
-    return submitted(fx_sdk_z63_gate_get(&runtime.client, api,
-                                         runtime.gate_binding,
-                                         NLOG_NR_FEATURE_ID),
-                     NLOG_NR_CALL_GATE_GET);
-}
-
 __attribute__((unused)) static int submit_menu_register(const FxServiceModule *api)
 {
     return submitted(fx_sdk_z63_menu_register(&runtime.client, api,
                                               runtime.menu_binding,
-                                              NLOG_NR_FEATURE_ID),
+                                              m2.feature_code),
                      NLOG_NR_CALL_MENU_REGISTER);
 }
 
@@ -545,17 +524,26 @@ static void handle_reply(const FxServiceModule *api,
 
     if (runtime.stopping &&
         done != NLOG_NR_CALL_OPEN_MENU &&
-        done != NLOG_NR_CALL_OPEN_GATE &&
         done != NLOG_NR_CALL_OPEN_TONE &&
         done != NLOG_NR_CALL_OPEN_LOG &&
         done != NLOG_NR_CALL_OPEN_NR &&
         done != NLOG_NR_CALL_MENU_UNREGISTER &&
-        done != NLOG_NR_CALL_NR_RESTORE) {
+        done != NLOG_NR_CALL_NR_RESTORE &&
+        done != NLOG_NR_CALL_RESTORE_VERIFY) {
         runtime.wait_until = api->time_ms;
         return;
     }
 
     switch (done) {
+    case NLOG_NR_CALL_CLOSE:
+        if (reply->result == FX_OK || reply->result == FX_STALE) {
+            if (runtime.nr_open) runtime.nr_open = 0;
+            else if (runtime.log_open) runtime.log_open = 0;
+            else runtime.tone_open = 0;
+        } else {
+            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+        }
+        break;
     case NLOG_NR_CALL_OPEN_MENU:
         if (open_reply_ok(reply)) {
             runtime.menu_binding = reply->value[0];
@@ -565,16 +553,6 @@ static void handle_reply(const FxServiceModule *api,
         } else {
             runtime.menu_due = deadline(api, 1000u);
             runtime.wait_until = api->time_ms;
-        }
-        break;
-    case NLOG_NR_CALL_OPEN_GATE:
-        if (open_reply_ok(reply)) {
-            runtime.gate_binding = reply->value[0];
-            runtime.gate_open = 1;
-            runtime.gate_due = 0u;
-            runtime.wait_until = api->time_ms;
-        } else {
-            schedule(api, NLOG_NR_RETRY_MS);
         }
         break;
     case NLOG_NR_CALL_OPEN_TONE:
@@ -636,27 +614,6 @@ static void handle_reply(const FxServiceModule *api,
         } else {
             runtime.request_due = deadline(api, NLOG_NR_RETRY_MS);
             schedule(api, NLOG_NR_BUSY_RETRY_MS);
-        }
-        break;
-    case NLOG_NR_CALL_GATE_GET:
-        if (reply->result == (uint32_t)FX_OK &&
-            reply->value[0] <= 1u) {
-            runtime.gate_due = deadline(api, NLOG_NR_GATE_POLL_MS);
-            if (reply->value[0] != 0u) {
-                if (!runtime.gate_on)
-                    set_gate_on();
-            } else {
-                set_gate_off(1);
-            }
-            runtime.wait_until = api->time_ms;
-        } else if (reply->result == (uint32_t)FX_CAPABILITY ||
-                   reply->result == (uint32_t)FX_ARGUMENT) {
-            set_gate_off(1);
-            runtime.gate_due = deadline(api, 1000u);
-            runtime.wait_until = api->time_ms;
-        } else {
-            runtime.gate_due = deadline(api, 350u);
-            schedule(api, 350u);
         }
         break;
     case NLOG_NR_CALL_MENU_REGISTER:
@@ -722,7 +679,7 @@ static void handle_reply(const FxServiceModule *api,
             const uint32_t value = reply_u32(reply);
             runtime.native_level = value;
             runtime.native_valid = nlog_nr_tier_valid(value);
-            if (!runtime.desired_valid) {
+            if (runtime.native_valid && !runtime.desired_valid) {
                 (void)nlog_nr_seed_from_native(
                     &runtime.policy, runtime.native_valid, value);
                 runtime.desired_tier =
@@ -900,30 +857,23 @@ static void handle_reply(const FxServiceModule *api,
         }
         break;
     case NLOG_NR_CALL_NR_RESTORE:
-        if (reply->result == (uint32_t)FX_OK) {
-            if (runtime.policy.saved_valid &&
-                nlog_nr_check_restore_write(
-                    &runtime.policy, 1, 1,
-                    runtime.policy.saved_level) == NLOG_NR_OK)
-                nlog_nr_commit_restore(&runtime.policy);
-            finish_restore(api);
-        } else if (reply->result == (uint32_t)FX_CAPABILITY &&
-                   !runtime.gate_on) {
-            /* Gate rollback restores the same Port-owned stock level. */
-            if (runtime.policy.saved_valid &&
-                nlog_nr_check_restore_write(
-                    &runtime.policy, 1, 1,
-                    runtime.policy.saved_level) == NLOG_NR_OK)
-                nlog_nr_commit_restore(&runtime.policy);
+    case NLOG_NR_CALL_RESTORE_VERIFY:
+        if (done == NLOG_NR_CALL_NR_RESTORE && reply->result == FX_OK &&
+            submit_tone_get(api, NLOG_NR_CALL_RESTORE_VERIFY))
+            break;
+        if (done == NLOG_NR_CALL_RESTORE_VERIFY && reply->result == FX_OK &&
+            reply->bytes == 4u && nlog_nr_check_restore_write(
+                &runtime.policy, 1, 1, reply_u32(reply)) == NLOG_NR_OK) {
+            nlog_nr_commit_restore(&runtime.policy);
             finish_restore(api);
         } else {
             ++runtime.restore_attempts;
-            if (runtime.stopping &&
+            if ((runtime.stopping || !runtime.gate_on) &&
                 runtime.restore_attempts >=
                     NLOG_NR_STOP_RESTORE_ATTEMPTS) {
                 finish_restore(api);
             } else {
-                schedule(api, 350u);
+                schedule(api, runtime.stopping ? 0u : 350u);
             }
         }
         break;
@@ -937,16 +887,14 @@ static void step_normal(const FxServiceModule *api)
 {
     const uint64_t now = api->time_ms;
 
-    if (!runtime.gate_open) {
-        if (submit_open_gate(api))
-            return;
-        schedule(api, 100u);
-        return;
-    }
+    if (runtime.gate_on && (!m2.value_ready || !m2.gate_value))
+        set_gate_off(1);
     if (runtime.restore_pending) {
         (void)step_restore(api);
         return;
     }
+    if (!runtime.gate_on && m2.value_ready && m2.gate_value)
+        set_gate_on();
     if (!runtime.gate_on) {
         if (runtime.menu_registered &&
             runtime.menu_due <= now) {
@@ -954,20 +902,13 @@ static void step_normal(const FxServiceModule *api)
                 return;
             runtime.menu_due = deadline(api, 300u);
         }
-        if (runtime.gate_due <= now) {
-            if (submit_gate_get(api))
-                return;
-            runtime.gate_due = deadline(api, 350u);
-            schedule(api, 100u);
-        }
-        return;
-    }
-
-    if (runtime.gate_due <= now) {
-        if (submit_gate_get(api))
-            return;
-        runtime.gate_due = deadline(api, 350u);
-        schedule(api, 100u);
+        /* Closing the NR lease also removes its active frame policy. */
+        uint64_t binding = runtime.nr_open ? runtime.nr_binding :
+                           runtime.log_open ? runtime.log_binding :
+                           runtime.tone_open ? runtime.tone_binding : 0u;
+        if (binding)
+            (void)submitted(fx_sdk_platform(&runtime.client, api, FX_BIND_CLOSE,
+                                            binding, 0u, 0u, 0, 0u), NLOG_NR_CALL_CLOSE);
         return;
     }
     if (!runtime.tone_open) {
@@ -1143,13 +1084,13 @@ int fenestra_module_entry(const FxModuleServices *base)
         handle_reply(api, &reply);
         return 0;
     }
-    if (runtime.wait_until > api->time_ms)
+    if (mm2_waiting(&m2, api) || runtime.wait_until > api->time_ms)
         return 0;
     if (runtime.stopping) {
         step_stop(api);
         return 0;
     }
-    if (mm2_step(&m2, api, &k_m2_spec))
+    if (mm2_step(&m2, &runtime.client, api, &k_m2_spec))
         return 0;
     step_normal(api);
     return 0;

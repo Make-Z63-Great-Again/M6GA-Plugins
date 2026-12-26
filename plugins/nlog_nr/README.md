@@ -2,9 +2,6 @@
 
 Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与退出恢复的 portable WLM 插件，默认关闭。
 
-> [!IMPORTANT]
-> 本插件在首次发布前已从主线 Port（`M6GA-Fenestra` v0.4.0-alpha.3 `99d60bb3`）移除，需配合 `thin-all-20261223` 或后续重新合入 `z63.nlog_nr`、`z63.tone`、`z63.log_curve` 服务的 Port 使用。
-
 ## 维护者
 
 - @Ran-ying
@@ -12,8 +9,7 @@ Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 编译底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
-- 运行时依赖：`thin-all-20261223` 或后续重新合入相应服务的 Port
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:z63.tone` v1、`service:z63.log_curve` v1、`service:z63.menu` v1/v2、`service:z63.gate` v1、`service:z63.nlog_nr` v2
 - 冲突插件：无
 - 闪存 / NVM：不写入；不含固件地址、帧偏移写入、TDNR 表数据或卡 I/O。
@@ -33,14 +29,15 @@ Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与�
 ## 测试记录
 
 - 清单校验：`python -B scripts/build_plugin.py nlog_nr`（通过）
-- 编译产物：`python -B scripts/build_plugin.py nlog_nr --compile`（通过，`nlog_nr.wlm` 19,710 B，portable EL0，`required=0x310000`）
-- 宿主机测试：`python -B -m unittest discover -s plugins/nlog_nr/tests -v`（通过，2/2）
+- 编译产物：`python -B scripts/build_plugin.py nlog_nr --compile`（通过，portable EL0，`required=0x310000`）
+- 宿主机测试：`python -B -m unittest discover -s plugins/nlog_nr/tests -v`（设置 `FENESTRA_SDK_DIR` 后通过 3/3，含模拟 Port 交换及恢复回读）
 - 真机验证：未验证（需配合含 `z63.nlog_nr` v2、`z63.tone`、`z63.log_curve` 服务的 Port）。
 
 ## 更新日志
 
 ### v0.1.0 (2026-12-26)
 
+- 菜单和降噪共用请求序号及开关查询结果，不再依赖固定功能码。停用时等待在途回复，恢复后实际回读，关闭开关后释放业务绑定。缺少 `item51.nlog_nr` 或不支持档位读取的 Port 保持原厂行为。
 - 从 `origin/dev-thin-all-20261223` 迁入并适配 `m6ga.plugin/v1` 规范。
 - 内联自包含 `include/fenestra_z63_sdk.h` 与 `include/m6ga_menu2_toggle.h`（对齐 `z63_ext_abi.h` 与 `origin/thin-all-20261223` ABI），移除 `../../include` 外部依赖。
 - 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。
