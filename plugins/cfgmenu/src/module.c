@@ -48,7 +48,7 @@ static uint32_t pending_value;
 static int persist_after_update;
 static int update_pending;
 static int persist_pending;
-static uint64_t retry_at;
+static uint64_t retry_at, persist_at;
 
 static int open_reply_ok(const FxServiceReply *reply)
 {
@@ -79,7 +79,7 @@ static void reset_session(uint32_t owner, uint32_t generation)
     persist_after_update = 0;
     update_pending = 0;
     persist_pending = 0;
-    retry_at = 0u;
+    retry_at = persist_at = 0u;
 }
 
 static void retry_later(const FxServiceModule *api, uint32_t ms)
@@ -201,6 +201,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     case TASK_SET:
         if (result == FX_OK) {
             gate_value = pending_value;
+            persist_at = 0u;
             persist_after_update = 1;
             update_pending = 1;
         } else {
@@ -227,11 +228,8 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         }
         break;
     case TASK_PERSIST:
-        if (result == FX_OK || result == FX_STATE || result == FX_CAPABILITY) {
-            persist_pending = 0;
-        } else {
-            retry_later(api, 500u);
-        }
+        if (result == FX_OK) persist_pending = 0;
+        else persist_at = api->time_ms + 3000u;
         break;
     default:
         break;
@@ -285,11 +283,11 @@ static void advance(const FxServiceModule *api)
             retry_later(api, 100u);
         return;
     }
-    if (persist_pending) {
+    if (persist_pending && api->time_ms >= persist_at) {
         if (fx_sdk_z63_gate_persist(&client, api, gate_binding) == FX_OK)
             task = TASK_PERSIST;
         else
-            retry_later(api, 100u);
+            persist_at = api->time_ms + 3000u;
         return;
     }
     if (fx_sdk_z63_menu2_event(&client, api, menu_binding,

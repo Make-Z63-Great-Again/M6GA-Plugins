@@ -18,7 +18,7 @@ static uint32_t gate_on = 1u;
 static uint32_t get_seen;
 static uint32_t set_before_get;
 static uint32_t gate_set_calls;
-static uint32_t persist_calls;
+static uint32_t persist_calls, persist_failures;
 static uint32_t lookup_calls;
 static uint32_t menu_registered, stale_update;
 static uint32_t update_value = UINT32_MAX;
@@ -121,7 +121,8 @@ static void respond(const FxServiceRequest *request)
             }
         } else if (op == FX_Z63_GATE_PERSIST && request->bytes == 0u) {
             ++persist_calls;
-            reply.result = FX_OK;
+            reply.result = persist_failures ? FX_STATE : FX_OK;
+            if (persist_failures) --persist_failures;
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -223,6 +224,13 @@ int main(void)
           "stale update re-registers with the current value");
     check(event_polls >= 2u, "cfgmenu polls menu v2 events");
 
+    uint32_t polls_before = event_polls;
+    persist_failures = 2u;
+    injected_event.value = 0u;
+    pending_event = 1u;
+    for (uint32_t i = 0u; i < 40u && persist_calls < 5u; ++i) pump_once();
+    check(persist_calls == 5u && gate_set_calls == 3u && !gate_on &&
+          event_polls > polls_before + 1u, "failed saves retry without replaying SET or starving events");
     api.event = FX_EVENT_STOP;
     (void)fenestra_module_entry(&api.base);
     check(1, "cfgmenu stop does not write camera storage from the plugin");
