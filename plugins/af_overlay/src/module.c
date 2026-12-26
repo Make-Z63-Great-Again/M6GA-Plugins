@@ -143,13 +143,17 @@ static void clear_status(void)
     af_overlay_policy_rollback(&policy);
 }
 
+static int overlay_admitted(void)
+{
+    return status_valid && status_eligible(&last_status) && last_status.selected == 1u &&
+           policy.gate.effective.context_id == last_status.observation_generation &&
+           af_overlay_policy_reason(&policy) == AFCG_OK &&
+           af_overlay_policy_active(&policy, last_status.allowed == 1u, last_status.selected);
+}
+
 static int draw_wanted(void)
 {
-    if (!status_valid || !status_eligible(&last_status) || last_status.selected != 1u ||
-        af_overlay_policy_reason(&policy) != AFCG_OK ||
-        !af_overlay_policy_active(&policy, last_status.allowed == 1u, last_status.selected))
-        return 0;
-    return subjects_binding && !subjects_refused &&
+    return overlay_admitted() && subjects_binding && !subjects_refused &&
            scene_binding && scene_able && !scene_refused;
 }
 
@@ -430,6 +434,8 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
     case OP_SCENE_HIDE:
         op = OP_NONE;
         if (r->result == FX_OK) scene_drawn = 0u;
+        /* Stop has a bounded number of calls. Alternate even if both services are busy. */
+        if (stopping && rollback_pending) rollback_at = 0u;
         break;
     default:
         op = OP_NONE;
@@ -493,8 +499,8 @@ static void submit_next(const FxServiceModule *api)
             op = OP_OPEN_MENU;
         return;
     }
-    /* Probe optional camera.af.subjects and camera.display.scene after core setup. */
-    if (!selected_mirror) return;
+    /* Do not lease the optional readers on selection alone. */
+    if (!overlay_admitted()) return;
     if (!subjects_binding && !subjects_refused && !subjects_tried && now >= retry_opt_at) {
         if (fx_sdk_open(&client, api, SUBJECTS_NAME, SUBJECTS_VERSION) == FX_OK)
             op = OP_OPEN_SUBJECTS;

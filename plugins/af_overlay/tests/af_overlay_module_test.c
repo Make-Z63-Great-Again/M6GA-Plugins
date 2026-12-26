@@ -12,7 +12,7 @@ static FxServiceModule api;
 static FxZ63AfStatus af = {.configured = 1, .allowed = 1, .selected = 1,
                             .focus_mode = 1, .af_area = 2, .subject = 1, .observation_generation = 7};
 static uint32_t status_result, last_seen, looks, submits, hides, rollbacks;
-static uint32_t live_flags = FX_SCENE_VIEW_LIVE, look_result, rollback_busy;
+static uint32_t live_flags = FX_SCENE_VIEW_LIVE, look_result, rollback_busy, hide_busy;
 
 static void dispatch(void)
 {
@@ -39,7 +39,7 @@ static void dispatch(void)
             ex.reply.value[0] = 1;
         } else if (op == FX_Z63_AF_OP_ROLLBACK) {
             rollbacks++;
-            if (rollback_busy) { rollback_busy = 0; ex.reply.result = FX_BUSY; }
+            if (rollback_busy) { --rollback_busy; ex.reply.result = FX_BUSY; }
             else af.selected = 0;
         }
     } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 3 && op == SUBJECTS_LOOK) {
@@ -62,6 +62,7 @@ static void dispatch(void)
         submits++;
     } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && op == FX_SCENE_HIDE) {
         hides++;
+        if (hide_busy) { --hide_busy; ex.reply.result = FX_BUSY; }
     }
 }
 
@@ -113,6 +114,12 @@ int main(void)
     now += AF_POLL_MS + AF_VIEW_MS + AF_SUBJECTS_MS;
     tick(&now, 100);
     assert(!submits && !looks); /* Selection alone is not evidence. */
+    assert(!subjects_binding && !scene_binding);
+    ++af.observation_generation;
+    admit(); /* Valid evidence for a different observation is not sufficient. */
+    tick(&now, 10);
+    assert(!subjects_binding && !scene_binding && !submits);
+    --af.observation_generation;
     admit();
     tick(&now, 50);
     assert(submits && scene_drawn);
@@ -160,7 +167,10 @@ int main(void)
     tick(&now, 1);
     assert(client.pending);
     api.event = FX_EVENT_STOP;
-    tick(&now, 5);
-    assert(rollbacks == old_rollbacks + 1 && hides == old_hides + 1 && !scene_drawn);
+    rollback_busy = 1; hide_busy = 3;
+    tick(&now, 6);
+    assert(rollbacks == old_rollbacks + 2 && !af.selected && scene_drawn);
+    tick(&now, 10);
+    assert(hides == old_hides + 4 && !scene_drawn && !rollback_pending);
     return 0;
 }
