@@ -153,7 +153,7 @@ static void test_policy_and_file_flow(void)
     job.cfa = NEFX_RGGB;
     job.layout = NEFX_LAYOUT_BAYER;
     uint32_t base = 40000u;
-    nefx_source source = {&base, read_span};
+    nefx_source source = {&base, read_span, NULL};
     FxPixelNefxFileSink file_sink;
     nefx_sink sink;
     assert(fx_pixel_nefx_file_sink_prepare(&file_sink, &ops, output, 4u));

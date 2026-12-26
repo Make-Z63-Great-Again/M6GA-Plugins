@@ -1,5 +1,5 @@
 #include "pixel_shift_he.h"
-#include "pixel_shift_he_fixture.h"
+#include "pixel_shift_nef_fixture.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +61,96 @@ static void sample(pxs_he_workspace *w, const char *path, const char *reference)
 
 /* Flat field with a single signed Cb detail in the last, short slice. */
 enum { BLOCK = 800, LENGTH = 149 + 64 * 6 + 1010 * (12 + BLOCK) + 2 };
+
+typedef struct {
+    const uint8_t *stream;
+    uint32_t count, ordinal, tail, cancel, starts, aborts, commits;
+    uint64_t staged, size;
+} Group;
+
+static int read_input(void *ctx, uint32_t i, uint32_t offset, uint8_t *out, uint32_t n)
+{
+    Group *g = ctx;
+    assert(n && n <= PXS_NEF_CHUNK && offset <= FIX_STRIP + LENGTH - n && i < g->count);
+    if (offset < FIX_STRIP) {
+        make_nef(g->count, g->ordinal ? 1u : i + 1u);
+        word(FIX_CFA + 118, LENGTH); /* strip byte count */
+        assert(offset + n <= FIX_STRIP);
+        memcpy(out, nef + offset, n);
+    } else {
+        memcpy(out, g->stream + (offset - FIX_STRIP), n);
+        /* The marker read during preflight was correct. Change only the
+         * final stream read in a frame whose last rows are outside the crop. */
+        if (g->tail && !i && n > 2 && offset + n == FIX_STRIP + LENGTH) out[n-1] ^= 1u;
+    }
+    return 0;
+}
+
+static int begin(void *ctx, const nefx_output *o)
+{
+    Group *g = ctx;
+    assert(o->sample_bits == 14u && o->channels == 3u);
+    ++g->starts;
+    g->size = o->byte_count;
+    g->staged = 0;
+    return 0;
+}
+
+static int stage(void *ctx, uint32_t y, uint32_t x, uint32_t n, const uint8_t *bytes)
+{
+    Group *g = ctx;
+    if (!y && !x) for (uint32_t i = 0; i < 3; ++i)
+        assert(bytes[2*i] + 256u * bytes[2*i+1] == 2734);
+    g->staged += n * 6u;
+    return 0;
+}
+
+static int commit(void *ctx)
+{
+    Group *g = ctx;
+    assert(g->staged == g->size);
+    ++g->commits;
+    return 0;
+}
+
+static void abort_group(void *ctx) { ++((Group *)ctx)->aborts; }
+static int stop_group(void *ctx) { Group *g = ctx; return g->cancel && g->staged; }
+
+static void test_group(const uint8_t *stream)
+{
+    Group g = {.stream = stream, .count = 4};
+    const nefx_sink out = {&g, begin, stage, commit, abort_group};
+    const nefx_observer watch = {&g, stop_group, NULL};
+    /* Synthetic geometry only. The last nine lines are absent from frame 0's crop. */
+    nefx_job job = {.width = PXS_HE_WIDTH, .height = PXS_HE_HEIGHT, .frame_count = 4,
+        .sample_bits = 14, .layout = NEFX_LAYOUT_RGB, .shift = {{0,0}, {1,0}, {0,9}, {1,9}}};
+    uint64_t sizes[4] = {FIX_STRIP + LENGTH, FIX_STRIP + LENGTH, FIX_STRIP + LENGTH, FIX_STRIP + LENGTH};
+    nefx_workspace *work = malloc(sizeof(*work));
+    pxs_he_input input = {&g, read_input, sizes, malloc(4 * sizeof(pxs_he_workspace)), 4};
+    assert(work && input.streams);
+    assert(pxs_he_merge(&job, &input, &out, &watch, NULL) == NEFX_INVALID_ARGUMENT);
+    --input.count;
+    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_INVALID_ARGUMENT);
+    ++input.count;
+    g.ordinal = 1;
+    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_UNSUPPORTED_FORMAT);
+    assert(!g.starts && !g.aborts);
+    g.ordinal = 0;
+    g.cancel = 1;
+    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_CANCELLED);
+    assert(g.aborts == 1 && !g.commits && g.staged && g.staged < g.size);
+    g.cancel = 0;
+    g.staged = 0;
+    g.tail = 1;
+    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_READ_FAILED);
+    assert(g.staged == g.size && g.aborts == 2 && !g.commits);
+    g.tail = 0;
+    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_OK);
+    assert(g.size == 6063u * 4031u * 6u && g.commits == 1 && g.aborts == 2 && g.starts == 3);
+    free(input.streams);
+    free(work);
+    puts("PASS NEF / HE / RGB: workspace limit, group check, abort, tail and full output");
+}
 
 static void synthetic(pxs_he_workspace *w)
 {
@@ -147,6 +237,7 @@ static void synthetic(pxs_he_workspace *w)
         else assert(rc == PXS_HE_DONE && y == 4040);
         assert(pxs_he_advance(w) == PXS_HE_INVALID);
     }
+    test_group(stream);
     free(stream);
     puts("PASS HE signed detail, slices, bounds, short read, corrupt packets and end marker");
 }
