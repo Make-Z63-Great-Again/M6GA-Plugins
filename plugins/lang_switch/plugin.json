@@ -2,7 +2,7 @@
   "schema": "m6ga.plugin/v1",
   "id": "lang_switch",
   "card_stem": "langsw",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -40,7 +40,7 @@
   "optimize": "z",
   "period_ms": 100,
   "menu": {
-    "id": "lang_switch.page",
+    "id": "lang_switch.gate",
     "place": "cat_system",
     "order": 100,
     "title_zh": "语言解锁",

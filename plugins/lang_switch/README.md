@@ -17,7 +17,7 @@
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/langsw.wlm`。独立构建仍生成 `lang_switch.wlm`。
-- 扩展功能菜单（仅开关）：设定 -> 扩展功能 -> 系统设置 -> **语言解锁**（两行：开关、状态）
+- 扩展功能菜单（仅开关）：设定 -> 扩展功能 -> 系统设置 -> **语言解锁**（直接显示开关和只读状态，无子页）
   - **语言解锁**：按 OK 切换 **开启 / 关闭**
 - 原厂菜单位置（选择内容）：开启后，直接回原厂 **设定菜单 › 语言（Language）** 选择全部 36 种语言
 - i 菜单入口：无
@@ -26,7 +26,7 @@
 
 ## 测试记录
 
-- 宿主机测试：`python3 -B -m unittest discover -s plugins/lang_switch/tests -v`（通过，3/3，含 9 项 C 断言：默认关闭与还原、6 档循环、手选记忆与开机恢复、`unlocked==0` 回滚保护、旧版 Port `FX_ARGUMENT` 降级兼容）
+- 宿主机测试：`python3 -B -m unittest discover -s plugins/lang_switch/tests -v`（通过，3/3，含 9 项 C 断言：默认关闭与还原、两态开关、手选记忆与开机恢复、`unlocked==0` 回滚保护、旧版 Port `FX_ARGUMENT` 降级兼容）
 - 构建校验：`FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=lang_switch`（通过，portable EL0，`required=0x370000`）
 - 真机测试（Nikon Z6III C2.01，SD 卡 `B:` 槽，`M6GA-Fenestra` v0.4.0-alpha.2-dev）：
   - 冷启动加载与 `LANG.CFG` 自动恢复：通过（2026-12-26）
@@ -36,6 +36,10 @@
   - 关闭总开关自动回滚：已合入新菜单设计（默认常开），待单独验证
 
 ## 更新日志
+
+### v0.1.2 (2026-12-26)
+
+- 分类页直接注册开关和只读状态，移除子页及模拟选择项。语言仍在原厂设定菜单选择，保留 36 种语言解锁及旧版配置记忆。旧版无菜单 v2 时使用标准开关。待真机复验。
 
 ### v0.1.1 (2026-12-26)
 

@@ -9,7 +9,7 @@
  *
  * Files use "card.files" (or the read-only "z63.file" where only that exists). What a Port does not offer
  * fails like a file error: fxh_can_write() tells a read-only card service from a full card.
- * Menu rows use "z63.menu" version 2 where a Port has it, else the standard Fenestra page and action controls.
+ * Menu rows use "z63.menu" version 2 where a Port has it, else a standard switch.
  * A row text "name: value" is shown as a name with a value.
  */
 #ifndef FXHOST_H
@@ -18,7 +18,7 @@
 #include "fenestra_sdk.h"
 #include "host.h"
 
-#define FXH_ROWS_MAX 6u
+#define FXH_ROWS_MAX 2u
 
 enum {
     FXH_PLACE_PHOTO = 1u,
@@ -35,7 +35,8 @@ typedef struct {
     uint32_t rows;                   /* menu rows wanted, 0..FXH_ROWS_MAX */
     uint32_t status_rows;            /* bit n: row n only shows something */
     uint32_t place;                  /* FXH_PLACE_..., used by z63.menu */
-    const char *title, *title_en;    /* UTF-8 titles of the module's page */
+    const char *title, *title_en;    /* UTF-8 switch titles */
+    const char *help_zh, *help_en;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);   /* the whole of fenestra_module_entry */
@@ -63,6 +64,7 @@ int fxh_load(const char *path, void *buf, uint32_t cap);
 int fxh_save(const char *path, const void *buf, uint32_t len);
 int fxh_can_write(void);
 
+void fxh_toggle(int enabled);
 void fxh_row(uint32_t row, const char *utf8);
 void fxh_rows2(uint32_t row, const char *a, const char *b);
 int fxh_rows_show(void);

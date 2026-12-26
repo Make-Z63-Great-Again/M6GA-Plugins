@@ -176,7 +176,7 @@ static int save_cfg(int enabled, uint32_t legacy_idx, int has_custom, uint32_t p
 
 static void show(int enabled, int ok, int has_custom)
 {
-    fxh_row(0, enabled ? "语言解锁: 开启" : "语言解锁: 关闭");
+    fxh_toggle(enabled);
     if (!port) fxh_row(1, "状态: 需要新版 Port");
     else if (!ok) fxh_row(1, now.reason == LANG_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
     else if (!enabled) fxh_row(1, "状态: 已关闭 (机身默认)");
@@ -248,7 +248,6 @@ static void body(void)
                 if (save_cfg(enabled, legacy_idx, has_custom, custom_prop, custom_locale) == 0)
                     show(enabled, 1, 1);
                 else {
-                    fxh_row(0, "语言解锁: 开启");
                     fxh_row(1, "状态: 已生效, 未保存");
                 }
                 fxh_sleep(0u);
@@ -262,6 +261,7 @@ static void body(void)
 int fenestra_module_entry(const FxModuleServices *base)
 {
     static const FxhConfig c = {.id = "lang_switch", .body = body, .rows = 2u, .status_rows = 1u << 1,
-                                .place = FXH_PLACE_SYSTEM, .title = "语言解锁", .title_en = "Language"};
+                                .place = FXH_PLACE_SYSTEM, .title = "语言解锁", .title_en = "Language",
+                                .help_zh = "开启后在原厂菜单选择 36 种语言。", .help_en = "Unlock 36 stock languages."};
     return fxh_entry(base, &c);
 }

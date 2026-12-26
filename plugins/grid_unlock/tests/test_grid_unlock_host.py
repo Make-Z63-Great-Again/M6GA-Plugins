@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,7 @@ typedef struct {
     uint32_t status_rows;
     uint32_t place;
     const char *title, *title_en;
+    const char *help_zh, *help_en;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);
@@ -60,6 +62,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply);
 int fxh_load(const char *path, void *buf, uint32_t cap);
 int fxh_save(const char *path, const void *buf, uint32_t len);
+void fxh_toggle(int enabled);
 void fxh_row(uint32_t row, const char *utf8);
 int fxh_rows_show(void);
 uint32_t fxh_presses(uint32_t row);
@@ -101,6 +104,7 @@ static uint32_t g_sleep_limit;
 static uint32_t g_inject_at_sleep;
 static uint32_t g_inject_photo;
 static uint32_t g_inject_video;
+static int g_toggle;
 static char g_rows[2][128];
 static char g_log_buf[256];
 static FxhConfig g_cfg_seen;
@@ -110,6 +114,7 @@ static void reset_env(void) {
     memset(g_cfg_data, 0, sizeof(g_cfg_data));
     memset(g_calls, 0, sizeof(g_calls));
     memset(g_press_seq, 0, sizeof(g_press_seq));
+    g_toggle = -1;
     memset(g_rows, 0, sizeof(g_rows));
     memset(g_log_buf, 0, sizeof(g_log_buf));
     memset(&g_cfg_seen, 0, sizeof(g_cfg_seen));
@@ -242,6 +247,7 @@ int fxh_save(const char *path, const void *buf, uint32_t len) {
     return 0;
 }
 
+void fxh_toggle(int enabled) { g_toggle = enabled; }
 void fxh_row(uint32_t row, const char *utf8) {
     assert(row < 2u);
     snprintf(g_rows[row], sizeof(g_rows[row]), "%s", utf8);
@@ -269,7 +275,7 @@ static void test_first_boot_default_off(void) {
     assert(g_call_count == 2u); /* boot off + stop off */
     assert(g_calls[0].enable == 0u && g_calls[1].enable == 0u);
     assert(g_save_cfg_count == 0);
-    assert(strcmp(g_rows[0], "参考线解锁: 关闭") == 0);
+    assert(g_toggle == 0);
     assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
 }
 
@@ -289,7 +295,7 @@ static void test_toggle_on_auto_memory_and_stop_restore(void) {
     assert(g_status_calls >= 1u);
     assert(g_save_cfg_count == 2); /* once on toggle, once on d16/g17 change */
     assert(strcmp(g_cfg_data, "1 2 4\r\n") == 0);
-    assert(strcmp(g_rows[0], "参考线解锁: 开启") == 0);
+    assert(g_toggle == 1);
     assert(strcmp(g_rows[1], "状态: d16/g17 已解锁") == 0);
 }
 
@@ -305,7 +311,7 @@ static void test_boot_recovery_and_stop_keeps_cfg(void) {
     assert(g_calls[1].enable == 0u);
     assert(g_save_cfg_count == 0);
     assert(strcmp(g_cfg_data, "1 5 7\r\n") == 0);
-    assert(strcmp(g_rows[0], "参考线解锁: 开启") == 0);
+    assert(g_toggle == 1);
     assert(strcmp(g_rows[1], "状态: d16/g17 已解锁") == 0);
 }
 
@@ -373,6 +379,8 @@ class GridUnlockHostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "grid_unlock")
+        self.assertEqual(manifest["menu"]["id"], "grid_unlock.gate")
+        self.assertEqual(manifest["menu"]["place"], "cat_assist")
         self.assertIn("service:camera.display.grid", manifest["requires"])
         self.assertIsNone(
             bp.check_pr_paths([
@@ -384,7 +392,7 @@ class GridUnlockHostTests(unittest.TestCase):
 
     def test_port_grid_abi_matches_fenestra(self) -> None:
         local_hdr = (PLUGIN_DIR / "include/port_grid.h").read_text(encoding="utf-8")
-        fenestra_hdr = REPO_ROOT.parent / "M6GA-Fenestra/src/platform/z63_c201/module_services/port_abi/port_grid.h"
+        fenestra_hdr = Path(os.environ.get("FENESTRA_SDK_DIR") or REPO_ROOT.parent / "M6GA-Fenestra") / "src/platform/z63_c201/module_services/port_abi/port_grid.h"
         if fenestra_hdr.is_file():
             self.assertEqual(local_hdr, fenestra_hdr.read_text(encoding="utf-8"))
 

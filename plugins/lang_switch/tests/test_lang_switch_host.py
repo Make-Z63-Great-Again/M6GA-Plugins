@@ -43,6 +43,7 @@ typedef struct {
     uint32_t status_rows;
     uint32_t place;
     const char *title, *title_en;
+    const char *help_zh, *help_en;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);
@@ -54,6 +55,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply);
 int fxh_load(const char *path, void *buf, uint32_t cap);
 int fxh_save(const char *path, const void *buf, uint32_t len);
+void fxh_toggle(int enabled);
 void fxh_row(uint32_t row, const char *utf8);
 int fxh_rows_show(void);
 uint32_t fxh_presses(uint32_t row);
@@ -103,6 +105,7 @@ static int g_inject_unlocked;
 static uint32_t g_inject_prop;
 static uint32_t g_inject_locale;
 static int g_stop_now;
+static int g_toggle;
 static char g_rows[2][128];
 static FxServiceReply g_reply;
 static const FxhConfig *g_last_cfg;
@@ -144,6 +147,7 @@ static void reset_env(void) {
     g_inject_prop = 0u;
     g_inject_locale = 0u;
     g_stop_now = 0;
+    g_toggle = -1;
     memset(g_rows, 0, sizeof(g_rows));
     memset(&g_reply, 0, sizeof(g_reply));
     g_last_cfg = NULL;
@@ -276,6 +280,7 @@ int fxh_save(const char *path, const void *buf, uint32_t len) {
     ++g_save_cfg_count;
     return 0;
 }
+void fxh_toggle(int enabled) { g_toggle = enabled; }
 void fxh_row(uint32_t row, const char *utf8) {
     assert(row < 2u);
     strncpy(g_rows[row], utf8, sizeof(g_rows[row]) - 1u);
@@ -294,7 +299,7 @@ static void test_default_off_and_restore(void) {
     assert(g_last_cfg->rows == 2u && g_last_cfg->status_rows == 2u);
     assert(g_set_count == 0u);
     assert(g_log_saved == 1 && g_rows_shown == 1);
-    assert(strcmp(g_rows[0], "语言解锁: 关闭") == 0);
+    assert(g_toggle == 0);
     assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
     assert(g_restore_count == 2);
 }
@@ -309,7 +314,7 @@ static void test_toggle_on_off_and_unlock_only(void) {
     assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_UNLOCK_ONLY);
     assert(g_save_cfg_count == 2);
     assert(strcmp(g_cfg_data, "0\r\n") == 0);
-    assert(strcmp(g_rows[0], "语言解锁: 关闭") == 0);
+    assert(g_toggle == 0);
     assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
     assert(g_restore_count == 3);
 }
@@ -329,7 +334,7 @@ static void test_saved_legacy_preset_preserved_on_toggle(void) {
     assert(g_calls_set[1] == LANG_PRESET_ZHCN);
     assert(g_save_cfg_count == 2);
     assert(strcmp(g_cfg_data, "2\r\n") == 0);
-    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(g_toggle == 1);
     assert(strcmp(g_rows[1], "状态: 36种语言已解锁") == 0);
     assert(g_restore_count == 2);
 }
@@ -372,7 +377,7 @@ static void test_manual_selection_detected_and_saved(void) {
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_save_cfg_count == 1);
     assert(strcmp(g_cfg_data, "1 08 3\r\n") == 0);
-    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(g_toggle == 1);
     assert(strcmp(g_rows[1], "状态: 36种语言 (已记忆)") == 0);
     assert(g_restore_count == 1);
 }
@@ -386,7 +391,7 @@ static void test_restore_custom_from_cfg(void) {
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_custom_calls == 1u);
     assert(g_last_custom_prop == 0x08u && g_last_custom_locale == 3u);
-    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(g_toggle == 1);
     assert(strcmp(g_rows[1], "状态: 36种语言 (已记忆)") == 0);
     assert(g_restore_count == 1);
 }
@@ -417,7 +422,7 @@ static void test_custom_fallback_on_older_port(void) {
     assert(fenestra_module_entry(&svc) == 0);
     assert(g_custom_calls == 1u);
     assert(g_set_count == 1u && g_calls_set[0] == LANG_PRESET_UNLOCK_ONLY);
-    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(g_toggle == 1);
     assert(strcmp(g_rows[1], "状态: 36种语言已解锁") == 0);
 }
 
@@ -433,7 +438,7 @@ static void test_toggle_off_preserves_custom_cfg(void) {
     assert(g_custom_calls == 1u);
     assert(g_save_cfg_count == 1);
     assert(strcmp(g_cfg_data, "0 08 3\r\n") == 0);
-    assert(strcmp(g_rows[0], "语言解锁: 关闭") == 0);
+    assert(g_toggle == 0);
     assert(strcmp(g_rows[1], "状态: 已关闭 (机身默认)") == 0);
     assert(g_restore_count == 2);
 }
@@ -461,7 +466,7 @@ static void test_manual_selection_save_fails(void) {
     g_sleep_limit = 7u;
     FxModuleServices svc = {1u};
     assert(fenestra_module_entry(&svc) == 0);
-    assert(strcmp(g_rows[0], "语言解锁: 开启") == 0);
+    assert(g_toggle == 1);
     assert(strcmp(g_rows[1], "状态: 已生效, 未保存") == 0);
 }
 
@@ -492,6 +497,8 @@ class LangSwitchHostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "lang_switch")
+        self.assertEqual(manifest["menu"]["id"], "lang_switch.gate")
+        self.assertEqual(manifest["menu"]["place"], "cat_system")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertIn("service:camera.system.language", manifest["requires"])
 

@@ -86,7 +86,7 @@ static void save_cfg(int enabled, uint32_t photo, uint32_t video)
 
 static void show(int enabled, int ok)
 {
-    fxh_row(0, enabled ? "参考线解锁: 开启" : "参考线解锁: 关闭");
+    fxh_toggle(enabled);
     if (!port || (!ok && unsupported_port)) fxh_row(1, "状态: 需要新版 Port");
     else if (!ok) fxh_row(1, now.reason == GRID_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
     else if (!enabled) fxh_row(1, "状态: 已关闭 (机身默认)");
@@ -155,6 +155,7 @@ static void body(void)
 int fenestra_module_entry(const FxModuleServices *base)
 {
     static const FxhConfig c = {.id = "grid_unlock", .body = body, .rows = 2u, .status_rows = 1u << 1,
-                                .place = FXH_PLACE_ASSIST, .title = "参考线解锁", .title_en = "Framing grid"};
+                                .place = FXH_PLACE_ASSIST, .title = "参考线解锁", .title_en = "Framing grid",
+                                .help_zh = "解锁更多取景网格线，方便对齐水平与比例。", .help_en = "Extra framing grid styles."};
     return fxh_entry(base, &c);
 }

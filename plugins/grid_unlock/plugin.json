@@ -2,7 +2,7 @@
   "schema": "m6ga.plugin/v1",
   "id": "grid_unlock",
   "card_stem": "gridunlk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -40,7 +40,7 @@
   "optimize": "z",
   "period_ms": 100,
   "menu": {
-    "id": "grid_unlock.page",
+    "id": "grid_unlock.gate",
     "place": "cat_assist",
     "order": 100,
     "title_zh": "参考线解锁",

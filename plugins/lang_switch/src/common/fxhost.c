@@ -411,12 +411,18 @@ int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], ui
 #define ROW_BYTES 128u
 typedef struct {
     char text[ROW_BYTES];
-    uint32_t dirty, presses, handle, valued;
-    uint16_t name[MENU2_TEXT];                               /* as registered with z63.menu */
+    uint32_t dirty, presses, handle, value;
 } Row;
 static Row rows[FXH_ROWS_MAX];
-static uint32_t shown, menu_kind, turn, polled;                       /* menu_kind: 1 z63.menu v2, 2 standard controls */
+static uint32_t shown, place, polled;
 static uint64_t menu;
+
+void fxh_toggle(int enabled)
+{
+    const uint32_t value = enabled ? 1u : 0u;
+    if (rows[0].value != value) rows[0].dirty = 1u;
+    rows[0].value = value;
+}
 
 void fxh_rows2(uint32_t row, const char *a, const char *b)
 {
@@ -434,16 +440,11 @@ void fxh_rows2(uint32_t row, const char *a, const char *b)
 void fxh_row(uint32_t row, const char *utf8) { fxh_rows2(row, utf8, 0); }
 uint32_t fxh_presses(uint32_t row) { return row < FXH_ROWS_MAX ? rows[row].presses : 0u; }
 
-/* where the value starts, 0 when the text has none; *name: length of the name */
-static uint32_t split(const char *t, uint32_t *name)
+static const char *status_value(const char *text)
 {
-    for (uint32_t i = 0; t[i]; ++i)
-        if (t[i] == ':' && t[i + 1u] == ' ' && t[i + 2u]) { *name = i; return i + 2u; }
-    uint32_t n = 0;
-    while (t[n]) ++n;
-    if (n && t[n - 1u] == ':') --n;
-    *name = n;
-    return 0u;
+    for (const char *p = text; *p; ++p)
+        if (*p == ':' && p[1] == ' ' && p[2]) return p + 2;
+    return text;
 }
 /* at most `most` characters: the Port refuses a row whose text is longer than its place on the screen */
 static void utf16(uint16_t *o, uint32_t cap, uint32_t most, const char *s, uint32_t n)
@@ -466,158 +467,108 @@ static void utf8_cut(char *o, uint32_t cap, const char *s, uint32_t n)
 }
 static uint32_t length(const char *s) { uint32_t n = 0; while (s[n]) ++n; return n; }
 
-static void menu2_id(char *o, uint32_t row)                   /* "<id>.menu", "<id>.r0" */
-{
-    uint32_t n = 0;
-    while (cfg->id[n] && n < 16u) { o[n] = cfg->id[n]; ++n; }
-    const char *s = row == UINT32_MAX ? ".menu" : ".r";
-    while (*s) o[n++] = *s++;
-    if (row != UINT32_MAX) o[n++] = (char)('0' + row);
-    while (n < MENU2_ID) o[n++] = 0;
-}
-static void blank(void *p, uint32_t n) { for (uint32_t i = 0; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
-
-static FxResult menu2_page(void)
-{
-    static Menu2Row q;
-    blank(&q, (uint32_t)sizeof q);
-    q.size = (uint32_t)sizeof q; q.version = MENU2_VERSION;
-    menu2_id(q.id, UINT32_MAX);
-    q.place = cfg->place ? cfg->place : FXH_PLACE_SYSTEM; q.control = MENU2_SUBPAGE; q.order = 100;
-    utf16(q.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, cfg->title, length(cfg->title));
-    const char *en = cfg->title_en ? cfg->title_en : cfg->id;
-    utf16(q.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
-    q.visible = q.enabled = 1u;
-    return fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, 0);
-}
-static void menu2_options(uint16_t (*o)[MENU2_OPTION], const char *t, uint32_t at)
-{
-    for (uint32_t i = 0; i < 2u; ++i) utf16(o[i], MENU2_OPTION, MENU2_OPTION_MAX, t + at, length(t + at));
-}
 static FxResult menu2_row(uint32_t i)
 {
     Row *w = &rows[i];
-    static Menu2Row q;
-    static uint16_t name[MENU2_TEXT];
-    const uint32_t status = cfg->status_rows >> i & 1u;
-    uint32_t n, at = split(w->text, &n);
-    if (status) {                                             /* one fixed name, so that the row stays where it is */
-        static const char word[] = "状态";
-        uint32_t k = 0;
-        while (word[k] && w->text[k] == word[k]) ++k;
-        at = !word[k] && at == k + 2u ? at : 0u;
-        utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, word, (uint32_t)sizeof word - 1u);
-    } else utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, w->text, n);
-    const uint32_t valued = at != 0u || status;
-    uint32_t same = w->handle != 0u && w->valued == valued;
-    for (uint32_t k = 0; k < MENU2_TEXT; ++k) if (name[k] != w->name[k]) same = 0u;
-    if (same) {
-        static Menu2Update u;
-        if (!valued) return FX_OK;
-        blank(&u, (uint32_t)sizeof u);
-        u.handle = w->handle; u.visible = u.enabled = 1u;
-        menu2_options(u.options, w->text, at);
-        return fxh_call(menu, MENU2_OP(MENU2_UPDATE), &u, (uint32_t)sizeof u, 0);
+    const int status = i == 1u;
+    Menu2Update u = {.handle = w->handle, .value = w->value, .visible = 1u, .enabled = !status};
+    if (status) {
+        const char *value = status_value(w->text);
+        utf16(u.options[0], MENU2_OPTION, MENU2_OPTION_MAX, value, length(value));
     }
-    if (w->handle) {                                          /* the name of a row cannot be changed */
-        const uint32_t h[2] = {w->handle, 0u};
-        const FxResult e = fxh_call(menu, MENU2_OP(MENU2_UNREGISTER), h, (uint32_t)sizeof h, 0);
-        if (e != FX_OK) return e;
-        w->handle = 0u;
-    }
-    blank(&q, (uint32_t)sizeof q);
-    q.size = (uint32_t)sizeof q; q.version = MENU2_VERSION;
-    menu2_id(q.id, i);
-    q.place = MENU2_OWN_PAGE; q.order = (int32_t)(i + 1u) * 10;
-    for (uint32_t k = 0; k < MENU2_TEXT; ++k) q.title_zh[k] = q.title_en[k] = w->name[k] = name[k];
-    /* a pressable row with a value is a choice between twice the same text: each press is one event */
-    q.control = status ? MENU2_STATUS : valued ? MENU2_CHOICE : MENU2_ACTION;
-    q.option_count = status ? 1u : valued ? 2u : 0u;
-    if (valued) menu2_options(q.options, w->text[at] ? w->text : "-", at);
-    if (status) for (uint32_t k = 0; k < MENU2_OPTION; ++k) q.options[1][k] = 0u;
-    q.visible = q.enabled = 1u;
+    if (w->handle) return fxh_call(menu, MENU2_OP(MENU2_UPDATE), &u, sizeof u, 0);
+
+    Menu2Row q = {.size = sizeof q, .version = MENU2_VERSION, .place = place,
+                  .control = status ? MENU2_STATUS : MENU2_TOGGLE, .order = 100 + (int32_t)i,
+                  .option_count = status ? 1u : 0u, .value = u.value, .visible = 1u, .enabled = u.enabled};
+    char *end = fxh_put(q.id, cfg->id);
+    fxh_put(end, status ? ".status" : ".gate");
+    const char *zh = status ? "状态" : cfg->title, *en = status ? "Status" : cfg->title_en;
+    utf16(q.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, zh, length(zh));
+    utf16(q.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
+    utf16(q.help_zh, MENU2_HELP, 30u, cfg->help_zh, length(cfg->help_zh));
+    utf16(q.help_en, MENU2_HELP, 30u, cfg->help_en, length(cfg->help_en));
+    for (uint32_t k = 0; k < MENU2_OPTION; ++k) q.options[0][k] = u.options[0][k];
     const FxServiceReply *r;
-    const FxResult e = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, &r);
-    if (e == FX_OK) { w->handle = (uint32_t)r->value[0]; w->valued = valued; }
-    return e;
+    FxResult e = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, sizeof q, &r);
+    if (e != FX_OK) return e;
+    if (!r->value[0] || r->value[0] > UINT32_MAX) return FX_INTEGRITY;
+    w->handle = (uint32_t)r->value[0];
+    return FX_OK;
 }
 
-static FxResult standard(uint32_t id, uint32_t kind, const char *name, uint32_t n, const char *value)
+/* Older Ports have no menu2. Keep a single standard switch with its status text. */
+static FxResult standard_toggle(void)
 {
-    FxUiControl c = {.abi = 1u, .bytes = sizeof c, .id = id, .parent = id == 1u ? 0u : 1u, .kind = kind,
-                     .flags = FX_UI_VISIBLE | FX_UI_ENABLED};
-    utf8_cut(c.label, sizeof c.label, name, n);
-    if (value) utf8_cut(c.text, sizeof c.text, value, length(value));
+    FxUiControl c = {.abi = 1u, .bytes = sizeof c, .id = 2u, .kind = FX_UI_SWITCH,
+                     .flags = FX_UI_VISIBLE | FX_UI_ENABLED, .value = rows[0].value};
+    utf8_cut(c.label, sizeof c.label, cfg->title, length(cfg->title));
+    utf8_cut(c.text, sizeof c.text, rows[1].text, length(rows[1].text));
     const FxResult r = fx_sdk_ui(&client, api, &c);
     return r == FX_OK ? finish() : r;
 }
-static FxResult draw(uint32_t i)
-{
-    if (menu_kind == 1u) return menu2_row(i);
-    uint32_t n;
-    const uint32_t at = split(rows[i].text, &n);
-    return standard(i + 2u, FX_UI_ACTION, rows[i].text, n, at ? rows[i].text + at : 0);
-}
 
-static int menu_step(void)                                   /* flush changed rows or poll for presses */
+static int menu_step(void)
 {
     if (!shown) return 0;
-    uint32_t flushed = 0u;
-    for (uint32_t i = cfg->rows < FXH_ROWS_MAX ? cfg->rows : FXH_ROWS_MAX; i-- > 0u; ) {
-        if (!rows[i].dirty) continue;
-        rows[i].dirty = 0u;
-        const FxResult e = draw(i);
-        if (e == FX_BUSY || e == FX_TIMEOUT) rows[i].dirty = 1u;
-        flushed = 1u;
-    }
-    if (flushed) return 0;
-    /* an empty answer costs the module a whole period of the Core, so a working body is not asked too often */
-    if ((uint32_t)now_ms - polled < 25u) return 0;
-    polled = (uint32_t)now_ms;
-    const FxServiceReply *r;
-    if (menu_kind == 1u) {
-        const uint32_t total = cfg->rows < FXH_ROWS_MAX ? cfg->rows : FXH_ROWS_MAX;
-        for (uint32_t k = 0u; k < total; ++k) {
-            const uint32_t i = turn++ % total;
-            if (!rows[i].handle || (cfg->status_rows >> i & 1u)) continue;
-            const uint32_t h[2] = {rows[i].handle, 0u};
-            if (fxh_call(menu, MENU2_OP(MENU2_EVENT), h, (uint32_t)sizeof h, &r) == FX_OK) {
-                rows[i].presses++;
-                return 1;
+    if (rows[0].dirty || rows[1].dirty) {
+        if (!menu) {
+            const FxResult e = standard_toggle();
+            rows[0].dirty = rows[1].dirty = e == FX_BUSY || e == FX_TIMEOUT;
+        } else {
+            for (uint32_t i = 0; i < 2u; ++i) {
+                if (!rows[i].dirty) continue;
+                const FxResult e = menu2_row(i);
+                rows[i].dirty = e == FX_BUSY || e == FX_TIMEOUT;
             }
-            return 0;
         }
         return 0;
     }
-    if (fx_sdk_events(&client, api) != FX_OK || finish() != FX_OK || answer.bytes < sizeof(FxUiEvent)) return 0;
-    FxUiEvent v;
-    for (uint32_t i = 0; i < sizeof v; ++i) ((uint8_t *)&v)[i] = answer.data[i];
-    if (v.event == FX_INPUT_ACTIVATE && v.control >= 2u && v.control - 2u < cfg->rows) {
-        rows[v.control - 2u].presses++;
-        return 1;
+    if ((uint32_t)now_ms - polled < 25u) return 0;
+    polled = (uint32_t)now_ms;
+    uint32_t value;
+    if (menu) {
+        const uint32_t h[2] = {rows[0].handle, 0u};
+        const FxServiceReply *r;
+        struct { uint32_t handle, event, value, reserved; } ev;
+        if (fxh_call(menu, MENU2_OP(MENU2_EVENT), h, sizeof h, &r) != FX_OK || r->bytes != sizeof ev) return 0;
+        for (uint32_t i = 0; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = r->data[i];
+        if (ev.handle != h[0] || ev.event != MENU2_TOGGLE || ev.reserved) return 0;
+        value = ev.value;
+    } else {
+        FxUiEvent ev;
+        if (fx_sdk_events(&client, api) != FX_OK || finish() != FX_OK || answer.bytes != sizeof ev) return 0;
+        for (uint32_t i = 0; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = answer.data[i];
+        if (ev.event != FX_INPUT_CHANGE || ev.control != 2u) return 0;
+        value = ev.value;
     }
-    return 0;
+    if (value > 1u || value == rows[0].value) return 0;
+    ++rows[0].presses;
+    return 1;
 }
 
 int fxh_rows_show(void)
 {
-    if (!cfg->rows || shown) return shown != 0u;
+    if (shown) return 1;
+    if (cfg->rows != 2u || cfg->status_rows != 2u || cfg->place >= 32u ||
+        length(cfg->id) > MENU2_ID - sizeof ".status") return 0;
+    uint64_t found = 0u;
     for (uint32_t t = 0; t < BUSY_TRIES && !stop; ++t) {
-        const FxServiceReply *r;
         if (!menu) {
-            static uint64_t found;
+            const FxServiceReply *r;
             FxResult o = found ? FX_OK : fxh_open_service("z63.menu", 1u, &found);
             if (o == FX_OK) o = fxh_call(found, MENU2_OP(MENU2_PLACES), 0, 0u, &r);
-            if (o == FX_OK) menu = found;
-            /* a busy Port is asked again; ARGUMENT means version 1 and CAPABILITY no such service: the standard page */
-            else if (o != FX_ARGUMENT && o != FX_CAPABILITY && t < MENU_TRIES) { idle(100u); continue; }
+            if (o == FX_OK) {
+                place = cfg->place;
+                if (r->value[0] & (1u << place)) menu = found;
+            } else if (o != FX_ARGUMENT && o != FX_CAPABILITY && t < MENU_TRIES) { idle(100u); continue; }
         }
-        const FxResult e = menu ? menu2_page() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
+        const FxResult e = menu ? menu2_row(0u) : standard_toggle();
         if (e == FX_OK) {
-            menu_kind = menu ? 1u : 2u;
             shown = 1u;
-            for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) rows[i].dirty = 1u;
-            (void)menu_step();
+            rows[0].dirty = 0u;
+            rows[1].dirty = menu != 0u;
+            if (menu) (void)menu_step();
             return 1;
         }
         if (e != FX_BUSY && e != FX_TIMEOUT && e != FX_INTERRUPTED) return 0;
