@@ -31,9 +31,7 @@ static const M6gaMenu2Spec k_m2_spec = {
 #define PT_BUSY_RETRY_MS 100u
 #define PT_APPLY_RETRIES 3u
 #define PT_STOP_ATTEMPTS 4u
-/* Upper bound of the Port-side XMP bridge; a larger packet is refused by
- * XMP_CHUNK, so it is never generated. */
-#define PT_XMP_PACKET_MAX 4096u
+enum { PT_XMP_IDLE, PT_XMP_SEND, PT_XMP_COMMIT };
 
 _Static_assert(FX_Z63_PHOTO_TOOLS_VERSION == 2u, "photo tools ABI");
 _Static_assert(FX_Z63_MENU2_VERSION == 2u, "photo tools menu v2 ABI");
@@ -177,18 +175,14 @@ typedef struct {
     uint32_t report_dirty;
     uint32_t report_published;
     /* the last REPORT: a change of the camera's state sends a new one */
-    uint32_t reported_flags, reported_area, reported_custom, reported_once;
+    uint32_t reported_flags, reported_area;
     uint64_t tools_binding;
     uint64_t menu_binding;
     uint64_t gate_binding;
     uint64_t retry_at;
     uint64_t next_gate_at;
     uint64_t next_status_at;
-    /* XMP packet upload in progress (offset into photo.xmp). */
-    uint32_t xmp_active;
-    uint32_t xmp_wanted;
-    uint32_t xmp_offset;
-    uint32_t xmp_total;
+    uint32_t xmp_phase;
     uint32_t dispatch_value;
     uint32_t stop_op;
     uint32_t stop_inflight;
@@ -625,8 +619,6 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
         /* The Port already shows the pressed value; remember it, so that a
          * refused action puts the row back to what is really in force. */
         photo.nrow_val[idx] = ev.value;
-        if (ev.value && (idx == PT_NROW_239 || idx == PT_NROW_XPAN))
-            photo.nrow_val[idx == PT_NROW_239 ? PT_NROW_XPAN : PT_NROW_239] = 0u;
         photo.pending_action = act;
         photo.apply_attempts = 0u;
         photo.status_valid = 0u;
@@ -740,14 +732,8 @@ static int submit_report(const FxServiceModule *api)
     report.wide_stage = 0u;
     report.wide_failed_stage = 0u;
     report.reserved = 0u;
-    /* REPORT clears the Port's packet whenever RAW uncropped is off. */
-    photo.xmp_wanted = !(flags & PT_REPORT_F_RAW_UNCROPPED) || !photo.reported_once ||
-                       photo.xmp_active || photo.reported_custom != report.selected_custom ||
-                       ((photo.reported_flags ^ flags) & PT_REPORT_F_RAW_UNCROPPED) != 0u;
     photo.reported_flags = flags;
     photo.reported_area = report.image_area;
-    photo.reported_custom = report.selected_custom;
-    photo.reported_once = 1u;
     return stage_wait(api,
         fx_sdk_z63_photo_tools_report(&photo.client, api,
                                       photo.tools_binding, &report),
@@ -981,7 +967,6 @@ static int finish_status(const FxServiceModule *api,
          * menu projection reflects the real stock key instead of assuming FX. */
         if (photo.gate_on && !photo.report_published) {
             photo.report_published = 1u;
-            photo.reported_once = 0u;
             photo.report_dirty = 1u;
         } else if (photo.gate_on && !photo.pending_action && !photo.report_dirty) {
             /* tone, picture area, release mode or recording changed on the camera */
@@ -1138,6 +1123,8 @@ static int finish_routeb(const FxServiceModule *api,
     FxResult result = (FxResult)reply->result;
     if (result != FX_OK)
         return apply_failed(api, result);
+    /* ROUTEB_CONFIG clears the staged packet even for the same crop. */
+    photo.xmp_phase = PT_XMP_IDLE;
     if (photo.apply_kind == PT_APPLY_WIDE_WITHDRAW) {
         /* The action is still pending and now selects the new crop. */
         photo.selected_custom = 0u;
@@ -1145,76 +1132,52 @@ static int finish_routeb(const FxServiceModule *api,
         photo.apply_attempts = 0u;
         photo.dirty = 1u;
         photo.report_dirty = 1u;
-        photo.xmp_active = 0u;
-        photo.xmp_total = 0u;
         return 0;
     }
     /* The next REPORT activates this staged geometry. */
     photo.selected_custom = photo.apply_value;
     photo.apply_kind = PT_APPLY_NONE;
+    if (pt_wide_area(photo.selected_custom))
+        photo.xmp_phase = PT_XMP_SEND;
     apply_settled(api, 1u);
     return 0;
 }
 
-/* Upload the XMP packet for the published wide crop in 512-byte chunks.
-  * The Port refuses a non-contiguous upload and a COMMIT that is not
-  * byte-exact, so an incomplete packet can never reach the NEF hook. */
+/* Both fixed FX crops fit in one SDK chunk. Never send a truncated packet. */
 static int submit_xmp_step(const FxServiceModule *api)
 {
-    FxZ63PhotoToolsXmpChunk chunk;
-    uint32_t bytes;
-    size_t required = 0u;
-    xmp_meta_crop_request request;
-    /* One packet at a time: the whole packet is kept here and sent in
-     * FX_Z63_PHOTO_TOOLS_XMP_CHUNK slices. */
-    static char packet[PT_XMP_PACKET_MAX];
+    const uint32_t aspect = photo.selected_custom == (uint32_t)PT_IMAGE_AREA_239
+        ? XMP_META_ASPECT_239_100 : XMP_META_ASPECT_65_24;
+    if (photo.xmp_phase == PT_XMP_COMMIT) {
+        return stage_wait(api,
+            fx_sdk_z63_photo_tools_xmp_commit(&photo.client, api, photo.tools_binding,
+                                              aspect, PT_FX_WIDTH, PT_FX_HEIGHT),
+            PT_PH_XMP_COMMIT_REPLY);
+    }
     static const char packet_begin[] =
         "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>";
     static const char packet_end[] = "<?xpacket end=\"w\"?>";
-    if (!photo.xmp_active)
+    _Static_assert(sizeof(packet_begin) >= sizeof(XMP_META_XML_DECL), "XMP header size");
+    const size_t start = sizeof(packet_begin) - sizeof(XMP_META_XML_DECL);
+    FxZ63PhotoToolsXmpChunk chunk = {0};
+    xmp_meta_crop_request request = {0};
+    size_t required = 0u;
+    request.width = chunk.width = PT_FX_WIDTH;
+    request.height = chunk.height = PT_FX_HEIGHT;
+    request.aspect = aspect;
+    if (xmp_meta_measure(&request, NULL, 0u, &required) != XMP_META_OK ||
+        required <= sizeof(XMP_META_XML_DECL) ||
+        required > sizeof(chunk.data) - start - (sizeof(packet_end) - 1u) ||
+        xmp_meta_write(&request, NULL, 0u, (char *)chunk.data + start,
+                       sizeof(chunk.data) - start) != XMP_META_OK) {
+        photo.xmp_phase = PT_XMP_IDLE;
         return 0;
-    if (photo.xmp_total == 0u) {
-        /* Overwrite the standalone XML declaration with the packet header
-         * and the writer's terminating NUL with the trailer. */
-        _Static_assert(sizeof(packet_begin) >= sizeof(XMP_META_XML_DECL), "XMP header size");
-        const size_t start = sizeof(packet_begin) - sizeof(XMP_META_XML_DECL);
-        request.width = PT_FX_WIDTH;
-        request.height = PT_FX_HEIGHT;
-        request.aspect = photo.selected_custom == (uint32_t)PT_IMAGE_AREA_239
-            ? XMP_META_ASPECT_239_100 : XMP_META_ASPECT_65_24;
-        request.desqueeze_milli = 0u;
-        if (xmp_meta_measure(&request, NULL, 0u, &required) != XMP_META_OK ||
-            required <= sizeof(XMP_META_XML_DECL) ||
-            required > sizeof(packet) - start - (sizeof(packet_end) - 1u) ||
-            xmp_meta_write(&request, NULL, 0u, packet + start, sizeof(packet) - start) !=
-                XMP_META_OK) {
-            photo.xmp_active = 0u;
-            return 0;
-        }
-        const size_t trailer = start + required - 1u;
-        memcpy(packet, packet_begin, sizeof(packet_begin) - 1u);
-        memcpy(packet + trailer, packet_end, sizeof(packet_end));
-        photo.xmp_total = (uint32_t)(trailer + sizeof(packet_end));
-        photo.xmp_offset = 0u;
     }
-    if (photo.xmp_offset >= photo.xmp_total) {
-        return stage_wait(api,
-            fx_sdk_z63_photo_tools_xmp_commit(
-                &photo.client, api, photo.tools_binding,
-                photo.selected_custom == (uint32_t)PT_IMAGE_AREA_239
-                    ? XMP_META_ASPECT_239_100 : XMP_META_ASPECT_65_24,
-                PT_FX_WIDTH, PT_FX_HEIGHT),
-            PT_PH_XMP_COMMIT_REPLY);
-    }
-    memset(&chunk, 0, sizeof(chunk));
-    chunk.total = photo.xmp_total;
-    chunk.offset = photo.xmp_offset;
-    chunk.width = PT_FX_WIDTH;
-    chunk.height = PT_FX_HEIGHT;
-    bytes = photo.xmp_total - photo.xmp_offset;
-    if (bytes > FX_Z63_PHOTO_TOOLS_XMP_CHUNK)
-        bytes = FX_Z63_PHOTO_TOOLS_XMP_CHUNK;
-    memcpy(chunk.data, packet + photo.xmp_offset, bytes);
+    /* Replace the XML declaration and final NUL with the packet wrappers. */
+    const size_t trailer = start + required - 1u;
+    memcpy(chunk.data, packet_begin, sizeof(packet_begin) - 1u);
+    memcpy(chunk.data + trailer, packet_end, sizeof(packet_end));
+    chunk.total = (uint32_t)(trailer + sizeof(packet_end));
     return stage_wait(api,
         fx_sdk_z63_photo_tools_xmp_chunk(&photo.client, api,
                                          photo.tools_binding, &chunk),
@@ -1224,22 +1187,14 @@ static int submit_xmp_step(const FxServiceModule *api)
 static int finish_xmp(const FxServiceModule *api, uint32_t phase,
                       FxResult result)
 {
+    photo.xmp_phase = PT_XMP_IDLE;
     if (result != FX_OK) {
-        /* Never leave a half packet behind: the Port only exposes a packet
-         * after a byte-exact COMMIT, so dropping the upload is enough. */
-        photo.xmp_active = 0u;
-        photo.xmp_total = 0u;
         photo.phase = PT_PH_ACTIVE;
         schedule_retry(api, PT_RETRY_MS);
         return 0;
     }
-    if (phase == PT_PH_XMP_CHUNK_REPLY) {
-        photo.xmp_offset += FX_Z63_PHOTO_TOOLS_XMP_CHUNK;
-        if (photo.xmp_offset > photo.xmp_total)
-            photo.xmp_offset = photo.xmp_total;
-    } else {
-        photo.xmp_active = 0u;
-    }
+    if (phase == PT_PH_XMP_CHUNK_REPLY)
+        photo.xmp_phase = PT_XMP_COMMIT;
     photo.phase = PT_PH_ACTIVE;
     photo.retry_at = 0u;
     return 0;
@@ -1253,12 +1208,10 @@ static int finish_report(const FxServiceModule *api,
         photo.report_dirty = 0u;
         photo.status_valid = 0u;
         photo.next_status_at = api->time_ms;
-        /* A wide crop changes the composed image, so publish the matching
-         * Camera Raw centre crop as XMP for the NEF hook. Anything else
-         * leaves no packet: the stock XMP record is kept untouched. */
-        photo.xmp_active = photo.xmp_wanted && pt_wide_area(photo.selected_custom) ? 1u : 0u;
-        photo.xmp_offset = 0u;
-        photo.xmp_total = 0u;
+        /* A RAW report retains the previous packet. Resending at offset zero
+         * would be rejected by the Port's contiguous upload check. */
+        if (!(photo.reported_flags & PT_REPORT_F_RAW_UNCROPPED))
+            photo.xmp_phase = pt_wide_area(photo.selected_custom) ? PT_XMP_SEND : PT_XMP_IDLE;
         return 0;
     }
     /* REPORT and ROUTEB_CONFIG are independent. Undo any accepted changes
@@ -1269,8 +1222,7 @@ static int finish_report(const FxServiceModule *api,
     photo.selected_custom = 0u;
     photo.sdr_heif = 0u;
     photo.raw_uncropped = 0u;
-    photo.xmp_active = 0u;
-    photo.xmp_total = 0u;
+    photo.xmp_phase = PT_XMP_IDLE;
     /* Keep the last valid STATUS so rows can show the rollback even when
      * the next stock REPORT is refused too. Retry it on the next poll. */
     photo.next_status_at = later(api, PT_STATUS_MS);
@@ -1288,8 +1240,7 @@ static int finish_restore(const FxServiceModule *api,
         photo.sdr_heif = 0u;
         photo.raw_uncropped = 0u;
         photo.selected_custom = 0u;
-        photo.xmp_active = 0u;
-        photo.xmp_total = 0u;
+        photo.xmp_phase = PT_XMP_IDLE;
         photo.report_dirty = 0u;
         photo.dirty = 0u;
         photo.need_restore = 0u;
@@ -1502,7 +1453,7 @@ static int active_step(const FxServiceModule *api)
     if (photo.status.flags & FX_Z63_PT_F_ADMITTED) {
         if (photo.report_dirty)
             return submit_report(api);
-        if (photo.xmp_active)
+        if (photo.xmp_phase != PT_XMP_IDLE)
             return submit_xmp_step(api);
     }
     if (nrow_sync_step(api))

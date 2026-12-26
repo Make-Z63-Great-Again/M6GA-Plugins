@@ -196,7 +196,10 @@ static void respond_tools(const FxServiceRequest *request,
             config.af_x != config.roi_x || config.af_y != config.roi_y ||
             config.af_w != config.roi_w || config.af_h != config.roi_h)
             return;
-        last_routeb = config;
+        if (routeb_result == FX_OK) {
+            last_routeb = config;
+            xmp_clear();
+        }
         reply->result = (uint32_t)routeb_result;
         return;
     }
@@ -224,6 +227,10 @@ static void respond_tools(const FxServiceRequest *request,
         bytes = request->bytes -
                 (uint32_t)offsetof(FxZ63PhotoToolsXmpChunk, data);
         ++xmp_chunk_calls;
+        if (xmp_result != FX_OK) {
+            reply->result = (uint32_t)xmp_result;
+            return;
+        }
         /* Port bridge: contiguous, byte-exact, bounded by 4096. */
         if (chunk.total == 0u || chunk.total > sizeof(xmp_packet) ||
             xmp_received > chunk.total ||
@@ -425,15 +432,10 @@ static Row *row_of(const char *id)
 static uint32_t shown(const char *id) { return row_of(id)->visible; }
 static uint32_t value_of(const char *id) { return row_of(id)->value; }
 
-/* A press as the Port does it: the row shows the new value at once, rows of
- * the image area page exclude each other, and the plugin gets one event. */
+/* Production dispatch changes only the activated row. */
 static void press(const char *id, uint32_t value)
 {
     Row *row = row_of(id);
-    if (row->place == FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA && value)
-        for (uint32_t i = 0u; i < ROW_COUNT; ++i)
-            if (rows[i].place == row->place)
-                rows[i].value = 0u;
     row->value = value;
     row->event = 1u; /* C2.01 uses activation for every control. */
     row->event_value = value;
@@ -496,12 +498,15 @@ static void test_rows_and_raw(void)
     press("phototls.239", 1u);
     press("phototls.raw", 1u);
     check((last_report_flags & PT_REPORT_F_RAW_UNCROPPED) &&
-              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239,
-          "RAW pairing also works when wide was selected first");
+              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239 &&
+              !xmp_bad && xmp_chunk_calls == 1u && xmp_commit_calls == 1u &&
+              xmp_committed_aspect == XMP_META_ASPECT_239_100,
+          "enabling RAW keeps the current wide packet without uploading it twice");
     press("phototls.raw", 0u);
     check(!(last_report_flags & PT_REPORT_F_RAW_UNCROPPED) &&
-              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239,
-          "RAW pairing can be withdrawn while the crop remains selected");
+              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239 &&
+              !xmp_bad && xmp_chunk_calls == 2u && xmp_commit_calls == 2u,
+          "disabling RAW replaces the packet cleared by the Port");
     check(area_calls == 0u && tone_calls == 0u,
           "RAW choice writes no camera setting");
 }
@@ -611,7 +616,7 @@ static void test_wide(void)
               last_report_flags == (PT_REPORT_F_ROUTEB_ACTIVE |
                                     PT_REPORT_F_WIDE_DIRTY),
           "2.39:1 publishes its crop and selector");
-    check(xmp_commit_calls == 1u && xmp_chunk_calls >= 1u && xmp_bad == 0u &&
+    check(xmp_commit_calls == 1u && xmp_chunk_calls == 1u && xmp_bad == 0u &&
               xmp_committed_aspect == XMP_META_ASPECT_239_100,
           "2.39:1 uploads one complete XMP packet");
     check(xmp_received && xmp_packet[xmp_received - 1u] == '\0' &&
@@ -677,7 +682,10 @@ static void test_wide(void)
               xmp_chunk_calls == 0u,
           "a crop the Port refuses leaves the row off");
     routeb_result = FX_OK;
+    xmp_result = FX_BUSY;
     press("phototls.239", 1u);
+    check(xmp_chunk_calls == 1u && !xmp_commit_calls && !xmp_committed_aspect,
+          "a refused chunk is never committed");
     routeb_result = FX_CAPABILITY;
     press("phototls.239", 0u);
     check(last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239 &&
@@ -697,6 +705,8 @@ static void test_wide_switch_with_raw(void)
           "RAW uncropped and 2.39:1 together upload the 2.39:1 packet");
     press("phototls.xpan", 1u);
     check(last_routeb.selector == FX_Z63_PHOTO_TOOLS_AREA_6524 && xmp_bad == 0u &&
+              xmp_chunk_calls == 2u && xmp_commit_calls == 2u &&
+              xmp_received <= FX_Z63_PHOTO_TOOLS_XMP_CHUNK &&
               xmp_committed_aspect == XMP_META_ASPECT_65_24,
           "changing to 65:24 replaces the packet as well");
     check(value_of("phototls.239") == 0u && value_of("phototls.xpan") == 1u,
