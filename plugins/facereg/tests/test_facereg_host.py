@@ -25,6 +25,25 @@ static void fill_print(FacePrint *f, int8_t val) {
     }
 }
 
+static void test_face_scratch_reuse(void) {
+    uint8_t pixels[80 * 80];
+    FacePicture p = {pixels, 80, 80, 32 * 16, 32 * 16, 48 * 16, 32 * 16};
+    FacePrint first, again;
+    for (size_t i = 0; i < sizeof pixels; ++i) pixels[i] = (uint8_t)(i * 29u + i / 83u);
+    assert(face_print(&p, &first) == FACE_GOOD);
+    p.right_y += 32;
+    assert(face_print(&p, &again) == FACE_GOOD && memcmp(&first, &again, sizeof first));
+    p.right_y = p.left_y;
+    p.right_x = p.left_x + FACE_EYES_MIN - 1;
+    assert(face_print(&p, &again) == FACE_SMALL);
+    p.right_x = 48 * 16;
+    assert(face_print(&p, &again) == FACE_GOOD && !memcmp(&first, &again, sizeof first));
+    memset(pixels, 128, sizeof pixels);
+    assert(face_print(&p, &again) == FACE_FLAT);
+    p.left_y = p.right_y = 0;
+    assert(face_print(&p, &again) == FACE_CUT);
+}
+
 static void set_track_score(Track *t, uint32_t person, int16_t score, uint32_t looks) {
     t->looks = looks;
     for (uint32_t i = 0u; i < LOOKS_KEPT; ++i) t->score[person][i] = score;
@@ -179,6 +198,7 @@ static void test_corner_brackets(void) {
 }
 
 int main(void) {
+    test_face_scratch_reuse();
     test_faces_dat_and_basic();
     test_cfg_checksum_and_legacy();
     test_hysteresis_and_occlusion_reconnect();

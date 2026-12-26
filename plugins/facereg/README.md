@@ -18,7 +18,7 @@
 ## 功能与使用
 
 - 插件放置：`FENESTRA/PLUGINS/facereg.wlm`
-- 菜单位置：设定 -> 扩展功能 -> 对焦与模型 -> **人脸登记**（`FXH_PLACE_FOCUS`）
+- 菜单位置：原厂自动对焦菜单 › **人脸登记**（`FXH_PLACE_NATIVE_AF_ROW`）
   - **优先对焦**：开启 / 关闭（未登记任何人物时不可开启，默认关闭）
   - **登记人脸**：按下后 5 秒内回到拍摄画面，让单人正视镜头并略微转头直至完成（最多 4 人，重复登记会更新原特征）
   - **对象**：全部，或指定已登记人物
@@ -38,10 +38,14 @@
 ## 测试记录
 
 - 宿主机测试：`python -B -m unittest discover -s plugins/facereg/tests -v`（覆盖清单/README 校验、`port_subjects.h`/`port_subject_prefer.h`/`port_scene_view.h` ABI 一致性、`FACES.DAT` 序列化、多帧滞回防抖、遮挡重连与 ID 复用保护、`FACEREG.CFG` CRC-16 校验与旧版兼容、角标几何与像素预算）。
-- 构建校验：本阶段仅完成移植实现，待统一验证阶段执行 `python -B scripts/build_plugin.py facereg --compile`。
+- 内存优化分支通过独立 WLM 编译及宿主机连续换帧、眼距不足、低对比度和越界裁切回归。BSS 从 133,516 降至 110,972 字节。
 - 待真机验证：Nikon Z6III C2.01 真人人脸登记、多人接近场景防抖表现、短暂遮挡重连、`camera.display.scene` 角标叠加与模式切换。
 
 ## 更新日志
+
+### 未发布
+
+- 归一化与边缘计算共用暂存区，每帧重置两张积分图的零边界。配置、登记数据和样张依次使用一个文件句柄槽。
 
 ### v0.4.0 (2026-12-26)
 

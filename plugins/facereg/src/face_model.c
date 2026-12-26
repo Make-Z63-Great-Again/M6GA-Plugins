@@ -34,11 +34,17 @@ static int32_t inside(int32_t x, int32_t y)               /* 0..4 */
     return r < 70 ? 4 : r < 95 ? 3 : r < 120 ? 1 : 0;
 }
 
+/* Each print finishes normalization before it fills the edge bins. */
+static union {
+    struct { uint32_t sum[H + 1][W + 1], square[H + 1][W + 1]; };
+    uint8_t edge[H][W][WAYS];
+} scratch;
+
 /* turned, scaled and evened out */
 static uint32_t prepare(const FacePicture *p, int8_t out[H][W])
 {
     static uint8_t face[H][W];
-    static uint32_t sum[H + 1][W + 1], square[H + 1][W + 1];
+    uint32_t (*sum)[W + 1] = scratch.sum, (*square)[W + 1] = scratch.square;
     const int64_t ex = p->right_x - p->left_x, ey = p->right_y - p->left_y;
     if (ex * ex + ey * ey < (int64_t)FACE_EYES_MIN * FACE_EYES_MIN) return FACE_SMALL;
     uint32_t missing = 0;
@@ -57,7 +63,10 @@ static uint32_t prepare(const FacePicture *p, int8_t out[H][W])
     }
     if (missing > W * H / 5u) return FACE_CUT;
     if (most - least < 24) return FACE_FLAT;
+    /* The previous edge map overwrote the zero borders of both integral images. */
+    for (int32_t x = 0; x <= W; ++x) sum[0][x] = square[0][x] = 0;
     for (int32_t y = 0; y < H; ++y) {
+        sum[y + 1][0] = square[y + 1][0] = 0;
         uint32_t s = 0, q = 0;
         for (int32_t x = 0; x < W; ++x) {
             s += face[y][x]; q += (uint32_t)face[y][x] * face[y][x];
@@ -77,7 +86,7 @@ static uint32_t prepare(const FacePicture *p, int8_t out[H][W])
 uint32_t face_print(const FacePicture *p, FacePrint *out)
 {
     static int8_t f[H][W];
-    static uint8_t edge[H][W][WAYS];
+    uint8_t (*edge)[W][WAYS] = scratch.edge;
     const uint32_t why = prepare(p, f);
     if (why != FACE_GOOD) return why;
     /* 256 * cosine and sine of eight directions; an edge counts for the two next to it */
