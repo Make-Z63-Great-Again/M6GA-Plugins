@@ -13,7 +13,7 @@
 - 依赖服务：`service:z63.menu`、`service:z63.gate`、`service:camera.card.config`、`service:camera.display.scene` v1（需含 `FX_SCENE_CAP_VIEW`）
 - 可选服务：`camera.video.orientation` v1（只读查询 `ORIENTATION_STATUS` 获取机身姿态，未写入 `requires`；缺失或被其他插件占用时自动降级为手动框线）
 - 冲突插件：无
-- 闪存 / NVM：不写入。由 `camera.card.config` 管理插件配置，当前 Port 按模块编号命名为 `FENESTRA\P_XXXX.CFG`，16 字节有效记录写入时补齐至 248 字节。
+- 闪存 / NVM：不写入。由 `camera.card.config` 管理插件配置，Alpha 5 功能分支按模块文件名保存。长文件名版本使用 `FENESTRA\P_COMPOSE.CFG`，旧编号文件保留且不自动载入，切换短文件名也需重新设置，16 字节有效记录写入时补齐至 248 字节。
 
 ## 功能与使用
 
