@@ -27,8 +27,13 @@ int main(void)
         ex.reply = (FxServiceReply){.sequence = q->sequence, .result = FX_OK};
         if (q->arg[0] == FX_BIND_OPEN) {
             /* Without a layout, even valid requests must not open the Fn3 service. */
-            assert(!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING));
-            ex.reply.value[0] = 1;
+            if (!strcmp((const char *)q->data, FX_Z63_MENU_BINDING) ||
+                !strcmp((const char *)q->data, FX_Z63_GATE_BINDING)) {
+                ex.reply.result = FX_CAPABILITY;
+            } else {
+                assert(!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING));
+                ex.reply.value[0] = 1;
+            }
         } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_POLL) {
             if (++polls == 1) ex.reply.result = FX_EMPTY;
             else if (polls <= 1u + COUNT(requests)) {

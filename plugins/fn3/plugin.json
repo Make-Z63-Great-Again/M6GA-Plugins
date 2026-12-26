@@ -19,7 +19,9 @@
   "feature_id": "org.m6ga.fn3",
   "requires": [
     "service:camera.plugin.callback",
-    "service:camera.controls.fn3"
+    "service:camera.controls.fn3",
+    "service:z63.menu",
+    "service:z63.gate"
   ],
   "provides": [],
   "conflicts": [],
@@ -50,10 +52,35 @@
   "menus": {
     "extensions_switch": {
       "place": "cat_assist",
-      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › Fn3 自定义控制",
-      "path_en": "Setup > Extensions > Assist > Fn3 Custom Button",
+      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › Fn3 组合键",
+      "path_en": "Setup > Extensions > Assist > Fn3 combo key",
       "control": "toggle"
     },
-    "native_menus": []
+    "native_menus": [
+      {
+        "place": "native_page:2:0x01e5",
+        "path_zh": "自定义设定菜单 › f2 › Fn3 组合键",
+        "path_en": "Custom Settings > f2 > Fn3 combo key",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "status"
+      },
+      {
+        "place": "native_page:2:0x01ee",
+        "path_zh": "自定义设定菜单 › f3 › Fn3 组合键",
+        "path_en": "Custom Settings > f3 > Fn3 combo key",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "status"
+      },
+      {
+        "place": "native_page:2:0x0211",
+        "path_zh": "自定义设定菜单 › g2 › Fn3 组合键",
+        "path_en": "Custom Settings > g2 > Fn3 combo key",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "status"
+      }
+    ]
   }
 }
