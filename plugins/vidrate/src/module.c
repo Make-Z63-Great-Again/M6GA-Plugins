@@ -26,13 +26,13 @@ static ProresGradeStatus prores;
 
 static int ask(uint32_t kind, uint32_t op, const void *data, uint32_t bytes, void *out, uint32_t room)
 {
-    const FxServiceReply *r;
-    if (!port[kind]) return 0;
+    const FxServiceReply *r = 0;
+    if (!port[kind]) { failed[kind] = FX_CAPABILITY; return 0; }
     const FxResult e = fxh_call(port[kind], op, data, bytes, &r);
     if (r && r->bytes == room)
         for (uint32_t i = 0; i < room; ++i) ((uint8_t *)out)[i] = r->data[i];
-    if (e == FX_OK && r->bytes != room) { failed[kind] = FX_INTEGRITY; return 0; }
-    if (e == FX_OK || op) failed[kind] = (uint32_t)e;
+    if (e == FX_OK && (!r || r->bytes != room)) { failed[kind] = FX_INTEGRITY; return 0; }
+    failed[kind] = (uint32_t)e;
     return e == FX_OK;
 }
 static int look(uint32_t kind)
@@ -64,14 +64,18 @@ static void load(void)
 {
     char b[8] = {0};
     const int n = fxh_load("VIDRATE.CFG", b, sizeof b);
-    for (int i = 0; i < (int)KINDS && i < n; ++i)
+    if (n != 2 && !(n == 3 && b[2] == '\n') && !(n == 4 && b[2] == '\r' && b[3] == '\n')) return;
+    for (int i = 0; i < (int)KINDS; ++i)
         if (b[i] >= '0' && (uint32_t)(b[i] - '0') < limit[i]) set[i] = saved[i] = (uint32_t)(b[i] - '0');
 }
 static void save(void)
 {
-    if (set[H265] == saved[H265] && set[PRORES] == saved[PRORES]) return;
-    const char b[4] = {(char)('0' + set[H265]), (char)('0' + set[PRORES]), '\r', '\n'};
-    if (!fxh_save("VIDRATE.CFG", b, sizeof b)) { saved[H265] = set[H265]; saved[PRORES] = set[PRORES]; }
+    /* Only store applied grades. Leave each pending or refused grade unchanged. */
+    const uint32_t h = set[H265] == used[H265] ? used[H265] : saved[H265];
+    const uint32_t p = set[PRORES] == used[PRORES] ? used[PRORES] : saved[PRORES];
+    if (h == saved[H265] && p == saved[PRORES]) return;
+    const char b[4] = {(char)('0' + h), (char)('0' + p), '\r', '\n'};
+    if (!fxh_save("VIDRATE.CFG", b, sizeof b)) { saved[H265] = h; saved[PRORES] = p; }
 }
 
 static void show(void)
@@ -134,6 +138,7 @@ static void body(void)
             presses[k] = p;
             set[k] = (set[k] + n) % limit[k];
             apply(k);
+            if (failed[k] && failed[k] != FX_BUSY) set[k] = used[k];
             changed = 1;
         }
         if (changed) { save(); show(); continue; }
@@ -141,14 +146,22 @@ static void body(void)
         const uint32_t was = prores.recording, result = h265.row_result, ready = prores.ready;
         uint32_t was_busy[KINDS];
         for (uint32_t k = 0; k < KINDS; ++k) was_busy[k] = failed[k] == FX_BUSY;
-        if (!look(H265) || !look(PRORES)) { show(); continue; }
+        if (!look(H265) || !look(PRORES)) {
+            for (uint32_t k = 0; k < KINDS; ++k) if (was_busy[k]) failed[k] = FX_BUSY;
+            show();
+            continue;
+        }
         for (uint32_t k = 0; k < KINDS; ++k) {                     /* refused during the recording that has ended */
             if (used[k] == set[k] || !was_busy[k]) continue;
-            if (!prores.recording) apply(k);
-            else failed[k] = FX_BUSY;
+            if (!prores.recording) {
+                apply(k);
+                if (failed[k] && failed[k] != FX_BUSY) set[k] = used[k];
+                changed = 1;
+            } else failed[k] = FX_BUSY;
         }
         note();
-        if (prores.recording != was || h265.row_result != result || prores.ready != ready) show();
+        if (changed) save();
+        if (changed || prores.recording != was || h265.row_result != result || prores.ready != ready) show();
         if (!prores.recording && was) logged = 1;
         if (logged && !prores.recording) { logged = 0; write_log(); }
     }

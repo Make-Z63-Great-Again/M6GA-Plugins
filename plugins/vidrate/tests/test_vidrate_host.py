@@ -393,6 +393,28 @@ static void test_busy_defers_until_recording_ends(void) {
     assert(g_save_log_count == 2);
 }
 
+static void test_bad_length_and_refused_changes(void) {
+    FxModuleServices base = {1u};
+    reset_env();
+    g_has_cfg = 1;
+    memcpy(g_cfg_data, "4", 1u);
+    g_cfg_len = 1u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_h265_set_calls == 0 && g_prores_set_calls == 0);
+    reset_env();
+    g_open_h265_ok = 0;
+    g_sleep_limit = g_press_steps = 1u;
+    g_press_step[0][0] = 4u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_save_cfg_count == 0 && set[H265] == 0u);
+    reset_env();
+    g_prores_st.recording = 2u;
+    g_sleep_limit = g_press_steps = 1u;
+    g_press_step[0][1] = 1u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_save_cfg_count == 0 && set[PRORES] == 1u);
+}
+
 static void test_cfg_restore_keeps_class_and_missing_port(void) {
     reset_env();
     g_has_cfg = 1;
@@ -411,6 +433,7 @@ static void test_cfg_restore_keeps_class_and_missing_port(void) {
 }
 
 int main(void) {
+    test_bad_length_and_refused_changes();
     test_default_stock_boot();
     test_press_stale_retry_and_save();
     test_busy_defers_until_recording_ends();

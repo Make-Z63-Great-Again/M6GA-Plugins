@@ -9,7 +9,7 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（EL0 Portable 模块）
-- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.3（`99d60bb3`，ABI 3）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：
   - `service:card.files`（读写配置与日志）
   - `service:camera.video.quality` v2
@@ -40,13 +40,14 @@
 ## 测试记录
 
 - 宿主机单元测试：`python -B -m unittest discover -s plugins/vidrate/tests -v`（通过，3/3，覆盖默认原厂与配置读写、H.265 档位与 `FX_STALE` 重试、`RWHQ_ROW_KEEPS_CLASS`、ProRes 422 档位与 `rwpr_policy_valid` CRC/格式校验、`FX_BUSY` 录完自动补发、`VIDRATE.LOG`、旧版 Port 降级提示、ABI 头文件一致性校验）。
-- 构建校验：`python -B scripts/build_plugin.py vidrate --compile`（通过，`vidrate.wlm` 23,761 B，portable EL0，`required=0x370000`，sha256 `439be19ef3a2cf6484bd1f0448bcb5534b63411d332ec46119c7f8ae8877f8bc`）。
+- 构建校验：`python -B scripts/build_plugin.py vidrate --compile`（通过，portable EL0，`required=0x370000`）。
 - 真机测试：**待真机验证**（尚未在 Nikon Z6III 实机上完成新版底座端到端录像验证）。
 
 ## 更新日志
 
 ### v0.1.1 (2026-12-26)
 
+- 忽略截断配置。底座拒绝设置时回退，录像期间暂缓保存，档位生效后才写入配置。
 - 按 `m6ga.plugin/v1` 规范迁入仓库，补齐维护者、`service:` 依赖前缀、独立 `Makefile`、5 节 `README.md` 与宿主机单元测试。
 - 同步 `plugins/grid_unlock` 最新版 `include/common/*`、`src/common/*`（含 `FXH_PLACE_*` 枚举与 `menu2` 轮询/刷新修复）。
 - 同步 `M6GA-Fenestra` v0.4.0-alpha.3 权威 ABI 头文件 `port_video_rates.h`、`h265_quality_record.h`、`record.h`。
