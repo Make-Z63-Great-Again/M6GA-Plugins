@@ -146,7 +146,7 @@ typedef struct {
     pxs_nef_burst burst;
     uint32_t probe_index;
 
-    uint32_t pending_kind, pending_index, pending_group, pending_mask;
+    uint32_t action_after, pending_group, pending_mask;
     uint32_t stop_select_done;
     uint64_t retry_at, gate_check_at;
 } PxRuntime;
@@ -554,13 +554,9 @@ static void finish_action_select(const FxServiceModule *api, FxResult result)
     if (result == FX_OK) {
         px.group_size = px.pending_group;
         px.selected_mask = px.pending_mask;
-        px.pending_kind = PXM_ACTION_NONE;
-        px.pending_index = UINT32_MAX;
         settle(api);
         return;
     }
-    px.pending_kind = PXM_ACTION_NONE;
-    px.pending_index = UINT32_MAX;
     fail_to_stock(api);
 }
 
@@ -674,9 +670,6 @@ static void execute_action(const FxServiceModule *api)
         settle(api);
         return;
     }
-    px.pending_kind = action == PXM_ACTION_TOGGLE
-        ? PXM_ACTION_TOGGLE : action;
-    px.pending_index = action == PXM_ACTION_TOGGLE ? index : UINT32_MAX;
     px.pending_group = next_group;
     px.pending_mask = next_mask;
     if (fx_sdk_z63_pixel_shift_select(&px.client, api, px.pixel_binding,
@@ -684,7 +677,6 @@ static void execute_action(const FxServiceModule *api)
         px.op = PX_OP_ACTION_SELECT;
         return;
     }
-    px.pending_kind = PXM_ACTION_NONE;
     settle(api);
 }
 
@@ -847,7 +839,9 @@ static void finish_reply(const FxServiceModule *api,
             px.op = PX_OP_SCAN_BEGIN;
             break;
         }
-        if (px.requested_action && !px.busy) {
+        if (px.busy || status.scan_active) px.requested_action = 0u;
+        /* An idle poll sent before the click cannot authorize a selection. */
+        if (px.requested_action && reply->sequence > px.action_after) {
             execute_action(api);
             break;
         }
@@ -1087,16 +1081,16 @@ int fenestra_module_entry(const FxModuleServices *base)
         px.menu_value_valid = 1u;
         px.group_size = PXS_GROUP_DEFAULT;
         px.requested_index = UINT32_MAX;
-        px.pending_index = UINT32_MAX;
     }
     if (api->event == FX_EVENT_STOP) {
         if (!px.stopped)
             begin_stop();
     } else if (api->event == FX_EVENT_ACTION && !px.stopping &&
-               !px.stopped && !px.run_active && !px.probe.phase) {
+               !px.stopped && px.gate_on && px.scanned && !px.run_active && !px.probe.phase) {
         uint32_t action = PXM_ACTION_NONE;
         uint32_t index = UINT32_MAX;
         if (pxm_decode_action(api->event_value, &action, &index)) {
+            px.action_after = px.client.sequence;
             px.requested_action = action;
             px.requested_index = index;
         }
