@@ -55,6 +55,19 @@ class DebugBridgeHostTests(unittest.TestCase):
         self.assertIn("@Ran-ying", readme)
         self.assertIn("camera.debug.control", readme)
 
+    def test_runtime_rejects_incompatible_service(self) -> None:
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", ""))
+        cc = find_cc()
+        if not cc or not (sdk / "src/memory.c").is_file():
+            self.skipTest("host compiler and SDK checkout required")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "bridge_test.exe"
+            subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            f"-I{sdk / 'include'}", f"-I{PLUGIN_DIR / 'include'}",
+                            str(PLUGIN_DIR / "tests/runtime.c"), str(sdk / "src/memory.c"),
+                            str(PLUGIN_DIR / "src/dbg_sha256.c"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_debug_control_abi_static_asserts(self) -> None:
         cc = find_cc()
         if not cc:

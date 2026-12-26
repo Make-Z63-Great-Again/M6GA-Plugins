@@ -75,7 +75,7 @@ static FxSdkClient client;
 static uint64_t binding;
 static uint32_t pending;
 static uint64_t next_open_at, next_poll_at, next_ui_at, hot_until;
-static uint32_t enabled, preimage_ok, menu_ready;
+static uint32_t enabled, preimage_ok, menu_ready, no_service;
 static uint32_t ui_ready, ui_unsupported, ui_dirty, ui_row, ui_action;
 static uint32_t ui_revision[UI_INFO + 1u];
 static FxZ63DebugPortFacts port_facts;
@@ -404,7 +404,8 @@ static void submit_ui(const FxServiceModule *api) {
     else if (ui_row == UI_STATUS) {
         ctl.kind = FX_UI_DIALOG; ctl.flags |= FX_UI_ENABLED;
         tcopy(ctl.label, sizeof(ctl.label), "USB debug status");
-        tcopy(ctl.text, sizeof(ctl.text), enabled ? "Enabled (EL0 WLM)" : "Disabled (default OFF)");
+        tcopy(ctl.text, sizeof(ctl.text), no_service ? "Needs Port debug service v2" :
+              enabled ? "Enabled (EL0 WLM)" : "Disabled (default OFF)");
     } else if (ui_row == UI_ENABLE) {
         ctl.flags |= binding && !enabled ? FX_UI_ENABLED : 0u;
         tcopy(ctl.label, sizeof(ctl.label), "Enable USB debug");
@@ -759,7 +760,15 @@ static void submit_bk_next(const FxServiceModule *api) {
 
 static void handle_reply(const FxServiceModule *api) {
     FxServiceReply rep;
-    if (fx_sdk_take(&client, api, &rep) == FX_BUSY) return;
+    FxResult taken = fx_sdk_take(&client, api, &rep);
+    if (taken == FX_BUSY) return;
+    if (taken != FX_OK) {
+        client.pending = pending = 0u;
+        binding = enabled = wr_active = job_active = job_need_commit = ui_action = 0u;
+        rd_cache_clear();
+        next_open_at = api->time_ms + 1000u;
+        return;
+    }
     uint32_t was = pending; pending = PENDING_NONE;
     uint32_t st = rep.result == FX_OK ? (uint32_t)rep.value[0] : map_fx(rep.result);
     if (rep.result == FX_STALE && was != PENDING_OPEN) {
@@ -770,6 +779,11 @@ static void handle_reply(const FxServiceModule *api) {
         if (rep.result == FX_OK && rep.value[0] && rep.value[1] == FX_BIND_DEVICE && rep.value[2] == FX_CALL_DEVICE) {
             binding = rep.value[0];
             (void)call_io(api, PENDING_FACTS, FX_Z63_DBG_IO_STATUS, 0u, 0u, 0u, 0, 0u);
+        } else if (rep.result == FX_CAPABILITY) {
+            /* The Port's binding version is fixed for this session. */
+            no_service = 1u;
+            ui_row = UI_PAGE;
+            ui_dirty = 1u;
         } else { binding = 0u; next_open_at = api->time_ms + 1000u; }
         break;
     case PENDING_FACTS:
@@ -1152,7 +1166,7 @@ static void handle_reply(const FxServiceModule *api) {
     case PENDING_UI:
         if (rep.result == FX_OK) {
             if (ui_row <= UI_INFO) ui_revision[ui_row] = (uint32_t)rep.value[0];
-            if (ui_row >= UI_INFO) { ui_row = UI_PAGE; ui_dirty = 0u; } else ++ui_row;
+            if (ui_row >= (no_service ? UI_STATUS : UI_INFO)) { ui_row = UI_PAGE; ui_dirty = 0u; } else ++ui_row;
             next_ui_at = api->time_ms + 10u;
         } else if (rep.result == FX_CAPABILITY || rep.result == FX_EMPTY) {
             ui_ready = 0u; ui_unsupported = 1u; ui_dirty = 0u;
@@ -1161,7 +1175,7 @@ static void handle_reply(const FxServiceModule *api) {
     case PENDING_EVENTS:
         if (rep.result == FX_OK && rep.bytes == sizeof(FxUiEvent)) {
             FxUiEvent ev; memcpy(&ev, rep.data, sizeof(ev));
-            if (ev.event == FX_INPUT_ACTIVATE && ev.reserved == ui_revision[ev.control]) {
+            if (ev.event == FX_INPUT_ACTIVATE && ev.control <= UI_INFO && ev.reserved == ui_revision[ev.control]) {
                 if (ev.control == UI_ENABLE && !enabled) ui_action = 1u;
                 else if (ev.control == UI_DISABLE && enabled) ui_action = 2u;
             }
@@ -1174,11 +1188,16 @@ static void handle_reply(const FxServiceModule *api) {
 }
 
 int fenestra_module_entry(const FxModuleServices *base) {
-    if (!base || base->bytes != sizeof(FxServiceModule)) return 1;
+    if (!base || base->abi != FX_ABI || base->bytes < sizeof(FxServiceModule)) return 1;
     const FxServiceModule *api = (const FxServiceModule *)base;
     const uint32_t req = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
-    if (api->service_abi != FX_SERVICE_ABI || (api->capabilities & req) != req) return 2;
+    if (api->service_abi != FX_SERVICE_ABI || !api->exchange || (api->capabilities & req) != req) return 2;
+    if (api->event == FX_EVENT_STOP) { enabled = ui_action = 0u; return 0; }
     if (client.pending) { handle_reply(api); return 0; }
+    if (no_service) {
+        if (ui_dirty && api->time_ms >= next_ui_at) submit_ui(api);
+        return 0;
+    }
     if (!binding) {
         if (api->time_ms < next_open_at) return 0;
         pending = PENDING_OPEN;

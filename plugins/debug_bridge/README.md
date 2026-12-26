@@ -12,25 +12,28 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（构建预检通过全部 5 个目标）
-- 依赖服务：`service:camera.debug.control` v2（ABI 2，`M6GA-Fenestra` 分支 `feat/z63-debug-control-20261226`）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 依赖服务：`service:camera.debug.control` v2（ABI 2）。相同 `v0.4.0-alpha.4` 版本号的 Port 可能提供不同服务。仅提供 v1 或拒绝 v2 绑定时，插件保持离线，不发送 PTP 或文件请求，也不影响其他插件。
 - 冲突插件：无
 - 闪存 / NVM：不写入，不访问 NOR/NAND/NVM；默认关闭
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/debug_bridge.wlm`
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/dbgbrdg.wlm`。独立构建仍生成 `debug_bridge.wlm`。
 - 菜单项：`Debug bridge` 页面（状态查询、启用/停用 USB 调试、模式说明）
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（通过，2/2：清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
-- 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（通过，`-O2 --period-ms 8 -Wall -Wextra -Wconversion -Wshadow -Werror` 0 警告，`debug_bridge.wlm` `26,172 B`，SHA-256 `9e3d9e087c00c3f4257993a8e10977508ae2504043fe5899b886f342d62f50ae`，portable EL0，5 目标预检通过）
+- 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（通过，3/3：清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
+- 编译命令为 `python -B scripts/build_plugin.py debug_bridge --compile`，沿用 SDK 默认的两组 64 KiB 栈。
+- 兼容性测试覆盖底座拒绝 v2 绑定，当前加载周期只显示需要 v2 的状态，不发出调试或文件请求。
 - 待扩展 Port / 真机验证：完整 `card-port` 链接出包、QEMU 冷启与 USB/IP 联调、真机 PTP 写卡吞吐实测与菜单控制。
 
 ## 更新日志
 
 ### v0.3.1 (2026-12-26)
 
+- 底座拒绝 v2 时显示需要新版服务，本次加载保持离线。修复异常回复、控制索引和停止处理。
 - **性能优化与传输缺陷修复**：
   - 调度配置 `period_ms: 8`（默认 33 ms → 8 ms）、`optimize: "2"`（`-Os` → `-O2`）；在 `PENDING_COMMIT` / `PENDING_BULK_COMMIT` 后直接链式发起 `PTP_NEXT`，热态 `hot_until = 5000 ms` 期间跳过 UI 事件轮询，避免传输抢占。
   - 修复 `FS_READ_CHUNK` / `FS_AUDIT` / `DIAG_READ` 请求帧 `<= 544 B` 时未带 `FLAG_BULK` 导致静默回退 512 B 的瓶颈，并同步缓存 `FS_CAPS` 返回的 `negotiated_chunk` 与 `bulk_payload_cap`。

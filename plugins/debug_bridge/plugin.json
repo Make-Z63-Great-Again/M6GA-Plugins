@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "debug_bridge",
+  "card_stem": "dbgbrdg",
   "version": "0.3.1",
   "kind": "portable",
   "target": "portable",
@@ -26,6 +27,7 @@
   "conflicts": [],
   "switch": {
     "id": "debug_bridge",
+  "card_stem": "dbgbrdg",
     "name_zh": "调试桥",
     "description": "EL0 驻卡 FDBG v2 与卡 FS 业务插件（Port 仅提供精简特权接口，默认关闭，不写 Flash/NVM）",
     "default": false,
