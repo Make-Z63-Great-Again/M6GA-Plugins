@@ -9,7 +9,6 @@
 enum {
     GW_POLL = 0,
     GW_META,
-    GW_REMOVE_TEMP,
     GW_OPEN,
     GW_HEADER,
     GW_SAMPLES,
@@ -25,6 +24,7 @@ static void reset_clip(GyroClipWriter *w)
 {
     w->step = GW_POLL;
     w->busy_tries = 0u;
+    w->last_ticks = 0u;
     w->tscale_fs = 0u;
     w->clip_samples = 0u;
     w->clip_tick_hz = 0u;
@@ -58,26 +58,25 @@ int gyro_writer_busy(const GyroClipWriter *w)
     return w->step != GW_POLL;
 }
 
-/* From wherever the clip is, go to the step that leaves no file open and no
- * temporary file behind. Steps from the close on are simply finished: doing
- * one twice because its reply was lost does no harm. */
+/* A partial or unconfirmed batch cannot become the finished sidecar. */
 static void apply_finish(GyroClipWriter *w)
 {
     switch (w->step) {
+    case GW_META:
+        w->step = GW_RELEASE;
+        break;
     case GW_OPEN:
     case GW_HEADER:
     case GW_SAMPLES:
     case GW_BATCH:
-        w->failed = w->rows == 0u;
+        w->failed = 1u;
         w->step = GW_CLOSE;
-        return;
-    case GW_CLOSE:
-    case GW_RENAME:
-    case GW_REMOVE_FAILED:
-        return;
-    default:
+        break;
+    case GW_PUBLISH:
         w->step = GW_POLL;
-        return;
+        break;
+    default:
+        break;
     }
 }
 
@@ -85,8 +84,11 @@ void gyro_writer_finish(GyroClipWriter *w, int reply_lost)
 {
     w->ending = 1u;
     w->retry_at = 0u;
-    if (reply_lost)
+    if (reply_lost && w->in_flight) {
         w->in_flight = 0u;
+        if (w->step == GW_CLOSE) w->failed = 1u;
+        if (w->step == GW_RENAME) w->step = GW_RELEASE;
+    }
     if (!w->in_flight)
         apply_finish(w);
 }
@@ -128,7 +130,7 @@ static void prepare_clip_file(GyroClipWriter *w)
     memcpy(w->temp, plan.temp, sizeof(w->temp));
     memcpy(w->header, plan.header, sizeof(w->header));
     w->header_length = plan.header_length;
-    w->step = GW_REMOVE_TEMP;
+    w->step = GW_OPEN;
 }
 
 /* A finished recording: record CLIP_GET info and optional value[1..3], then
@@ -143,6 +145,11 @@ static void begin_clip(GyroClipWriter *w, const FxZ63GyroClip *clip,
     w->clip_tick_hz = clip->tick_hz;
     w->clip_dropped = clip->dropped;
     w->step = GW_RELEASE;
+    if (clip->reserved) {
+        note_result(w, &w->results.open_rc, FX_INTEGRITY);
+        w->failed = 1u;
+        return;
+    }
     if (!clip->samples && !clip->dropped)
         return;    /* the camera started and stopped without recording */
     ++w->clips_seen;
@@ -194,7 +201,6 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
     case GW_META:
         result = fx_sdk_z63_gyro_clip_meta(client, api, binding, w->clip);
         break;
-    case GW_REMOVE_TEMP:
     case GW_REMOVE_FAILED:
         result = fx_sdk_z63_gyro_file_remove(client, api, binding, w->temp);
         break;
@@ -257,7 +263,8 @@ static void take_clip_meta(GyroClipWriter *w, const FxServiceReply *reply)
     if (reply->value[0] == 1u && reply->bytes == (uint32_t)sizeof(meta)) {
         memcpy(&meta, reply->data, sizeof(meta));
         if (meta.version == FX_Z63_GYRO_META_VERSION && meta.id == w->clip &&
-            !meta.reserved && meta.tick_hz == w->clip_tick_hz && meta.samples == w->clip_samples &&
+            !meta.reserved && meta.start_ticks == w->start_ticks &&
+            meta.tick_hz == w->clip_tick_hz && meta.samples == w->clip_samples &&
             (!meta.fps_num || meta.fps_den) &&
             (!(meta.scale_flags & FX_Z63_GYRO_SCALE_CALIBRATED) || meta.gscale_ppb)) {
             w->tscale_fs = meta.tscale_fs;
@@ -267,9 +274,13 @@ static void take_clip_meta(GyroClipWriter *w, const FxServiceReply *reply)
             w->fps_den = meta.fps_den;
             w->scale_flags = meta.scale_flags;
             w->has_meta = 1u;
+            prepare_clip_file(w);
+            return;
         }
     }
-    prepare_clip_file(w);
+    note_result(w, &w->results.open_rc, FX_INTEGRITY);
+    w->failed = 1u;
+    w->step = GW_RELEASE;
 }
 
 /* Whole rows only, as many as fit. Samples left over start the next batch. */
@@ -281,18 +292,24 @@ static void fill_batch(GyroClipWriter *w)
             sample->v[0], sample->v[1], sample->v[2], 0, 0, 0,
         };
         uint64_t relative = 0u;
-        if (gyro_sidecar_relative_ticks(sample->ticks, w->start_ticks,
-                                        &relative)) {
-            int line = gyro_sidecar_format_row(
-                (char *)w->batch + w->batch_bytes,
-                sizeof(w->batch) - w->batch_bytes, relative, axes);
-            if (line < 0) {
-                w->step = GW_BATCH;
-                return;
-            }
-            w->batch_bytes += (uint32_t)line;
-            ++w->pending_rows;
+        if (sample->ticks == UINT64_MAX ||
+            !gyro_sidecar_relative_ticks(sample->ticks, w->start_ticks, &relative) ||
+            ((w->rows || w->pending_rows) ? sample->ticks <= w->last_ticks : relative != 0u)) {
+            note_result(w, &w->results.write_rc, FX_INTEGRITY);
+            w->failed = 1u;
+            w->step = GW_CLOSE;
+            return;
         }
+        int line = gyro_sidecar_format_row(
+            (char *)w->batch + w->batch_bytes,
+            sizeof(w->batch) - w->batch_bytes, relative, axes);
+        if (line < 0) {
+            w->step = GW_BATCH;
+            return;
+        }
+        w->last_ticks = sample->ticks;
+        w->batch_bytes += (uint32_t)line;
+        ++w->pending_rows;
         ++w->next_sample;
     }
     w->step = GW_SAMPLES;
@@ -319,9 +336,6 @@ static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
     fill_batch(w);
 }
 
-/* The Port refused the request. The clip is given up, but never with its file
- * left open. STALE means the Port closed it, as it does when the user switches
- * the feature off: what was written by then stays. */
 static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
                          uint32_t result)
 {
@@ -330,11 +344,14 @@ static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
         w->retry_at = api->time_ms + GYRO_WRITER_RETRY_MS;
         return;
     case GW_META:
-        /* Older Port without op 14: gracefully fall back to CLIP_GET / 0.001. */
-        prepare_clip_file(w);
-        return;
-    case GW_REMOVE_TEMP:
-        w->step = GW_OPEN;
+        /* Only an unsupported op permits fallback to the original reply. */
+        if (result == FX_ARGUMENT) {
+            prepare_clip_file(w);
+        } else {
+            note_result(w, &w->results.open_rc, result);
+            w->failed = 1u;
+            w->step = GW_RELEASE;
+        }
         return;
     case GW_OPEN:
         note_result(w, &w->results.open_rc, result);
@@ -345,7 +362,7 @@ static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
     case GW_SAMPLES:
     case GW_BATCH:
         note_result(w, &w->results.write_rc, result);
-        w->failed = result != (uint32_t)FX_STALE || w->rows == 0u;
+        w->failed = 1u;
         w->step = GW_CLOSE;
         return;
     case GW_CLOSE:
@@ -389,9 +406,6 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         return;
     case GW_META:
         take_clip_meta(w, reply);
-        return;
-    case GW_REMOVE_TEMP:
-        w->step = GW_OPEN;
         return;
     case GW_OPEN:
         if ((int32_t)value < 0) {

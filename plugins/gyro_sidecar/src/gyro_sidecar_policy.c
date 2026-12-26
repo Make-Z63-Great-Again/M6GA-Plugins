@@ -106,7 +106,9 @@ int gyro_sidecar_movie_file(const char *path)
                     ((ext[2] == 'O' && ext[3] == 'V') ||
                      (ext[2] == 'E' && ext[3] == 'V') ||
                      (ext[2] == 'P' && ext[3] == '4'));
-    return mov || temporary;
+    int nev = ext[0] == '.' && (ext[1] | 0x20) == 'n' &&
+              (ext[2] | 0x20) == 'e' && (ext[3] | 0x20) == 'v';
+    return mov || nev || temporary;
 }
 
 int gyro_sidecar_derive_path(const char *video_path, char *out, size_t out_cap)

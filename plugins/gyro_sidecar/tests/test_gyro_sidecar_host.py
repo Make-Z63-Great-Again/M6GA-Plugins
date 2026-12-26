@@ -350,6 +350,7 @@ static void test_clip_writer_full_export(void) {
     memset(&meta, 0, sizeof(meta));
     meta.version = FX_Z63_GYRO_META_VERSION;
     meta.id = 7u;
+    meta.start_ticks = clip.start_ticks;
     meta.tick_hz = 24000000u;
     meta.tscale_fs = UINT64_C(41666667);
     meta.samples = 2u;
@@ -365,13 +366,8 @@ static void test_clip_writer_full_export(void) {
     memcpy(rep.data, &meta, sizeof(meta));
     gyro_writer_reply(&w, &api, &rep);
 
-    /* 2. REMOVE_TEMP */
-    assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
-    assert(g_last_op == FX_Z63_GYRO_FILE_REMOVE);
-    assert(strcmp(g_last_remove_path, "A:\\DCIM\\100NCZ_6\\DSC_0001.tmp") == 0);
+    /* No pre-delete of a preexisting temporary file. */
     memset(&rep, 0, sizeof(rep));
-    gyro_writer_reply(&w, &api, &rep);
-
     /* 3. OPEN */
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
     assert(g_last_op == FX_Z63_GYRO_FILE_OPEN);
@@ -402,12 +398,20 @@ static void test_clip_writer_full_export(void) {
     rep.bytes = sizeof(samples);
     rep.value[0] = 2u;
     memcpy(rep.data, samples, sizeof(samples));
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 7; ++i) {
         GyroClipWriter bad = w;
         FxServiceReply malformed = rep;
         if (i == 0) malformed.bytes--;
         if (i == 1) malformed.value[0]++;
         if (i == 2) malformed = (FxServiceReply){0};
+        if (i >= 3) {
+            FxZ63GyroSampleWire wrong[2] = {samples[0], samples[1]};
+            if (i == 3) wrong[1].ticks = 500u;
+            if (i == 4) wrong[1].ticks = 499u;
+            if (i == 5) wrong[0].ticks = 501u;
+            if (i == 6) wrong[1].ticks = UINT64_MAX;
+            memcpy(malformed.data, wrong, sizeof(wrong));
+        }
         gyro_writer_reply(&bad, &api, &malformed);
         assert(bad.failed && bad.last_error && !bad.rows);
         assert(gyro_writer_submit(&bad, &c, &api, 42u));
@@ -417,6 +421,18 @@ static void test_clip_writer_full_export(void) {
         assert(g_last_op == FX_Z63_GYRO_FILE_REMOVE && strstr(g_last_remove_path, ".tmp"));
     }
     gyro_writer_reply(&w, &api, &rep);
+
+    /* A duplicate in the next read must not publish a partial file. */
+    GyroClipWriter split = w;
+    split.clip_samples = 1u;
+    assert(gyro_writer_submit(&split, &c, &api, 42u));
+    FxServiceReply duplicate = {.bytes = sizeof(samples[1]), .value = {1u}};
+    memcpy(duplicate.data, &samples[1], duplicate.bytes);
+    gyro_writer_reply(&split, &api, &duplicate);
+    assert(split.failed && split.last_error == FX_INTEGRITY);
+    gyro_writer_finish(&split, 0);
+    assert(gyro_writer_submit(&split, &c, &api, 42u));
+    assert(g_last_op == FX_Z63_GYRO_FILE_CLOSE);
 
     /* 6. CLIP_SAMPLES returns 0 -> triggers BATCH flush */
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
@@ -505,12 +521,7 @@ static void test_clip_writer_meta_fallback_old_port(void) {
     rep.result = FX_ARGUMENT;
     gyro_writer_reply(&w, &api, &rep);
 
-    /* Proceeds cleanly to REMOVE_TEMP -> OPEN -> WRITE HEADER with default 0.001 */
-    assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
-    assert(g_last_op == FX_Z63_GYRO_FILE_REMOVE);
     memset(&rep, 0, sizeof(rep));
-    gyro_writer_reply(&w, &api, &rep);
-
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
     assert(g_last_op == FX_Z63_GYRO_FILE_OPEN);
     rep.value[0] = 6u;
@@ -576,10 +587,6 @@ static void test_clip_writer_empty_and_finish_cleanup(void) {
     assert(g_last_op == FX_Z63_GYRO_CLIP_META);
     memset(&rep, 0, sizeof(rep));
     rep.result = FX_ARGUMENT; /* simulate old Port fallback */
-    gyro_writer_reply(&w, &api, &rep);
-
-    assert(gyro_writer_submit(&w, &c, &api, 42u) == 1); /* REMOVE_TEMP */
-    memset(&rep, 0, sizeof(rep));
     gyro_writer_reply(&w, &api, &rep);
 
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1); /* OPEN */
@@ -663,6 +670,19 @@ class GyroSidecarHostTests(unittest.TestCase):
             ext_text = ext_abi.read_text(encoding="utf-8")
             self.assertIn("Z63_FEATURE_GYRO_GCSV = 5u", ext_text)
             self.assertIn("FX_Z63_MENU2_CONTROL_LIST", ext_text)
+
+    def test_runtime_with_sdk(self) -> None:
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("host compiler and FENESTRA_SDK_DIR required")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "gyro_runtime.exe"
+            subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            f"-I{PLUGIN_DIR / 'include'}", f"-I{sdk}",
+                            *map(str, (PLUGIN_DIR / "src").glob("*.c")),
+                            str(PLUGIN_DIR / "tests/runtime.c"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
     def test_policy_and_clip_writer_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")

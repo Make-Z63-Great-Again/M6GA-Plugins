@@ -29,7 +29,7 @@ typedef struct {
     uint32_t in_flight;
     uint32_t busy_tries;
     uint32_t ending;
-    uint64_t start_ticks;
+    uint64_t start_ticks, last_ticks;
     uint64_t tscale_fs;
     uint32_t clip_samples;
     uint32_t clip_tick_hz;
@@ -67,8 +67,8 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
                        const FxServiceModule *api, uint64_t binding);
 void gyro_writer_reply(GyroClipWriter *w, const FxServiceModule *api,
                        const FxServiceReply *reply);
-/* Close the file and stop. Rows already on the card stay, as a shorter .gcsv;
- * a file without rows is removed. Go on submitting until it is no longer busy.
+/* Stop polling, discard unfinished data and release the clip. Keep submitting
+ * cleanup requests until the writer is no longer busy.
  * reply_lost: the reply to the request in flight will never come. */
 void gyro_writer_finish(GyroClipWriter *w, int reply_lost);
 /* Write files again. One that is being closed is still closed first. */

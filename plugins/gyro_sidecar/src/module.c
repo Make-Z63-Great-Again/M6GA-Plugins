@@ -62,6 +62,7 @@ enum {
     GY_OP_MOTION_STATUS,
     GY_OP_WRITER,
     GY_OP_CLOSE_MOTION,
+    GY_OP_CLOSE_CARD,
     GY_OP_WAIT,
     GY_OP_STOP_WRITER,
     GY_OP_STOP_MENU,
@@ -123,7 +124,6 @@ typedef struct {
     uint32_t close_motion;
     uint32_t card_checked;
     uint32_t card_available;
-    uint32_t card_max_chunk;
     uint32_t clip_samples;
     uint32_t clip_tick_hz;
     uint32_t file_open;
@@ -186,7 +186,7 @@ static void reset_runtime(const FxServiceModule *api)
     zero_bytes(&gyro, (uint32_t)sizeof(gyro));
     gyro.owner = api->owner;
     gyro.generation = api->generation;
-    gyro.op = GY_OP_OPEN_GATE;
+    gyro.op = GY_OP_IDLE;
     gyro.clip_origin = UINT64_MAX;
     gyro.menu_sent = UINT32_MAX;
     gyro_sidecar_capture_init(&gyro.capture);
@@ -293,9 +293,7 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
                           GY_OP_OPEN_MENU, now);
         return;
     case GY_OP_OPEN_CARD:
-        gyro.after_motion_op = GY_OP_IDLE;
-        handle_open_reply(reply, &gyro.card_binding, GY_OP_OPEN_MOTION,
-                          GY_OP_OPEN_CARD, now);
+        handle_open_reply(reply, &gyro.card_binding, GY_OP_IDLE, GY_OP_IDLE, now);
         return;
     case GY_OP_OPEN_MOTION: {
         gyro_sidecar_open_plan plan = gyro_sidecar_plan_open_reply(
@@ -311,8 +309,6 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
                 plan.retry_at_ms : now + GYRO_SIDECAR_OPEN_RETRY_MS;
         }
         gyro.op = gyro.after_motion_op;
-        /* Both services have been asked for. From here on the idle step runs,
-         * which reads the motion status and follows the switch. */
         gyro.setup_done = 1u;
         return;
     }
@@ -419,12 +415,18 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
             reply->bytes == (uint32_t)sizeof(FxFileInfo)) {
             FxFileInfo info;
             copy_bytes(&info, reply->data, (uint32_t)sizeof(info));
-            if (info.abi == 1u && info.bytes == (uint32_t)sizeof(info)) {
+            const uint32_t need = (1u << FX_FILE_OPEN) | (1u << FX_FILE_WRITE) |
+                                  (1u << FX_FILE_CLOSE);
+            if (info.abi == 1u && info.bytes == (uint32_t)sizeof(info) &&
+                info.max_chunk && (info.operations & need) == need) {
                 gyro.card_available = 1u;
-                gyro.card_max_chunk = info.max_chunk;
             }
         }
-        gyro.op = GY_OP_IDLE;
+        if (!gyro.card_available) {
+            gyro.card_checked = 0u;
+            if (reply->result == FX_STALE) gyro.card_binding = 0u;
+            begin_wait(GY_OP_IDLE, now + GYRO_SIDECAR_OPEN_RETRY_MS);
+        } else gyro.op = GY_OP_IDLE;
         return;
     case GY_OP_MOTION_STATUS: {
         gyro_sidecar_status_reply status =
@@ -471,9 +473,27 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
     case GY_OP_STOP_WRITER:
         gyro.op = GY_OP_IDLE;
         gyro_writer_reply(&gyro.writer, api, reply);
+        if (reply->result == FX_INTERRUPTED || reply->result == FX_STALE) {
+            /* The Port can revoke capture between two gate polls. Drop the
+             * Core lease before a later OPEN can reuse its stale token. */
+            gyro.close_motion = 1u;
+            gyro.motion_retry_at_ms = now + GYRO_BUSY_RETRY_MS;
+        }
+        return;
+    case GY_OP_CLOSE_CARD:
+        if (reply->result == FX_OK || reply->result == FX_STALE) {
+            gyro.card_binding = 0u;
+            gyro.card_checked = gyro.card_available = 0u;
+        }
+        gyro.op = GY_OP_IDLE;
         return;
     case GY_OP_CLOSE_MOTION:
+        if (reply->result != FX_OK && reply->result != FX_STALE) {
+            begin_wait(GY_OP_IDLE, now + GYRO_BUSY_RETRY_MS);
+            return;
+        }
         gyro.motion_binding = 0u;
+        gyro.card_checked = gyro.card_available = 0u;
         gyro.close_motion = 0u;
         gyro.status_delay = 0u;
         gyro.op = GY_OP_IDLE;
@@ -493,11 +513,13 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
         gyro.op = GY_OP_IDLE;
         return;
     case GY_OP_STOP_CLOSE_MOTION:
+        if (reply->result == FX_BUSY) { gyro.op = GY_OP_IDLE; return; }
         gyro.motion_binding = 0u;
         gyro.stop_step = GY_STOP_CLOSE_CARD;
         gyro.op = GY_OP_IDLE;
         return;
     case GY_OP_STOP_CLOSE_CARD:
+        if (reply->result == FX_BUSY) { gyro.op = GY_OP_IDLE; return; }
         gyro.card_binding = 0u;
         gyro.stop_step = GY_STOP_CLOSE_MENU;
         gyro.op = GY_OP_IDLE;
@@ -714,11 +736,10 @@ static void submit_idle(const FxServiceModule *api)
         !(gyro.motion_binding && gyro_writer_busy(&gyro.writer))) {
         if (gyro.motion_binding) {
             gyro.op = GY_OP_CLOSE_MOTION;
-            if (submit_close(api, gyro.motion_binding) == FX_OK)
-                return;
+            if (submit_close(api, gyro.motion_binding) != FX_OK) gyro.op = GY_OP_IDLE;
+            return;
         }
         gyro.close_motion = 0u;
-        gyro.motion_binding = 0u;
     }
     if (gyro.menu_handle && gyro.menu_visible &&
         gyro.menu_sent != gyro.gate_on) {
@@ -732,17 +753,21 @@ static void submit_idle(const FxServiceModule *api)
     }
     int active = gyro_sidecar_tick_allowed(gyro.ready,
                                            gyro.gate_on && gyro.enabled);
+    if (!active && gyro.card_binding && !gyro.motion_binding) {
+        gyro.op = GY_OP_CLOSE_CARD;
+        if (submit_close(api, gyro.card_binding) != FX_OK) gyro.op = GY_OP_IDLE;
+        return;
+    }
     if (active && !gyro.card_binding) {
         gyro.op = GY_OP_OPEN_CARD;
         return;
     }
     if (active && gyro.card_binding && !gyro.card_checked) {
         gyro.op = GY_OP_CARD_QUERY;
-        if (submit_card_query(api) == FX_OK)
-            return;
-        gyro.op = GY_OP_IDLE;
+        if (submit_card_query(api) != FX_OK) gyro.op = GY_OP_IDLE;
+        return;
     }
-    if (active) {
+    if (active && gyro.card_available && !gyro.close_motion) {
         if (!gyro.motion_binding) {
             if (gyro_sidecar_retry_due(now, gyro.motion_retry_at_ms)) {
                 submit_open_motion(api, GY_OP_IDLE);
@@ -758,13 +783,6 @@ static void submit_idle(const FxServiceModule *api)
         } else if (!gyro_writer_busy(&gyro.writer) && submit_writer(api)) {
             return;
         }
-    }
-    if (gyro.ready && gyro.gate_binding) {
-        gyro.op = GY_OP_GATE_GET;
-        if (fx_sdk_z63_gate_get(&gyro.client, api, gyro.gate_binding,
-                                GYRO_FEATURE_ID) == FX_OK)
-            return;
-        gyro.op = GY_OP_IDLE;
     }
 }
 
@@ -854,8 +872,9 @@ int fenestra_module_entry(const FxModuleServices *sdk)
             } else if (gyro.op == GY_OP_WRITER && gyro.client.pending) {
                 gyro.op = GY_OP_STOP_WRITER;
             }
-            if (gyro.op != GY_OP_IDLE && !is_stop_operation(gyro.op))
-                gyro.op = GY_OP_IDLE;
+            /* An already delivered OPEN reply still owns a lease. Consume
+             * it under its original operation before submitting cleanup. */
+            if (!gyro.client.pending && !is_stop_operation(gyro.op)) gyro.op = GY_OP_IDLE;
         }
     } else if (api->event == FX_EVENT_ACTION) {
         gyro_sidecar_ui_plan ui = gyro_sidecar_plan_ui_event(
@@ -905,6 +924,19 @@ int fenestra_module_entry(const FxModuleServices *sdk)
     if (mm2_step(&m2, &gyro.client, api, &k_m2_spec))
         return 0;
 
+    /* The shared client has already resolved gyro_gcsv. A failed lookup or
+     * GET must never be replaced by a successful read of a hard-coded code. */
+    gyro.gate_binding = m2.gate_binding;
+    gyro.ready = m2.value_ready && m2.feature_code == GYRO_FEATURE_ID;
+    uint32_t active = gyro.ready && m2.gate_value == 1u;
+    if (!gyro.pending_gate_set && gyro.gate_on != active) {
+        gyro.gate_on = active;
+        if (active) apply_enabled();
+        else {
+            apply_disabled();
+            gyro.op = GY_OP_IDLE;
+        }
+    }
     if (gyro.op == GY_OP_WAIT) {
         if (!gyro_sidecar_retry_due(now_ms(api), gyro.retry_at_ms))
             return 0;
@@ -931,7 +963,6 @@ int fenestra_module_entry(const FxModuleServices *sdk)
         return 0;
     }
 
-    if (gyro.setup_done)
-        submit_idle(api);
+    submit_idle(api);
     return 0;
 }
