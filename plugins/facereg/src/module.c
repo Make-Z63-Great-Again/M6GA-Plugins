@@ -430,7 +430,7 @@ static void registered(void)
     if (to == PEOPLE_MAX) { finish("已满, 请先删除"); return; }
     const Person was = people.person[to];
     people.person[to] = fresh;
-    if (!save_people()) { people.person[to] = was; finish("保存失败"); return; }
+    if (!save_people()) { people.person[to] = was; people_seal(&people); finish(save_failed); return; }
     forget();
     static char t[32];
     (void)fxh_put(person_name(fxh_put(t, same < PEOPLE_MAX ? "已更新" : "已登记"), to + 1u), "");
@@ -498,13 +498,13 @@ static void sample_step(uint32_t now)
     Cut c;
     if (!s) return;
     if (!taken && !cut(0, 0, look.width, look.height, look.frame, &c)) return;
-    if (!taken && !save_picture(OVERVIEW, &c, 0, now)) { finish("保存失败"); return; }
+    if (!taken && !save_picture(OVERVIEW, &c, 0, now)) { finish(save_failed); return; }
     if (eyes(s)) { if (!around_eyes(eyes_in_order(s), &c)) return; }
     else {
         const SubjectPart *p = &s->part[has(s, CLASS_FACE) ? CLASS_FACE : CLASS_HEAD];
         if (!cut(p->x - p->w, p->y - p->h, p->x + p->w, p->y + p->h, look.frame, &c)) return;
     }
-    if (!save_picture(samples, &c, s, now)) { finish("保存失败"); save_settings(); return; }
+    if (!save_picture(samples, &c, s, now)) { finish(save_failed); save_settings(); return; }
     ++samples; ++taken; step_ms = now + SAMPLE_MS;
     if (taken == SAMPLES_ONCE || samples == SAMPLES_MAX) { finish("样张已保存"); save_settings(); }
 }
@@ -518,6 +518,7 @@ static void begin(uint32_t what, uint32_t now)
 static void delete_now(void)
 {
     message = save_failed;
+    if (who && (who > PEOPLE_MAX || !people.person[who - 1u].prints)) return;
     if (!who && !delete_samples()) return;
     if (who && people_count(&people) > 1u) {
         fresh = people.person[who - 1u];
@@ -538,9 +539,11 @@ static void delete_now(void)
 }
 static void pressed(uint32_t row, uint32_t now)
 {
-    if (row != ROW_DELETE || (int32_t)(now - confirm_ms) > CONFIRM_MS) confirm_ms = 0;
+    const uint32_t stamp = now | 1u; /* zero is the inactive sentinel */
+    if (row != ROW_DELETE || stamp - confirm_ms > CONFIRM_MS) confirm_ms = 0;
     const int confirm_samples = row == ROW_DELETE && choice == 2u;
-    const int expired = (int32_t)(now - choice_ms) > CHOOSE_MS;
+    const uint32_t age = stamp - choice_ms;
+    const int expired = !choice_ms || age > CHOOSE_MS;
     if (row != ROW_SAMPLES || expired) choice = choice_ms = 0;
     if (!eyes_of) return;
     if (work) {                                             /* any of the two rows ends it */
@@ -563,20 +566,20 @@ static void pressed(uint32_t row, uint32_t now)
         release(); target_lock_reset(&picker); scene_hide(); save_settings();
     } else if (row == ROW_DELETE) {
         if (confirm_samples) {
-            if (expired) { message = "已取消"; return; }
+            if (expired || !age) { message = "已取消"; return; }
             message = delete_samples() ? "样张已删除" : save_failed;
             return;
         }
         if (!people_count(&people) && !samples) return;
-        if (!confirm_ms) { confirm_ms = now | 1u; return; }
-        if ((int32_t)(now - confirm_ms) <= 0) return;
+        if (!confirm_ms) { confirm_ms = stamp; return; }
+        if (stamp == confirm_ms) return;
         confirm_ms = 0; delete_now();
     } else if (row == ROW_SAMPLES) {
         if (choice == 2u || (choice && !samples)) { choice = choice_ms = 0; return; }
         if (choice_ms) { choice = 2u; message = "按删除确认"; }
         else if (samples >= SAMPLES_MAX) message = "样张已满";
         else choice = 1u;
-        choice_ms = now | 1u;
+        choice_ms = stamp;
     } else if (row == ROW_DEBUG) {
         debug_mode = (debug_mode + 1u) & 3u;
         if (!(debug_mode & FACEREG_DBG_BOX)) scene_hide();
@@ -603,8 +606,8 @@ static void body(void)
         const uint32_t now = fxh_ms();
         uint32_t changed = 0;
         for (uint32_t i = 0; i < ROW_STATE; ++i) for (; presses[i] != fxh_presses(i); ++presses[i]) { pressed(i, now); changed = 1; }
-        if (confirm_ms && (int32_t)(now - confirm_ms) > CONFIRM_MS) { confirm_ms = 0; changed = 1; }
-        if (choice_ms && (int32_t)(now - choice_ms) > CHOOSE_MS) {
+        if (confirm_ms && (now | 1u) - confirm_ms > CONFIRM_MS) { confirm_ms = 0; changed = 1; }
+        if (choice_ms && (now | 1u) - choice_ms > CHOOSE_MS) {
             if (choice == 1u && samples < SAMPLES_MAX) begin(SAMPLING, now);
             else if (choice == 2u) message = "已取消";
             choice = choice_ms = 0; changed = 1;

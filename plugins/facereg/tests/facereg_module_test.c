@@ -85,9 +85,19 @@ int main(void)
     saves = 0;
     pressed(ROW_SAMPLES, 4200); pressed(ROW_SAMPLES, 4400); pressed(ROW_DELETE, 7500);
     assert(!removals && !saves && !confirm_ms);
+    /* A clock reset or coalesced input cannot constitute an independent confirmation. */
+    pressed(ROW_SAMPLES, 8100); pressed(ROW_SAMPLES, 8300); pressed(ROW_DELETE, 200);
+    assert(samples == 3 && !removals && !saves && !choice);
+    pressed(ROW_SAMPLES, 400); pressed(ROW_SAMPLES, 600); pressed(ROW_DELETE, 600);
+    assert(samples == 3 && !removals && !saves && !choice);
 
     samples = SAMPLES_MAX;
     people.person[0].prints = PRINTS_MIN; faces = 1;
+    /* A stale individual selection must never broaden to the only remaining person. */
+    who = 2;
+    pressed(ROW_DELETE, 1000); pressed(ROW_DELETE, 1400);
+    assert(faces && people_count(&people) == 1 && !removals && !saves);
+    who = 0;
     fail_remove = 1;
     confirm_samples();
     assert(removals == 1 && !saves && samples == SAMPLES_MAX && !strcmp(message, "保存失败"));
