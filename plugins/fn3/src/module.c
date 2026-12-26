@@ -72,7 +72,7 @@ typedef struct {
     uint32_t inspect_done, install_done, rollback_done;
     uint32_t inspect_state, hooks_live, tables_stock, table_stock_ok, pages_closed, cave_literal;
     uint32_t stock_ok, ours_ok, zero, same, i, j, k, count, chunk, result;
-    int32_t first_error;
+    int32_t first_error, install_error;
     uint32_t rollback_after_install;
     uint32_t last_settings[3], pending_settings[3], settings_seen, have_cfg;
     uint64_t next_settings_ms;
@@ -169,14 +169,14 @@ static int inspect_step(const FxServiceModule *api)
 
     CO_CALL(g.inspect_line,
             fx_sdk_z63_fn3_read(&g.client, api, g.fn3_binding, FN3_HOOK - 4u, 1u));
-    if (g.reply.result != FX_OK || reply_word(0) != FN3_HOOK_PREV_WORD)
+    if (g.reply.result != FX_OK || g.reply.bytes != 4u || reply_word(0) != FN3_HOOK_PREV_WORD)
         goto bad;
 
     for (g.i = 0u; g.i < COUNT(fn3_native_patches); ++g.i) {
         CO_CALL(g.inspect_line,
                 fx_sdk_z63_fn3_read(&g.client, api, g.fn3_binding,
                                     fn3_native_patches[g.i].va, 1u));
-        if (g.reply.result != FX_OK) goto bad;
+        if (g.reply.result != FX_OK || g.reply.bytes != 4u) goto bad;
         g.result = reply_word(0);
         if (g.result != fn3_native_patches[g.i].stock &&
             g.result != fn3_native_patches[g.i].target) goto bad;
@@ -188,7 +188,7 @@ static int inspect_step(const FxServiceModule *api)
         CO_CALL(g.inspect_line,
                 fx_sdk_z63_fn3_read(&g.client, api, g.fn3_binding,
                                     fn3_native_entry[g.i].va, 1u));
-        if (g.reply.result != FX_OK) goto bad;
+        if (g.reply.result != FX_OK || g.reply.bytes != 4u) goto bad;
         g.result = reply_word(0);
         if (g.result != fn3_native_entry[g.i].stock &&
             g.result != fn3_native_entry[g.i].target) goto bad;
@@ -262,7 +262,7 @@ static int inspect_step(const FxServiceModule *api)
 
     CO_CALL(g.inspect_line,
             fx_sdk_z63_fn3_read(&g.client, api, g.fn3_binding, FN3_HOOK, 1u));
-    if (g.reply.result != FX_OK) goto bad;
+    if (g.reply.result != FX_OK || g.reply.bytes != 4u) goto bad;
     g.result = reply_word(0u);
     g.hooks_live = g.result == branch_to(FN3_HOOK, FN3_CAVE) ? 1u : 0u;
     if (!g.hooks_live && g.result != FN3_HOOK_STOCK) goto bad;
@@ -536,6 +536,10 @@ static int work_step(const FxServiceModule *api)
 {
     CO_PRE(api);
     CO_START(g.work_line)
+    if (g.request_kind < FX_Z63_CB_FN3_BOOT || g.request_kind > FX_Z63_CB_FN3_RESET) {
+        g.result = FX_ARGUMENT;
+        goto finish_without_publish;
+    }
     if (!g.fn3_opened) {
         CO_CALL(g.work_line,
                 fx_sdk_open(&g.client, api, FX_Z63_FN3_BINDING, FX_Z63_FN3_VERSION));
@@ -583,16 +587,15 @@ static int work_step(const FxServiceModule *api)
             clear_install();
             WORK_WAIT(g.work_line, install_step, api);
             if (g.first_error) {
-                int32_t failure = g.first_error;
-                set_state(failure);
-                g.applied = 0u;
+                g.install_error = g.first_error;
+                set_state(g.install_error);
                 if (g.rollback_after_install) {
                     clear_inspect();
                     WORK_WAIT(g.work_line, inspect_step, api);
                     clear_rollback();
                     WORK_WAIT(g.work_line, rollback_step, api);
-                    g.first_error = failure;
-                    set_state(failure);
+                    g.first_error = g.install_error;
+                    set_state(g.install_error);
                 }
             }
         }
@@ -652,9 +655,11 @@ static int work_step(const FxServiceModule *api)
     goto finish_with_publish;
 
 finish_with_publish:
+    g.result = (uint32_t)g.first_error;
     schedule_publish();
     CO_CALL(g.work_line,
             fx_sdk_z63_fn3_publish_status(&g.client, api, g.fn3_binding, &g.status));
+    if (!g.result) g.result = g.reply.result;
 finish_without_publish:
     CO_CALL(g.work_line,
             fx_sdk_z63_callback_ack(&g.client, api, g.callback_binding,
@@ -685,12 +690,13 @@ static int main_step(const FxServiceModule *api)
         CO_CALL(g.main_line,
                 fx_sdk_z63_callback_poll(&g.client, api, g.callback_binding,
                                          FX_Z63_CB_FN3));
-        if (g.reply.result != FX_OK) return 3;
-        if (g.reply.value[0]) {
+        if (g.reply.result != FX_OK && g.reply.result != FX_EMPTY) return 3;
+        if (g.reply.result == FX_OK && g.reply.value[0]) {
             g.request_sequence = (uint32_t)g.reply.value[0];
             g.request_kind = (uint32_t)g.reply.value[1];
             g.work_line = 0u;
-            return 0;
+            CO_YIELD(g.main_line);
+            continue;
         }
         if (g.fn3_opened && g.cfg_ready &&
             api->time_ms >= g.next_settings_ms) {
