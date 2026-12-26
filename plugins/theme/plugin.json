@@ -46,7 +46,7 @@
   "optimize": "z",
   "menu": {
     "id": "theme.page",
-    "place": "cat_system",
+    "place": "native_setup",
     "order": 100,
     "title_zh": "显示风格",
     "title_en": "Display style",

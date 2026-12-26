@@ -40,7 +40,7 @@
   "optimize": "z",
   "menu": {
     "id": "recfx.page",
-    "place": "cat_video",
+    "place": "native_sound_row",
     "order": 100,
     "title_zh": "录音处理",
     "title_en": "Recorded sound",

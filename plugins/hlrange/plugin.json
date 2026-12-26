@@ -39,7 +39,7 @@
   "period_ms": 100,
   "menu": {
     "id": "hlrange.page",
-    "place": "cat_photo",
+    "place": "native_photo_image",
     "order": 100,
     "title_zh": "高光测光扩展",
     "title_en": "Highlight metering",

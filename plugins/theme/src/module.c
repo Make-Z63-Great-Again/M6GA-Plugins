@@ -440,7 +440,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     static const FxhConfig config = {
         .id = "theme", .body = body, .rows = 5u,
         .status_rows = (1u << ROW_STATUS) | (1u << ROW_FONT_STATUS),
-        .place = FXH_PLACE_SYSTEM,
+        .place = FXH_PLACE_NATIVE_SETUP,
         .title = "显示风格", .title_en = "Display style",
     };
     return fxh_entry(base, &config);

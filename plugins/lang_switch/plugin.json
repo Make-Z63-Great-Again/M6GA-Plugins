@@ -2,7 +2,7 @@
   "schema": "m6ga.plugin/v1",
   "id": "lang_switch",
   "card_stem": "langsw",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -31,7 +31,7 @@
     "id": "lang_switch",
   "card_stem": "langsw",
     "name_zh": "语言切换",
-    "description": "仅在内存中切换菜单语言并解锁 36 种语言选项，不写闪存",
+    "description": "扩展功能菜单仅保留开关，开启后解锁原厂菜单中的 36 种语言并自动记忆，不写闪存",
     "default": false,
     "group": "system"
   },
@@ -43,10 +43,10 @@
     "id": "lang_switch.page",
     "place": "cat_system",
     "order": 100,
-    "title_zh": "语言切换",
+    "title_zh": "语言解锁",
     "title_en": "Language",
-    "help_zh": "切换菜单语言，并可临时解锁更多隐藏语言。",
-    "help_en": "Switch or unlock languages."
+    "help_zh": "开启后在原厂菜单选择 36 种语言。",
+    "help_en": "Unlock 36 stock languages."
   },
   "min_port_version": "v0.4.0-alpha.4"
 }

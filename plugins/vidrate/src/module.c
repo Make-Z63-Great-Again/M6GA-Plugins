@@ -169,7 +169,7 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
-    static const FxhConfig c = {.id = "vidrate", .body = body, .rows = 3u, .status_rows = 1u << 2, .place = FXH_PLACE_VIDEO,
+    static const FxhConfig c = {.id = "vidrate", .body = body, .rows = 3u, .status_rows = 1u << 2, .place = FXH_PLACE_NATIVE_VIDEO_FILE,
                                 .title = "录像码率", .title_en = "Movie data rate"};
     return fxh_entry(base, &c);
 }

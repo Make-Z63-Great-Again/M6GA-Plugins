@@ -46,7 +46,7 @@ static const struct {
     const uint16_t *zh, *en, *help_zh, *help_en;
 } row_text[ROWS] = {
     /* the first one's id is also in plugin.json: the Port shows a switch in its place while the plugin is not loaded */
-    {"compose.menu", FX_Z63_MENU_PLACE_CAT_VIDEO, FX_Z63_MENU2_CONTROL_SUBPAGE, u"构图辅助", u"Frame guide",
+    {"compose.menu", FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST, FX_Z63_MENU2_CONTROL_SUBPAGE, u"构图辅助", u"Frame guide",
      u"在取景画面显示比例框线，方便构图与裁剪。", u"Show frame guides on view."},
     {"compose.on", FX_Z63_MENU_PLACE_OWN_PAGE, FX_Z63_MENU2_CONTROL_TOGGLE, u"显示构图线", u"Show guide",
      u"开启或关闭画面构图框线。", u"Show or hide framing guide lines."},

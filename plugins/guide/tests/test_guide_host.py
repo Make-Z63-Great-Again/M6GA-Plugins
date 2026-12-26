@@ -79,7 +79,7 @@ class GuideHostTests(unittest.TestCase):
             ])
         )
         mod_src = (PLUGIN_DIR / "src/module.c").read_text(encoding="utf-8")
-        self.assertIn(".place = FXH_PLACE_ASSIST", mod_src)
+        self.assertIn(".place = FXH_PLACE_NATIVE_MONITOR_ASSIST", mod_src)
 
     def test_port_abi_matches_sdk(self) -> None:
         sdk_dir = os.environ.get("FENESTRA_SDK_DIR")

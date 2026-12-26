@@ -40,7 +40,7 @@
   "optimize": "z",
   "menu": {
     "id": "vorient.page",
-    "place": "cat_video",
+    "place": "native_video_extra",
     "order": 100,
     "title_zh": "视频方向数据",
     "title_en": "Video direction",

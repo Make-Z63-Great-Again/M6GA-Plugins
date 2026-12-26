@@ -8,7 +8,7 @@
  * Optional "camera.photo.log" is NOT required: on Ports that do not provide it (e.g. Z6III C2.01 per port_photo_finish.h),
  * N-Log capture is gracefully skipped and normal SDR photo processing continues unaffected.
  *
- * Menu page under FXH_PLACE_PHOTO ("照片风格", 6 rows max):
+ * Menu page under FXH_PLACE_NATIVE_PHOTO_TONE ("照片风格", 6 rows max):
  *   0: LUT: <关闭 | filename>
  *   1: 强度: <100% | 75% | 50% | 25%>
  *   2: 镜头特效: <关闭 | 微缩/柔光/留色预设>
@@ -756,7 +756,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .body = body,
         .rows = ROW_COUNT + 1u,
         .status_rows = 1u << ROW_COUNT,
-        .place = FXH_PLACE_PHOTO,
+        .place = FXH_PLACE_NATIVE_PHOTO_TONE,
         .title = "照片风格",
         .title_en = "Photo look",
     };

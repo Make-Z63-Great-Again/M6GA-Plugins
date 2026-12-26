@@ -42,6 +42,18 @@ enum {
     FXH_PLACE_VIDEO,
     FXH_PLACE_FOCUS,
     FXH_PLACE_SYSTEM,
+    FXH_PLACE_NATIVE_SETUP = 6u,
+    FXH_PLACE_NATIVE_VIDEO_NRAW,
+    FXH_PLACE_NATIVE_VIDEO_EXTRA,
+    FXH_PLACE_NATIVE_VIDEO_FILE,
+    FXH_PLACE_NATIVE_VIDEO_TONE,
+    FXH_PLACE_NATIVE_MONITOR_ASSIST,
+    FXH_PLACE_NATIVE_MONITOR_ROW,
+    FXH_PLACE_NATIVE_SOUND_ROW,
+    FXH_PLACE_NATIVE_PHOTO_IMAGE,
+    FXH_PLACE_NATIVE_PHOTO_AREA,
+    FXH_PLACE_NATIVE_PHOTO_TONE,
+    FXH_PLACE_NATIVE_AF_ROW,
     FXH_PLACE_ASSIST = 18u,
     FXH_PLACE_DEBUG = 19u
 };
@@ -242,7 +254,7 @@ int main(void) {
     g_posture_next = POSTURE_NEEDS_CCW90;
     g_sleep_limit = 1u;
     fenestra_module_entry(&base);
-    assert(g_cfg_seen.place == FXH_PLACE_VIDEO);
+    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_VIDEO_EXTRA);
     assert(g_rows_shown == 1 && g_log_saved == 1);
     assert(g_set_count == 1u && g_set_calls[0] == ORIENTATION_AUTO);
     assert(g_status_calls >= 1u);

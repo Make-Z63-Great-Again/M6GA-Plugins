@@ -110,7 +110,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .body = body,
         .rows = 2u,
         .status_rows = 1u << 1,
-        .place = FXH_PLACE_VIDEO,
+        .place = FXH_PLACE_NATIVE_VIDEO_EXTRA,
         .title = "视频方向数据",
         .title_en = "Video direction"
     };

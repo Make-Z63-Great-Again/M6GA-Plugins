@@ -24,6 +24,8 @@
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：显示风格与中文字体选择已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_SETUP`（原厂 Setup 菜单 `FX_PORT_SETUP_ID`）；待配合新 Port 真机回归验收。
+
 - 插件放置：`FENESTRA/PLUGINS/theme.wlm`
 - 资源文件：
   - 界面风格：`A:\FENESTRA\THEMES\*.Z6T`（最多识别 16 个，使用 `z6iii-theme-loader` 的 `pc/z6theme.py` 制作）

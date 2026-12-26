@@ -273,7 +273,7 @@ class ComposeHostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "compose")
-        self.assertEqual(manifest["menu"]["place"], "cat_video")
+        self.assertEqual(manifest["menu"]["place"], "native_monitor_assist")
         self.assertIn("service:camera.display.scene", manifest["requires"])
         self.assertNotIn("service:camera.video.orientation", manifest["requires"])
         self.assertNotIn("camera.video.orientation", manifest["requires"])

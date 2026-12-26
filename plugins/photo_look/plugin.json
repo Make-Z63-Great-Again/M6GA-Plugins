@@ -51,7 +51,7 @@
   "user_stack_bytes": 8192,
   "menu": {
     "id": "photo_look.page",
-    "place": "cat_photo",
+    "place": "native_photo_tone",
     "order": 100,
     "title_zh": "照片风格",
     "title_en": "Photo look",

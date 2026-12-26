@@ -125,6 +125,6 @@ static void body(void)
 int fenestra_module_entry(const FxModuleServices *base)
 {
     static const FxhConfig c = {.id = "hlrange", .body = body, .rows = ROWS, .status_rows = 1u << ROW_EXTRA | 1u << ROW_STATE,
-                                .place = FXH_PLACE_PHOTO, .title = "高光测光扩展", .title_en = "Highlight metering"};
+                                .place = FXH_PLACE_NATIVE_PHOTO_IMAGE, .title = "高光测光扩展", .title_en = "Highlight metering"};
     return fxh_entry(base, &c);
 }

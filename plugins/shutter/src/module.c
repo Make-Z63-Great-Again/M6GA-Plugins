@@ -300,7 +300,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .body = body,
         .rows = 3u,
         .status_rows = 1u << 2,
-        .place = FXH_PLACE_ASSIST,
+        .place = FXH_PLACE_NATIVE_SOUND_ROW,
         .title = "快门声",
         .title_en = "Shutter sound"
     };

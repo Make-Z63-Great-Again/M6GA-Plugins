@@ -45,7 +45,7 @@
   "period_ms": 100,
   "menu": {
     "id": "vidrate.page",
-    "place": "cat_video",
+    "place": "native_video_file",
     "order": 100,
     "title_zh": "录像码率",
     "title_en": "Movie data rate",
