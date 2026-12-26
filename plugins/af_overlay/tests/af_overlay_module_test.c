@@ -141,6 +141,25 @@ static void expect_off(uint64_t *now)
     assert(!policy.stock_context && !policy.gate.custom_active);
 }
 
+static void wait_pending(uint64_t *now, uint32_t wanted)
+{
+    for (unsigned i = 0; i < 400 && op != wanted; ++i) tick(now, 1);
+    assert(client.pending && op == wanted);
+}
+
+static void expire_reply(uint64_t *now, uint32_t wanted)
+{
+    wait_pending(now, wanted);
+    const unsigned before = submits;
+    const uint64_t start = wanted == OP_OBSERVE ? status_at : observed_at;
+    assert(*now < start + AF_POLL_MS);
+    *now = start + AF_POLL_MS - 1;
+    tick(now, 1);
+    assert(submits == before && !af.selected && !observation_valid);
+    expect_off(now);
+    wait_for_box(now);
+}
+
 int main(void)
 {
     api.base = (FxModuleServices){.abi = FX_ABI, .bytes = sizeof(api)};
@@ -176,6 +195,17 @@ int main(void)
     live_flags = FX_SCENE_VIEW_LIVE;
     wait_for_box(&now);
     assert(looks >= 2); /* Require a moving frame before drawing. */
+    /* The observation starts at request time, even if EL0 wakes up late. */
+    expire_reply(&now, OP_OBSERVE);
+    expire_reply(&now, OP_SUBJECTS_LOOK);
+    expire_reply(&now, OP_SCENE_STATUS);
+    wait_pending(&now, OP_SUBJECTS_LOOK);
+    now = observed_at + AF_POLL_MS - 2;
+    tick(&now, 1);
+    assert(op == OP_SCENE_SUBMIT && af.selected); /* 249 ms is still admissible. */
+    tick(&now, 2);
+    expect_off(&now); /* Confirmation itself was stale. */
+    wait_for_box(&now);
     unsigned old = submits;
     frozen_frame = 1;
     tick(&now, 300);
@@ -246,8 +276,7 @@ int main(void)
     wait_for_box(&now);
 
     /* Stop while waiting for the submit reply. Core allows 16 calls. */
-    for (unsigned i = 0; i < 400 && op != OP_SCENE_SUBMIT; ++i) tick(&now, 1);
-    assert(client.pending && op == OP_SCENE_SUBMIT);
+    wait_pending(&now, OP_SCENE_SUBMIT);
     unsigned old_hides = hides;
     old_rollbacks = rollbacks;
     api.event = FX_EVENT_STOP; rollback_busy = 1; hide_busy = 3;
