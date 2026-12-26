@@ -19,18 +19,12 @@ extern "C" {
 
 #define PT_FX_WIDTH UINT32_C(6048)
 #define PT_FX_HEIGHT UINT32_C(4032)
-#define PT_FX_BASE_WIDTH UINT32_C(6064)
-#define PT_FX_BASE_HEIGHT UINT32_C(4040)
-#define PT_FX_BASE_X UINT32_C(8)
-#define PT_FX_BASE_Y UINT32_C(4)
 
 #define PT_RATIO_239_NUM UINT32_C(239)
 #define PT_RATIO_239_DEN UINT32_C(100)
 #define PT_RATIO_6524_NUM UINT32_C(65)
 #define PT_RATIO_6524_DEN UINT32_C(24)
 #define PT_ROI_ALIGN UINT32_C(8)
-
-#define PT_ROUTEB_DESC_BYTES UINT32_C(0x28)
 
 #define PT_SDR_MODE_JPEG UINT32_C(0)
 #define PT_SDR_MODE_HEIF UINT32_C(1)
@@ -120,21 +114,6 @@ typedef struct {
     uint32_t w;
     uint32_t h;
 } pt_routeb_af_box;
-
-typedef struct {
-    uint32_t pitch;
-    uint32_t row_bytes;
-    uint64_t base;
-    uint64_t capacity;
-} pt_routeb_desc;
-
-typedef struct {
-    uint32_t format;
-    pt_rect roi;
-    pt_routeb_desc source;
-    uint64_t copy_bytes;
-    uint64_t total_bytes;
-} pt_routeb_plan;
 
 typedef struct {
     int feature_allowed;
@@ -275,18 +254,6 @@ int pt_routeb_af_map(const pt_state *state, const int32_t in_corners[4],
 int pt_routeb_af(const pt_state *state, const pt_rect *stock_af,
                  uint32_t cx, uint32_t cy, uint32_t radius,
                  pt_routeb_af_box *out);
-
-int pt_routeb_desc_parse(const uint8_t descriptor[PT_ROUTEB_DESC_BYTES],
-                         uint32_t format, pt_routeb_desc *out);
-int pt_routeb_prepare_plan(
-    const pt_state *state, uint32_t format,
-    const uint8_t descriptor[PT_ROUTEB_DESC_BYTES], pt_routeb_plan *out);
-int pt_routeb_copy_crop(const uint8_t *src, const pt_routeb_desc *desc,
-                        const pt_rect *roi, uint8_t *dst,
-                        uint64_t dst_capacity);
-int pt_routeb_repack_descriptor(
-    const uint8_t stock[PT_ROUTEB_DESC_BYTES], const pt_rect *roi,
-    uint64_t base, uint64_t end, uint8_t out[PT_ROUTEB_DESC_BYTES]);
 
 #ifdef __cplusplus
 }

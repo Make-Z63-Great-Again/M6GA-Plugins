@@ -83,7 +83,6 @@ static void reset_module(uint32_t gate_on)
     api.capabilities = FX_SDK_CAPS;
     api.exchange = &exchange;
     status_now.flags = FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
-                      FX_Z63_PT_F_RAW_WIRED |
                       FX_Z63_PT_F_ORDINARY | FX_Z63_PT_F_SDR_WIRED |
                       FX_Z63_PT_F_RAW_WIRED |
                       FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_ROUTEB_PREIMAGE;
@@ -494,6 +493,15 @@ static void test_rows_and_raw(void)
     press("phototls.raw", 0u);
     check(last_report_flags == 0u && value_of("phototls.raw") == 0u,
           "RAW row switches off again");
+    press("phototls.239", 1u);
+    press("phototls.raw", 1u);
+    check((last_report_flags & PT_REPORT_F_RAW_UNCROPPED) &&
+              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239,
+          "RAW pairing also works when wide was selected first");
+    press("phototls.raw", 0u);
+    check(!(last_report_flags & PT_REPORT_F_RAW_UNCROPPED) &&
+              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239,
+          "RAW pairing can be withdrawn while the crop remains selected");
     check(area_calls == 0u && tone_calls == 0u,
           "RAW choice writes no camera setting");
 }
@@ -738,11 +746,12 @@ static void test_refusals(void)
 
     reset_module(1u);
     run_ms(4000u);
-    press("phototls.239", 1u);
+    status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_DX;
+    run_ms(2500u);
     press("phototls.raw", 1u);
     check(!(last_report_flags & PT_REPORT_F_RAW_UNCROPPED) &&
               value_of("phototls.raw") == 0u,
-          "RAW uncropped is refused while a wide crop is on");
+          "a stale RAW capability cannot expand a DX capture");
 
     reset_module(1u);
     status_now.flags &= ~FX_Z63_PT_F_ORDINARY;

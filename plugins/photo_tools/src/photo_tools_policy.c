@@ -61,40 +61,6 @@ static uint64_t align_down_u64(uint64_t value, uint32_t align)
     return value & ~((uint64_t)align - 1u);
 }
 
-static uint16_t rd16le(const uint8_t *base, size_t offset)
-{
-    return (uint16_t)((uint16_t)base[offset] |
-                      (uint16_t)((uint16_t)base[offset + 1u] << 8));
-}
-
-static uint32_t rd32le(const uint8_t *base, size_t offset)
-{
-    return (uint32_t)base[offset] |
-           ((uint32_t)base[offset + 1u] << 8) |
-           ((uint32_t)base[offset + 2u] << 16) |
-           ((uint32_t)base[offset + 3u] << 24);
-}
-
-static uint64_t rd64le(const uint8_t *base, size_t offset)
-{
-    uint64_t value = 0u;
-    for (uint32_t i = 0u; i < 8u; ++i)
-        value |= (uint64_t)base[offset + (size_t)i] << (i * 8u);
-    return value;
-}
-
-static void wr16le(uint8_t *base, size_t offset, uint16_t value)
-{
-    base[offset] = (uint8_t)(value & UINT16_C(0xff));
-    base[offset + 1u] = (uint8_t)(value >> 8);
-}
-
-static void wr64le(uint8_t *base, size_t offset, uint64_t value)
-{
-    for (uint32_t i = 0u; i < 8u; ++i)
-        base[offset + (size_t)i] = (uint8_t)(value >> (i * 8u));
-}
-
 static int routeb_roi_area(uint32_t image_area, uint32_t *out)
 {
     if (image_area == (uint32_t)PT_IMAGE_AREA_239) {
@@ -202,7 +168,8 @@ uint32_t pt_sdr_chain_mode(const pt_state *state, uint32_t stock_mode,
 
 int pt_raw_uncropped_active(const pt_state *state)
 {
-    return pt_menu_allowed(state) && state->raw_uncropped != 0u ? 1 : 0;
+    return pt_menu_allowed(state) && state->preimage_ok &&
+           state->active_stock_area == (uint32_t)PT_IMAGE_AREA_FX && state->raw_uncropped != 0u;
 }
 
 uint32_t pt_effective_image_area(const pt_state *state)
@@ -239,7 +206,9 @@ pt_result pt_toggle_raw_result(const pt_state *state)
     if (!state) return PT_ERR_ARGUMENT;
     if (!pt_common_selectable(state) || !pt_ordinary_photo_mode(state))
         return PT_ERR_CAPABILITY;
-    if (pt_wide_area(state->selected_custom)) return PT_ERR_CAPABILITY;
+    if (state->active_stock_area != (uint32_t)PT_IMAGE_AREA_FX ||
+        (pt_wide_area(state->selected_custom) && !pt_routeb_ready(state)))
+        return PT_ERR_CAPABILITY;
     if (state->lock_busy) return PT_ERR_BUSY;
     return PT_OK;
 }
@@ -258,9 +227,7 @@ int pt_sync_image_area(const pt_state *state, uint32_t persisted,
 int pt_routeb_ready(const pt_state *state)
 {
     return state && state->feature_allowed && state->preimage_ok &&
-                   state->routeb_preimage_ok
-               ? 1
-               : 0;
+           state->routeb_preimage_ok && state->active_stock_area == (uint32_t)PT_IMAGE_AREA_FX;
 }
 
 int pt_routeb_selected_area(const pt_state *state, uint32_t *out_area)
@@ -384,23 +351,17 @@ int pt_crop_rect_area(uint32_t area, pt_crop_rect *out)
     return 1;
 }
 
-/* RAW uncropped: the NEF keeps the full FX frame while the compressed image,
- * preview, live view and AF follow the selected crop. Any other state keeps
- * NEF and compressed frames identical. */
+/* Only the compressed side of an FX pair has a private crop. */
 int pt_raw_frames(const pt_state *state, pt_crop_rect *nef,
                   pt_crop_rect *compressed)
 {
-    pt_crop_rect crop;
-    if (!state || !nef || !compressed) return 0;
-    if (!pt_crop_rect_area(state->active_stock_area, &crop)) return 0;
-    *compressed = crop;
-    if (pt_raw_uncropped_active(state) && pt_ordinary_photo_mode(state) &&
-        !state->record_busy &&
-        state->active_stock_area != (uint32_t)PT_IMAGE_AREA_FX) {
-        if (!pt_crop_rect_area((uint32_t)PT_IMAGE_AREA_FX, nef)) return 0;
-    } else {
-        *nef = crop;
-    }
+    if (!state || !nef || !compressed ||
+        !pt_stock_area_valid(state->active_stock_area) ||
+        !pt_crop_rect_area(state->active_stock_area, nef)) return 0;
+    *compressed = *nef;
+    if (pt_raw_uncropped_active(state) && pt_routeb_selectable(state) &&
+        pt_routeb_active(state))
+        return pt_crop_rect_area(state->selected_custom, compressed);
     return 1;
 }
 
@@ -413,8 +374,7 @@ pt_result pt_report_flags(const pt_state *state, uint32_t *out_flags)
     if (pt_sdr_heif_selected(state)) flags |= PT_REPORT_F_SDR_HEIF;
     if (pt_raw_uncropped_active(state)) flags |= PT_REPORT_F_RAW_UNCROPPED;
     if (pt_routeb_active(state)) flags |= PT_REPORT_F_ROUTEB_ACTIVE;
-    /* The stock ImageFrame key is forced to FX while a private wide selector
-     * is published, so the menu must say the stock frame is dirty. */
+    /* A private crop leaves the camera's FX setting untouched. */
     if (pt_routeb_active(state)) flags |= PT_REPORT_F_WIDE_DIRTY;
     if (pt_sdr_route_ready(state)) flags |= PT_REPORT_F_SDR_READY;
     *out_flags = flags;
@@ -1025,142 +985,5 @@ int pt_routeb_af(const pt_state *state, const pt_rect *stock_af,
     out->y = box.y;
     out->w = box.w;
     out->h = box.h;
-    return 1;
-}
-
-int pt_routeb_desc_parse(const uint8_t descriptor[PT_ROUTEB_DESC_BYTES],
-                         uint32_t format, pt_routeb_desc *out)
-{
-    uint32_t width;
-    uint32_t height;
-    uint32_t pitch;
-    uint64_t row;
-    uint64_t aligned;
-    uint64_t base;
-    uint64_t end;
-    uint64_t capacity;
-    if (!descriptor || !out ||
-        (format != (uint32_t)PT_FORMAT_JPEG &&
-         format != (uint32_t)PT_FORMAT_HEIF))
-        return 0;
-    if (rd32le(descriptor, 0x04u) !=
-        (format == (uint32_t)PT_FORMAT_HEIF ? 3u : 0u))
-        return 0;
-    width = rd16le(descriptor, 0x0cu);
-    height = rd16le(descriptor, 0x0eu);
-    if (width != PT_FX_WIDTH || height != PT_FX_HEIGHT ||
-        rd16le(descriptor, 0x10u) != width ||
-        rd16le(descriptor, 0x12u) != height ||
-        rd16le(descriptor, 0x14u) != PT_FX_BASE_X ||
-        rd16le(descriptor, 0x16u) != PT_FX_BASE_Y)
-        return 0;
-    if (rd16le(descriptor, 0x08u) != rd16le(descriptor, 0x0au)) return 0;
-    pitch = rd16le(descriptor, 0x08u);
-    row = format == (uint32_t)PT_FORMAT_HEIF
-              ? ((uint64_t)width * 3u) / 2u
-              : (uint64_t)width;
-    if (row > UINT16_MAX) return 0;
-    aligned = (row + 31u) & ~(uint64_t)31u;
-    if (aligned > UINT16_MAX || (uint64_t)pitch != aligned) return 0;
-    base = rd64le(descriptor, 0x18u);
-    end = rd64le(descriptor, 0x20u);
-    if (base == 0u || end <= base) return 0;
-    capacity = end - base;
-    if (capacity < (uint64_t)pitch * (uint64_t)height) return 0;
-    out->pitch = pitch;
-    out->row_bytes = (uint32_t)row;
-    out->base = base;
-    out->capacity = capacity;
-    return 1;
-}
-
-int pt_routeb_prepare_plan(
-    const pt_state *state, uint32_t format,
-    const uint8_t descriptor[PT_ROUTEB_DESC_BYTES], pt_routeb_plan *out)
-{
-    pt_rect roi;
-    pt_routeb_desc desc;
-    uint32_t image_area;
-    uint32_t ratio;
-    uint64_t bytes;
-    uint64_t total;
-    if (!out || !pt_routeb_selected_area(state, &image_area) ||
-        !routeb_roi_area(image_area, &ratio) ||
-        !pt_routeb_desc_parse(descriptor, format, &desc) ||
-        !pt_roi_area(ratio, PT_FX_WIDTH, PT_FX_HEIGHT, &roi))
-        return 0;
-    if (roi.x != 0u || roi.w != PT_FX_WIDTH ||
-        !pt_rect_aligned(&roi, PT_ROI_ALIGN))
-        return 0;
-    if (!mul_u64(roi.h, desc.pitch, &bytes) ||
-        !add_u64(bytes, PT_ROUTEB_DESC_BYTES, &total) ||
-        total > UINT32_MAX)
-        return 0;
-    out->format = format;
-    out->roi = roi;
-    out->source = desc;
-    out->copy_bytes = bytes;
-    out->total_bytes = total;
-    return 1;
-}
-
-int pt_routeb_copy_crop(const uint8_t *src, const pt_routeb_desc *desc,
-                        const pt_rect *roi, uint8_t *dst,
-                        uint64_t dst_capacity)
-{
-    uint64_t first;
-    uint64_t span_bytes;
-    uintptr_t source_addr;
-    uintptr_t dst_addr;
-    if (!src || !desc || !roi || !dst || roi->x != 0u ||
-        roi->w != PT_FX_WIDTH || roi->h == 0u || desc->pitch == 0u)
-        return 0;
-    if (!mul_u64(roi->y, desc->pitch, &first) ||
-        !mul_u64(roi->h, desc->pitch, &span_bytes))
-        return 0;
-    if (first > desc->capacity || span_bytes > desc->capacity - first ||
-        dst_capacity < span_bytes)
-        return 0;
-    source_addr = (uintptr_t)src;
-    dst_addr = (uintptr_t)dst;
-    if (desc->capacity > (uint64_t)(UINTPTR_MAX - source_addr) ||
-        span_bytes > (uint64_t)(UINTPTR_MAX - dst_addr))
-        return 0;
-    if (dst_addr < source_addr + (uintptr_t)desc->capacity &&
-        source_addr < dst_addr + (uintptr_t)span_bytes)
-        return 0;
-    for (uint32_t y = 0u; y < roi->h; ++y) {
-        uint64_t src_off = first + (uint64_t)y * desc->pitch;
-        uint64_t dst_off = (uint64_t)y * desc->pitch;
-        memcpy(dst + dst_off, src + src_off, (size_t)desc->pitch);
-    }
-    return 1;
-}
-
-int pt_routeb_repack_descriptor(
-    const uint8_t stock[PT_ROUTEB_DESC_BYTES], const pt_rect *roi,
-    uint64_t base, uint64_t end, uint8_t out[PT_ROUTEB_DESC_BYTES])
-{
-    uint32_t pitch;
-    uint64_t capacity;
-    uint64_t required;
-    if (!stock || !roi || !out || roi->x != 0u ||
-        roi->w != PT_FX_WIDTH || roi->h == 0u ||
-        !pt_rect_aligned(roi, PT_ROI_ALIGN) || base == 0u || end <= base)
-        return 0;
-    pitch = rd16le(stock, 0x08u);
-    if (pitch == 0u || pitch != rd16le(stock, 0x0au)) return 0;
-    capacity = end - base;
-    if (!mul_u64(roi->h, pitch, &required) || capacity < required)
-        return 0;
-    memcpy(out, stock, (size_t)PT_ROUTEB_DESC_BYTES);
-    wr16le(out, 0x0cu, (uint16_t)roi->w);
-    wr16le(out, 0x0eu, (uint16_t)roi->h);
-    wr16le(out, 0x10u, (uint16_t)roi->w);
-    wr16le(out, 0x12u, (uint16_t)roi->h);
-    wr16le(out, 0x14u, 0u);
-    wr16le(out, 0x16u, 0u);
-    wr64le(out, 0x18u, base);
-    wr64le(out, 0x20u, end);
     return 1;
 }

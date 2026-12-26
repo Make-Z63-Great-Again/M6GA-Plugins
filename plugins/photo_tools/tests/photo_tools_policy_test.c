@@ -19,58 +19,6 @@ static int checks_failed;
 
 #define FIX8(value) ((int32_t)((uint64_t)(value) << 8))
 
-static void wr16le(uint8_t *base, size_t offset, uint16_t value)
-{
-    base[offset] = (uint8_t)(value & UINT16_C(0xff));
-    base[offset + 1u] = (uint8_t)(value >> 8);
-}
-
-static void wr32le(uint8_t *base, size_t offset, uint32_t value)
-{
-    base[offset] = (uint8_t)(value & UINT32_C(0xff));
-    base[offset + 1u] = (uint8_t)((value >> 8) & UINT32_C(0xff));
-    base[offset + 2u] = (uint8_t)((value >> 16) & UINT32_C(0xff));
-    base[offset + 3u] = (uint8_t)(value >> 24);
-}
-
-static void wr64le(uint8_t *base, size_t offset, uint64_t value)
-{
-    for (uint32_t i = 0u; i < 8u; ++i)
-        base[offset + (size_t)i] = (uint8_t)(value >> (i * 8u));
-}
-
-static uint16_t rd16le(const uint8_t *base, size_t offset)
-{
-    return (uint16_t)((uint16_t)base[offset] |
-                      (uint16_t)((uint16_t)base[offset + 1u] << 8));
-}
-
-static uint64_t rd64le(const uint8_t *base, size_t offset)
-{
-    uint64_t value = 0u;
-    for (uint32_t i = 0u; i < 8u; ++i)
-        value |= (uint64_t)base[offset + (size_t)i] << (i * 8u);
-    return value;
-}
-
-static void make_descriptor(uint8_t desc[PT_ROUTEB_DESC_BYTES],
-                            uint32_t format, uint16_t pitch,
-                            uint64_t base, uint64_t end)
-{
-    memset(desc, 0, PT_ROUTEB_DESC_BYTES);
-    wr32le(desc, 0x04u, format == (uint32_t)PT_FORMAT_HEIF ? 3u : 0u);
-    wr16le(desc, 0x08u, pitch);
-    wr16le(desc, 0x0au, pitch);
-    wr16le(desc, 0x0cu, (uint16_t)PT_FX_WIDTH);
-    wr16le(desc, 0x0eu, (uint16_t)PT_FX_HEIGHT);
-    wr16le(desc, 0x10u, (uint16_t)PT_FX_WIDTH);
-    wr16le(desc, 0x12u, (uint16_t)PT_FX_HEIGHT);
-    wr16le(desc, 0x14u, (uint16_t)PT_FX_BASE_X);
-    wr16le(desc, 0x16u, (uint16_t)PT_FX_BASE_Y);
-    wr64le(desc, 0x18u, base);
-    wr64le(desc, 0x20u, end);
-}
-
 static pt_state base_state(void)
 {
     pt_state state;
@@ -294,8 +242,10 @@ static void test_selection_and_routeb_policy(void)
     state = base_state();
     CHECK(pt_toggle_raw_result(&state) == PT_OK);
     state.selected_custom = (uint32_t)PT_IMAGE_AREA_239;
-    CHECK(pt_toggle_raw_result(&state) == PT_ERR_CAPABILITY);
+    CHECK(pt_toggle_raw_result(&state) == PT_OK);
     state.selected_custom = (uint32_t)PT_IMAGE_AREA_6524;
+    CHECK(pt_toggle_raw_result(&state) == PT_OK);
+    state.routeb_preimage_ok = 0;
     CHECK(pt_toggle_raw_result(&state) == PT_ERR_CAPABILITY);
     state = base_state();
     state.ordinary_release = 0;
@@ -378,8 +328,9 @@ static void test_selection_and_routeb_policy(void)
 
     state = routeb_state((uint32_t)PT_IMAGE_AREA_239);
     state.active_stock_area = (uint32_t)PT_IMAGE_AREA_DX;
-    CHECK(pt_routeb_active(&state));
-    CHECK(pt_display_area(&state) == (uint32_t)PT_IMAGE_AREA_239);
+    CHECK(!pt_routeb_active(&state));
+    CHECK(pt_display_area(&state) == (uint32_t)PT_IMAGE_AREA_DX);
+    CHECK(pt_routeb_select_result(&state, 3u) == PT_ERR_CAPABILITY);
     state.routeb_preimage_ok = 0;
     CHECK(!pt_routeb_active(&state));
     CHECK(pt_display_area(&state) == (uint32_t)PT_IMAGE_AREA_DX);
@@ -679,195 +630,6 @@ static void test_routeb_liveview_and_af(void)
     CHECK(!pt_routeb_af(&state, &stock_af, 3000u, 2000u, 16u, NULL));
 }
 
-static void test_routeb_descriptor_and_crop(void)
-{
-    uint8_t jpeg[PT_ROUTEB_DESC_BYTES];
-    uint8_t heif[PT_ROUTEB_DESC_BYTES];
-    const uint16_t jpeg_pitch = (uint16_t)PT_FX_WIDTH;
-    const uint16_t heif_pitch =
-        (uint16_t)(((uint64_t)PT_FX_WIDTH * 3u / 2u + 31u) &
-                   ~(uint64_t)31u);
-    const uint64_t jpeg_base = UINT64_C(0x1000);
-    const uint64_t jpeg_capacity =
-        (uint64_t)jpeg_pitch * (uint64_t)PT_FX_HEIGHT;
-    const uint64_t heif_capacity =
-        (uint64_t)heif_pitch * (uint64_t)PT_FX_HEIGHT;
-    make_descriptor(jpeg, (uint32_t)PT_FORMAT_JPEG, jpeg_pitch,
-                    jpeg_base, jpeg_base + jpeg_capacity);
-    make_descriptor(heif, (uint32_t)PT_FORMAT_HEIF, heif_pitch,
-                    UINT64_C(0x2000), UINT64_C(0x2000) + heif_capacity);
-    CHECK(jpeg_pitch == 6048u);
-    CHECK(heif_pitch == 9088u);
-
-    pt_routeb_desc desc;
-    CHECK(pt_routeb_desc_parse(jpeg, (uint32_t)PT_FORMAT_JPEG, &desc));
-    CHECK(desc.pitch == 6048u && desc.row_bytes == 6048u);
-    CHECK(desc.base == jpeg_base && desc.capacity == jpeg_capacity);
-    CHECK(pt_routeb_desc_parse(heif, (uint32_t)PT_FORMAT_HEIF, &desc));
-    CHECK(desc.pitch == 9088u && desc.row_bytes == 9072u);
-    CHECK(desc.base == UINT64_C(0x2000) && desc.capacity == heif_capacity);
-
-    memset(&desc, 0xa5, sizeof(desc));
-    pt_routeb_desc sentinel = desc;
-    CHECK(!pt_routeb_desc_parse(NULL, 0u, &desc));
-    CHECK(!pt_routeb_desc_parse(jpeg, 0u, NULL));
-    CHECK(!pt_routeb_desc_parse(jpeg, 2u, &desc));
-    CHECK(memcmp(&desc, &sentinel, sizeof(desc)) == 0);
-
-    uint8_t bad[PT_ROUTEB_DESC_BYTES];
-    memcpy(bad, jpeg, sizeof(bad));
-    wr32le(bad, 0x04u, 3u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr16le(bad, 0x0cu, 6047u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr16le(bad, 0x0eu, 4031u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr16le(bad, 0x10u, 6047u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr16le(bad, 0x14u, 7u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr16le(bad, 0x16u, 5u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr16le(bad, 0x0au, 6080u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr16le(bad, 0x08u, 6064u);
-    wr16le(bad, 0x0au, 6064u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr64le(bad, 0x18u, 0u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr64le(bad, 0x20u, jpeg_base);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr64le(bad, 0x20u, jpeg_base - 1u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr64le(bad, 0x20u, jpeg_base + jpeg_capacity - 1u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-    memcpy(bad, jpeg, sizeof(bad));
-    wr32le(bad, 0x04u, 3u);
-    CHECK(!pt_routeb_desc_parse(bad, (uint32_t)PT_FORMAT_JPEG, &desc));
-
-    pt_state state = routeb_state((uint32_t)PT_IMAGE_AREA_239);
-    pt_routeb_plan plan;
-    CHECK(pt_routeb_prepare_plan(&state, (uint32_t)PT_FORMAT_JPEG,
-                                 jpeg, &plan));
-    CHECK(plan.format == (uint32_t)PT_FORMAT_JPEG);
-    CHECK(plan.roi.x == 0u && plan.roi.y == 752u);
-    CHECK(plan.roi.w == 6048u && plan.roi.h == 2528u);
-    CHECK(plan.source.pitch == 6048u);
-    CHECK(plan.copy_bytes ==
-          (uint64_t)2528u * (uint64_t)jpeg_pitch);
-    CHECK(plan.total_bytes == plan.copy_bytes + PT_ROUTEB_DESC_BYTES);
-    state.selected_custom = (uint32_t)PT_IMAGE_AREA_6524;
-    CHECK(pt_routeb_prepare_plan(&state, (uint32_t)PT_FORMAT_HEIF,
-                                 heif, &plan));
-    CHECK(plan.roi.y == 900u && plan.roi.h == 2232u);
-    CHECK(plan.copy_bytes ==
-          (uint64_t)2232u * (uint64_t)heif_pitch);
-    CHECK(plan.total_bytes == plan.copy_bytes + PT_ROUTEB_DESC_BYTES);
-    state.selected_custom = 0u;
-    CHECK(!pt_routeb_prepare_plan(&state, (uint32_t)PT_FORMAT_JPEG,
-                                  jpeg, &plan));
-    state.selected_custom = (uint32_t)PT_IMAGE_AREA_239;
-    CHECK(!pt_routeb_prepare_plan(&state, (uint32_t)PT_FORMAT_JPEG,
-                                  bad, &plan));
-    CHECK(!pt_routeb_prepare_plan(&state, (uint32_t)PT_FORMAT_JPEG,
-                                  jpeg, NULL));
-
-    uint8_t *source = (uint8_t *)malloc((size_t)jpeg_capacity);
-    uint8_t *dest = (uint8_t *)malloc((size_t)plan.copy_bytes);
-    CHECK(source != NULL && dest != NULL);
-    if (source && dest) {
-        pt_rect crop;
-        CHECK(pt_roi_area(PT_ROI_AREA_239, PT_FX_WIDTH, PT_FX_HEIGHT, &crop));
-        for (uint32_t y = 0u; y < PT_FX_HEIGHT; ++y) {
-            uint8_t *row = source + (uint64_t)y * jpeg_pitch;
-            memset(row, (int)(y & UINT32_C(0xff)), jpeg_pitch);
-        }
-        memset(dest, 0xa5, (size_t)plan.copy_bytes);
-        CHECK(pt_routeb_desc_parse(jpeg, (uint32_t)PT_FORMAT_JPEG, &desc));
-        uint64_t copy_bytes =
-            (uint64_t)2528u * (uint64_t)jpeg_pitch;
-        CHECK(pt_routeb_copy_crop(source, &desc, &crop, dest, copy_bytes));
-        CHECK(dest[0] == (uint8_t)752u);
-        CHECK(dest[copy_bytes - 1u] == (uint8_t)3279u);
-        CHECK(dest[jpeg_pitch - 1u] == (uint8_t)752u);
-        CHECK(!pt_routeb_copy_crop(source, &desc, &crop, dest,
-                                   copy_bytes - 1u));
-        CHECK(!pt_routeb_copy_crop(source, &desc, &crop, source,
-                                   jpeg_capacity));
-        pt_rect bad_roi = crop;
-        bad_roi.x = 1u;
-        CHECK(!pt_routeb_copy_crop(source, &desc, &bad_roi, dest,
-                                   copy_bytes));
-        bad_roi = crop;
-        bad_roi.w = 6047u;
-        CHECK(!pt_routeb_copy_crop(source, &desc, &bad_roi, dest,
-                                   copy_bytes));
-        bad_roi = crop;
-        bad_roi.h = 0u;
-        CHECK(!pt_routeb_copy_crop(source, &desc, &bad_roi, dest,
-                                   copy_bytes));
-        pt_routeb_desc short_desc = desc;
-        short_desc.capacity =
-            (uint64_t)(crop.y + crop.h) * jpeg_pitch - 1u;
-        CHECK(!pt_routeb_copy_crop(source, &short_desc, &crop, dest,
-                                   copy_bytes));
-        CHECK(!pt_routeb_copy_crop(NULL, &desc, &crop, dest, copy_bytes));
-        CHECK(!pt_routeb_copy_crop(source, NULL, &crop, dest, copy_bytes));
-        CHECK(!pt_routeb_copy_crop(source, &desc, &crop, NULL, copy_bytes));
-    }
-    free(dest);
-    free(source);
-
-    uint8_t repack[PT_ROUTEB_DESC_BYTES];
-    memset(repack, 0x5a, sizeof(repack));
-    pt_rect roi239 = {0u, 752u, 6048u, 2528u};
-    const uint64_t new_base = UINT64_C(0x3000);
-    const uint64_t new_end =
-        new_base + (uint64_t)2528u * (uint64_t)jpeg_pitch;
-    CHECK(pt_routeb_repack_descriptor(jpeg, &roi239,
-                                      new_base, new_end, repack));
-    CHECK(repack[0] == jpeg[0] && repack[4] == jpeg[4]);
-    CHECK(rd16le(repack, 0x08u) == 6048u);
-    CHECK(rd16le(repack, 0x0au) == 6048u);
-    CHECK(rd16le(repack, 0x0cu) == 6048u);
-    CHECK(rd16le(repack, 0x0eu) == 2528u);
-    CHECK(rd16le(repack, 0x10u) == 6048u);
-    CHECK(rd16le(repack, 0x12u) == 2528u);
-    CHECK(rd16le(repack, 0x14u) == 0u);
-    CHECK(rd16le(repack, 0x16u) == 0u);
-    CHECK(rd64le(repack, 0x18u) == new_base);
-    CHECK(rd64le(repack, 0x20u) == new_end);
-    CHECK(!pt_routeb_repack_descriptor(NULL, &roi239,
-                                       new_base, new_end, repack));
-    CHECK(!pt_routeb_repack_descriptor(jpeg, &roi239,
-                                       new_base, new_end, NULL));
-    CHECK(!pt_routeb_repack_descriptor(jpeg, &roi239,
-                                       0u, new_end, repack));
-    CHECK(!pt_routeb_repack_descriptor(jpeg, &roi239,
-                                       new_base, new_base, repack));
-    CHECK(!pt_routeb_repack_descriptor(jpeg, &roi239,
-                                       new_base, new_base + 16u, repack));
-    pt_rect odd_roi = roi239;
-    odd_roi.w = 6047u;
-    CHECK(!pt_routeb_repack_descriptor(jpeg, &odd_roi,
-                                       new_base, new_end, repack));
-    odd_roi = roi239;
-    odd_roi.h = 2529u;
-    CHECK(!pt_routeb_repack_descriptor(jpeg, &odd_roi,
-                                       new_base, new_end, repack));
-}
-
 static uint16_t rd16at(const uint8_t *base, size_t offset)
 {
     return (uint16_t)((uint16_t)base[offset] |
@@ -1006,28 +768,29 @@ static void test_crop_raw_report_and_nef_records(void)
     CHECK(pt_routeb_config_build(&state, &config) == PT_OK);
     CHECK(config.selector == 0u);
 
-    /* RAW uncropped keeps the full FX frame in the NEF. */
-    state = base_state();
-    state.active_stock_area = (uint32_t)PT_IMAGE_AREA_DX;
-    CHECK(pt_raw_frames(NULL, &nef, &compressed) == 0);
-    CHECK(pt_raw_frames(&state, NULL, &compressed) == 0);
-    CHECK(pt_raw_frames(&state, &nef, NULL) == 0);
-    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
-    CHECK(nef.width == 4032u && compressed.width == 4032u);
+    state = routeb_state((uint32_t)PT_IMAGE_AREA_239);
+    CHECK(!pt_raw_frames(NULL, &nef, &compressed));
+    CHECK(!pt_raw_frames(&state, NULL, &compressed));
+    CHECK(!pt_raw_frames(&state, &nef, NULL));
+    CHECK(pt_raw_frames(&state, &nef, &compressed));
+    CHECK(nef.height == PT_FX_HEIGHT && compressed.height == PT_FX_HEIGHT);
     state.raw_uncropped = 1u;
-    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
-    CHECK(nef.x0 == 0u && nef.y0 == 0u);
+    CHECK(pt_raw_frames(&state, &nef, &compressed));
     CHECK(nef.width == PT_FX_WIDTH && nef.height == PT_FX_HEIGHT);
-    CHECK(compressed.width == 4032u && compressed.height == 2688u);
+    CHECK(compressed.y0 == 752u && compressed.height == 2528u);
+    state.selected_custom = (uint32_t)PT_IMAGE_AREA_6524;
+    CHECK(pt_raw_frames(&state, &nef, &compressed));
+    CHECK(nef.height == PT_FX_HEIGHT && compressed.y0 == 900u && compressed.height == 2232u);
     state.record_busy = 1;
-    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
-    CHECK(nef.width == 4032u); /* busy: no uncropped NEF */
+    CHECK(pt_raw_frames(&state, &nef, &compressed) && compressed.height == PT_FX_HEIGHT);
     state.record_busy = 0;
-    state.active_stock_area = (uint32_t)PT_IMAGE_AREA_FX;
-    CHECK(pt_raw_frames(&state, &nef, &compressed) == 1);
-    CHECK(nef.width == PT_FX_WIDTH); /* FX is already full frame */
+    state.active_stock_area = (uint32_t)PT_IMAGE_AREA_DX;
+    CHECK(pt_toggle_raw_result(&state) == PT_ERR_CAPABILITY);
+    CHECK(!pt_raw_uncropped_active(&state));
+    CHECK(pt_raw_frames(&state, &nef, &compressed));
+    CHECK(nef.width == 4032u && compressed.width == nef.width);
     state.active_stock_area = 99u;
-    CHECK(pt_raw_frames(&state, &nef, &compressed) == 0);
+    CHECK(!pt_raw_frames(&state, &nef, &compressed));
 
     (void)report;
 }
@@ -1043,7 +806,6 @@ int main(void)
     test_plane_and_crop();
     test_view_and_af_geometry();
     test_routeb_liveview_and_af();
-    test_routeb_descriptor_and_crop();
 
     if (checks_failed != 0) {
         fprintf(stderr, "photo_tools policy: %d of %d checks failed\n",
