@@ -143,7 +143,7 @@ typedef struct {
 
     uint32_t pending_kind, pending_index, pending_group, pending_mask;
     uint32_t stop_select_done;
-    uint64_t retry_at;
+    uint64_t retry_at, gate_check_at;
 } PxRuntime;
 
 static PxRuntime px;
@@ -731,12 +731,10 @@ static void finish_reply(const FxServiceModule *api,
     case PX_OP_GATE_GET:
         /* The menu row is declared by mm2_step(); this only follows the
          * switch and never changes it. */
-        if (result != FX_OK) {
-            fail_to_stock(api);
-            break;
-        }
+        if (result != FX_OK || reply->value[0] > 1u)
+            px.retry_at = api->time_ms + PX_RETRY_MS;
         px.ready = 1u;
-        if (!reply->value[0]) {
+        if (result != FX_OK || reply->value[0] != 1u) {
             clear_local_state();
             if (px.pixel_binding && !px.stopping) {
                 if (fx_sdk_platform(&px.client, api, FX_BIND_CLOSE,
@@ -751,6 +749,7 @@ static void finish_reply(const FxServiceModule *api,
             break;
         }
         px.gate_on = 1u;
+        px.gate_check_at = api->time_ms + 250u;
         if (!px.pixel_binding && !px.stopping) {
             if (fx_sdk_open(&px.client, api, FX_Z63_PIXEL_SHIFT_BINDING,
                             FX_Z63_PIXEL_SHIFT_VERSION) == FX_OK)
@@ -761,6 +760,8 @@ static void finish_reply(const FxServiceModule *api,
         }
         if (px.need_scan)
             px.op = PX_OP_SCAN_BEGIN;
+        else if (!px.scanned)
+            px.op = PX_OP_SCAN_NEXT;
         else if (px.run_active)
             px.op = PX_OP_STEP;
         else
@@ -793,6 +794,7 @@ static void finish_reply(const FxServiceModule *api,
                 break;
             }
             px.preferred_raw = begin.preferred_raw;
+            px.need_scan = 0u;
             px.raw_count = 0u;
             px.frame_count = 0u;
             px.selected_mask = 0u;
@@ -912,6 +914,11 @@ static void finish_reply(const FxServiceModule *api,
         px.op = PX_OP_ACTIVE;
         break;
     }
+    /* Recheck between completed steps. After a successful gate poll, let
+     * one step run even if other service calls already took 250 ms. */
+    if ((op == PX_OP_SCAN_NEXT || op == PX_OP_STEP) && px.op == op &&
+        api->time_ms >= px.gate_check_at)
+        px.op = PX_OP_GATE_GET;
     if (px.stopping && !is_stop_op(px.op)) {
         begin_stop();
         px.op = PX_OP_STOP_CANCEL;

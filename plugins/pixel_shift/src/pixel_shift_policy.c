@@ -9,7 +9,7 @@
 static size_t text_len(const char *text)
 {
     size_t length = 0u;
-    while (text && text[length])
+    while (text && length < PXS_PATH_BYTES && text[length])
         ++length;
     return length;
 }
@@ -149,7 +149,8 @@ int pxs_group_valid(int allowed, uint32_t stored_size, uint32_t mask,
     uint32_t selected = pxs_selected_count(mask);
     if (selected_count)
         *selected_count = selected;
-    return selected == size && selected <= frame_count;
+    return selected == size && frame_count <= PXS_MAX_FRAMES &&
+           (frame_count == PXS_MAX_FRAMES || (mask >> frame_count) == 0u);
 }
 
 int pxs_merge_request_valid(int allowed, uint32_t stored_size, uint32_t mask,
@@ -229,7 +230,7 @@ int pxs_is_nef_name(const char *name)
     if (!name)
         return 0;
     size_t length = text_len(name);
-    if (length < 5u)
+    if (length < 5u || length >= PXS_PATH_BYTES)
         return 0;
     const char *tail = name + length - 4u;
     return tail[0] == '.' && lower_ascii(tail[1]) == 'n' &&

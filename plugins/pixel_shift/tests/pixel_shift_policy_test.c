@@ -82,6 +82,9 @@ static void test_group_selection(void)
     CHECK(pxs_group_valid(1, 4u, UINT32_C(0xf), 4u, &selected));
     CHECK(selected == 4u);
     CHECK(pxs_group_valid(1, 8u, UINT32_C(0xff), 8u, NULL));
+    CHECK(!pxs_group_valid(1, 4u, UINT32_C(0x80000007), 4u, NULL));
+    CHECK(!pxs_group_valid(1, 32u, UINT32_MAX, 33u, NULL));
+    CHECK(pxs_group_valid(1, 32u, UINT32_MAX, 32u, NULL));
     CHECK(!pxs_group_valid(1, 4u, UINT32_C(0x1f), 8u, &selected));
     CHECK(selected == 5u);
     CHECK(!pxs_group_valid(1, 4u, UINT32_C(0xf), 3u, &selected));
@@ -174,6 +177,7 @@ static void test_frames_paths_and_sort(void)
     long_input[PXS_PATH_BYTES] = 0;
     memcpy(long_input + PXS_PATH_BYTES - 4u, ".NEF", 4u);
     CHECK(!pxs_output_path(long_input, output, (uint32_t)sizeof(output)));
+    CHECK(!pxs_is_nef_name(long_input));
 
     CHECK(!pxs_frame_path_valid(NULL));
     CHECK(!pxs_frame_path_valid(""));

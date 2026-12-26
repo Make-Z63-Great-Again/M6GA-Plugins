@@ -30,14 +30,14 @@ int fx_pixel_nefx_file_sink_prepare(FxPixelNefxFileSink *sink,
     if (!sink || !ops_valid(ops) || !final_path)
         return 0;
     memset(sink, 0, sizeof(*sink));
-    sink->ops = ops;
+    sink->fd = -1;
     if (!pxs_sink_prepare_paths(final_path, frame_count, sink->final_path,
                                 (uint32_t)sizeof(sink->final_path),
                                 sink->temp_path,
                                 (uint32_t)sizeof(sink->temp_path)))
         return 0;
     sink->frame_count = frame_count;
-    sink->fd = -1;
+    sink->ops = ops;
     return 1;
 }
 
@@ -46,9 +46,6 @@ static int sink_begin(void *ctx, const nefx_output *output)
     FxPixelNefxFileSink *sink = (FxPixelNefxFileSink *)ctx;
     if (!sink || !ops_valid(sink->ops) || !output ||
         !pxs_sink_can_begin(1, 1, sink->state))
-        return -1;
-    int fd = sink->ops->open_write(sink->ops->ctx, sink->temp_path);
-    if (fd < 0)
         return -1;
     pxs_nefx_metadata metadata;
     metadata.width = output->width;
@@ -62,8 +59,14 @@ static int sink_begin(void *ctx, const nefx_output *output)
     metadata.layout = (uint32_t)output->layout;
     metadata.byte_count = output->byte_count;
     uint8_t header[PXS_NEFX_HEADER_BYTES];
+    /* Never truncate or later abort someone else's staging file. */
     if (!pxs_nefx_header_encode(&metadata, header) ||
-        sink->ops->write(sink->ops->ctx, fd, header,
+        sink->ops->exists(sink->ops->ctx, sink->temp_path) != 0)
+        return -1;
+    int fd = sink->ops->open_write(sink->ops->ctx, sink->temp_path);
+    if (fd < 0)
+        return -1;
+    if (sink->ops->write(sink->ops->ctx, fd, header,
                          (uint32_t)sizeof(header)) != 0) {
         (void)sink->ops->close(sink->ops->ctx, fd);
         (void)sink->ops->remove_path(sink->ops->ctx, sink->temp_path);

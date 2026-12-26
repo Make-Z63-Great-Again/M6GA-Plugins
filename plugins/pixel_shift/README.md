@@ -9,14 +9,15 @@ Nikon Z6III C2.01 像素变化合成 portable WLM 插件（默认关闭），拥
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 底座需求：需配合包含 `camera.photo.pixel_shift` v2、`z63.gate` v1 与 `z63.menu` v2 服务的扩展 Port（如 `dev-all-features-20261224` 分支或后续合入 `main` 的版本；标准 `M6GA-Fenestra` v0.4.0-alpha.3 核心 `main` 尚未内置 `camera.photo.pixel_shift` 业务服务，编译时使用本插件内联的自包含 ABI 头文件）。
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 配套底座注册了像素变化合成 v2 服务。实际生成 NEF 仍需要可用的合成执行器。
 - 依赖服务：`service:camera.photo.pixel_shift` v2、`service:z63.gate` v1、`service:z63.menu` v2
 - 冲突插件：无
 - 闪存 / NVM：不直接写入；目录扫描与有界合并步进全部经 `camera.photo.pixel_shift` v2 服务由 Port 代理。
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/pixel_shift.wlm`
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/pixshift.wlm`。独立构建仍生成 `pixel_shift.wlm`。
 - 菜单位置：设定 -> 扩展功能 -> 照片功能 -> **像素位移合成**（`cat_photo`，`order: 40`）
 - 职责与流程：
   - 门控默认关闭时仅轮询 `z63.gate`，不打开 `camera.photo.pixel_shift`、不访问目录或存储卡。
@@ -36,6 +37,8 @@ Nikon Z6III C2.01 像素变化合成 portable WLM 插件（默认关闭），拥
 
 ### v0.1.0 (2026-12-26)
 
+- 合成输出核心在创建临时文件前先验证文件头并检查临时路径。路径已存在或无法确认时拒绝写入，宿主机用内存回调验证中止时不会删除已有文件。
+- 扫描和合成期间定期复查开关，关闭时释放绑定。限制路径读取长度，拒绝超出已扫描帧范围的选择掩码，并补充持续扫描、合成中关闭和 32 帧边界测试。
 - 从 `origin/dev-all-features-20261224` 迁入并适配 `m6ga.plugin/v1` 规范与自包含目录结构。
 - 内联 `include/fenestra_z63_sdk.h`（对齐 `M6GA-Fenestra` v0.4.0-alpha.3 `z63_ext_abi.h` 与 `camera.photo.pixel_shift` v2）和 `include/m6ga_menu2_toggle.h`，移除外部 `../../include` 路径。
 - `plugin.json` 补齐维护者 `@Ran-ying`，所有 `requires` 统一增加 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。
