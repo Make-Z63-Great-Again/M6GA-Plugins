@@ -9,14 +9,14 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:camera.power.status` v1、`service:camera.card.config` v1、`service:z63.menu`
 - 冲突插件：无
 - 闪存 / NVM：不写入；配置保存于 `A:\FENESTRA\P_BATTERY_GUARD.CFG`
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/battery_guard.wlm`
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/batguard.wlm`。独立构建仍生成 `battery_guard.wlm`。
 - 菜单位置：设定 -> 扩展功能 -> 系统与调试 -> **电池防护**（`cat_system`，`order: 40`）
   - **电池防护**：关闭 / `低于10%` / `低于20%` / `低于30%`
   - **电池电量**：当前百分比、`外接供电` 或 `未知`；停写时追加 `已停写`，配置未写入卡时追加 `未保存`
@@ -28,14 +28,15 @@
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/battery_guard/tests -v`（通过，3/3：清单/README 校验、`port_power_status.h` ABI 一致性、`battery_guard_policy.c` 阈值/编解码/文案测试）
-- 构建校验：`python -B scripts/build_plugin.py battery_guard --compile`（通过，`battery_guard.wlm` 10,574 B，portable EL0，`required=0x310000`）
+- 宿主机测试：`python -B -m unittest discover -s plugins/battery_guard/tests -v`（通过，4/4：清单/README 校验、`port_power_status.h` ABI 一致性、`battery_guard_policy.c` 阈值/编解码/文案测试）
+- 构建校验：`python -B scripts/build_plugin.py battery_guard --compile`（通过，portable EL0，`required=0x310000`）
 - 待真机验证：Nikon Z6III C2.01 低电量阈值触发停写、外接供电识别与耗尽态保存拦截。
 
 ## 更新日志
 
 ### v0.1.0 (2026-12-26)
 
+- 接受底座实际发送的菜单事件，核验配置长度、路径和返回值，单行失效时保留另一行。
 - 迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。
 - 内联自包含 `include/fenestra_z63_sdk.h` 与最新版 `include/port_power_status.h`，移除外部头路径依赖。
 - 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。

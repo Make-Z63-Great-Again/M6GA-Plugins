@@ -132,9 +132,10 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
     case OPEN_MENU: g.menu = opened(r); if (!g.menu) g.retry_at = now + RETRY_MS; break;
     case LOAD:
         if (ok && r->bytes == sizeof(FxZ63CardConfigRecord)) {
-            uint8_t record[BG_RECORD_BYTES];
-            bytes_copy(record, r->data + 16u, sizeof(record));
-            g.wanted = bg_unpack(record);
+            FxZ63CardConfigRecord record;
+            bytes_copy(&record, r->data, sizeof(record));
+            if (record.path == FX_Z63_CARD_CONFIG_PATH_PLUGIN && record.bytes == BG_RECORD_BYTES &&
+                !record.step && !record.rc) g.wanted = bg_unpack(record.record);
         } else if (r->result != (uint32_t)FX_EMPTY && r->result != (uint32_t)FX_INTEGRITY && r->result != (uint32_t)FX_IO) {
             g.retry_at = now + RETRY_MS;        /* recording, or not started up yet */
             break;
@@ -160,19 +161,27 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
         if (fx_sdk_z63_menu2_take_register(r, &g.row_status) != FX_OK) g.retry_at = now + RETRY_MS;
         break;
     case SHOW_CHOICE: case SHOW_STATUS:
-        if (!ok) { g.shown[0] = 0u; if (what == SHOW_CHOICE) g.choice_due = 1u; g.retry_at = now + RETRY_MS; }
+        if (r->result == FX_STALE) {
+            if (what == SHOW_CHOICE) g.row_choice = 0u;
+            else g.row_status = 0u;
+        } else if (!ok) {
+            g.shown[0] = 0u;
+            if (what == SHOW_CHOICE) g.choice_due = 1u;
+            g.retry_at = now + RETRY_MS;
+        }
         break;
     case PRESSED: {
         FxZ63Menu2Event event;
         g.event_at = now + EVENT_MS;
         if (fx_sdk_z63_menu2_take_event(r, &event) == FX_OK && event.handle == g.row_choice &&
-            event.event == FX_Z63_MENU2_CONTROL_CHOICE && event.value < (uint32_t)BG_CHOICES) {
+            !event.reserved && (event.event == 1u || event.event == FX_Z63_MENU2_CONTROL_CHOICE) &&
+            event.value < (uint32_t)BG_CHOICES) {
             g.wanted = event.value;
             g.floor_due = g.save_due = 1u;
             g.save_at = 0u;
             g.event_at = now;
         } else if (r->result == (uint32_t)FX_STALE) {
-            g.row_choice = g.row_status = 0u;
+            g.row_choice = 0u;
         }
         break;
     }

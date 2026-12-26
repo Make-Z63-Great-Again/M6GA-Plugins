@@ -97,6 +97,19 @@ class BatteryGuardHostTests(unittest.TestCase):
             sdk_hdr.read_text(encoding="utf-8"),
         )
 
+    def test_runtime_replies(self) -> None:
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("host compiler and FENESTRA_SDK_DIR required")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "runtime.exe"
+            subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            f"-I{PLUGIN_DIR / 'include'}", f"-I{sdk}",
+                            str(PLUGIN_DIR / "src/battery_guard_policy.c"),
+                            str(PLUGIN_DIR / "tests/runtime.c"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_policy_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
         if not cc:

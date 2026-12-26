@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "battery_guard",
+  "card_stem": "batguard",
   "version": "0.1.0",
   "kind": "portable",
   "target": "portable",
@@ -26,6 +27,7 @@
   "conflicts": [],
   "switch": {
     "id": "battery_guard",
+  "card_stem": "batguard",
     "name_zh": "电池防护",
     "description": "电量低于所选百分比时，Fenestra 和插件不再新建照片、录像目录里的文件；相机自己的拍摄不受影响（默认关闭）",
     "default": false,
