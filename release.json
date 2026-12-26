@@ -226,7 +226,7 @@
         "native_menus": [
           {
             "place": "native_monitor_row",
-            "path_zh": "自定义设定菜单 › 监看 › 黑电平静态",
+            "path_zh": "自定义设定菜单 › 监看 › 静态照片黑电平",
             "path_en": "Custom Settings > Monitor > Black Level",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
