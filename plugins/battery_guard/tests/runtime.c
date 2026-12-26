@@ -24,5 +24,19 @@ int main(void) {
     reply.result = FX_STALE;
     answered(&api, SHOW_STATUS, &reply);
     assert(!g.row_status && g.row_choice == 4u);
+    PortPowerInfo info = {.abi = PORT_POWER_VERSION, .bytes = sizeof(info), .floor = 20u};
+    reply.result = FX_OK; reply.bytes = sizeof(info);
+    memcpy(reply.data, &info, sizeof(info));
+    g.floor_due = 0u; g.sent = 2u;
+    answered(&api, FLOOR, &reply);
+    assert(g.choice == 2u);
+    /* The Port drops registered floors when the master switch is turned off. */
+    info.floor = 0u;
+    memcpy(reply.data, &info, sizeof(info));
+    answered(&api, READ, &reply);
+    assert(g.floor_due && g.wanted == 2u);
+    g.floor_due = 0u; g.sent = 3u;
+    answered(&api, FLOOR, &reply);
+    assert(g.choice == 2u && !g.save_due);
     return 0;
 }

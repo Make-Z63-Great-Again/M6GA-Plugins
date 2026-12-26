@@ -12,7 +12,7 @@
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:camera.power.status` v1、`service:camera.card.config` v1、`service:z63.menu`
 - 冲突插件：无
-- 闪存 / NVM：不写入；配置保存于 `A:\FENESTRA\P_BATTERY_GUARD.CFG`
+- 闪存 / NVM：不写入；配置保存于 `FENESTRA\P_BATGUARD.CFG`
 
 ## 功能与使用
 
@@ -26,7 +26,9 @@
   - 停写由 Port 的 `camera.power.status` 执行；插件停用或异常退出时 Port 立即取消阈值。
   - 相机自身照片/录像、已经开始的文件写入、启动记录和关机流程均不受影响。
   - 外接供电或无法读取电量时从不触发停写；不显示缺乏可靠依据的 USB 充电状态。
-- 恢复默认：删除 `A:\FENESTRA\P_BATTERY_GUARD.CFG` 即可恢复默认关闭。
+- 恢复默认：删除 `FENESTRA\P_BATGUARD.CFG` 即可恢复默认关闭。
+
+安装短文件名版本时使用当前启动盘的 P_BATGUARD.CFG。直接加载 battery_guard.wlm 时使用 P_BATTERY_GUARD.CFG。旧版按加载序号保存，升级后请重新选择阈值。
 
 ## 测试记录
 

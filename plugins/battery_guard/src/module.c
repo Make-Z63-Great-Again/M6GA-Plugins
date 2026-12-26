@@ -144,7 +144,7 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
         g.floor_due = g.wanted != 0u;
         break;
     case FLOOR:
-        if (take_info(r)) {
+        if (take_info(r) && g.info.floor >= bg_floor(g.sent)) {
             g.choice = g.sent;
         } else {                                /* keep what is in force, and show that */
             if (g.wanted == g.sent) g.wanted = g.choice;
@@ -187,6 +187,7 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
     }
     case READ:
         if (!take_info(r)) clear(&g.info, sizeof(g.info));
+        else if (g.info.floor < bg_floor(g.wanted)) g.floor_due = 1u;
         g.known = 1u;
         g.read_at = now + READ_MS;
         break;
@@ -214,9 +215,10 @@ static FxResult next(const FxServiceModule *api, uint32_t *what)
     if (g.floor_due) {
         const PortPowerFloor floor = {bg_floor(g.wanted), 0u};
         *what = FLOOR;
-        g.floor_due = 0u;
         g.sent = g.wanted;
-        return fx_sdk_platform(c, api, FX_BIND_CALL, g.power, PORT_POWER_FLOOR, 0u, &floor, (uint32_t)sizeof(floor));
+        FxResult r = fx_sdk_platform(c, api, FX_BIND_CALL, g.power, PORT_POWER_FLOOR, 0u, &floor, (uint32_t)sizeof(floor));
+        if (r == FX_OK) g.floor_due = 0u;
+        return r;
     }
     if (!g.known || now >= g.read_at) {
         *what = READ;
@@ -233,8 +235,9 @@ static FxResult next(const FxServiceModule *api, uint32_t *what)
         record.bytes = FX_Z63_CARD_CONFIG_RECORD_BYTES;
         bg_pack(g.choice, record.record);
         *what = SAVE;
-        g.save_due = 0u;
-        return fx_sdk_z63_plugin_config_write(c, api, g.config, &record);
+        FxResult r = fx_sdk_z63_plugin_config_write(c, api, g.config, &record);
+        if (r == FX_OK) g.save_due = 0u;
+        return r;
     }
     if (!same_text(g.text, g.shown)) { *what = SHOW_STATUS; return show(api, 1); }
     if (now >= g.event_at) { *what = PRESSED; return fx_sdk_z63_menu2_event(c, api, g.menu, g.row_choice); }
