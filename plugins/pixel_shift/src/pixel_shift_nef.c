@@ -232,14 +232,18 @@ static int same_burst(const pxs_nef_frame *a, const pxs_nef_frame *b)
            !memcmp(a->crop, b->crop, sizeof(a->crop));
 }
 
+static uint32_t frame_code(uint32_t group, uint32_t ordinal)
+{
+    /* Eight shots use positions 1..4 and 17..20 of the full sequence. */
+    return group == 8u && ordinal > 4u ? ordinal + 12u : ordinal;
+}
+
 int pxs_nef_add(pxs_nef_burst *burst, const pxs_nef_frame *frame, uint32_t group)
 {
     if (!burst || !frame || !pxs_supported_group(group) || !frame->burst ||
         !frame->ordinal || frame->ordinal > group || frame->shutter < frame->ordinal)
         return PXS_NEF_INVALID;
-    /* C2.01 uses codes 17..20 for the second pass of an eight-shot set. */
-    uint32_t code = frame->ordinal;
-    if (group == 8u && code > 4u) code += 12u;
+    uint32_t code = frame_code(group, frame->ordinal);
     if (pxs_preferred_group((uint32_t)frame->shift_mode - 1u) != group || frame->shift_code != code)
         return PXS_NEF_INVALID;
     uint32_t bit = UINT32_C(1) << (frame->ordinal - 1u);
@@ -252,4 +256,25 @@ int pxs_nef_add(pxs_nef_burst *burst, const pxs_nef_frame *frame, uint32_t group
     }
     burst->seen |= bit;
     return burst->seen == (UINT32_MAX >> (32u - group)) ? PXS_NEF_READY : PXS_NEF_MORE;
+}
+
+int pxs_nef_job(const pxs_nef_burst *burst, nefx_job *job)
+{
+    if (!burst || !job || !pxs_supported_group(burst->group) ||
+        burst->seen != (UINT32_MAX >> (32u - burst->group)) ||
+        burst->first.width != PXS_HE_WIDTH || burst->first.height != PXS_HE_HEIGHT) return 0;
+    const int32_t scale = burst->group < 16u ? 1 : 2;
+    *job = (nefx_job){.width = PXS_HE_WIDTH, .height = PXS_HE_HEIGHT,
+                      .frame_count = burst->group, .sample_bits = 14u, .cfa = NEFX_RGGB,
+                      .layout = scale == 1 ? NEFX_LAYOUT_RGB : NEFX_LAYOUT_RGB_2X};
+    /* C2.01: one full-pixel cycle within each half-pixel phase. Source X is
+     * opposite the first command axis. The second pass samples two rows up. */
+    static const int8_t x[4] = {0, 1, 1, 0}, y[4] = {0, 0, 1, 1};
+    for (uint32_t n = 0; n < burst->group; ++n) {
+        const uint32_t p = frame_code(burst->group, n + 1u) - 1u;
+        const uint32_t i = p & 3u, j = (p >> 2) & 3u;
+        job->shift[n].dx = -scale * x[i] - x[j];
+        job->shift[n].dy = -scale * (y[i] + (p >= 16u ? 2 : 0)) - y[j];
+    }
+    return 1;
 }

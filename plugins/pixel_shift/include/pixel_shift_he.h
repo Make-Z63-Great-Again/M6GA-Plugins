@@ -2,7 +2,6 @@
 #define PIXEL_SHIFT_HE_H
 
 #include "pixel_shift_nef.h"
-#include "nefx_merge_core.h"
 
 #define PXS_HE_HEADER_BYTES 149u
 #define PXS_HE_WIDTH 6064u
@@ -37,8 +36,8 @@ int pxs_he_feed(pxs_he_workspace *w, const uint8_t *data, uint32_t bytes);
 int pxs_he_advance(pxs_he_workspace *w);
 
 /* Keep each file immutable from preflight through commit. The callback
- * returns zero only for an exact read. The caller supplies measured shifts
- * in input order, and one workspace per frame for the duration of this job. */
+ * returns zero only for an exact read. Supply one workspace per frame.
+ * Validated frame ordinals determine stream order, independent of file order. */
 typedef struct {
     void *ctx;
     int (*read)(void *ctx, uint32_t index, uint32_t offset, uint8_t *dst, uint32_t bytes);
@@ -47,7 +46,7 @@ typedef struct {
     uint32_t count;
 } pxs_he_input;
 
-nefx_status pxs_he_merge(const nefx_job *job, const pxs_he_input *input,
+nefx_status pxs_he_merge(const pxs_he_input *input,
                          const nefx_sink *sink, const nefx_observer *observer,
                          nefx_workspace *workspace);
 #endif

@@ -248,6 +248,8 @@ static void test_half_grid(void)
     puts("PASS shuffled signed half-pixel phases, exact RGB, 16/32 frames, all CFA patterns");
 }
 
+static int bad_tail(void *ctx) { (void)ctx; return -1; }
+
 static void test_failure_and_cancel(void)
 {
     static nefx_workspace workspace;
@@ -270,6 +272,10 @@ static void test_failure_and_cancel(void)
     assert(memcmp(state.published, old, 4u) == 0);
 
     state.fail_commit = 0u;
+    reader.finish = bad_tail;
+    assert(nefx_merge_run(&job, &reader, &sink, NULL, &workspace) == NEFX_READ_FAILED);
+    assert(!state.commits && state.aborts == 2 && !memcmp(state.published, old, 4u));
+    reader.finish = NULL;
     state.aborts = 0u;
     CancelObserver observer = {2u, 0u, 0u};
     nefx_observer watch = {&observer, cancelled_cb, progress_cb};

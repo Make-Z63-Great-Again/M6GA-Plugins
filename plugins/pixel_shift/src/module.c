@@ -575,9 +575,13 @@ static void finish_read(const FxServiceModule *api, const FxServiceReply *reply)
         probe_next_frame(api);
         return;
     }
-    /* v2 has no measured displacements. Even a complete burst and a runner
-     * flag cannot authorize RUN without that evidence. */
-    reject_input(api, rc == PXS_NEF_READY ? FX_CAPABILITY : FX_INTEGRITY);
+    /* Validate the nominal source grid even on scan-only Ports. No runner
+     * may publish a file without working memory and a compatible writer. */
+    nefx_job job;
+    nefx_output output;
+    const int valid = rc == PXS_NEF_READY && pxs_nef_job(&px.burst, &job) &&
+                      nefx_merge_plan(&job, &output) == NEFX_OK;
+    reject_input(api, valid ? FX_CAPABILITY : FX_INTEGRITY);
 }
 
 static void execute_action(const FxServiceModule *api)

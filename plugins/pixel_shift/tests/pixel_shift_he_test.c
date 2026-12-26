@@ -71,17 +71,21 @@ typedef struct {
 static int read_input(void *ctx, uint32_t i, uint32_t offset, uint8_t *out, uint32_t n)
 {
     Group *g = ctx;
-    assert(n && n <= PXS_NEF_CHUNK && offset <= FIX_STRIP + LENGTH - n && i < g->count);
+    /* Different strip starts catch a merge that reorders frames but not files. */
+    uint32_t strip = FIX_STRIP + 16u * i;
+    assert(n && n <= PXS_NEF_CHUNK && offset <= strip + LENGTH - n && i < g->count);
     if (offset < FIX_STRIP) {
-        make_nef(g->count, g->ordinal ? 1u : i + 1u);
+        make_nef(g->count, g->ordinal ? 1u : g->count - i);
+        word(FIX_CFA + 82, strip);
         word(FIX_CFA + 118, LENGTH); /* strip byte count */
         assert(offset + n <= FIX_STRIP);
         memcpy(out, nef + offset, n);
     } else {
-        memcpy(out, g->stream + (offset - FIX_STRIP), n);
+        assert(offset >= strip);
+        memcpy(out, g->stream + (offset - strip), n);
         /* The marker read during preflight was correct. Change only the
-         * final stream read in a frame whose last rows are outside the crop. */
-        if (g->tail && !i && n > 2 && offset + n == FIX_STRIP + LENGTH) out[n-1] ^= 1u;
+         * final stream read after the last slice has started. */
+        if (g->tail && !i && n > 2 && offset + n == strip + LENGTH) out[n-1] ^= 1u;
     }
     return 0;
 }
@@ -121,32 +125,30 @@ static void test_group(const uint8_t *stream)
     Group g = {.stream = stream, .count = 4};
     const nefx_sink out = {&g, begin, stage, commit, abort_group};
     const nefx_observer watch = {&g, stop_group, NULL};
-    /* Synthetic geometry only. The last nine lines are absent from frame 0's crop. */
-    nefx_job job = {.width = PXS_HE_WIDTH, .height = PXS_HE_HEIGHT, .frame_count = 4,
-        .sample_bits = 14, .layout = NEFX_LAYOUT_RGB, .shift = {{0,0}, {1,0}, {0,9}, {1,9}}};
-    uint64_t sizes[4] = {FIX_STRIP + LENGTH, FIX_STRIP + LENGTH, FIX_STRIP + LENGTH, FIX_STRIP + LENGTH};
+    uint64_t sizes[4];
+    for (uint32_t i = 0; i < 4; ++i) sizes[i] = FIX_STRIP + 16u * i + LENGTH;
     nefx_workspace *work = malloc(sizeof(*work));
     pxs_he_input input = {&g, read_input, sizes, malloc(4 * sizeof(pxs_he_workspace)), 4};
     assert(work && input.streams);
-    assert(pxs_he_merge(&job, &input, &out, &watch, NULL) == NEFX_INVALID_ARGUMENT);
+    assert(pxs_he_merge(&input, &out, &watch, NULL) == NEFX_INVALID_ARGUMENT);
     --input.count;
-    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_INVALID_ARGUMENT);
+    assert(pxs_he_merge(&input, &out, &watch, work) == NEFX_INVALID_ARGUMENT);
     ++input.count;
     g.ordinal = 1;
-    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_UNSUPPORTED_FORMAT);
+    assert(pxs_he_merge(&input, &out, &watch, work) == NEFX_UNSUPPORTED_FORMAT);
     assert(!g.starts && !g.aborts);
     g.ordinal = 0;
     g.cancel = 1;
-    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_CANCELLED);
+    assert(pxs_he_merge(&input, &out, &watch, work) == NEFX_CANCELLED);
     assert(g.aborts == 1 && !g.commits && g.staged && g.staged < g.size);
     g.cancel = 0;
     g.staged = 0;
     g.tail = 1;
-    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_READ_FAILED);
-    assert(g.staged == g.size && g.aborts == 2 && !g.commits);
+    assert(pxs_he_merge(&input, &out, &watch, work) == NEFX_READ_FAILED);
+    assert(g.staged > 0 && g.staged <= g.size && g.aborts == 2 && !g.commits);
     g.tail = 0;
-    assert(pxs_he_merge(&job, &input, &out, &watch, work) == NEFX_OK);
-    assert(g.size == 6063u * 4031u * 6u && g.commits == 1 && g.aborts == 2 && g.starts == 3);
+    assert(pxs_he_merge(&input, &out, &watch, work) == NEFX_OK);
+    assert(g.size == 6063u * 4039u * 6u && g.commits == 1 && g.aborts == 2 && g.starts == 3);
     free(input.streams);
     free(work);
     puts("PASS NEF / HE / RGB: workspace limit, group check, abort, tail and full output");
