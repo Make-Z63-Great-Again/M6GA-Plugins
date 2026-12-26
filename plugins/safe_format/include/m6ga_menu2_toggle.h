@@ -149,6 +149,7 @@ static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
         m->task = MM2_IDLE;
         if (taken != FX_OK) {
             m->client.pending = 0u;
+            m->value_ready = 0u;
             m->retry_at = api->time_ms + 1000u;
             return 0;
         }
@@ -191,6 +192,7 @@ static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
                     m->persist_after_update = 0u;
                 }
             } else {
+                m->value_ready = 0u;
                 m->retry_at = api->time_ms + 1000u;
             }
             break;
@@ -210,7 +212,7 @@ static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
             FxResult r = fx_sdk_z63_menu2_take_event(&reply, &ev);
             m->next_poll_at = api->time_ms + 250u;
             if (r == FX_OK && ev.handle == m->menu_handle &&
-                ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && ev.value <= 1u) {
+                ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && !ev.reserved && ev.value <= 1u) {
                 m->pending_value = ev.value;
                 if (fx_sdk_z63_gate_set(&m->client, api, m->gate_binding,
                                         m->feature_code, ev.value) == FX_OK) {
@@ -245,6 +247,12 @@ static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
                     m->persist_after_update = 0u;
                     m->persist_pending = 1u;
                 }
+            } else if (res == FX_STALE || res == FX_CAPABILITY) {
+                m->row_registered = 0u;
+                m->menu_handle = 0u;
+                m->update_pending = 0u;
+                m->persist_pending |= m->persist_after_update;
+                m->persist_after_update = 0u;
             } else {
                 m->update_pending = 1u;
                 m->retry_at = api->time_ms + 500u;

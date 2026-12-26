@@ -109,7 +109,7 @@ static void respond(const FxServiceRequest *req) {
         if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER &&
             req->bytes == sizeof(FxZ63Menu2Row)) {
             memcpy(&registered_row, req->data, sizeof(registered_row));
-            menu_registered = 1u;
+            ++menu_registered;
             rep.result = FX_OK;
             rep.value[0] = ROW_HANDLE;
         } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT &&
@@ -127,8 +127,12 @@ static void respond(const FxServiceRequest *req) {
             FxZ63Menu2Update u;
             memcpy(&u, req->data, sizeof(u));
             assert(u.handle == ROW_HANDLE);
-            update_value = u.value;
-            rep.result = FX_OK;
+            if (menu_registered == 1u) {
+                rep.result = FX_STALE;
+            } else {
+                update_value = u.value;
+                rep.result = FX_OK;
+            }
         } else {
             rep.result = FX_ARGUMENT;
         }
@@ -169,12 +173,17 @@ int main(void) {
     assert(registered_row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
     assert(registered_row.value == 1u);
 
-    injected_event = (FxZ63Menu2Event){ROW_HANDLE, FX_Z63_MENU2_CONTROL_TOGGLE, 0u, 0u};
+    injected_event = (FxZ63Menu2Event){ROW_HANDLE, FX_Z63_MENU2_CONTROL_TOGGLE, 0u, 1u};
     pending_event = 1u;
-    for (uint32_t i = 0u; i < 40u && !(gate_on == 0u && update_value == 0u && persist_calls == 1u); ++i)
+    for (uint32_t i = 0u; i < 12u; ++i) pump();
+    assert(!pending_event && gate_on == 1u && !set_calls && !persist_calls);
+    injected_event.reserved = 0u;
+    pending_event = 1u;
+    for (uint32_t i = 0u; i < 40u && !(gate_on == 0u && menu_registered == 2u && persist_calls == 1u); ++i)
         pump();
-    assert(gate_on == 0u && update_value == 0u && persist_calls == 1u && set_calls == 1u);
+    assert(gate_on == 0u && menu_registered == 2u && persist_calls == 1u && set_calls == 1u);
 
+    assert(registered_row.value == 0u && update_value == UINT32_MAX);
     injected_event.value = 1u;
     pending_event = 1u;
     for (uint32_t i = 0u; i < 40u && !(gate_on == 1u && update_value == 1u && persist_calls == 2u); ++i)

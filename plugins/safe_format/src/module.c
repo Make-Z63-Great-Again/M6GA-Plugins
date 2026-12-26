@@ -14,8 +14,8 @@ static const M6gaMenu2Spec k_row = {
     .order = 30,
     .title_zh = u"格卡保护",
     .title_en = u"Safe format",
-    .help_zh = u"格卡时保留扩展插件文件夹，只清空素材。",
-    .help_en = u"Keep plugins on format.",
+    .help_zh = u"开启后保护插件目录，格卡仍会删除照片和视频。",
+    .help_en = u"Keep plugins. Erases media.",
 };
 
 static M6gaMenu2Toggle menu;
