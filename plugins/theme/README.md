@@ -24,11 +24,13 @@
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：显示风格与中文字体选择已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_SETUP`（原厂 Setup 菜单 `FX_PORT_SETUP_ID`）；待配合新 Port 真机回归验收。
+
 - 插件放置：`FENESTRA/PLUGINS/theme.wlm`
 - 资源文件：
   - 界面风格：`A:\FENESTRA\THEMES\*.Z6T`（最多识别 16 个，使用 `z6iii-theme-loader` 的 `pc/z6theme.py` 制作）
   - 中文字体：`A:\FENESTRA\FONTS\ZH_CN.HIF`（使用者自备，仓库与安装包均不附带字体文件）
-- 菜单位置：设定 -> 扩展功能 -> 系统 -> **显示风格**（共 5 行）：
+- 菜单位置：原厂设定菜单 › **显示风格**（共 5 行）：
   - `风格: <名称>`：按 OK 循环切换风格（转一圈回到 `Nikon 默认`），停止按键约 1.2 秒后生效
   - `中文字体: 开启 / 关闭`：按 OK 独立开关 `FONTS/ZH_CN.HIF`
   - `重新读取`：按 OK 重新扫描 `THEMES/` 并刷新字体状态

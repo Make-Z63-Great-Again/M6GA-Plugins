@@ -2,7 +2,7 @@
 #define FENESTRA_Z63_SDK_H
 
 /* Self-contained Z6III plugin wire ABI subset aligned with M6GA-Fenestra
- * v0.4.0-alpha.3 (src/platform/z63_c201/z63_ext_abi.h). */
+ * v0.4.0-alpha.4 (src/platform/z63_c201/z63_ext_abi.h). */
 
 #include <stdint.h>
 #include "fenestra_sdk.h"
@@ -65,6 +65,8 @@ enum {
     FX_Z63_MENU_PLACE_NATIVE_AF_ROW,
     FX_Z63_MENU_PLACE_CAT_ASSIST,
     FX_Z63_MENU_PLACE_CAT_DEBUG,
+    FX_Z63_MENU_PLACE_CAT_OTHER,
+    FX_Z63_MENU_PLACE_NATIVE_RELEASE,
     FX_Z63_MENU_PLACE_COUNT
 };
 enum {

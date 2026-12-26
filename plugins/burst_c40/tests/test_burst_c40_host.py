@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -22,171 +21,71 @@ CONTRACT_TEST_C = r"""
 #include <stdio.h>
 #include <string.h>
 
-#define GATE_TOKEN UINT64_C(0x1111)
 #define MENU_TOKEN UINT64_C(0x2222)
-#define ROW_HANDLE 3u
-#define FEATURE_ID 35u
-
 extern int fenestra_module_entry(const FxModuleServices *);
 
-static FxServiceModule api;
-static FxServiceExchange exchange;
-static uint32_t last_seq;
-static uint32_t gate_on;
-static uint32_t lookup_calls;
-static uint32_t get_seen;
-static uint32_t set_before_get;
-static uint32_t set_calls;
-static uint32_t persist_calls;
-static uint32_t menu_registered;
-static uint32_t update_value = UINT32_MAX;
-static uint32_t pending_event;
-static FxZ63Menu2Event injected_event;
-static FxZ63Menu2Row registered_row;
-
-static int str_eq(const char *a, const char *b) {
-    while (*a && *a == *b) { ++a; ++b; }
-    return *a == *b;
-}
-
-static void respond(const FxServiceRequest *req) {
-    FxServiceReply rep;
-    memset(&rep, 0, sizeof(rep));
-    rep.sequence = req->sequence;
-    if (req->operation == FX_S_PLATFORM && req->arg[0] == FX_BIND_OPEN) {
-        const char *name = (const char *)req->data;
-        if (str_eq(name, FX_Z63_GATE_BINDING)) {
-            rep.result = FX_OK;
-            rep.value[0] = GATE_TOKEN;
-            rep.value[1] = FX_BIND_DEVICE;
-            rep.value[2] = FX_CALL_DEVICE;
-        } else if (str_eq(name, FX_Z63_MENU_BINDING)) {
-            rep.result = FX_OK;
-            rep.value[0] = MENU_TOKEN;
-            rep.value[1] = FX_BIND_DEVICE;
-            rep.value[2] = FX_CALL_DEVICE;
-        } else {
-            rep.result = FX_ARGUMENT;
-        }
-        exchange.reply = rep;
-        return;
-    }
-    if (req->operation == FX_S_PLATFORM && req->arg[0] == FX_BIND_CALL &&
-        req->arg[1] == GATE_TOKEN) {
-        uint32_t op = (uint32_t)req->arg[2];
-        if (op == FX_Z63_GATE_LOOKUP && req->bytes == FX_Z63_MENU2_ID_BYTES) {
-            ++lookup_calls;
-            assert(str_eq((const char *)req->data, "burst_c40"));
-            rep.result = FX_OK;
-            rep.value[0] = FEATURE_ID;
-        } else if (op == FX_Z63_GATE_GET && req->bytes == sizeof(FxZ63GateRequest)) {
-            FxZ63GateRequest g;
-            memcpy(&g, req->data, sizeof(g));
-            assert(g.id_code == FEATURE_ID);
-            get_seen = 1u;
-            rep.result = FX_OK;
-            rep.value[0] = gate_on;
-        } else if (op == FX_Z63_GATE_SET && req->bytes == sizeof(FxZ63GateRequest)) {
-            FxZ63GateRequest g;
-            memcpy(&g, req->data, sizeof(g));
-            ++set_calls;
-            if (!get_seen) ++set_before_get;
-            assert(g.id_code == FEATURE_ID && g.value <= 1u);
-            gate_on = g.value;
-            rep.result = FX_OK;
-        } else if (op == FX_Z63_GATE_PERSIST && req->bytes == 0u) {
-            ++persist_calls;
-            rep.result = FX_OK;
-        } else {
-            rep.result = FX_ARGUMENT;
-        }
-        exchange.reply = rep;
-        return;
-    }
-    if (req->operation == FX_S_PLATFORM && req->arg[0] == FX_BIND_CALL &&
-        req->arg[1] == MENU_TOKEN) {
-        uint32_t op = (uint32_t)req->arg[2];
-        if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER &&
-            req->bytes == sizeof(FxZ63Menu2Row)) {
-            memcpy(&registered_row, req->data, sizeof(registered_row));
-            menu_registered = 1u;
-            rep.result = FX_OK;
-            rep.value[0] = ROW_HANDLE;
-        } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT &&
-                   req->bytes == 8u) {
-            if (pending_event) {
-                pending_event = 0u;
-                rep.result = FX_OK;
-                rep.bytes = (uint32_t)sizeof(injected_event);
-                memcpy(rep.data, &injected_event, sizeof(injected_event));
-            } else {
-                rep.result = FX_EMPTY;
-            }
-        } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_UPDATE &&
-                   req->bytes == sizeof(FxZ63Menu2Update)) {
-            FxZ63Menu2Update u;
-            memcpy(&u, req->data, sizeof(u));
-            assert(u.handle == ROW_HANDLE);
-            update_value = u.value;
-            rep.result = FX_OK;
-        } else {
-            rep.result = FX_ARGUMENT;
-        }
-        exchange.reply = rep;
-        return;
-    }
-    rep.result = FX_ARGUMENT;
-    exchange.reply = rep;
-}
-
-static void pump(void) {
-    api.time_ms += 300u;
+static void run(int support, int retry) {
+    static uint32_t generation;
+    FxServiceExchange ex = {0};
+    FxServiceModule api = {0};
+    api.base.abi = FX_ABI;
+    api.base.bytes = sizeof(api);
+    api.service_abi = FX_SERVICE_ABI;
+    api.owner = 42u;
+    api.generation = ++generation;
+    api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
+    api.exchange = &ex;
     api.event = FX_EVENT_TICK;
-    assert(fenestra_module_entry(&api.base) == 0);
-    if (exchange.request.sequence != last_seq) {
-        last_seq = exchange.request.sequence;
-        respond(&exchange.request);
+    uint32_t seq = 0, rows = 0, checks = 0;
+    int busy = retry;
+    for (int i = 0; i < 40; ++i) {
+        api.time_ms += 300;
+        assert(fenestra_module_entry(&api.base) == 0);
+        FxServiceRequest *q = &ex.request;
+        if (q->sequence == seq) continue;
+        assert(q->sequence == ++seq && q->operation == FX_S_PLATFORM);
+        FxServiceReply reply = {.sequence=seq, .result=FX_OK};
+        if (q->arg[0] == FX_BIND_OPEN) {
+            assert(seq == 1 && !strcmp((char *)q->data, FX_Z63_MENU_BINDING));
+            reply.value[0] = MENU_TOKEN;
+            reply.value[1] = FX_BIND_DEVICE;
+            reply.value[2] = FX_CALL_DEVICE;
+        } else {
+            assert(q->arg[0] == FX_BIND_CALL && q->arg[1] == MENU_TOKEN);
+            if (q->arg[2] == (FX_Z63_MENU2_VERSION << 8 | FX_Z63_MENU2_PLACE_INFO)) {
+                ++checks;
+                reply.value[0] = (1u << FX_Z63_MENU_PLACE_OWN_PAGE) | (support ? 1u << 21 : 0);
+            } else {
+                assert(support && checks == 1 && q->arg[2] == (FX_Z63_MENU2_VERSION << 8 | FX_Z63_MENU2_REGISTER));
+                FxZ63Menu2Row row;
+                assert(q->bytes == sizeof(row));
+                memcpy(&row, q->data, sizeof(row));
+                assert(row.visible && row.title_zh[0] && row.help_zh[0] && row.help_en[0]);
+                if (rows == 0) {
+                    assert(row.place == FX_Z63_MENU_PLACE_OWN_PAGE && !strcmp(row.id, "burstc40.mode"));
+                    assert(row.control == FX_Z63_MENU2_CONTROL_STATUS && !row.enabled);
+                    assert(row.option_count == 1 && row.options[0][0]);
+                } else {
+                    assert(rows == 1 && row.place == 21u && !strcmp(row.id, "burstc40.page"));
+                    assert(row.control == FX_Z63_MENU2_CONTROL_SUBPAGE && row.enabled);
+                }
+                if (rows && busy) { reply.result = FX_BUSY; busy = 0; }
+                else reply.value[0] = ++rows;
+            }
+        }
+        ex.reply = reply;
     }
+    assert(checks == 1 && rows == (support ? 2u : 0u));
+    assert(seq == 2u + rows + (unsigned)retry);
+    api.event = FX_EVENT_STOP;
+    assert(fenestra_module_entry(&api.base) == 0 && ex.request.sequence == seq);
 }
 
 int main(void) {
-    memset(&api, 0, sizeof(api));
-    memset(&exchange, 0, sizeof(exchange));
-    api.base.abi = FX_ABI;
-    api.base.bytes = (uint32_t)sizeof(api);
-    api.service_abi = FX_SERVICE_ABI;
-    api.owner = 42u;
-    api.generation = 1u;
-    api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
-    api.exchange = &exchange;
-
-    for (uint32_t i = 0u; i < 40u && !menu_registered; ++i) pump();
-    assert(menu_registered == 1u);
-    assert(lookup_calls == 1u && set_before_get == 0u);
-    assert(str_eq(registered_row.id, "burstc40.gate"));
-    assert(registered_row.place == FX_Z63_MENU_PLACE_CAT_PHOTO);
-    assert(registered_row.order == 6);
-    assert(registered_row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
-    assert(registered_row.value == 0u);
-
-    injected_event = (FxZ63Menu2Event){ROW_HANDLE, FX_Z63_MENU2_CONTROL_TOGGLE, 1u, 0u};
-    pending_event = 1u;
-    for (uint32_t i = 0u; i < 40u && !(gate_on == 1u && update_value == 1u && persist_calls == 1u); ++i)
-        pump();
-    assert(gate_on == 1u && update_value == 1u && persist_calls == 1u && set_calls == 1u);
-
-    injected_event.value = 0u;
-    pending_event = 1u;
-    for (uint32_t i = 0u; i < 40u && !(gate_on == 0u && update_value == 0u && persist_calls == 2u); ++i)
-        pump();
-    assert(gate_on == 0u && update_value == 0u && persist_calls == 2u && set_calls == 2u);
-
-    uint32_t saved_persist = persist_calls;
-    api.event = FX_EVENT_STOP;
-    assert(fenestra_module_entry(&api.base) == 0);
-    assert(persist_calls == saved_persist);
-
-    printf("BURST_C40 HOST TESTS PASS\n");
+    run(0, 0);
+    run(1, 1);
+    run(1, 0);
+    puts("BURST_C40 HOST TESTS PASS");
     return 0;
 }
 """
@@ -200,7 +99,9 @@ class BurstC40HostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "burst_c40")
-        self.assertEqual(manifest["menu"]["place"], "cat_photo")
+        self.assertEqual(manifest["menu"]["place"], "native_release")
+        self.assertEqual(manifest["menu"]["id"], "burstc40.page")
+        self.assertNotIn("C60", manifest["menu"]["help_zh"])
         self.assertEqual(manifest["switch"]["default"], False)
         self.assertEqual(manifest["includes"], ["include"])
         for req in manifest["requires"]:
@@ -218,16 +119,16 @@ class BurstC40HostTests(unittest.TestCase):
         if not sdk_dir:
             self.skipTest("FENESTRA_SDK_DIR not set")
         abi_h = Path(sdk_dir) / "src/platform/z63_c201/z63_ext_abi.h"
-        gate_c = Path(sdk_dir) / "src/platform/z63_c201/z63_ext_gate.c"
-        if not abi_h.is_file() or not gate_c.is_file():
-            self.skipTest("latest z63_ext_abi.h / z63_ext_gate.c not found")
+        if not abi_h.is_file():
+            self.skipTest("latest z63_ext_abi.h not found")
         abi_text = abi_h.read_text(encoding="utf-8")
-        gate_text = gate_c.read_text(encoding="utf-8")
-        self.assertRegex(abi_text, r"Z63_FEATURE_BURST_C40\s*=\s*35u")
-        self.assertRegex(gate_text, r'\{Z63_FEATURE_BURST_C40,\s*34u,\s*"burst_c40"\}')
+        # An older v2 Port can report a mask without this optional placement.
+        if "FX_Z63_MENU_PLACE_NATIVE_RELEASE" in abi_text:
+            places = abi_text.split("FX_Z63_MENU_PLACE_CAT_PHOTO = 1u,", 1)[1]
+            before = places.split("FX_Z63_MENU_PLACE_NATIVE_RELEASE", 1)[0]
+            self.assertEqual(before.count("FX_Z63_MENU_PLACE_") + 2, 21)
         self.assertRegex(abi_text, r"sizeof\(FxZ63Menu2Row\)\s*==\s*488u")
         self.assertRegex(abi_text, r"sizeof\(FxZ63Menu2Update\)\s*==\s*148u")
-        self.assertRegex(abi_text, r"sizeof\(FxZ63GateRequest\)\s*==\s*8u")
 
     def test_module_contract_on_host(self) -> None:
         sdk_dir = os.environ.get("FENESTRA_SDK_DIR")
