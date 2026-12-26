@@ -3,6 +3,7 @@
 #define PIXEL_SHIFT_NEF_FIXTURE_H
 #include <stdint.h>
 #include <string.h>
+#include "pixel_shift_he_fixture.h"
 
 enum { FIX_EXIF = 800, FIX_NOTE = 1600, FIX_DATA = FIX_NOTE + 10,
        FIX_PREVIEW = 3500, FIX_CFA = 3800, FIX_STRIP = 4200, FIX_SIZE = 5000 };
@@ -79,13 +80,7 @@ static void make_nef(uint32_t group, uint32_t ordinal)
     field(FIX_CFA, 33421, 3, 2, 0x00020002);
     field(FIX_CFA, 33422, 1, 4, 0x02010100);
     uint8_t *s = nef + FIX_STRIP;
-    memcpy(s, "\xff\x10\xff\x50\0\x22", 6);
-    memcpy(s + 38, "\xff\x12\0\x27\0\0\x03\x20", 8);
-    memcpy(s + 50, "\x17\xb0\x0f\xc8", 4);
-    s[58] = 4;
-    memcpy(s + 79, "\xff\x13\0\x0e", 4);
-    for (uint32_t i = 0; i < 4; ++i) { s[83+3*i] = 14; s[84+3*i] = 0x11; }
-    memcpy(s + 95, "\xff\x14\0\x34", 4);
+    he_header_fixture(s, FIX_SIZE - FIX_STRIP);
     memcpy(s + 149, "\xff\x20\0\x04", 4);
     memcpy(nef + FIX_SIZE - 2, "\xff\x11", 2);
 }

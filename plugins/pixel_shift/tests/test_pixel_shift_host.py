@@ -111,6 +111,7 @@ class PixelShiftHostTests(unittest.TestCase):
                     str(PLUGIN_DIR / "src/pixel_shift_policy.c"),
                     str(PLUGIN_DIR / "src/nefx_merge_core.c"),
                     str(PLUGIN_DIR / "src/pixel_shift_nef.c"),
+                    str(PLUGIN_DIR / "src/pixel_shift_he.c"),
                     str(PLUGIN_DIR / "src/pixel_shift_file.c"),
                     str(PLUGIN_DIR / "src/pixel_shift_menu.c"),
                     str(PLUGIN_DIR / "src/module.c"),
@@ -134,6 +135,7 @@ class PixelShiftHostTests(unittest.TestCase):
                 cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                 "-Wconversion", "-Wshadow", f"-I{PLUGIN_DIR / 'include'}",
                 str(PLUGIN_DIR / "src/pixel_shift_nef.c"),
+                str(PLUGIN_DIR / "src/pixel_shift_he.c"),
                 str(PLUGIN_DIR / "src/pixel_shift_policy.c"),
                 str(TESTS_DIR / "pixel_shift_nef_test.c"), "-o", str(exe),
             ], check=True, env=host_env(cc))

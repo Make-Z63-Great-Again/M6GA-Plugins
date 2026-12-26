@@ -1,4 +1,5 @@
 #include "pixel_shift_nef.h"
+#include "pixel_shift_he.h"
 #include "pixel_shift_policy.h"
 #ifdef FX_FREESTANDING
 #include "fenestra_memory.h"
@@ -175,27 +176,12 @@ static int sub_ifd(pxs_nef_probe *p, const uint8_t *b)
         f->height = scalar(d, 257, LONG);
         f->strip = scalar(d, 273, LONG);
         f->length = scalar(d, 279, LONG);
-        if (f->width != 6064 || f->height != 4040 || scalar(d, 278, LONG) != f->height ||
+        if (f->width != PXS_HE_WIDTH || f->height != PXS_HE_HEIGHT || scalar(d, 278, LONG) != f->height ||
             f->length < 158u || !range(f->strip, f->length, p->size)) return PXS_NEF_INVALID;
     }
     if (++p->index < p->count) return next(p, SUB, p->sub[p->index], 256);
     if (f->strip < p->offset + 6u + 12u * le16(d)) return PXS_NEF_INVALID;
-    return next(p, HEADER, f->strip, 155);
-}
-
-static int he_header(const pxs_nef_frame *f, const uint8_t *b)
-{
-    /* Marker lengths for this profile include the length word, not the marker. */
-    if (be16(b) != 0xff10 || be16(b+2) != 0xff50 || be16(b+4) != 34 ||
-        be16(b+38) != 0xff12 || be16(b+40) != 39 ||
-        ((be16(b+42) << 16) | be16(b+44)) != f->length ||
-        be16(b+50) != f->width || be16(b+52) != f->height || b[58] != 4 ||
-        be16(b+79) != 0xff13 || be16(b+81) != 14 ||
-        be16(b+95) != 0xff14 || be16(b+97) != 52 ||
-        be16(b+149) != 0xff20 || be16(b+151) != 4 || be16(b+153)) return 0;
-    for (uint32_t i = 0; i < 4; ++i)
-        if (b[83u + i * 3u] != 14 || b[84u + i * 3u] != 0x11) return 0;
-    return 1;
+    return next(p, HEADER, f->strip, PXS_HE_HEADER_BYTES + 6u);
 }
 
 int pxs_nef_feed(pxs_nef_probe *p, const uint8_t *b, uint32_t bytes)
@@ -224,7 +210,8 @@ int pxs_nef_feed(pxs_nef_probe *p, const uint8_t *b, uint32_t bytes)
         return next(p, SUB, p->sub[0], 256);
     case SUB: return sub_ifd(p, b);
     case HEADER:
-        if (!he_header(&p->frame, b)) return PXS_NEF_INVALID;
+        if (!pxs_he_header_valid(b, bytes - 6u, p->frame.length) ||
+            memcmp(b + PXS_HE_HEADER_BYTES, "\xff\x20\0\x04\0\0", 6)) return PXS_NEF_INVALID;
         return next(p, END, p->frame.strip + p->frame.length - 2u, 2);
     case END: return be16(b) == 0xff11 ? PXS_NEF_READY : PXS_NEF_INVALID;
     default: return PXS_NEF_INVALID;

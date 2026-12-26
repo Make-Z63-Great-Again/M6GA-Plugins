@@ -204,6 +204,10 @@ nefx_status nefx_merge_run(const nefx_job *job, const nefx_source *source,
         }
     }
 
+    if (source->finish && source->finish(source->ctx)) {
+        status = NEFX_READ_FAILED;
+        goto abort;
+    }
     if (requested_cancel(observer)) {
         status = NEFX_CANCELLED;
         goto abort;

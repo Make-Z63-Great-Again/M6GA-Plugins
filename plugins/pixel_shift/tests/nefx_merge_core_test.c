@@ -137,7 +137,7 @@ static void test_groups(void)
         assert(nefx_merge_plan(&job, &output) == NEFX_OK);
         assert(output.width == 4196u && output.height == 5u);
         SampleSource source = {base, 0u};
-        nefx_source reader = {&source, read_span};
+        nefx_source reader = {&source, read_span, NULL};
         MemorySink state;
         memset(&state, 0, sizeof(state));
         nefx_sink sink = {&state, memory_begin, memory_stage,
@@ -166,7 +166,7 @@ static void test_rgb(void)
     job.shift[3].dx = 1;
     job.shift[3].dy = 1;
     SampleSource source = {1000u, 0u};
-    nefx_source reader = {&source, read_span};
+    nefx_source reader = {&source, read_span, NULL};
     MemorySink state;
     memset(&state, 0, sizeof(state));
     nefx_sink sink = {&state, memory_begin, memory_stage,
@@ -225,7 +225,7 @@ static void test_half_grid(void)
             assert(out.ref_x == (cfa & 1u) && out.ref_y == (cfa & 1u));
             assert(out.width == 2u * job.width - 3u + out.ref_x);
             assert(out.height == 2u * job.height - 3u + out.ref_y);
-            nefx_source src = {&job, shifted_span};
+            nefx_source src = {&job, shifted_span, NULL};
             MemorySink state = {0};
             nefx_sink sink = {&state, memory_begin, memory_stage, memory_commit, memory_abort};
             assert(nefx_merge_run(&job, &src, &sink, NULL, &workspace) == NEFX_OK);
@@ -254,7 +254,7 @@ static void test_failure_and_cancel(void)
     nefx_job job;
     make_job(&job, 8u, 16u);
     SampleSource source = {40000u, 0u};
-    nefx_source reader = {&source, read_span};
+    nefx_source reader = {&source, read_span, NULL};
     MemorySink state;
     memset(&state, 0, sizeof(state));
     state.published_length = 4u;

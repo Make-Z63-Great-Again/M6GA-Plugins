@@ -92,6 +92,8 @@ typedef struct {
        within each frame. This pointer is valid only for this call. */
     int (*read_span)(void *ctx, uint32_t frame, uint32_t row, uint32_t x,
                      uint32_t samples, uint8_t *bytes);
+    /* Optional. Validate unused trailing rows before any output is published. */
+    int (*finish)(void *ctx);
 } nefx_source;
 
 typedef struct {
