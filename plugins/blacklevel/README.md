@@ -34,10 +34,13 @@ Nikon Z6III C2.01 黑电平快慢稳定序列与静态照片黑电平（Stills b
 - 宿主机测试：`python -B -m unittest discover -s plugins/blacklevel/tests -v`（通过，3/3）
 - 真机验证：未验证（需配合含 `camera.sensor.black_level` 服务的 Port）。
 
+- QEMU 冷启动已观察到菜单入口及两个子项注册。未验证真机校正效果。
+
 ## 更新日志
 
 ### v0.1.1 (2026-12-26)
 
+- 状态查询间隔与空闲周期均为 100 毫秒时，在收到传感器回复后给菜单一次处理机会，避免注册和事件轮询被持续推迟。
 - 按 `AGENTS.md` §0 恢复 `decd8f5` 误改回 `FX_Z63_MENU_PLACE_CAT_VIDEO` 的监看菜单入口，重新声明 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`（`native_monitor_row`）。
 
 ### v0.1.0 (2026-12-26)

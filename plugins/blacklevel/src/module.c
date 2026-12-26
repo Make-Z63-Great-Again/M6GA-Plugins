@@ -492,7 +492,13 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (api->event == FX_EVENT_STOP) stopping = 1u;
     if (stopping) return stop_next(api);
     if (stopped) return 0;
-    if (client.pending) return step_reply(api);
+    if (client.pending) {
+        uint32_t done = phase;
+        int rc = step_reply(api);
+        /* An idle tick can be as long as BL_STATUS_MS. Give the menu a turn
+         * after a finished sensor request, before the next status is due. */
+        if (rc || client.pending || (done != BL_PH_STATUS && done != BL_PH_SET)) return rc;
+    }
     if (binding && m2_stills_dirty) {
         if (fx_sdk_z63_blacklevel_stills(&client, api, binding,
                                          m2_stills_target) == FX_OK) {
