@@ -5,37 +5,46 @@
 int main(void)
 {
     FxServiceExchange ex = {0};
+    FxServiceReply cfg = {.result = FX_OK, .bytes = 1, .data = {'1'}};
+    assert(read_config(&cfg) == FX_OK && g.cfg_enabled && g.action_enabled);
+    cfg.data[0] = '0';
+    assert(read_config(&cfg) == FX_OK && !g.cfg_enabled && !g.action_enabled);
+    cfg.data[0] = 'x';
+    assert(read_config(&cfg) == FX_INTEGRITY && !g.cfg_valid && !g.action_enabled);
+    cfg.result = FX_EMPTY;
+    assert(read_config(&cfg) == FX_OK && !g.cfg_enabled);
+    cfg.result = FX_STATE;
+    assert(read_config(&cfg) == FX_STATE && !g.cfg_ready && !g.action_enabled);
     FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
         .service_abi = FX_SERVICE_ABI, .exchange = &ex, .capabilities = FX_SDK_CAPS};
     unsigned polls = 0, acks = 0;
-    for (unsigned tick = 0; tick < 32; ++tick) {
+    const uint32_t requests[] = {99u, FX_Z63_CB_FN3_BOOT, FX_Z63_CB_FN3_ARM,
+        FX_Z63_CB_FN3_RESTORE, FX_Z63_CB_FN3_ROLLBACK, FX_Z63_CB_FN3_RESET};
+    for (unsigned tick = 0; tick < 64; ++tick) {
         assert(fenestra_module_entry(&api.base) == 0);
         FxServiceRequest *q = &ex.request;
         if (q->sequence == ex.reply.sequence) continue;
         ex.reply = (FxServiceReply){.sequence = q->sequence, .result = FX_OK};
         if (q->arg[0] == FX_BIND_OPEN) {
-            ex.reply.value[0] = !strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING) ? 1 : 2;
+            /* Without a layout, even valid requests must not open the Fn3 service. */
+            assert(!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING));
+            ex.reply.value[0] = 1;
         } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_POLL) {
             if (++polls == 1) ex.reply.result = FX_EMPTY;
-            else if (polls <= 3) {
+            else if (polls <= 1u + COUNT(requests)) {
                 ex.reply.value[0] = polls;
-                ex.reply.value[1] = polls == 2 ? 99u : FX_Z63_CB_FN3_ARM;
+                ex.reply.value[1] = requests[polls - 2u];
             } else {
-                assert(acks == 2);
+                assert(acks == COUNT(requests) && !g.fn3_opened && !g.cfg_ready);
                 return 0;
             }
         } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_ACK) {
             FxZ63CallbackAck ack;
             memcpy(&ack, q->data, sizeof(ack));
-            assert(ack.sequence == polls && ack.result != FX_OK);
-            if (++acks == 1) assert(ack.result == FX_ARGUMENT);
-        } else if (q->arg[1] == 2) {
-            assert(polls == 3);
-            if (q->arg[2] == FX_Z63_FN3_REPORT_SIZE) ex.reply.value[0] = 32;
-            else if (q->arg[2] == FX_Z63_FN3_CFG_LOAD) ex.reply.result = FX_EMPTY;
-            else if (q->arg[2] == FX_Z63_FN3_READ) ex.reply.result = FX_STATE;
-            else assert(q->arg[2] == FX_Z63_FN3_PUBLISH_STATUS && !g.status.applied);
-        }
+            assert(ack.sequence == polls);
+            assert(ack.result == (acks == 0 ? FX_ARGUMENT : FX_CAPABILITY));
+            ++acks;
+        } else assert(q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_ATTACH);
     }
     assert(0 && "callback stalled");
 }

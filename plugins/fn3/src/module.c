@@ -30,6 +30,12 @@ struct fn3_patch { uint64_t va; uint32_t stock, target; };
 #define FN3_NATIVE_WINDOW_COUNT COUNT(fn3_native_windows)
 #define FN3_NATIVE_PATCH_COUNT_LOCAL COUNT(fn3_native_patches)
 #define FN3_NATIVE_ENTRY_COUNT COUNT(fn3_native_entry)
+/* This plugin targets the complete C2.01 tables. A truncated header must not
+ * silently reduce the set of preimages checked by inspect_step(). */
+_Static_assert(FN3_NATIVE_PATCH_COUNT_LOCAL == FN3_NATIVE_PATCH_COUNT &&
+               FN3_NATIVE_PATCH_COUNT_LOCAL == 216u && FN3_NATIVE_ENTRY_COUNT == 2u &&
+               FN3_NATIVE_PAGE_COUNT == 3u && FN3_NATIVE_WINDOW_COUNT == 6u &&
+               FN3_NATIVE_BLOB_COUNT == 2u, "incomplete C2.01 Fn3 layout");
 #else
 #define FN3_LAYOUT_PRESENT 0
 /* Fail-closed placeholder when the locally generated layout header is absent. */
@@ -532,12 +538,28 @@ done:
 #endif
 }
 
+static FxResult read_config(const FxServiceReply *reply)
+{
+    g.cfg_valid = g.cfg_enabled = g.action_enabled = g.cfg_ready = g.settings_seen = 0u;
+    if (reply->result == FX_EMPTY) return FX_OK;
+    if (reply->result != FX_OK) return reply->result;
+    if (reply->bytes == 1u && reply->data[0] == '0') return FX_OK;
+    if (!fn3_cfg_parse(&g.cfg, reply->data, reply->bytes)) return FX_INTEGRITY;
+    g.cfg_valid = 1u;
+    g.cfg_enabled = g.action_enabled = g.cfg.enabled;
+    return FX_OK;
+}
+
 static int work_step(const FxServiceModule *api)
 {
     CO_PRE(api);
     CO_START(g.work_line)
     if (g.request_kind < FX_Z63_CB_FN3_BOOT || g.request_kind > FX_Z63_CB_FN3_RESET) {
         g.result = FX_ARGUMENT;
+        goto finish_without_publish;
+    }
+    if (!FN3_LAYOUT_PRESENT) {
+        g.result = (uint32_t)FX_CAPABILITY;
         goto finish_without_publish;
     }
     if (!g.fn3_opened) {
@@ -550,7 +572,7 @@ static int work_step(const FxServiceModule *api)
         g.fn3_binding = g.reply.value[0];
         CO_CALL(g.work_line,
                 fx_sdk_z63_fn3_report_size(&g.client, api, g.fn3_binding));
-        if (g.reply.result != FX_OK || !g.reply.value[0]) {
+        if (g.reply.result != FX_OK || g.reply.value[0] < 16u || g.reply.value[0] > 256u) {
             g.result = (uint32_t)FX_CAPABILITY;
             goto finish_without_publish;
         }
@@ -561,14 +583,17 @@ static int work_step(const FxServiceModule *api)
     g.result = 0u;
     if (g.request_kind == FX_Z63_CB_FN3_BOOT ||
         g.request_kind == FX_Z63_CB_FN3_ARM) {
-        g.cfg_valid = 0u;
-        g.cfg_enabled = 0u;
         CO_CALL(g.work_line,
                 fx_sdk_z63_fn3_cfg_load(&g.client, api, g.fn3_binding));
-        if (g.reply.result == FX_OK)
-            g.cfg_valid = (uint32_t)fn3_cfg_parse(&g.cfg, g.reply.data, g.reply.bytes);
-        g.cfg_enabled = g.cfg_valid && g.cfg.enabled ? 1u : 0u;
-        g.action_enabled = g.cfg_enabled;
+        g.first_error = (int32_t)read_config(&g.reply);
+        if (!g.cfg_enabled) {
+            /* Never start an installation on a missing, invalid or disabled record. */
+            CO_CALL(g.work_line,
+                    fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
+            if (g.reply.result != FX_OK) g.first_error = FN3_ERR_WRITE;
+            set_state(g.reply.result == FX_OK ? FN3_OFF : FN3_ERR_WRITE);
+            goto finish_with_publish;
+        }
         clear_inspect();
         WORK_WAIT(g.work_line, inspect_step, api);
         if (g.inspect_state == (uint32_t)-1) {
