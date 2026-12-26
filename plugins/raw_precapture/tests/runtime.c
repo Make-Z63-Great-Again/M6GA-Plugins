@@ -13,7 +13,7 @@ static void scenario(unsigned stop) {
         .event = FX_EVENT_TICK, .exchange = &ex};
     unsigned gate = 0, rows = 0, saves = 0, active = 0, status = 0, clears = 0;
     unsigned closed = 0, snapshots = 0;
-    unsigned sequence = 0, grace = 0;
+    unsigned sequence = 0, grace = 0, lookups = 0;
     for (unsigned i = 0; i < 240; ++i) {
         if (i == 165 && stop) {
             assert(closed == 1 && !gate && !active);
@@ -46,13 +46,19 @@ static void scenario(unsigned stop) {
         } else if (q->arg[1] == 1) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "raw_precapture"));
-                if (i < 12) r.result = FX_EMPTY;
-                else r.value[0] = 39; /* Deliberately different from the old fixed code. */
+                ++lookups;
+                if (lookups == 1) r.result = FX_EMPTY;
+                else if (lookups == 2) r.value[0] = 16u;
+                else if (lookups == 3) r.value[0] = UINT64_C(0x100000027);
+                else {
+                    r.value[0] = 39u;
+                    if (lookups == 4) r.bytes = 1u;
+                }
             } else if (op == FX_Z63_GATE_PERSIST) ++saves;
             else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(g.id_code == 39);
+                assert(lookups >= 5 && g.id_code == 39);
                 if (op == FX_Z63_GATE_GET) r.value[0] = gate;
                 else { assert(op == FX_Z63_GATE_SET && rows && g.value != gate); gate = g.value; }
             }

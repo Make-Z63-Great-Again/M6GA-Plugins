@@ -11,6 +11,7 @@
 /* --- z63.gate v1 --- */
 #define FX_Z63_GATE_BINDING "z63.gate"
 #define FX_Z63_GATE_VERSION 1u
+#define FX_Z63_RAW_PRECAPTURE_GATE_CODE 39u
 enum {
     FX_Z63_GATE_GET = 0u,
     FX_Z63_GATE_SET = 1u,
@@ -169,6 +170,8 @@ static inline FxResult fx_sdk_z63_gate_take_lookup(FxServiceReply *reply, uint32
     if (!reply || !id_code) return FX_ARGUMENT;
     *id_code = 0u;
     if (reply->result != FX_OK) return (FxResult)reply->result;
+    /* This plugin only looks up raw_precapture. Reject legacy aliases before narrowing. */
+    if (reply->bytes || reply->value[0] != FX_Z63_RAW_PRECAPTURE_GATE_CODE) return FX_INTEGRITY;
     *id_code = (uint32_t)reply->value[0];
     return FX_OK;
 }
