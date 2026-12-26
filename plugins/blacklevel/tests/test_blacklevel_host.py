@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -95,6 +96,19 @@ class BlacklevelHostTests(unittest.TestCase):
                 "plugins/blacklevel/README.md",
             ])
         )
+
+    def test_runtime_replies(self) -> None:
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("host compiler and FENESTRA_SDK_DIR required")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "runtime.exe"
+            subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            f"-I{PLUGIN_DIR / 'include'}", f"-I{sdk}",
+                            str(PLUGIN_DIR / "src/blacklevel_policy.c"),
+                            str(PLUGIN_DIR / "tests/runtime.c"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
     def test_policy_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")

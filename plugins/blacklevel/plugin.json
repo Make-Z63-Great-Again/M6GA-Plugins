@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "blacklevel",
+  "card_stem": "blklvl",
   "version": "0.1.0",
   "kind": "portable",
   "target": "portable",
@@ -25,6 +26,7 @@
   "conflicts": [],
   "switch": {
     "id": "blacklevel",
+  "card_stem": "blklvl",
     "name_zh": "黑电平序列",
     "description": "C2.01 黑电平快慢稳定序列与 Stills 黑电平显式开关（纯策略，默认关闭）",
     "default": false,

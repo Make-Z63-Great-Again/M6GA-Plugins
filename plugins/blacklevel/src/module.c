@@ -237,7 +237,7 @@ static int queue_menu_reg(const FxServiceModule *api)
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt0_zh);
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_opt0_en);
         copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"关闭校正，使用相机默认暗部处理。");
-        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Use camera default black level.");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Use default black level.");
         row.option_count = 2u;
         copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_zh);
         copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_en);
@@ -316,8 +316,8 @@ static int handle_status(const FxServiceModule *api,
     revision = read_u32(reply->data + 0u);
     uint32_t active = read_u32(reply->data + 4u);
     writable = read_u32(reply->data + 8u);
-    stills = read_u32(reply->data + 12u) ? 1u : 0u;
-    if (!revision || active > 1u || writable > 1u) return (int)FX_INTEGRITY;
+    stills = read_u32(reply->data + 12u);
+    if (!revision || active > 1u || writable > 1u || stills > 1u) return (int)FX_INTEGRITY;
     if (!writable) {
         applied = 0u;
         schedule(api, BL_RETRY_MS);
@@ -459,9 +459,11 @@ static int step_reply(const FxServiceModule *api)
         return 0;
     case BL_PH_MENU_POLL:
         phase = BL_PH_IDLE;
-        if (reply.result == FX_OK && reply.bytes >= 12u) {
+        if (writable && reply.result == FX_OK && reply.bytes == sizeof(FxZ63Menu2Event) &&
+            read_u32(reply.data) == m2_radio[m2_poll_idx] && read_u32(reply.data + 8u) <= 1u &&
+            !read_u32(reply.data + 12u)) {
             uint32_t ev = read_u32(reply.data + 4u);
-            if (ev == FX_Z63_MENU2_CONTROL_RADIO) {
+            if (ev == 1u || ev == FX_Z63_MENU2_CONTROL_RADIO) {
                 m2_stills_target = m2_poll_idx ? 1u : 0u;
                 m2_stills_dirty = 1u;
             }
