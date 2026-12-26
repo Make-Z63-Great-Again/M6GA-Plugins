@@ -1,24 +1,33 @@
 #!/usr/bin/env python3
-"""Build, validation, PR-scope, and release-manifest CLI for M6GA-Plugins."""
+"""Build, validation, changelog, PR-scope, and release-catalog CLI for M6GA-Plugins."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from datetime import date, datetime, timezone
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SCHEMA = "m6ga.plugin/v1"
-RELEASE_SCHEMA = "m6ga.release/v1"
+PLUGIN_SCHEMA_V2 = "m6ga.plugin/v2"
+SUPPORTED_PLUGIN_SCHEMAS = (PLUGIN_SCHEMA, PLUGIN_SCHEMA_V2)
+RELEASE_SCHEMA = "m6ga.release/v2"
+CHANGELOG_SCHEMA = "m6ga.changelog/v1"
 REQUIRED_MANIFEST_FIELDS = (
     "schema", "id", "version", "kind", "target", "maintainers",
     "entry", "required", "optional",
+)
+REQUIRED_V2_FIELDS = (
+    "name_zh", "name_en", "description_zh", "description_en",
+    "category", "menus", "compat",
 )
 REQUIRED_README_HEADINGS = (
     "## 维护者",
@@ -29,11 +38,34 @@ REQUIRED_README_HEADINGS = (
 )
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,14}$")
 HANDLE_RE = re.compile(r"^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+VERSION_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d*))?$"
+)
+MIN_PORT_VERSION_RE = re.compile(
+    r"[vV]?(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
+    r"\.(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
+    r"\.(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
+    r"(?:-(?:alpha|beta|rc)\.(?:[1-9]|[1-5][0-9]|6[0-3]))?"
+)
+CHANGELOG_HEADING_RE = re.compile(
+    r"^### v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+    r"(?:-(?:alpha|beta|rc)\.[1-9]\d*)?) \((\d{4}-\d{2}-\d{2})\)$"
+)
+UNRELEASED_HEADING_RE = re.compile(r"^### (?:未发布|Unreleased)(?:[（(].*[)）])?$")
+CHANGE_TAG_RE = re.compile(
+    r"^\[(added|fixed|changed|breaking|compat|security)\]\s*(.+)$",
+    re.IGNORECASE,
+)
+CARD_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+ALLOWED_CATEGORIES = {"photo", "video", "focus", "display", "audio", "system", "assist", "tools"}
+ALLOWED_EXT_CONTROLS = {"toggle", "status"}
+ALLOWED_NATIVE_CONTROLS = {"toggle", "choice", "list", "radio", "subpage", "action", "status"}
 RESERVED_NAMES = {
     "con", "prn", "aux", "nul",
     *(f"com{i}" for i in range(1, 10)),
     *(f"lpt{i}" for i in range(1, 10)),
 }
+PRERELEASE_RANK = {"alpha": 0, "beta": 1, "rc": 2}
 
 
 def load_json(path: Path) -> dict:
@@ -44,6 +76,55 @@ def load_json(path: Path) -> dict:
         return obj
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise SystemExit(f"build: cannot parse {path}: {exc}") from exc
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def version_sort_key(ver: str) -> tuple[int, int, int, int, int, int]:
+    m = VERSION_RE.fullmatch(ver)
+    if not m:
+        raise SystemExit(f"build: invalid semver version {ver!r}")
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    pre_label, pre_num = m.group(4), m.group(5)
+    if pre_label is None:
+        return (major, minor, patch, 1, 0, 0)
+    return (major, minor, patch, 0, PRERELEASE_RANK[pre_label], int(pre_num))
+
+
+def is_prerelease(ver: str) -> bool:
+    m = VERSION_RE.fullmatch(ver)
+    return bool(m and m.group(4) is not None)
+
+
+def validate_min_port_version(pid: str, mpv: object, label: str = "min_port_version") -> str:
+    if (
+        not isinstance(mpv, str)
+        or not MIN_PORT_VERSION_RE.fullmatch(mpv.strip())
+        or re.fullmatch(r"[vV]?0\.0\.0", mpv.strip())
+    ):
+        raise SystemExit(
+            f"build: {pid} invalid {label}={mpv!r} (expected SemVer e.g. 'v0.4.0-alpha.4')"
+        )
+    return mpv.strip()
+
+
+def validate_nonempty_line(pid: str, value: object, field: str, max_len: int) -> None:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or re.search(r"[\x00-\x1f]", value)
+        or len(value) > max_len
+    ):
+        raise SystemExit(
+            f"build: {pid} {field} must be a single nonempty line (<= {max_len} chars)"
+        )
 
 
 def resolve_plugin_relpath(plugin_dir: Path, rel: str, label: str) -> Path:
@@ -59,6 +140,124 @@ def resolve_plugin_relpath(plugin_dir: Path, rel: str, label: str) -> Path:
     return resolved
 
 
+def validate_menus(pid: str, menus: object) -> None:
+    """Enforce AGENTS.md §0: extensions_switch allows only toggle/status controls."""
+    if not isinstance(menus, dict):
+        raise SystemExit(f"build: {pid} menus must be an object")
+    if "extensions_switch" not in menus or "native_menus" not in menus:
+        raise SystemExit(
+            f"build: {pid} menus must declare both 'extensions_switch' and 'native_menus'"
+        )
+    ext = menus["extensions_switch"]
+    if ext is not None:
+        if not isinstance(ext, dict):
+            raise SystemExit(f"build: {pid} menus.extensions_switch must be an object or null")
+        for req in ("path_zh", "path_en", "control"):
+            if req not in ext:
+                raise SystemExit(f"build: {pid} menus.extensions_switch lacks '{req}'")
+        validate_nonempty_line(pid, ext["path_zh"], "menus.extensions_switch.path_zh", 120)
+        validate_nonempty_line(pid, ext["path_en"], "menus.extensions_switch.path_en", 120)
+        ctrl = ext["control"]
+        if ctrl not in ALLOWED_EXT_CONTROLS:
+            raise SystemExit(
+                f"build: {pid} menus.extensions_switch.control={ctrl!r} violates AGENTS.md §0 "
+                f"(allowed: {sorted(ALLOWED_EXT_CONTROLS)}; put selection items in menus.native_menus)"
+            )
+        if "place" in ext:
+            place = ext["place"]
+            if not isinstance(place, str) or not re.fullmatch(r"cat_[a-z0-9_]+", place):
+                raise SystemExit(
+                    f"build: {pid} menus.extensions_switch.place={place!r} must match ^cat_[a-z0-9_]+$"
+                )
+    native = menus["native_menus"]
+    if not isinstance(native, list):
+        raise SystemExit(f"build: {pid} menus.native_menus must be a list")
+    for idx, item in enumerate(native):
+        if not isinstance(item, dict):
+            raise SystemExit(f"build: {pid} menus.native_menus[{idx}] must be an object")
+        for req in ("place", "path_zh", "path_en", "control"):
+            if req not in item:
+                raise SystemExit(f"build: {pid} menus.native_menus[{idx}] lacks '{req}'")
+        place = item["place"]
+        if not isinstance(place, str) or not place.strip() or place.startswith("cat_"):
+            raise SystemExit(
+                f"build: {pid} menus.native_menus[{idx}].place={place!r} cannot be a cat_* extensions slot"
+            )
+        validate_nonempty_line(pid, item["path_zh"], f"menus.native_menus[{idx}].path_zh", 120)
+        validate_nonempty_line(pid, item["path_en"], f"menus.native_menus[{idx}].path_en", 120)
+        if item["control"] not in ALLOWED_NATIVE_CONTROLS:
+            raise SystemExit(
+                f"build: {pid} menus.native_menus[{idx}].control={item['control']!r} invalid"
+            )
+        for opt in ("i_menu_path_zh", "i_menu_path_en"):
+            if opt in item and item[opt] is not None:
+                validate_nonempty_line(pid, item[opt], f"menus.native_menus[{idx}].{opt}", 120)
+
+
+def validate_assets(plugin_dir: Path, pid: str, assets: object) -> None:
+    if not isinstance(assets, list):
+        raise SystemExit(f"build: {pid} assets must be a list")
+    for idx, item in enumerate(assets):
+        if not isinstance(item, dict):
+            raise SystemExit(f"build: {pid} assets[{idx}] must be an object")
+        for req in ("source", "card_path", "required"):
+            if req not in item:
+                raise SystemExit(f"build: {pid} assets[{idx}] lacks '{req}'")
+        src = resolve_plugin_relpath(plugin_dir, item["source"], f"assets[{idx}].source")
+        if not src.is_file():
+            raise SystemExit(f"build: {pid} assets[{idx}].source not found: {item['source']}")
+        card_path = item["card_path"]
+        if (
+            not isinstance(card_path, str)
+            or not CARD_PATH_RE.fullmatch(card_path)
+            or ".." in card_path.split("/")
+        ):
+            raise SystemExit(f"build: {pid} assets[{idx}].card_path invalid: {card_path!r}")
+        if not isinstance(item["required"], bool):
+            raise SystemExit(f"build: {pid} assets[{idx}].required must be boolean")
+        if "description_zh" in item and not isinstance(item["description_zh"], str):
+            raise SystemExit(f"build: {pid} assets[{idx}].description_zh must be string")
+
+
+def validate_compat(pid: str, compat: object) -> str:
+    if not isinstance(compat, dict):
+        raise SystemExit(f"build: {pid} compat must be an object")
+    for req in ("camera_models", "firmware", "min_port_version", "verified_hardware"):
+        if req not in compat:
+            raise SystemExit(f"build: {pid} compat lacks '{req}'")
+    for field in ("camera_models", "firmware"):
+        vals = compat[field]
+        if (
+            not isinstance(vals, list)
+            or not vals
+            or any(not isinstance(v, str) or not v.strip() for v in vals)
+        ):
+            raise SystemExit(f"build: {pid} compat.{field} must be a non-empty list of strings")
+    mpv = validate_min_port_version(pid, compat["min_port_version"], "compat.min_port_version")
+    verified = compat["verified_hardware"]
+    if not isinstance(verified, list):
+        raise SystemExit(f"build: {pid} compat.verified_hardware must be a list")
+    for idx, entry in enumerate(verified):
+        if not isinstance(entry, dict):
+            raise SystemExit(f"build: {pid} compat.verified_hardware[{idx}] must be an object")
+        for req in ("model", "firmware", "port_version", "date"):
+            if req not in entry or not isinstance(entry[req], str) or not entry[req].strip():
+                raise SystemExit(
+                    f"build: {pid} compat.verified_hardware[{idx}].{req} must be a nonempty string"
+                )
+        try:
+            date.fromisoformat(entry["date"])
+        except ValueError as exc:
+            raise SystemExit(
+                f"build: {pid} compat.verified_hardware[{idx}].date invalid: {entry['date']!r}"
+            ) from exc
+    if not verified:
+        raise SystemExit(
+            f"build: {pid} compat.verified_hardware must be non-empty (main accepts verified releases only)"
+        )
+    return mpv
+
+
 def validate_manifest(plugin_dir: Path) -> dict:
     manifest_path = plugin_dir / "plugin.json"
     if not manifest_path.is_file():
@@ -67,9 +266,10 @@ def validate_manifest(plugin_dir: Path) -> dict:
     for field in REQUIRED_MANIFEST_FIELDS:
         if field not in manifest:
             raise SystemExit(f"build: {manifest_path} lacks field '{field}'")
-    if manifest["schema"] != PLUGIN_SCHEMA:
+    schema = manifest["schema"]
+    if schema not in SUPPORTED_PLUGIN_SCHEMAS:
         raise SystemExit(
-            f"build: unsupported schema {manifest['schema']!r}, want {PLUGIN_SCHEMA!r}"
+            f"build: unsupported schema {schema!r}, want one of {SUPPORTED_PLUGIN_SCHEMAS}"
         )
     pid = manifest["id"]
     if not isinstance(pid, str) or not PLUGIN_ID_RE.fullmatch(pid) or pid in RESERVED_NAMES:
@@ -78,12 +278,16 @@ def validate_manifest(plugin_dir: Path) -> dict:
         raise SystemExit(f"build: {pid} needs a FAT32 card_stem")
     if "card_stem" in manifest:
         stem = manifest["card_stem"]
-        if not isinstance(stem, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,7}", stem) or stem in RESERVED_NAMES:
+        if (
+            not isinstance(stem, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,7}", stem)
+            or stem in RESERVED_NAMES
+        ):
             raise SystemExit(f"build: {pid} invalid FAT32 card_stem")
     if pid != plugin_dir.name:
         raise SystemExit(f"build: manifest id {pid!r} != directory {plugin_dir.name!r}")
-    if not isinstance(manifest["version"], str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", manifest["version"]):
-        raise SystemExit(f"build: {pid} invalid version")
+    if not isinstance(manifest["version"], str) or not VERSION_RE.fullmatch(manifest["version"]):
+        raise SystemExit(f"build: {pid} invalid version {manifest['version']!r}")
     for field in ("required", "optional"):
         if not isinstance(manifest[field], str) or not re.fullmatch(r"0[xX][0-9a-fA-F]{1,8}", manifest[field]):
             raise SystemExit(f"build: {pid} invalid capability mask {field}")
@@ -101,13 +305,15 @@ def validate_manifest(plugin_dir: Path) -> dict:
     if "menu" in manifest:
         for name in ("help_zh", "help_en"):
             help_text = manifest["menu"].get(name) if isinstance(manifest["menu"], dict) else None
-            if (not isinstance(help_text, str) or not help_text.strip() or
-                    re.search(r"[\x00-\x1f\ud800-\udfff]", help_text) or len(help_text.encode("utf-16-le")) > 60):
+            if (
+                not isinstance(help_text, str)
+                or not help_text.strip()
+                or re.search(r"[\x00-\x1f\ud800-\udfff]", help_text)
+                or len(help_text.encode("utf-16-le")) > 60
+            ):
                 raise SystemExit(f"build: {pid} menu.{name} must be 1..30 UTF-16 units on one line")
     if manifest["kind"] != "portable" or manifest["target"] != "portable":
-        raise SystemExit(
-            f"build: {pid} must declare kind='portable' and target='portable'"
-        )
+        raise SystemExit(f"build: {pid} must declare kind='portable' and target='portable'")
     maintainers = manifest["maintainers"]
     if not isinstance(maintainers, list) or not maintainers:
         raise SystemExit(f"build: {pid} 'maintainers' must be a non-empty list")
@@ -141,22 +347,118 @@ def validate_manifest(plugin_dir: Path) -> dict:
                 raise SystemExit(
                     f"build: {pid} invalid {field}={val!r} (expected int in {lo}..{hi}, align={align})"
                 )
+    top_mpv = None
     if "min_port_version" in manifest:
-        mpv = manifest["min_port_version"]
-        if not isinstance(mpv, str) or not re.fullmatch(
-            r"[vV]?(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
-            r"\.(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
-            r"\.(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])"
-            r"(?:-(?:alpha|beta|rc)\.(?:[1-9]|[1-5][0-9]|6[0-3]))?",
-            mpv.strip(),
-        ) or re.fullmatch(r"[vV]?0\.0\.0", mpv.strip()):
+        top_mpv = validate_min_port_version(pid, manifest["min_port_version"])
+    if "menus" in manifest:
+        validate_menus(pid, manifest["menus"])
+    if "assets" in manifest:
+        validate_assets(plugin_dir, pid, manifest["assets"])
+    if schema == PLUGIN_SCHEMA_V2:
+        for field in REQUIRED_V2_FIELDS:
+            if field not in manifest:
+                raise SystemExit(f"build: {pid} ({PLUGIN_SCHEMA_V2}) lacks required field '{field}'")
+        if is_prerelease(manifest["version"]):
             raise SystemExit(
-                f"build: {pid} invalid min_port_version={mpv!r} (expected SemVer e.g. 'v0.4.0-alpha.4')"
+                f"build: {pid} ({PLUGIN_SCHEMA_V2}) cannot use prerelease version {manifest['version']!r} on main"
+            )
+        validate_nonempty_line(pid, manifest["name_zh"], "name_zh", 24)
+        validate_nonempty_line(pid, manifest["name_en"], "name_en", 40)
+        validate_nonempty_line(pid, manifest["description_zh"], "description_zh", 160)
+        validate_nonempty_line(pid, manifest["description_en"], "description_en", 240)
+        if manifest["category"] not in ALLOWED_CATEGORIES:
+            raise SystemExit(
+                f"build: {pid} invalid category={manifest['category']!r} "
+                f"(expected one of {sorted(ALLOWED_CATEGORIES)})"
+            )
+        compat_mpv = validate_compat(pid, manifest["compat"])
+        if top_mpv is not None and top_mpv != compat_mpv:
+            raise SystemExit(
+                f"build: {pid} min_port_version={top_mpv!r} != compat.min_port_version={compat_mpv!r}"
             )
     return manifest
 
 
-def validate_readme(plugin_dir: Path, manifest: dict) -> None:
+def parse_changelog(readme_path: Path, pid: str, expected_version: str) -> dict:
+    """Parse '## 更新日志' from README.md into m6ga.changelog/v1 format."""
+    text = readme_path.read_text(encoding="utf-8")
+    if "## 更新日志" not in text:
+        raise SystemExit(f"build: {readme_path} missing required heading '## 更新日志'")
+    section = text.split("## 更新日志", 1)[1].split("\n## ", 1)[0]
+    versions: list[dict] = []
+    current: dict | None = None
+    in_unreleased = False
+    seen: set[str] = set()
+
+    for raw_line in section.splitlines():
+        line = raw_line.strip()
+        if line.startswith("### "):
+            if UNRELEASED_HEADING_RE.fullmatch(line):
+                in_unreleased = True
+                current = None
+                continue
+            m = CHANGELOG_HEADING_RE.fullmatch(line)
+            if not m:
+                raise SystemExit(
+                    f"build: {readme_path} invalid changelog heading {line!r} "
+                    "(expected '### vX.Y.Z (YYYY-MM-DD)')"
+                )
+            ver, dt = m.group(1), m.group(2)
+            try:
+                date.fromisoformat(dt)
+            except ValueError as exc:
+                raise SystemExit(f"build: {readme_path} invalid changelog date {dt!r}") from exc
+            if ver in seen:
+                raise SystemExit(f"build: {readme_path} duplicate changelog version {ver!r}")
+            seen.add(ver)
+            in_unreleased = False
+            current = {
+                "version": ver,
+                "date": dt,
+                "prerelease": is_prerelease(ver),
+                "tag": f"{pid}@v{ver}",
+                "changes": [],
+            }
+            versions.append(current)
+            continue
+        if in_unreleased or current is None:
+            continue
+        if line.startswith(("- ", "* ")):
+            body = line[2:].strip()
+            if not body:
+                continue
+            tm = CHANGE_TAG_RE.fullmatch(body)
+            if tm:
+                current["changes"].append({"type": tm.group(1).lower(), "text": tm.group(2).strip()})
+            else:
+                current["changes"].append({"type": "other", "text": body})
+
+    if not versions:
+        raise SystemExit(
+            f"build: {readme_path} must contain at least one formal version heading "
+            "('### vX.Y.Z (YYYY-MM-DD)') under '## 更新日志'"
+        )
+    for prev, curr in zip(versions, versions[1:]):
+        if version_sort_key(prev["version"]) <= version_sort_key(curr["version"]):
+            raise SystemExit(
+                f"build: {readme_path} changelog versions must be strictly descending: "
+                f"{prev['version']} before {curr['version']}"
+            )
+    if versions[0]["version"] != expected_version:
+        raise SystemExit(
+            f"build: {readme_path} latest changelog version {versions[0]['version']!r} "
+            f"!= plugin.json version {expected_version!r}"
+        )
+    return {
+        "schema": CHANGELOG_SCHEMA,
+        "id": pid,
+        "latest_version": versions[0]["version"],
+        "source": f"plugins/{pid}/README.md",
+        "versions": versions,
+    }
+
+
+def validate_readme(plugin_dir: Path, manifest: dict) -> dict:
     readme_path = plugin_dir / "README.md"
     if not readme_path.is_file():
         raise SystemExit(f"build: missing {readme_path}")
@@ -166,15 +468,12 @@ def validate_readme(plugin_dir: Path, manifest: dict) -> None:
     headings = {line.strip() for line in text.splitlines() if line.startswith("## ")}
     for heading in REQUIRED_README_HEADINGS:
         if heading not in headings:
-            raise SystemExit(
-                f"build: {readme_path} missing required heading '{heading}'"
-            )
+            raise SystemExit(f"build: {readme_path} missing required heading '{heading}'")
     owners = text.split("## 维护者", 1)[1].split("\n## ", 1)[0]
     for handle in manifest["maintainers"]:
         if not re.search(r"(?<![\w-])" + re.escape(handle) + r"(?![a-zA-Z0-9-])", owners):
-            raise SystemExit(
-                f"build: {readme_path} must mention maintainer '{handle}'"
-            )
+            raise SystemExit(f"build: {readme_path} must mention maintainer '{handle}'")
+    return parse_changelog(readme_path, manifest["id"], manifest["version"])
 
 
 def check_pr_paths(paths: list[str]) -> str | None:
@@ -191,14 +490,9 @@ def check_pr_paths(paths: list[str]) -> str | None:
         else:
             outside.append(rel)
     if outside:
-        return (
-            "PR touches files outside plugins/<id>/: " + ", ".join(outside)
-        )
+        return "PR touches files outside plugins/<id>/: " + ", ".join(outside)
     if len(touched_plugins) > 1:
-        return (
-            "PR touches multiple plugin directories: "
-            + ", ".join(sorted(touched_plugins))
-        )
+        return "PR touches multiple plugin directories: " + ", ".join(sorted(touched_plugins))
     return None
 
 
@@ -211,38 +505,336 @@ def discover_plugin_dirs(plugins_root: Path) -> list[Path]:
     )
 
 
-def generate_release_json(plugins_root: Path, out_path: Path) -> dict:
+def sha256_and_size(path: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
+def infer_menus_from_v1(manifest: dict) -> dict:
+    menu = manifest.get("menu") if isinstance(manifest.get("menu"), dict) else {}
+    place = str(menu.get("place", ""))
+    title_zh = str(menu.get("title_zh") or manifest.get("switch", {}).get("name_zh") or manifest["id"])
+    title_en = str(menu.get("title_en") or manifest["id"])
+    if place.startswith("native_"):
+        return {
+            "extensions_switch": None,
+            "native_menus": [
+                {
+                    "place": place,
+                    "path_zh": title_zh,
+                    "path_en": title_en,
+                    "i_menu_path_zh": None,
+                    "i_menu_path_en": None,
+                    "control": "toggle",
+                }
+            ],
+        }
+    if place.startswith("cat_"):
+        return {
+            "extensions_switch": {
+                "place": place,
+                "path_zh": f"设定 › 扩展功能 › {title_zh}",
+                "path_en": f"Setup > Extensions > {title_en}",
+                "control": "toggle",
+            },
+            "native_menus": [],
+        }
+    return {"extensions_switch": None, "native_menus": []}
+
+
+def build_release_pointer(
+    plugin_dir: Path,
+    manifest: dict,
+    changelog: dict,
+    *,
+    tag: str | None = None,
+    artifact_path: Path | None = None,
+    release_url_base: str | None = None,
+    changelog_url_base: str | None = None,
+    yanked: bool = False,
+    yanked_reason: str | None = None,
+) -> dict:
+    pid = manifest["id"]
+    stem = manifest.get("card_stem", pid)
+    card_file = f"{stem}.wlm"
+    ver = manifest["version"]
+    resolved_tag = tag or f"{pid}@v{ver}"
+    latest = changelog["versions"][0]
+
+    size_bytes: int | None = None
+    sha256: str | None = None
+    if artifact_path is not None:
+        if not artifact_path.is_file():
+            raise SystemExit(f"build: artifact not found: {artifact_path}")
+        sha256, size_bytes = sha256_and_size(artifact_path)
+
+    download_url: str | None = None
+    if release_url_base:
+        download_url = f"{release_url_base.rstrip('/')}/{resolved_tag}/{card_file}"
+    changelog_url: str | None = None
+    if changelog_url_base:
+        changelog_url = f"{changelog_url_base.rstrip('/')}/{pid}.json"
+
+    assets_out = []
+    for asset in manifest.get("assets", []):
+        src = resolve_plugin_relpath(plugin_dir, asset["source"], "asset")
+        a_sha: str | None = None
+        a_size: int | None = None
+        if src.is_file() and artifact_path is not None:
+            a_sha, a_size = sha256_and_size(src)
+        a_url: str | None = None
+        if release_url_base:
+            a_url = f"{release_url_base.rstrip('/')}/{resolved_tag}/{Path(asset['card_path']).name}"
+        a_entry = {
+            "source": asset["source"],
+            "card_path": asset["card_path"],
+            "required": asset["required"],
+            "size_bytes": a_size,
+            "sha256": a_sha,
+            "download_url": a_url,
+        }
+        if "description_zh" in asset:
+            a_entry["description_zh"] = asset["description_zh"]
+        assets_out.append(a_entry)
+
+    pointer = {
+        "version": ver,
+        "tag": resolved_tag,
+        "date": latest["date"],
+        "card_file": card_file,
+        "card_path": f"FENESTRA/PLUGINS/{card_file}",
+        "size_bytes": size_bytes,
+        "sha256": sha256,
+        "download_url": download_url,
+        "changelog_url": changelog_url,
+        "assets": assets_out,
+        "latest_notes": latest["changes"],
+        "yanked": yanked,
+    }
+    if yanked_reason:
+        pointer["yanked_reason"] = yanked_reason
+    return pointer
+
+
+def build_catalog_entry(
+    plugin_dir: Path,
+    manifest: dict,
+    changelog: dict,
+    *,
+    tag: str | None = None,
+    artifact_path: Path | None = None,
+    release_url_base: str | None = None,
+    changelog_url_base: str | None = None,
+    yanked: bool = False,
+    yanked_reason: str | None = None,
+) -> dict:
+    pid = manifest["id"]
+    switch = manifest.get("switch") if isinstance(manifest.get("switch"), dict) else {}
+    menu = manifest.get("menu") if isinstance(manifest.get("menu"), dict) else {}
+
+    if manifest["schema"] == PLUGIN_SCHEMA_V2:
+        name_zh = manifest["name_zh"]
+        name_en = manifest["name_en"]
+        desc_zh = manifest["description_zh"]
+        desc_en = manifest["description_en"]
+        category = manifest["category"]
+        menus = manifest["menus"]
+        compat = manifest["compat"]
+        min_port = compat["min_port_version"]
+    else:
+        name_zh = str(switch.get("name_zh") or menu.get("title_zh") or pid)
+        name_en = str(menu.get("title_en") or pid)
+        desc_zh = str(switch.get("description") or menu.get("help_zh") or name_zh)
+        desc_en = str(menu.get("help_en") or name_en)
+        raw_group = str(switch.get("group") or "")
+        category = raw_group if raw_group in ALLOWED_CATEGORIES else "tools"
+        menus = manifest.get("menus") or infer_menus_from_v1(manifest)
+        compat = manifest.get("compat")
+        min_port = manifest.get("min_port_version")
+
+    release = build_release_pointer(
+        plugin_dir,
+        manifest,
+        changelog,
+        tag=tag,
+        artifact_path=artifact_path,
+        release_url_base=release_url_base,
+        changelog_url_base=changelog_url_base,
+        yanked=yanked,
+        yanked_reason=yanked_reason,
+    )
+
+    entry = {
+        "id": pid,
+        "manifest_schema": manifest["schema"],
+        "version": release["version"],
+        "tag": release["tag"],
+        "date": release["date"],
+        "card_file": release["card_file"],
+        "card_path": release["card_path"],
+        "name_zh": name_zh,
+        "name_en": name_en,
+        "description_zh": desc_zh,
+        "description_en": desc_en,
+        "category": category,
+        "maintainers": manifest["maintainers"],
+        "required_sdk_services": manifest.get("requires", []),
+        "conflicts": manifest.get("conflicts", []),
+        "min_port_version": min_port,
+        "default_state": "enabled" if switch.get("default") else "disabled",
+        "source_dir": f"plugins/{pid}",
+        "compat": compat,
+        "menus": menus,
+        "size_bytes": release["size_bytes"],
+        "sha256": release["sha256"],
+        "download_url": release["download_url"],
+        "changelog_url": release["changelog_url"],
+        "assets": release["assets"],
+        "latest_notes": release["latest_notes"],
+        "yanked": release["yanked"],
+    }
+    if "yanked_reason" in release:
+        entry["yanked_reason"] = release["yanked_reason"]
+    return entry
+
+
+def generate_changelogs(
+    plugins_root: Path,
+    out_dir: Path,
+    plugin_ids: list[str] | None = None,
+) -> list[dict]:
+    if plugin_ids:
+        dirs = [plugins_root / pid for pid in plugin_ids]
+    else:
+        dirs = discover_plugin_dirs(plugins_root)
+    results = []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for plugin_dir in dirs:
+        manifest = validate_manifest(plugin_dir)
+        changelog = validate_readme(plugin_dir, manifest)
+        write_json(out_dir / f"{manifest['id']}.json", changelog)
+        results.append(changelog)
+    return results
+
+
+def generate_release_json(
+    plugins_root: Path,
+    out_path: Path,
+    *,
+    release_url_base: str | None = None,
+    changelog_url_base: str | None = None,
+    updated_at: str | None = None,
+) -> dict:
     entries = []
     stems = set()
     for plugin_dir in discover_plugin_dirs(plugins_root):
         manifest = validate_manifest(plugin_dir)
-        validate_readme(plugin_dir, manifest)
+        changelog = validate_readme(plugin_dir, manifest)
         stem = manifest.get("card_stem", manifest["id"])
         if stem in stems:
             raise SystemExit(f"build: duplicate card filename {stem}.wlm")
         stems.add(stem)
-        entries.append({
-            "id": manifest["id"],
-            "version": manifest["version"],
-            "card_file": f"{stem}.wlm",
-            "maintainers": manifest["maintainers"],
-            "required_sdk_services": manifest.get("requires", []),
-            "default_state": "enabled" if manifest.get("switch", {}).get("default") else "disabled",
-            "source_dir": f"plugins/{manifest['id']}",
-        })
-        if "min_port_version" in manifest:
-            entries[-1]["min_port_version"] = manifest["min_port_version"]
+        entries.append(
+            build_catalog_entry(
+                plugin_dir,
+                manifest,
+                changelog,
+                release_url_base=release_url_base,
+                changelog_url_base=changelog_url_base,
+            )
+        )
     payload = {
         "schema": RELEASE_SCHEMA,
         "generated_by": "scripts/build_plugin.py --gen-release",
+        "updated_at": updated_at,
         "plugins": entries,
     }
-    out_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    write_json(out_path, payload)
     return payload
+
+
+def update_release_json(
+    existing_path: Path,
+    out_path: Path,
+    plugin_dir: Path,
+    *,
+    tag: str | None = None,
+    artifact_path: Path | None = None,
+    release_url_base: str | None = None,
+    changelog_url_base: str | None = None,
+    yanked: bool = False,
+    yanked_reason: str | None = None,
+) -> dict:
+    """Incrementally replace only one plugin's entry in release.json."""
+    if existing_path.is_file():
+        existing = load_json(existing_path)
+        plugins_list = existing.get("plugins", [])
+        if not isinstance(plugins_list, list):
+            raise SystemExit(f"build: invalid plugins array in {existing_path}")
+    else:
+        plugins_list = []
+
+    manifest = validate_manifest(plugin_dir)
+    changelog = validate_readme(plugin_dir, manifest)
+    pid = manifest["id"]
+    stem = manifest.get("card_stem", pid)
+
+    by_id: dict[str, dict] = {}
+    for entry in plugins_list:
+        if not isinstance(entry, dict) or "id" not in entry:
+            continue
+        if entry["id"] != pid and entry.get("card_file") == f"{stem}.wlm":
+            raise SystemExit(f"build: duplicate card filename {stem}.wlm")
+        by_id[entry["id"]] = entry
+
+    by_id[pid] = build_catalog_entry(
+        plugin_dir,
+        manifest,
+        changelog,
+        tag=tag,
+        artifact_path=artifact_path,
+        release_url_base=release_url_base,
+        changelog_url_base=changelog_url_base,
+        yanked=yanked,
+        yanked_reason=yanked_reason,
+    )
+
+    payload = {
+        "schema": RELEASE_SCHEMA,
+        "generated_by": "scripts/build_plugin.py --update-release",
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "plugins": [by_id[k] for k in sorted(by_id)],
+    }
+    write_json(out_path, payload)
+    return payload
+
+
+def plugin_info(plugin_dir: Path) -> dict:
+    manifest = validate_manifest(plugin_dir)
+    changelog = validate_readme(plugin_dir, manifest)
+    pid = manifest["id"]
+    stem = manifest.get("card_stem", pid)
+    min_port = (
+        manifest["compat"]["min_port_version"]
+        if manifest["schema"] == PLUGIN_SCHEMA_V2
+        else manifest.get("min_port_version")
+    )
+    return {
+        "id": pid,
+        "schema": manifest["schema"],
+        "version": manifest["version"],
+        "tag": f"{pid}@v{manifest['version']}",
+        "card_stem": stem,
+        "card_file": f"{stem}.wlm",
+        "min_port_version": min_port,
+        "date": changelog["versions"][0]["date"],
+        "assets": manifest.get("assets", []),
+    }
 
 
 def validate_sdk_dir() -> Path:
@@ -266,14 +858,12 @@ def validate_sdk_dir() -> Path:
 
 def add_menu_fields(path: Path, manifest: dict) -> None:
     built = load_json(path)
-    for field in ("switch", "menu", "always_keep", "min_port_version"):
+    for field in ("switch", "menu", "menus", "always_keep", "min_port_version", "name_zh", "name_en", "category", "compat"):
         if manifest.get(field) is not None:
             built[field] = manifest[field]
-    path.write_text(
-        json.dumps(built, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    if "min_port_version" not in built and isinstance(manifest.get("compat"), dict):
+        built["min_port_version"] = manifest["compat"]["min_port_version"]
+    write_json(path, built)
 
 
 def compile_plugin(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
@@ -303,8 +893,11 @@ def compile_plugin(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
         cmd += ["--simd"]
     if manifest.get("optimize"):
         cmd += ["--optimize", str(manifest["optimize"])]
-    if manifest.get("min_port_version"):
-        cmd += ["--min-port-version", str(manifest["min_port_version"]).strip()]
+    min_port = manifest.get("min_port_version") or (
+        manifest["compat"]["min_port_version"] if isinstance(manifest.get("compat"), dict) else None
+    )
+    if min_port:
+        cmd += ["--min-port-version", str(min_port).strip()]
     for field, flag in (
         ("native_stack_bytes", "--native-stack-bytes"),
         ("user_stack_bytes", "--user-stack-bytes"),
@@ -376,8 +969,28 @@ def main() -> int:
     )
     parser.add_argument(
         "--gen-release", action="store_true",
-        help="regenerate release.json from plugins/*/plugin.json",
+        help="regenerate release.json (m6ga.release/v2) from plugins/*/",
     )
+    parser.add_argument(
+        "--gen-changelogs", action="store_true",
+        help="generate per-plugin changelogs/<id>.json from README.md",
+    )
+    parser.add_argument(
+        "--changelogs-dir", type=Path, default=None,
+        help="output directory for --gen-changelogs (default: <repo>/changelogs)",
+    )
+    parser.add_argument(
+        "--update-release", type=Path, default=None,
+        help="incrementally update one plugin entry in an existing release.json",
+    )
+    parser.add_argument("--plugin-info", metavar="ID", default=None, help="print release metadata JSON for one plugin")
+    parser.add_argument("--artifact", type=Path, default=None, help="built .wlm file for sha256/size_bytes")
+    parser.add_argument("--tag", default=None, help="override release tag (default: <id>@v<version>)")
+    parser.add_argument("--release-url-base", default=None, help="base URL for release download links")
+    parser.add_argument("--changelog-url-base", default=None, help="base URL for changelogs/<id>.json links")
+    parser.add_argument("--out", type=Path, default=None, help="output path for --gen-release or --update-release")
+    parser.add_argument("--yank", action="store_true", help="mark the updated channel pointer as yanked")
+    parser.add_argument("--yank-reason", default=None, help="reason for yanking a release pointer")
     parser.add_argument("--stage", type=Path, help="stage compiled files under a local FENESTRA directory")
     args = parser.parse_args()
 
@@ -393,9 +1006,49 @@ def main() -> int:
         print(f"build: PR scope check ok against {args.check_pr}")
         return 0
 
+    if args.plugin_info is not None:
+        pid = args.plugin_info
+        if not PLUGIN_ID_RE.fullmatch(pid) or pid in RESERVED_NAMES:
+            raise SystemExit(f"build: invalid plugin id {pid!r}")
+        print(json.dumps(plugin_info(ROOT / "plugins" / pid), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.gen_changelogs:
+        out_dir = args.changelogs_dir or (ROOT / "changelogs")
+        items = generate_changelogs(ROOT / "plugins", out_dir, args.plugin or None)
+        print(f"build: wrote {len(items)} changelog file(s) in {out_dir}")
+        return 0
+
+    if args.update_release is not None:
+        if len(args.plugin) != 1:
+            raise SystemExit("build: --update-release requires exactly one plugin id")
+        pid = args.plugin[0]
+        if not PLUGIN_ID_RE.fullmatch(pid) or pid in RESERVED_NAMES:
+            raise SystemExit(f"build: invalid plugin id {pid!r}")
+        out_path = args.out or args.update_release
+        payload = update_release_json(
+            args.update_release,
+            out_path,
+            ROOT / "plugins" / pid,
+            tag=args.tag,
+            artifact_path=args.artifact,
+            release_url_base=args.release_url_base,
+            changelog_url_base=args.changelog_url_base,
+            yanked=args.yank,
+            yanked_reason=args.yank_reason,
+        )
+        print(f"build: updated {pid} in {out_path} ({len(payload['plugins'])} plugin(s))")
+        return 0
+
     if args.gen_release:
-        payload = generate_release_json(ROOT / "plugins", ROOT / "release.json")
-        print(f"build: wrote release.json with {len(payload['plugins'])} plugin(s)")
+        out_path = args.out or (ROOT / "release.json")
+        payload = generate_release_json(
+            ROOT / "plugins",
+            out_path,
+            release_url_base=args.release_url_base,
+            changelog_url_base=args.changelog_url_base,
+        )
+        print(f"build: wrote {out_path} with {len(payload['plugins'])} plugin(s)")
         return 0
 
     plugin_dirs = []

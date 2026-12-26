@@ -217,7 +217,7 @@ class RepoSpecTests(unittest.TestCase):
             (root / "plugins").mkdir()
             out = root / "release.json"
             payload = bp.generate_release_json(root / "plugins", out)
-            self.assertEqual(payload["schema"], "m6ga.release/v1")
+            self.assertEqual(payload["schema"], "m6ga.release/v2")
             self.assertEqual(payload["plugins"], [])
             self.assertTrue(out.is_file())
 
@@ -270,6 +270,255 @@ class RepoSpecTests(unittest.TestCase):
                 pdir = write_demo_plugin(Path(tmp), pid=f"mpv_bad_{idx}", min_port_version=bad)
                 with self.assertRaises(SystemExit, msg=f"min_port_version={bad!r} should fail"):
                     bp.validate_manifest(pdir)
+
+
+class ReleaseAndV2SpecTests(unittest.TestCase):
+    def _v2_overrides(self, pdir: Path | None = None, **extra) -> dict:
+        if pdir is not None:
+            (pdir / "assets").mkdir(exist_ok=True)
+            (pdir / "assets" / "sample.dat").write_bytes(b"hello-m6ga")
+        data = {
+            "schema": "m6ga.plugin/v2",
+            "version": "1.0.0",
+            "name_zh": "示例插件",
+            "name_en": "Demo Plugin",
+            "description_zh": "用于测试 v2 清单与下载器目录。",
+            "description_en": "Demo plugin for v2 manifest and catalog tests.",
+            "category": "photo",
+            "menus": {
+                "extensions_switch": {
+                    "place": "cat_photo",
+                    "path_zh": "设定 › 扩展功能 › 照片 › 示例插件",
+                    "path_en": "Setup > Extensions > Photo > Demo",
+                    "control": "toggle",
+                },
+                "native_menus": [
+                    {
+                        "place": "native_photo_image",
+                        "path_zh": "照片拍摄菜单 › 图像品质",
+                        "path_en": "Photo Shooting Menu > Image Quality",
+                        "i_menu_path_zh": "i 菜单 › 图像品质",
+                        "i_menu_path_en": "i menu > Image Quality",
+                        "control": "choice",
+                    }
+                ],
+            },
+            "compat": {
+                "camera_models": ["Nikon Z6III"],
+                "firmware": ["C2.01"],
+                "min_port_version": "v0.4.0-alpha.4",
+                "verified_hardware": [
+                    {
+                        "model": "Nikon Z6III",
+                        "firmware": "C2.01",
+                        "port_version": "v0.4.0-alpha.4",
+                        "date": "2026-12-26",
+                    }
+                ],
+            },
+        }
+        data.update(extra)
+        return data
+
+    def _write_readme(self, pdir: Path, changelog: str) -> None:
+        (pdir / "README.md").write_text(
+            VALID_README.split("## 更新日志", 1)[0] + "## 更新日志\n\n" + changelog,
+            encoding="utf-8",
+        )
+
+    def test_v2_manifest_valid_and_menu_boundary_enforced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = write_demo_plugin(root, "v2ok", **self._v2_overrides())
+            (pdir / "assets").mkdir()
+            (pdir / "assets" / "sample.dat").write_bytes(b"hello-m6ga")
+            m = bp.validate_manifest(pdir)
+            self.assertEqual(m["schema"], "m6ga.plugin/v2")
+            self._write_readme(
+                pdir,
+                "### v1.0.0 (2026-12-26)\n\n- [added] 首个稳定版本\n",
+            )
+            cl = bp.validate_readme(pdir, m)
+            self.assertEqual(cl["versions"][0]["changes"][0]["type"], "added")
+
+            for idx, bad_ctrl in enumerate(("choice", "list", "radio", "subpage")):
+                menus = {
+                    "extensions_switch": {
+                        "place": "cat_photo",
+                        "path_zh": "扩展",
+                        "path_en": "Ext",
+                        "control": bad_ctrl,
+                    },
+                    "native_menus": [],
+                }
+                bad = write_demo_plugin(root, f"bc{idx}", **self._v2_overrides(menus=menus))
+                with self.assertRaisesRegex(SystemExit, "AGENTS.md"):
+                    bp.validate_manifest(bad)
+
+            bad_native = {
+                "extensions_switch": None,
+                "native_menus": [
+                    {
+                        "place": "cat_video",
+                        "path_zh": "误填分类",
+                        "path_en": "Wrong cat",
+                        "control": "choice",
+                    }
+                ],
+            }
+            bad_n = write_demo_plugin(root, "badnat", **self._v2_overrides(menus=bad_native))
+            with self.assertRaisesRegex(SystemExit, "cat_"):
+                bp.validate_manifest(bad_n)
+
+    def test_v2_stable_requires_verified_hardware_and_final_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compat_empty = {
+                "camera_models": ["Nikon Z6III"],
+                "firmware": ["C2.01"],
+                "min_port_version": "v0.4.0-alpha.4",
+                "verified_hardware": [],
+            }
+            with self.assertRaisesRegex(SystemExit, "verified_hardware"):
+                bp.validate_manifest(write_demo_plugin(root, "st1", **self._v2_overrides(compat=compat_empty)))
+            with self.assertRaisesRegex(SystemExit, "prerelease"):
+                bp.validate_manifest(write_demo_plugin(root, "st2", **self._v2_overrides(version="1.0.0-beta.1")))
+
+    def test_v2_assets_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = write_demo_plugin(
+                root,
+                "asok",
+                **self._v2_overrides(
+                    assets=[
+                        {
+                            "source": "assets/sample.dat",
+                            "card_path": "FENESTRA/DEMO/SAMPLE.DAT",
+                            "required": True,
+                            "description_zh": "示例资源",
+                        }
+                    ]
+                ),
+            )
+            (pdir / "assets").mkdir()
+            (pdir / "assets" / "sample.dat").write_bytes(b"abc")
+            bp.validate_manifest(pdir)
+
+            bad_card = write_demo_plugin(
+                root,
+                "asbad",
+                **self._v2_overrides(
+                    assets=[
+                        {
+                            "source": "assets/sample.dat",
+                            "card_path": "/FENESTRA/../BAD.DAT",
+                            "required": True,
+                        }
+                    ]
+                ),
+            )
+            (bad_card / "assets").mkdir()
+            (bad_card / "assets" / "sample.dat").write_bytes(b"abc")
+            with self.assertRaisesRegex(SystemExit, "card_path"):
+                bp.validate_manifest(bad_card)
+
+    def test_changelog_parsing_and_order_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = write_demo_plugin(Path(tmp), "cldemo", version="0.2.0")
+            self._write_readme(
+                pdir,
+                "### 未发布（草稿）\n\n- 忽略的草稿\n\n"
+                "### v0.2.0 (2026-12-26)\n\n"
+                "- [added] 新功能\n"
+                "- [fixed] 修复问题\n"
+                "- 普通说明\n\n"
+                "### v0.2.0-beta.1 (2026-12-20)\n\n"
+                "- [compat] 预发布\n",
+            )
+            cl = bp.validate_readme(pdir, bp.validate_manifest(pdir))
+            self.assertEqual(cl["schema"], "m6ga.changelog/v1")
+            self.assertEqual([v["version"] for v in cl["versions"]], ["0.2.0", "0.2.0-beta.1"])
+            self.assertEqual([c["type"] for c in cl["versions"][0]["changes"]], ["added", "fixed", "other"])
+            self.assertTrue(cl["versions"][1]["prerelease"])
+
+            # Mismatch with plugin.json version
+            self._write_readme(pdir, "### v0.1.0 (2026-12-25)\n\n- 旧版本\n")
+            with self.assertRaisesRegex(SystemExit, "latest changelog version"):
+                bp.validate_readme(pdir, bp.validate_manifest(pdir))
+
+            # Ascending order rejected
+            self._write_readme(
+                pdir,
+                "### v0.2.0 (2026-12-26)\n- a\n### v0.3.0 (2026-12-27)\n- b\n",
+            )
+            with self.assertRaisesRegex(SystemExit, "descending"):
+                bp.validate_readme(pdir, bp.validate_manifest(pdir))
+
+            # Bad heading rejected
+            self._write_readme(pdir, "### 0.2.0\n- missing v and date\n")
+            with self.assertRaisesRegex(SystemExit, "invalid changelog heading"):
+                bp.validate_readme(pdir, bp.validate_manifest(pdir))
+
+    def test_incremental_release_update_and_changelogs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p_a = write_demo_plugin(root / "plugins", "alpha", **self._v2_overrides())
+            self._write_readme(p_a, "### v1.0.0 (2026-12-26)\n- [added] 稳定版\n")
+            p_b = write_demo_plugin(root / "plugins", "bravo", version="0.1.0")
+
+            # Generate full initial catalog + changelogs
+            rel_path = root / "release.json"
+            bp.generate_release_json(root / "plugins", rel_path)
+            cl_dir = root / "changelogs"
+            items = bp.generate_changelogs(root / "plugins", cl_dir)
+            self.assertEqual(len(items), 2)
+            self.assertTrue((cl_dir / "alpha.json").is_file())
+
+            # Build artifact for alpha stable 1.0.0
+            art = root / "alpha.wlm"
+            art.write_bytes(b"WLM-DATA-100")
+            bp.update_release_json(
+                rel_path,
+                rel_path,
+                p_a,
+                artifact_path=art,
+                release_url_base="https://example.org/releases/download",
+                changelog_url_base="https://example.org/changelogs",
+            )
+            data = json.loads(rel_path.read_text(encoding="utf-8"))
+            by_id = {e["id"]: e for e in data["plugins"]}
+            self.assertIn("bravo", by_id)
+            self.assertNotIn("channels", by_id["alpha"])
+            self.assertEqual(by_id["alpha"]["version"], "1.0.0")
+            self.assertEqual(by_id["alpha"]["size_bytes"], len(b"WLM-DATA-100"))
+            self.assertEqual(len(by_id["alpha"]["sha256"]), 64)
+            self.assertEqual(by_id["alpha"]["download_url"], "https://example.org/releases/download/alpha@v1.0.0/alpha.wlm")
+            self.assertEqual(by_id["alpha"]["changelog_url"], "https://example.org/changelogs/alpha.json")
+            self.assertEqual(by_id["alpha"]["card_path"], "FENESTRA/PLUGINS/alpha.wlm")
+            self.assertFalse(by_id["alpha"]["yanked"])
+
+            # Publish a newer stable version and test yank flag; bravo must remain untouched.
+            m_next = json.loads((p_a / "plugin.json").read_text(encoding="utf-8"))
+            m_next["version"] = "1.1.0"
+            (p_a / "plugin.json").write_text(json.dumps(m_next), encoding="utf-8")
+            self._write_readme(
+                p_a,
+                "### v1.1.0 (2026-12-27)\n- [fixed] 回归修复\n\n### v1.0.0 (2026-12-26)\n- [added] 稳定版\n",
+            )
+            art_b = root / "alpha-110.wlm"
+            art_b.write_bytes(b"WLM-DATA-110")
+            bp.update_release_json(rel_path, rel_path, p_a, artifact_path=art_b, yanked=True, yanked_reason="回归测试")
+            data2 = json.loads(rel_path.read_text(encoding="utf-8"))
+            by_id2 = {e["id"]: e for e in data2["plugins"]}
+            self.assertIn("bravo", by_id2)
+            self.assertEqual(by_id2["alpha"]["version"], "1.1.0")
+            self.assertTrue(by_id2["alpha"]["yanked"])
+            self.assertEqual(by_id2["alpha"]["yanked_reason"], "回归测试")
+
+            info = bp.plugin_info(p_a)
+            self.assertEqual(info["tag"], "alpha@v1.1.0")
+            self.assertNotIn("channel", info)
 
 
 if __name__ == "__main__":
