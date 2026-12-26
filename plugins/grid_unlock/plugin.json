@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "grid_unlock",
+  "card_stem": "gridunlk",
   "version": "0.1.0",
   "kind": "portable",
   "target": "portable",
@@ -28,6 +29,7 @@
   "conflicts": [],
   "switch": {
     "id": "grid_unlock",
+  "card_stem": "gridunlk",
     "name_zh": "参考线解锁",
     "description": "会话级覆盖拍照/视频参考线比例（含 2.35:1、1.85:1、4:3、1:1 等），不写闪存",
     "default": false,

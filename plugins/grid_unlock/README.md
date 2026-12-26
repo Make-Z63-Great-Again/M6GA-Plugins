@@ -9,14 +9,14 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.2-dev（ABI 3，需支持 `GRID_SET_UNLOCK` 的 `camera.display.grid` v1；旧版 Port 自动提示「需要新版 Port」）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`card.files`、`camera.display.grid` v1、`z63.menu`
 - 冲突插件：无
 - 闪存 / NVM：不写入，仅会话级 RAM 生效（Port 拦截扩展枚举写回原厂 setter）
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/grid_unlock.wlm`
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/gridunlk.wlm`。独立构建仍生成 `grid_unlock.wlm`。
 - 菜单位置：设定 -> 扩展功能 -> 拍摄辅助 -> **参考线解锁**（两行：开关、状态）
   - **参考线解锁**：按 OK 切换 **开启 / 关闭**
   - 开启后，直接回原厂 **d16（拍照网格）** / **g17（视频网格）** 菜单选择全部 9 种参考线（`3×3` / `4×4` / `2.35:1` / `1.85:1` / `5:4` / `4:3` / `1:1` / `16:9` / `90%`）
@@ -28,7 +28,7 @@
 ## 测试记录
 
 - 宿主机测试：`python3 -B -m unittest discover -s plugins/grid_unlock/tests -v`（通过，3/3，含 5 组 C 测试：默认关闭与还原、开关开启与 d16/g17 自动记忆、`GRID.CFG` 恢复与退出保留、旧版格式与损坏配置安全回退、`GRID_TAKEN`/`GRID_FAILED`/旧版 Port `FX_ARGUMENT` 降级）
-- 构建校验：`FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=grid_unlock`（通过，`grid_unlock.wlm` 21,300 B，portable EL0，`required=0x370000`）
+- 构建校验：`FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=grid_unlock`（通过，portable EL0，`required=0x370000`）
 - 真机测试（Nikon Z6III C2.01，SD 卡槽 `B:`，底座 `M6GA-Fenestra` v0.4.0-alpha.2-dev `e2896b3`）：
   - 与 `lang_switch.wlm` 同启多插件稳定加载、无 `E9` / 缺字 / 截断：通过（开启状态显示为「`d16/g17 已解锁`」）
   - 开关开启后原厂 d16 / g17 全部 9 档显示、预览图与自动记忆：通过
@@ -39,6 +39,7 @@
 
 ### v0.1.0 (2026-12-26)
 
+- 修复参考线配置短读和只读文件服务的写权限判断，服务忙时重试。
 - 初始版本，接入 M6GA-Plugins v1 规范与 `camera.display.grid` v1（`GRID_SET_UNLOCK`）。
 - 交互对齐 `z63rt`：插件菜单仅提供「开启 / 关闭」开关，具体参考线在原厂 d16 / g17 菜单选择并自动记忆到 `GRID.CFG`。
 - 开启状态文案精简为 `状态: d16/g17 已解锁`（避开 Z6III 原厂字库缺失的 `厂` 字与 `menu2` 选项槽位截断）。
