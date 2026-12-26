@@ -1,6 +1,6 @@
 # C40 连拍（burst_c40）
 
-C40 连拍的菜单开关插件（portable WLM），默认关闭。仅通过 `z63.menu` 与 `z63.gate` 声明和持久化门控状态，不含固件地址，不直接读写卡。
+本版用于验证释放模式表中的独立 C40 入口。拍摄端尚未提供独立的 40 张/秒档位，页面只显示可用状态，不会修改拍摄设置。
 
 ## 维护者
 
@@ -8,37 +8,31 @@ C40 连拍的菜单开关插件（portable WLM），默认关闭。仅通过 `z6
 
 ## 支持环境与依赖
 
-- 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
-- 依赖服务：`service:z63.menu`（v2）、`service:z63.gate`（v1）
-- 冲突插件：无
-- 闪存 / NVM：不写入，仅通过 `z63.gate` 持久化 `GATE.CFG` 中的 `Z63_FEATURE_BURST_C40`（功能码 `35`，bit `34`，默认关闭）
-- **服务端支持现状（重要）**：
-  - 配套底座已登记 `burst_c40`，默认关闭。
-  - 已有 C40 策略代码，尚未找到生产路径对 `fx_z63_burst_c40_tick` 的调用。当前只确认开关与配置行为，无法确认 C60 实际帧率已改变。
+- Nikon Z6III C2.01，M6GA-Fenestra Port `v0.4.0-alpha.4` 或更高版本，Core ABI 3。
+- 需要 `service:z63.menu` v2 同时提供 `NATIVE_RELEASE` 和 `OWN_PAGE`。仅凭版本号无法确认这两个位置都可用。任一位置缺失时不注册入口。
+- 默认关闭。不访问门控服务或卡文件，不写机身存储。与其他插件无依赖。
 
 ## 功能与使用
 
-- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/burstc40.wlm`。独立构建仍生成 `burst_c40.wlm`。
-- 菜单位置：设定 -> 扩展功能 -> 照片 -> **C40 连拍**（`cat_photo`，`order: 6`，行 ID `burstc40.gate`）
-- 目标行为（需支持 `burst_c40` 路由的扩展 Port）：
-  - 打开后，将快门释放模式设为 C60 时按每秒约 40 张拍摄；C15、C30、C120 不变。
-  - 开关在相机空闲约 0.2 秒后生效，连拍途中不会改变。
-  - 切换后需重新选择一次 C60 或预拍时间，以便相机重新计算预拍张数。
-- 停用与回滚：在菜单中关闭开关，或移除 / 改名 `burstc40.wlm`。
+1. 加载 `FENESTRA/PLUGINS/burstc40.wlm`，打开扩展功能总开关。
+2. 在原厂「释放模式」页检查连续排列的 C15、C30、C40 连拍、C60、C120。进入 C40 可查看「独立 C40」的只读状态，按返回应回到释放模式。
+3. 本版应显示「不可用」。退出后可照常选择 C60。旧版保存的连拍开关不会触发此功能。关闭总开关或卸载插件后，重新打开释放模式应只显示原厂项目。
+
+扩展菜单没有 C40 档位或参数。尚未验证独立的 i 菜单路径。实际 40 张/秒拍摄、预拍计数和模式回读需要新增独立的拍摄服务。
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/burst_c40/tests -v`（通过，3/3：清单/README 校验、与最新版 `z63_ext_abi.h` / `z63_ext_gate.c` ABI 对齐校验、`module.c` + `m6ga_menu2_toggle.h` 完整交换契约测试）
-- 构建校验：`python -B scripts/build_plugin.py burst_c40` 与 `--compile`（编译结果见本次迁入汇报，portable EL0，`required=0x310000`）
-- 真机测试：尚未上过真机。
+- 宿主测试 `python -B -m unittest discover -s plugins/burst_c40/tests -v` 通过。覆盖旧 Port、忙时重试、注册顺序、重新加载及不访问门控服务。
+- 已独立交叉编译 WLM。配套 Port 在宿主测试中用 C2.01 释放模式数据验证了 9 行扩为 10 行，原有事件表保持不变。
+- 真机显示、触摸、返回、原厂档位拍摄与休眠唤醒尚未验收。
 
 ## 更新日志
 
+### v0.2.0 (2026-12-26)
+
+- 将独立入口放在原厂 C30 和 C60 之间，移除依附 C60 的开关、配置写入和定期轮询。
+- 缺少独立拍摄支持时只显示状态。
+
 ### v0.1.1 (2026-12-26)
 
-- 菜单行失效后重新注册并保留待保存状态，帮助文字说明实际帧率取决于底座支持。
-- 从 `origin/dev-all-features-20261224` 迁入并适配 `m6ga.plugin/v1` 规范与自包含结构。
-- 内联 `include/m6ga_menu2_toggle.h` 与对齐 `M6GA-Fenestra` v0.4.0-alpha.3 的 `include/fenestra_z63_sdk.h`，移除 `..` 路径依赖。
-- `plugin.json` 补齐 `maintainers` 并为 `requires` 统一添加 `service:` 前缀。
-- 补充 `Makefile`、标准五节 `README.md` 与宿主机契约单元测试，如实记录当前 Port 缺少 `burst_c40` 路由的现状。
+- 历史版本曾通过扩展菜单开关请求改变 C60 的分帧策略。本版已移除该方式。
