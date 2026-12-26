@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -69,6 +70,23 @@ int main(void) {
 
 
 class OpengateHostTests(unittest.TestCase):
+    def test_module_on_host(self) -> None:
+        sdk = os.environ.get("FENESTRA_SDK_DIR")
+        if not sdk or not (Path(sdk) / "include/fenestra_sdk.h").is_file():
+            self.skipTest("FENESTRA_SDK_DIR with fenestra_sdk.h not set")
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("no host C compiler available")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "module.exe"
+            subprocess.run([
+                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                f"-I{PLUGIN_DIR / 'include'}", f"-I{Path(sdk) / 'include'}",
+                *sorted((PLUGIN_DIR / "src").glob("*.c")),
+                PLUGIN_DIR / "tests/opengate_module_test.c", "-o", exe,
+            ], check=True)
+            subprocess.run([exe], check=True, timeout=10)
+
     def test_manifest_and_readme_valid(self) -> None:
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import build_plugin as bp

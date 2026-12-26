@@ -2,9 +2,6 @@
 
 Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策略与运行时发布器 portable WLM 插件，默认关闭。
 
-> [!IMPORTANT]
-> 本插件在首次发布前已从主线 Port（`M6GA-Fenestra` v0.4.0-alpha.3 `99d60bb3`）移除，需配合 `thin-all-20261223` 或后续重新合入 `z63.opengate` v2 服务的 Port 使用。
-
 ## 维护者
 
 - @Ran-ying
@@ -12,8 +9,7 @@ Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 编译底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
-- 运行时依赖：`thin-all-20261223` 或后续重新合入 `z63.opengate` v2 服务的 Port
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:z63.opengate` v2、`service:z63.menu` v1/v2、`service:z63.gate` v1
 - 冲突插件：无（独占 `z63.opengate` 策略绑定）
 - 闪存 / NVM：不写入；不含固件地址、指针、卡 I/O 或原生几何/AF/HDR 表。
@@ -32,14 +28,15 @@ Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策�
 ## 测试记录
 
 - 清单校验：`python -B scripts/build_plugin.py opengate`（通过）
-- 编译产物：`python -B scripts/build_plugin.py opengate --compile`（通过，`opengate.wlm` 12,116 B，portable EL0，`required=0x310000`）
-- 宿主机测试：`python -B -m unittest discover -s plugins/opengate/tests -v`（通过，2/2）
+- 编译产物：`python -B scripts/build_plugin.py opengate --compile`（通过，portable EL0，`required=0x310000`）
+- 宿主机测试：`python -B -m unittest discover -s plugins/opengate/tests -v`（设置 `FENESTRA_SDK_DIR` 后通过 3/3，含模拟 Port 启停）
 - 真机验证：未验证（需配合含 `z63.opengate` v2 服务的 Port）。
 
 ## 更新日志
 
 ### v0.2.0 (2026-12-26)
 
+- 菜单和策略请求连续编号，停用时等待在途菜单回复。仅在 Port 确认 `nraw_opengate` 开启后发布策略，关闭时释放绑定。缺少该开关的 Port 保持原厂行为，未接入原厂页时菜单由 Port 回退至扩展功能 › 视频。
 - 从 `origin/dev-thin-all-20261223` 迁入并适配 `m6ga.plugin/v1` 规范。
 - 内联自包含 `include/fenestra_opengate_service.h`、`include/fenestra_z63_sdk.h` 与 `include/m6ga_menu2_toggle.h`，移除 `../../include` 外部依赖。
 - 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。

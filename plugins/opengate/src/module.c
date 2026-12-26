@@ -218,6 +218,10 @@ static int begin_stop(const FxServiceModule *api) {
 }
 
 static int drive(const FxServiceModule *api) {
+    if (!m2.value_ready || !m2.gate_value) {
+        if (binding) (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
+        return 0;
+    }
     switch (phase) {
     case PH_BOOT:
         if (api->time_ms >= next_retry_ms)
@@ -238,7 +242,7 @@ static int drive(const FxServiceModule *api) {
 }
 
 int fenestra_module_entry(const FxModuleServices *base) {
-    if (!base || base->bytes < (uint32_t)sizeof(FxServiceModule))
+    if (!base || base->abi != FX_ABI || base->bytes < (uint32_t)sizeof(FxServiceModule))
         return (int)FX_ARGUMENT;
     const FxServiceModule *api = (const FxServiceModule *)base;
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange)
@@ -248,9 +252,15 @@ int fenestra_module_entry(const FxModuleServices *base) {
     if ((api->capabilities & required) != required)
         return (int)FX_CAPABILITY;
     (void)opengate_services;
+    if (!m2.ready || m2.owner != api->owner || m2.generation != api->generation) {
+        mm2_reset(&m2, api->owner, api->generation);
+        client = (FxSdkClient){0};
+        stop_requested = 0u;
+        schedule_boot(api, 0u);
+    }
     if (api->event == (uint32_t)FX_EVENT_STOP)
         stop_requested = 1u;
-    if (phase == PH_STOPPED)
+    if (phase == PH_STOPPED || mm2_waiting(&m2, api))
         return 0;
     if (client.pending) {
         FxServiceReply reply;
@@ -267,7 +277,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
     if (stop_requested)
         return begin_stop(api);
-    if (!client.pending && mm2_step(&m2, api, &k_m2_spec))
+    if (client.pending || mm2_step(&m2, &client, api, &k_m2_spec))
         return 0;
     return drive(api);
 }
