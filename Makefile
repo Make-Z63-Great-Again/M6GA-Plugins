@@ -3,8 +3,9 @@ FENESTRA_SDK_DIR ?= ../M6GA-Fenestra
 # Maintainer-controlled plugin list for full/release builds. Leave empty to build all plugins/*/.
 # Individual plugin PRs must never edit this file; use plugins/<id>/Makefile for local builds.
 PLUGINS ?=
+PACK_DIR ?= build/FENESTRA
 
-.PHONY: all plugins validate release-json test check clean
+.PHONY: all plugins pack validate release-json test check clean
 all: plugins
 
 validate:
@@ -46,6 +47,17 @@ lbin.mkdir(parents=True, exist_ok=True) if len(parents) > 1 else None; \
 env["FENESTRA_LLVM_BIN"] = str(lbin); \
 env["PATH"] = str(lbin) + os.pathsep + env.get("PATH", ""); \
 [shutil.rmtree(Path("build") / pid, ignore_errors=True) or subprocess.run([sys.executable, "-B", "scripts/build_plugin.py", pid, "--compile"], env=env, check=True) for pid in plugins]' $(PLUGINS)
+
+pack: plugins
+	@rm -rf "$(PACK_DIR)"
+	@mkdir -p "$(PACK_DIR)/PLUGINS" "$(PACK_DIR)/SHUTTER_SOUND"
+	@for w in build/*/*.wlm; do \
+		if [ -f "$$w" ]; then cp "$$w" "$(PACK_DIR)/PLUGINS/"; fi; \
+	done
+	@if [ -f "plugins/shutter/assets/HAJIMI.WAV" ]; then \
+		cp "plugins/shutter/assets/HAJIMI.WAV" "$(PACK_DIR)/SHUTTER_SOUND/HAJIMI.WAV"; \
+	fi
+	@echo "pack: staged $(PACK_DIR) (PLUGINS + SHUTTER_SOUND)"
 
 clean:
 	rm -rf build

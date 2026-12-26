@@ -29,6 +29,20 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/lang_switch"
+    },
+    {
+      "id": "shutter",
+      "version": "0.3.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.photo.wav_shutter",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/shutter"
     }
   ]
 }

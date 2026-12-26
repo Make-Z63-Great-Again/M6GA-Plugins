@@ -76,6 +76,18 @@ def main() -> int:
         if len(data) > MAX_FILE_BYTES:
             findings.append((relative, 0, "file_too_large", f"{len(data)} bytes"))
             continue
+        parts = Path(relative).parts
+        if (
+            len(parts) == 4
+            and parts[0] == "plugins"
+            and parts[2] == "assets"
+            and path.suffix.lower() == ".wav"
+            and len(data) >= 44
+            and data[:4] == b"RIFF"
+            and data[8:12] == b"WAVE"
+        ):
+            scanned += 1
+            continue
         if b"\x00" in data:
             findings.append((relative, 0, "binary_content", ""))
             continue
