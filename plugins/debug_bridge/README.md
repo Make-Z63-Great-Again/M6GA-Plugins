@@ -3,7 +3,7 @@
 Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认关闭。
 
 - **Port 侧（`camera.debug.control` v2 / ABI 2）**只提供 EL0 无法直接完成的最小特权接口：PTP `op 10` 异步邮箱与零拷贝批量 FD 桥、只读 EL1 寄存器与 DDR 探测、经 20 指令字前像校验的遥控按键/UI 跳转、硬拒 `feature_id >= 24` 的门控执行、以及限定 `<drive>:\FENESTRA\` 的原始卡 I/O 系统调用（写/删/改名均需开发者模式、已挂卡与电量正常；硬保护 `GATE.CFG`、`GATE.NEW`、`S_236BBD.*`）。
-- **本插件（EL0 WLM）**拥有业务逻辑：FDBG v2/FDBR 编解码与请求 ID 幂等缓存、16 槽日志环、触发器状态、`config[8]`、`probe[256]`、路径白名单（禁穿越、`BACKUP/`、`AUDIT.LOG` 写）、8.3 临时文件、`CRC32`/`SHA-256` 校验、校验后改名、`BACKUP/` 分页与过滤、`AUDIT.LOG` 追加、`DIAG_READ`、`FLAG_CLEAR` 与 32 KiB 批量传输调度。写前备份/回滚尚未迁入 WLM，`FS_DELETE` 当前显式拒绝，`FS_ROLLBACK` 返回 unsupported。
+- **本插件（EL0 WLM）**拥有业务逻辑：FDBG v2/FDBR 编解码与请求 ID 幂等缓存、16 槽日志环、触发器状态、`config[8]`、`probe[256]`、路径白名单（禁穿越、`BACKUP/`、`AUDIT.LOG` 写）、8.3 临时文件、`CRC32`/`SHA-256` 校验、校验后改名、`BACKUP/` 分页与过滤、`AUDIT.LOG` 追加、`DIAG_READ`、`FLAG_CLEAR` 与 32 KiB 批量传输调度。覆盖、删除与回滚由 WLM 管理备份，Port 在改名前重新核对目标和来源。
 
 ## 维护者
 
@@ -12,7 +12,7 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（构建预检通过全部 5 个目标）
-- 依赖服务：`service:camera.debug.control` v2（ABI 2，`M6GA-Fenestra` v0.4.0-alpha.4，需包含排队协商修复）
+- 依赖服务：`service:camera.debug.control` v2（ABI 2，`M6GA-Fenestra` v0.4.0-alpha.4，需包含模块分页、排队协商修复与 FS_INSTALL 扩展）
 - 冲突插件：无
 - 闪存 / NVM：不写入，不访问 NOR/NAND/NVM；默认关闭
 
@@ -24,10 +24,17 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 ## 测试记录
 
 - 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（设置 FENESTRA_SDK_DIR 指向 Port 源码后通过 3/3，覆盖实际 WLM 请求处理、清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
-- 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（v0.3.2，通过，`-O2 --period-ms 8 -Wall -Wextra -Wconversion -Wshadow -Werror` 0 警告，`debug_bridge.wlm` `26,808 B`，SHA-256 `0464f85c25c6652a36b08cd4cd1d1b17576d1e77656ffaed2f9159f330fd51bb`，portable EL0，5 目标预检通过）
-- 待扩展 Port / 真机验证：完整 `card-port` 链接出包、QEMU 冷启与 USB/IP 联调、真机 PTP 写卡吞吐实测与菜单控制。
+- 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（v0.3.3，通过，`-O2 --period-ms 8 -Wall -Wextra -Wconversion -Wshadow -Werror`，`debug_bridge.wlm` 32,568 B，SHA-256 `16d93afc400e150e5444f9738da7e10b9cff675315a445c4080e4806674db47a`，portable EL0，5 目标预检通过）
+- 配套 Port 完成离线链接。内存文件系统联测覆盖删除、回滚、拒绝损坏的备份、改名失败恢复与诊断导出。未验证 QEMU 冷启、USB/IP 联调和真机行为。
 
 ## 更新日志
+
+### v0.3.3 (2026-12-26)
+
+- 模块与启动结果分页读取，健康检查每页至多 24 个模块。启动状态来自运行时快照，未采集的字段保留未知。运行时切换限已绑定的 `af_overlay`。触控缺少已验证注入入口时拒绝。
+- 上传必须带 SHA-256。原文件改名前先写入并校验 `BACKUP/XXXXXXXX.TXT`（目标名、换行和摘要）。删除将原件移为同序号 `.BAK`。回滚使用最新同名备份，现有版本另存为新备份。旧版缺少摘要的记录只供查看。目录接近扫描上限时拒绝新增备份。
+- 替换失败时尝试恢复原件。断电可能留下临时文件或备份说明文件，不能保证跨多次改名的断电原子性。审计追加失败记录到内存日志。`DIAG_DUMP` 仅在显式请求且写入门控通过时生成当前状态快照。
+- 自检核对 Port 前像状态和 CRC32 测试向量，刷新请求以菜单更新结果为准。关闭 USB 调试时释放读写句柄。
 
 ### v0.3.2 (2026-12-26)
 

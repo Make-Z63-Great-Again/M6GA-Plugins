@@ -34,6 +34,7 @@ enum {
     FX_Z63_FS_MODE_WRITE  = 1u,
     FX_Z63_FS_MODE_CREATE = 2u,
     FX_Z63_FS_MODE_APPEND = 3u,
+    FX_Z63_FS_MODE_EXCLUSIVE = 4u,
 };
 
 enum {
@@ -79,7 +80,20 @@ enum {
     FX_Z63_DBG_IO_FS_DIR,
     FX_Z63_DBG_IO_TIME_MS,
     FX_Z63_DBG_IO_FS_DIGEST_FD,
+    FX_Z63_DBG_IO_REMOTE_TEST,
+    FX_Z63_DBG_IO_PLUGIN_RESULTS,
+    FX_Z63_DBG_IO_REMOTE_TOGGLE,
+    FX_Z63_DBG_IO_FS_INSTALL,
 };
+
+/* Checked rename: move the existing target aside before installing a verified
+ * source. An empty source requests backup-only. No destination is unlinked. */
+typedef struct {
+    char target[48], source[64], backup[20];
+    uint32_t had_target;
+    uint8_t old_sha[32], new_sha[32];
+} FxZ63DebugInstall;
+_Static_assert(sizeof(FxZ63DebugInstall) == 200u, "checked install ABI");
 
 /* Generic pointer-free syscall envelope (fits FxServiceRequest). */
 typedef struct {
@@ -129,7 +143,7 @@ typedef struct {
     uint32_t protocol, master_on, dev_mode, ptp_enabled;
     uint32_t attached, preimage_ok, menu_attached, module_count;
     uint32_t card_mounted, power_ok, active_drive, negotiated_chunk;
-    uint32_t bulk_payload_cap, reserved;
+    uint32_t bulk_payload_cap, reserved; /* ABI 2 extension: active module count */
 } FxZ63DebugPortFacts;
 _Static_assert(sizeof(FxZ63DebugPortFacts) == 56u, "debug port facts ABI");
 
