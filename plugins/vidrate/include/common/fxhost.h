@@ -67,7 +67,8 @@ void fxh_free(void *p);
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding);
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data, uint32_t bytes, const FxServiceReply **reply);
 
-int fxh_open(const char *path, int mode);          /* HOST_READ / HOST_WRITE; fd >= 0 or -1 */
+enum { FXH_MISSING = -2, FXH_BUSY = -3 };         /* OPEN only: no handle, no bytes transferred */
+int fxh_open(const char *path, int mode);          /* HOST_READ / HOST_WRITE; fd >= 0 or negative error */
 int fxh_read(int fd, void *buf, uint32_t len);     /* bytes read, -1 on error */
 int fxh_write(int fd, const void *buf, uint32_t len);
 int64_t fxh_seek(int fd, int64_t offset);
