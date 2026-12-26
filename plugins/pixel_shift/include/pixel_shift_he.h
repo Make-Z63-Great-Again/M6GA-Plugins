@@ -3,6 +3,7 @@
 
 #include "pixel_shift_nef.h"
 
+#define PXS_HE_HEADER_BYTES 149u
 #define PXS_HE_WIDTH 6064u
 #define PXS_HE_HEIGHT 4040u
 #define PXS_HE_CELLS (PXS_HE_WIDTH / 2u)
@@ -22,6 +23,9 @@ typedef struct {
     int32_t cell[4][4][PXS_HE_CELLS];
     int32_t y0[PXS_HE_CELLS], green0[PXS_HE_CELLS], green1[PXS_HE_CELLS];
 } pxs_he_workspace;
+
+/* Check the coding parameters without reserving a decoder workspace. */
+int pxs_he_header_valid(const uint8_t *data, uint32_t bytes, uint32_t length);
 
 /* Start from a PXS_NEF_READY frame. Supply exactly [offset, offset + bytes)
  * (absolute NEF offsets, at most PXS_NEF_CHUNK) until a row is ready.

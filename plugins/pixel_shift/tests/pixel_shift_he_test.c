@@ -1,4 +1,5 @@
 #include "pixel_shift_he.h"
+#include "pixel_shift_he_fixture.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,15 +64,8 @@ enum { BLOCK = 800, LENGTH = 149 + 64 * 6 + 1010 * (12 + BLOCK) + 2 };
 
 static void synthetic(pxs_he_workspace *w)
 {
-    uint8_t head[149] = {
-        0xff,16,0xff,80,0,34, 'C','O','N','T','A','C','T','_','I','N','T','O','P','I','X','_',0xef,0xc0,
-        [38] = 0xff,18,0,39, 0,(uint8_t)(LENGTH >> 16),(uint8_t)(LENGTH >> 8),(uint8_t)LENGTH,
-        0,0,0,0,0x17,0xb0,0x0f,0xc8, 0,0,0,16,4,4,8,18,0x44,0x10,0x51,0x14,0x50,
-        0x88,0x70,0x83,0xf0,0x15,0x23,0xd1,0x49,0xcd,0x3f,0x7f,7,
-        0xff,19,0,14, 14,17,81, 14,17,81, 14,17,0, 14,17,81,
-        0xff,20,0,52, 3,2,3,19,2,9,2,22,1,10,1,21,2,5,1,3,1,17,0,1,0,7,0,13,0,11,
-        2,6,1,4,1,16,0,0,0,8,0,14,1,20,0,18,0,15,0,23,0,12,0,24
-    };
+    uint8_t head[149];
+    he_header_fixture(head, LENGTH);
     pxs_nef_frame f = {.width = 6064, .height = 4040, .strip = 4096, .length = LENGTH};
     uint8_t prefix[] = {255,32,0,4,0,0, 0,BLOCK >> 8,(uint8_t)BLOCK, 0,0, 255,255,255,255,255,255,192};
     uint8_t body[BLOCK + 2] = {[BLOCK] = 255,17};

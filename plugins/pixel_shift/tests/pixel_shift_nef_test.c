@@ -28,7 +28,8 @@ static void test_inputs(void)
     assert(read_fixture(&f) == PXS_NEF_READY && f.strip == FIX_STRIP && f.iso == 160u);
     const uint32_t corrupt[] = { 0, 4, 10, 200, 220, 240, 260, FIX_NOTE, FIX_DATA,
         FIX_DATA + 1600, FIX_DATA + 1760, FIX_CFA + 10, FIX_CFA + 46, FIX_CFA + 58, FIX_CFA + 154,
-        FIX_STRIP, FIX_STRIP + 45, FIX_STRIP + 51, FIX_STRIP + 83, FIX_STRIP + 153, FIX_SIZE - 1 };
+        FIX_STRIP, FIX_STRIP + 45, FIX_STRIP + 51, FIX_STRIP + 83, FIX_STRIP + 120,
+        FIX_STRIP + 153, FIX_SIZE - 1 };
     for (size_t i = 0; i < sizeof(corrupt)/sizeof(*corrupt); ++i) {
         make_nef(4, 1);
         nef[corrupt[i]] ^= 0xff;

@@ -49,11 +49,18 @@ static const uint8_t profile[] = {
     0xff,0x14,0,52, 3,2, 3,19, 2,9, 2,22, 1,10, 1,21, 2,5, 1,3, 1,17, 0,1, 0,7, 0,13,
     0,11, 2,6, 1,4, 1,16, 0,0, 0,8, 0,14, 1,20, 0,18, 0,15, 0,23, 0,12, 0,24
 };
-_Static_assert(sizeof(profile) == 149, "VCGH header");
+_Static_assert(sizeof(profile) == PXS_HE_HEADER_BYTES, "VCGH header");
 
 static uint32_t be16(const uint8_t *p)
 {
     return ((uint32_t)p[0] << 8) | p[1];
+}
+
+int pxs_he_header_valid(const uint8_t *p, uint32_t bytes, uint32_t length)
+{
+    return p && bytes == sizeof(profile) && length > bytes &&
+           ((be16(p + 42) << 16) | be16(p + 44)) == length &&
+           !memcmp(p, profile, 42) && !memcmp(p + 46, profile + 46, sizeof(profile) - 46u);
 }
 
 typedef struct {
@@ -316,9 +323,7 @@ int pxs_he_feed(pxs_he_workspace *w, const uint8_t *data, uint32_t bytes)
     const uint8_t *p = w->input;
     int last = w->precinct + 1u == PRECINCTS;
     if (phase == HEADER) {
-        uint32_t length = (be16(p + 42) << 16) | be16(p + 44);
-        if (memcmp(p, profile, 42) || length != w->end - w->offset + sizeof(profile) ||
-            memcmp(p + 46, profile + 46, sizeof(profile) - 46u)) return PXS_HE_INVALID;
+        if (!pxs_he_header_valid(p, w->used, w->end - w->offset + w->used)) return PXS_HE_INVALID;
         return prefix(w);
     }
     if (phase == PREFIX) {
