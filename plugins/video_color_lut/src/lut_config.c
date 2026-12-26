@@ -209,10 +209,19 @@ static int names_valid(const char names[VCL_CFG_LOG_COUNT][VCL_CFG_NAME_MAX])
     return 1;
 }
 
+static int strength_valid(uint32_t value)
+{
+    return value == VCL_LUT3D_STRENGTH_100 ||
+           value == VCL_LUT3D_STRENGTH_75 ||
+           value == VCL_LUT3D_STRENGTH_50 ||
+           value == VCL_LUT3D_STRENGTH_25;
+}
+
 int vcl_lut_cfg_build(uint8_t out[VCL_CFG_BYTES], const vcl_lut_cfg *cfg)
 {
     if (!out || !cfg || (cfg->flags & ~UINT32_C(0xf)) != 0u ||
-        cfg->route >= VCL_VA_MODE_COUNT || !names_valid(cfg->names))
+        !strength_valid(cfg->strength) || cfg->route >= VCL_VA_MODE_COUNT ||
+        !names_valid(cfg->names))
         return -1;
     uint8_t raw[VCL_CFG_BYTES];
     fx_memset(raw, 0, sizeof(raw));
@@ -225,14 +234,6 @@ int vcl_lut_cfg_build(uint8_t out[VCL_CFG_BYTES], const vcl_lut_cfg *cfg)
     put_le32(raw + 244u, vcl_lut_cfg_crc32(raw, 244u));
     fx_memcpy(out, raw, sizeof(raw));
     return 0;
-}
-
-static int strength_valid(uint32_t value)
-{
-    return value == VCL_LUT3D_STRENGTH_100 ||
-           value == VCL_LUT3D_STRENGTH_75 ||
-           value == VCL_LUT3D_STRENGTH_50 ||
-           value == VCL_LUT3D_STRENGTH_25;
 }
 
 int vcl_lut_cfg_decode(const uint8_t *raw, uint32_t bytes, uint32_t current_log,
@@ -264,7 +265,7 @@ int vcl_lut_cfg_decode(const uint8_t *raw, uint32_t bytes, uint32_t current_log,
     }
     if (bytes == VCL_CFG_V2_BYTES && fx_memcmp(raw, k_magic_v2, 8u) == 0) {
         uint32_t flags = get_le32(raw + 16u);
-        if ((flags & ~UINT32_C(7)) != 0u ||
+        if ((flags & ~UINT32_C(7)) != 0u || !strength_valid(get_le32(raw + 8u)) ||
             get_le32(raw + 12u) >= VCL_VA_MODE_COUNT ||
             get_le32(raw + 148u) != vcl_lut_cfg_crc32(raw, 148u))
             return -1;

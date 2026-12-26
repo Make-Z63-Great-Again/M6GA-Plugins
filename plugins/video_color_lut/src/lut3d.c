@@ -254,7 +254,7 @@ static int parse_line(vcl_lut3d_parser *parser)
     if (ascii_ieq(tok[0], "DOMAIN_MIN") || ascii_ieq(tok[0], "DOMAIN_MAX")) {
         int is_max = ascii_ieq(tok[0], "DOMAIN_MAX");
         int *seen = is_max ? &parser->seen_dmax : &parser->seen_dmin;
-        if (parser->started || *seen || nt != 4u)
+        if (parser->started || parser->seen_range || *seen || nt != 4u)
             goto bad;
         for (uint32_t i = 1u; i < 4u; i++) {
             uint64_t num, den;
@@ -333,6 +333,8 @@ void vcl_lut3d_parse_begin(vcl_lut3d_parser *parser, vcl_lut3d_state *st)
         return;
     }
     parser->target = 0u;
+    /* The only table is about to be overwritten. Publish on finish only. */
+    st->active = VCL_LUT3D_INACTIVE;
     parser->table = st->table[0];
     clear_bytes(parser->table, sizeof(st->table[0]));
 }
@@ -360,6 +362,11 @@ int vcl_lut3d_parse_feed(vcl_lut3d_parser *parser, const uint8_t *data,
     parser->bytes += bytes;
     for (uint32_t i = 0u; i < bytes; ++i) {
         uint8_t ch = data[i];
+        if (!ch) {
+            parser->failed = 1;
+            parser->error = VCL_LUT3D_ERR_FORMAT;
+            return parser->error;
+        }
         if (ch == '\r' || ch == '\n') {
             parser->line[parser->line_len] = '\0';
             int rc = parse_line(parser);

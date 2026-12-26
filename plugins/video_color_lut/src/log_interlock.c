@@ -39,7 +39,8 @@ uint32_t vcl_log_expected_tone(uint32_t file_type, uint32_t log_type)
 
 int vcl_log_custom_allowed(uint32_t file_type, uint32_t tone, uint32_t log_type)
 {
-    return tone == vcl_log_expected_tone(file_type, log_type);
+    uint32_t expected = vcl_log_expected_tone(file_type, log_type);
+    return expected != UINT32_MAX && tone == expected;
 }
 
 uint32_t vcl_log_selected_type(uint32_t phase_ready, int log_type_ok,

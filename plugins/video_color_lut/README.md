@@ -9,14 +9,15 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）可完成便携 `.wlm` 编译；业务服务 `camera.video.color` v2、`camera.video.tone` v1、`camera.video.photo_log` v1、`camera.video.log_display` v2 **需配合含对应服务的扩展 Port（`dev-all-features-20261224` 或后续合入 `main`）**
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:camera.video.color` v2、`service:camera.video.tone` v1、`service:camera.video.photo_log` v1、`service:camera.video.log_display` v2、`service:camera.card.config` v1、`service:z63.file` v1、`service:z63.menu`、`service:z63.gate` v1
+- 配套底座的 `z63.file` 尚未提供目录枚举，自定义 LUT 列表与实际载入待验证。
 - 冲突插件：无
 - 闪存 / NVM：不写入；配置为 `A:\FENESTRA\LUT.CFG`（FXLUT3 248 B，兼容迁移 FXLUT1/FXLUT2）
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/video_color_lut.wlm`
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/videocol.wlm`。独立构建仍生成 `video_color_lut.wlm`。
 - LUT 文件放置：`FENESTRA/LUTS/`（如 `LUTS\SLOG3\*.cube`、`LUTS\LOG3G10\*.cube`），支持 17/33/65 点 `.cube`（65 点原地降采样到 33 点）。
 - 菜单位置：
   - 原厂视频色调页（`native_video_tone`，`order: 40`，`videocol.log`）：`N-Log` / `S-Log3` / `Log3G10`（默认 `N-Log`）
@@ -39,13 +40,14 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 ## 测试记录
 
 - 宿主机测试：`python -B -m unittest discover -s plugins/video_color_lut/tests -v`（通过，5/5：清单/README 校验、`video_color_lut_fixture.c`、`video_color_lut_menu_v2_test.c`、`video_color_lut_module_contract_test.c`、`video_color_lut_startup_resilience_test.c`）
-- 构建校验：`python -B scripts/build_plugin.py video_color_lut --compile`（通过，`video_color_lut.wlm` 70,552 B，portable EL0，`required=0x350000`）
+- 构建校验：`python -B scripts/build_plugin.py video_color_lut --compile`（通过，portable EL0，`required=0x350000`）
 - 待 Port / 真机验证：需在含 `camera.video.color/tone/photo_log/log_display` 服务的扩展 Port 与 Nikon Z6III C2.01 真机上验证 `DIAG.TXT` 菜单槽位、View Assist 管线顺序、`.cube` 预览与录制链路。
 
 ## 更新日志
 
 ### v0.1.3 (2026-12-26)
 
+- 校验菜单事件、配置和 LUT 数值。解析完成前不启用，失败或停用时恢复监看原值。
 - 迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。
 - 内联自包含 `include/fenestra_z63_sdk.h`，对齐最新版 `z63_ext_abi.h` 与 `origin/dev-all-features-20261224` 全部视频色彩服务 ABI。
 - 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。

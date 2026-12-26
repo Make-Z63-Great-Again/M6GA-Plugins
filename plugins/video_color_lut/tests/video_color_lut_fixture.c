@@ -174,7 +174,12 @@ static void test_cube_incremental(void)
           rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
     free(cube);
 
-    vcl_lut3d_init(&st);
+    vcl_lut3d_parse_begin(&parser, &st);
+    CHECK(!vcl_lut3d_active(&st)); /* The one table is being overwritten. */
+    CHECK(!vcl_lut3d_sample_q16(&st, 0u, 0u, 0u, rgb));
+    const char binary[] = "LUT_3D_SIZE 17\0garbage\n";
+    CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)binary,
+                               sizeof(binary) - 1u) == VCL_LUT3D_ERR_FORMAT);
     vcl_lut3d_parse_begin(&parser, &st);
     const char partial[] = "LUT_3D_SIZE 17\n";
     CHECK(vcl_lut3d_parse_feed(&parser, (const uint8_t *)partial,
@@ -688,6 +693,7 @@ static void test_interlock(void)
     CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_H265_10, VCL_LOG_TONE_HLG,
                                   VCL_LOG_SLOG3));
     CHECK(!vcl_log_custom_allowed(2u, VCL_LOG_TONE_NLOG, VCL_LOG_SLOG3));
+    CHECK(!vcl_log_custom_allowed(VCL_LOG_FILE_PRORES, UINT32_MAX, VCL_LOG_SLOG3));
 
     CHECK(vcl_log_selected_type(1u, 1, VCL_LOG_SLOG3, VCL_LOG_FILE_H265_10, 1,
                                 VCL_LOG_TONE_NLOG) == VCL_LOG_SLOG3);
@@ -1249,6 +1255,8 @@ static void test_lut_config(void)
     cfg.route = VCL_VA_MODE_COUNT;
     CHECK(vcl_lut_cfg_build(bad, &cfg) == -1);
     cfg.route = VCL_VA_MODE_BOTH;
+    cfg.strength = 0u;
+    CHECK(vcl_lut_cfg_build(bad, &cfg) == -1);
 
     /* FXLUT1 single-name record migrates onto the selected current Log. */
     uint8_t v1[VCL_CFG_V1_BYTES];
@@ -1284,6 +1292,9 @@ static void test_lut_config(void)
           !strcmp(decoded.names[1], "b.cube") &&
           !strcmp(decoded.names[2], "c.cube"));
     v2[152 - 1] ^= 1u;
+    CHECK(vcl_lut_cfg_decode(v2, sizeof(v2), 0u, &decoded, &legacy) == -1);
+    put_le32_fixture(v2 + 8u, 0u);
+    put_le32_fixture(v2 + 148u, vcl_lut_cfg_crc32(v2, 148u));
     CHECK(vcl_lut_cfg_decode(v2, sizeof(v2), 0u, &decoded, &legacy) == -1);
 
     /* Directory name decoding and stable insertion order. */

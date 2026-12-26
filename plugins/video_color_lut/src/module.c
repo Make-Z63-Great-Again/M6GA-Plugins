@@ -301,6 +301,7 @@ typedef struct {
     uint32_t plan_stock;
     uint32_t plan_failed;
     uint32_t cfg_read;
+    uint32_t cfg_write_blocked;
     uint32_t va_target;
     int32_t log_error;
     uint32_t curve_active;
@@ -763,7 +764,8 @@ static void start_cleanup(void)
         }
         return;
     }
-    if (!vcl.file_handle && !vcl.dirty_tone && !vcl.dirty_curve &&
+    if (!vcl.file_handle && !vcl.ui_dir_handle && !vcl.va_saved_valid &&
+        !vcl.dirty_tone && !vcl.dirty_curve &&
         !vcl.dirty_va && !vcl.tone_attempted && !vcl.curve_attempted &&
         !vcl.va_attempted && !vcl.force_restore) {
         vcl.cleanup_needed = 0u;
@@ -774,7 +776,7 @@ static void start_cleanup(void)
     vcl.cleaning = 1u;
     vcl.cleanup_needed = 0u;
     vcl.cleanup_retry = 0u;
-    if (vcl.file_handle)
+    if (vcl.file_handle || vcl.ui_dir_handle)
         vcl.step = VCL_STEP_CLEAN_FILE;
     else
         vcl.step = VCL_STEP_CLEAN_RESTORE;
@@ -974,6 +976,11 @@ static int compile_curve_plan(void)
     vcl.va = va_snapshot();
     vcl.va_active = monitor && lut_ok ? 1u : 0u;
     if (monitor && lut_ok) {
+        /* Never take over View Assist without a known value to restore. */
+        if (!vcl.va_read_ok) {
+            vcl.log_error = VCL_LOG_ERR_TONE;
+            return 0;
+        }
         uint32_t kind = vcl.cfg_valid
             ? ((vcl.cfg_state.flags >> vcl.requested_type) & 1u)
             : (vcl.requested_type == VCL_LOG_LOG3G10 ? 1u : 0u);
@@ -1356,11 +1363,13 @@ static void apply_lut_file_index(uint32_t idx)
 
 static void apply_lut_selection(uint32_t arg)
 {
-    if (arg >= VCL_LUT3D_SLOTS) {
+    if (arg == VCL_LUT3D_OFF) {
         apply_lut_file_index(UINT32_MAX);
         return;
     }
-    apply_lut_file_index(vcl.ui_page * VCL_LUT3D_SLOTS + arg);
+    uint32_t idx = vcl.ui_page * VCL_LUT3D_SLOTS + arg;
+    if (arg < VCL_LUT3D_SLOTS && idx < active_list_source(vcl.requested_type, 0))
+        apply_lut_file_index(idx);
 }
 
 static void drop_pending_lut(void)
@@ -1486,6 +1495,8 @@ static FxResult submit_step(const FxServiceModule *api, uint32_t step)
     case VCL_STEP_CFG_CLOSE:
     case VCL_STEP_LUT_CLOSE:
     case VCL_STEP_CLEAN_FILE:
+        if (step == VCL_STEP_CLEAN_FILE && !vcl.file_handle)
+            return submit_dir_close(api);
         return submit_file_call(api, FX_FILE_CLOSE);
     case VCL_STEP_CFG_MIGRATE:
         return submit_cfg_migrate(api);
@@ -1509,6 +1520,9 @@ static FxResult submit_step(const FxServiceModule *api, uint32_t step)
         return fx_sdk_z63_video_log_display_clear(&vcl.client, api,
                                                   vcl.display_binding);
     case VCL_STEP_SET_VA:
+        /* The write can succeed even when its readback is lost. */
+        vcl.va_read_ok = 0u;
+        /* fall through */
     case VCL_STEP_CLEAN_VA:
         return fx_sdk_z63_video_tone_set(&vcl.client, api, vcl.tone_binding,
                                          FX_Z63_TONE_KEY_VIEW_ASSIST,
@@ -1758,7 +1772,9 @@ static void handle_ui_command(const FxServiceModule *api,
         }
         break;
     case FX_Z63_VIDEO_COLOR_UI_SELECT_LUT:
-        if (vcl.requested_type >= VCL_LOG_COUNT)
+        if (vcl.requested_type >= VCL_LOG_COUNT || arg > VCL_LUT3D_OFF ||
+            (arg != VCL_LUT3D_OFF && vcl.ui_page * VCL_LUT3D_SLOTS + arg >=
+             active_list_source(vcl.requested_type, 0)))
             break;
         if (!vcl.cfg_read) {
             vcl.ui_select_lut_pending = 1u;
@@ -1946,6 +1962,14 @@ static void menu_lost_gate(const FxServiceModule *api)
     gate_off_cleanup(api);
 }
 
+/* Current menu2 reports 1 for a press. Older Ports echoed the control. */
+static int menu_event_matches(const FxZ63Menu2Event *event, uint32_t handle,
+                              uint32_t control)
+{
+    return handle && event->handle == handle && !event->reserved &&
+           (event->event == 1u || event->event == control);
+}
+
 static void handle_menu_reply(const FxServiceModule *api,
                               FxServiceReply *reply)
 {
@@ -2056,8 +2080,8 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.step = VCL_STEP_IDLE;
             break;
         }
-        if (taken == FX_OK && event.handle == vcl.menu_handle &&
-            event.event == FX_Z63_MENU2_CONTROL_CHOICE &&
+        if (taken == FX_OK && menu_event_matches(&event, vcl.menu_handle,
+                                                 FX_Z63_MENU2_CONTROL_CHOICE) &&
             event.value < VCL_LOG_COUNT) {
             ++vcl.diag_m2_ev;
             vcl.diag_last_cmd = (1u << 28) | ((event.event & 0xfffu) << 16) |
@@ -2094,8 +2118,8 @@ static void handle_menu_reply(const FxServiceModule *api,
     case VCL_MENU_EVENT_VA: {
         FxZ63Menu2Event event;
         FxResult taken = fx_sdk_z63_menu2_take_event(reply, &event);
-        if (taken == FX_OK && event.handle == vcl.menu_va_handle &&
-            event.event == FX_Z63_MENU2_CONTROL_CHOICE &&
+        if (taken == FX_OK && menu_event_matches(&event, vcl.menu_va_handle,
+                                                 FX_Z63_MENU2_CONTROL_CHOICE) &&
             event.value < VCL_VA_MODE_COUNT) {
             FxZ63VideoColorCommand cmd = {
                 FX_Z63_VIDEO_COLOR_UI_ROUTE, event.value, 0u, 0u
@@ -2187,41 +2211,33 @@ static void handle_menu_reply(const FxServiceModule *api,
         FxResult taken = fx_sdk_z63_menu2_take_event(reply, &event);
         uint32_t which = vcl.menu_sub_active;
         if (taken == FX_OK && which < VCL_SUB_COUNT &&
-            event.handle == vcl.menu_sub_handles[which]) {
+            menu_event_matches(&event, vcl.menu_sub_handles[which],
+                               which == VCL_SUB_FILE ? FX_Z63_MENU2_CONTROL_LIST :
+                                                        FX_Z63_MENU2_CONTROL_CHOICE)) {
             FxZ63VideoColorCommand cmd = {0u, 0u, 0u, 0u};
-            if (which != VCL_SUB_FILE)
-                gate_ask();
-            if (which == VCL_SUB_FILE &&
-                event.event == FX_Z63_MENU2_CONTROL_LIST) {
-                choose_lut_file(event.value == 0u ? UINT32_MAX : (event.value - 1u));
-            } else if (which == VCL_SUB_STRENGTH &&
-                       event.event == FX_Z63_MENU2_CONTROL_CHOICE &&
-                       event.value < 4u) {
+            cmd.arg0 = event.value;
+            if (which == VCL_SUB_FILE) {
+                if (event.value < FX_Z63_MENU2_LIST_MAX &&
+                    event.value <= active_list_source(vcl.requested_type, 0)) {
+                    choose_lut_file(event.value ? event.value - 1u : UINT32_MAX);
+                } else {
+                    vcl.menu_file_list_dirty = 1u;
+                    vcl.menu_file_list_offset = 0u;
+                }
+            } else if (which == VCL_SUB_STRENGTH && event.value < 4u) {
                 cmd.op = FX_Z63_VIDEO_COLOR_UI_STRENGTH;
                 cmd.arg0 = vcl_menu_idx_to_strength(event.value);
-                handle_ui_command(api, &cmd);
-                vcl.menu_sub_upd_mask |= 1u << which;
-            } else if (which == VCL_SUB_KIND &&
-                       event.event == FX_Z63_MENU2_CONTROL_CHOICE &&
-                       event.value < 2u) {
+            } else if (which == VCL_SUB_KIND && event.value < 2u) {
                 cmd.op = FX_Z63_VIDEO_COLOR_UI_KIND;
-                cmd.arg0 = event.value;
-                handle_ui_command(api, &cmd);
-                vcl.menu_sub_upd_mask |= 1u << which;
-            } else if (which == VCL_SUB_ROUTE &&
-                       event.event == FX_Z63_MENU2_CONTROL_CHOICE &&
-                       event.value < VCL_VA_MODE_COUNT) {
+            } else if (which == VCL_SUB_ROUTE && event.value < VCL_VA_MODE_COUNT) {
                 cmd.op = FX_Z63_VIDEO_COLOR_UI_ROUTE;
-                cmd.arg0 = event.value;
-                handle_ui_command(api, &cmd);
-                vcl.menu_sub_upd_mask |= 1u << which;
                 vcl.menu_va_value = event.value;
                 vcl.menu_va_update_pending = 1u;
-            } else if (which == VCL_SUB_PHOTO &&
-                       event.event == FX_Z63_MENU2_CONTROL_CHOICE &&
-                       event.value < 2u) {
+            } else if (which == VCL_SUB_PHOTO && event.value < 2u) {
                 cmd.op = FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG;
-                cmd.arg0 = event.value;
+            }
+            if (cmd.op) {
+                gate_ask();
                 handle_ui_command(api, &cmd);
                 vcl.menu_sub_upd_mask |= 1u << which;
             }
@@ -2289,8 +2305,11 @@ static void handle_menu_reply(const FxServiceModule *api,
         }
         break;
     case VCL_MENU_RESYNC:
-        if (result == FX_OK && reply->value[0] <= 1u)
-            vcl.legacy_gate_on = (uint32_t)reply->value[0];
+        vcl.gate_set_pending = 0u;
+        if (result == FX_OK && reply->value[0] == 1u)
+            vcl.legacy_gate_on = 1u;
+        else
+            gate_off_cleanup(api);
         vcl.menu_value =
             vcl.legacy_gate_on && vcl.requested_type < VCL_LOG_COUNT
                 ? vcl.requested_type
@@ -2817,7 +2836,8 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     }
     case VCL_STEP_GET_VA: {
         FxZ63VideoToneState state;
-        if (fx_sdk_z63_video_tone_take_state(reply, &state) == FX_OK) {
+        if (fx_sdk_z63_video_tone_take_state(reply, &state) == FX_OK &&
+            state.value <= VCL_VA_ON) {
             vcl.va_mode = state.value;
             vcl.va_read_ok = 1u;
         } else {
@@ -2834,6 +2854,9 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         break;
     }
     case VCL_STEP_CFG_OPEN:
+        /* Only an explicit missing file or a decoded record permits saving. */
+        vcl.cfg_write_blocked = result != FX_EMPTY;
+        vcl.cfg_migrate = 0u;
         if (result == FX_OK && reply->value[0]) {
             vcl.file_handle = reply->value[0];
             vcl.file_kind = VCL_FILE_CFG;
@@ -2872,7 +2895,8 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                                &legacy) == 1 &&
             /* An old file names one LUT for the Log chosen at the time. Do not
              * file it under another Log just to fill the menu. */
-            !(legacy && vcl.cfg_only && !vcl.ui_save_wanted)) {
+            !(legacy == 1 && vcl.cfg_only && !vcl.ui_save_wanted)) {
+            vcl.cfg_write_blocked = 0u;
             vcl.cfg_valid = 1u;
             vcl.cfg_legacy = legacy ? (uint32_t)legacy : 0u;
             vcl.cfg_migrate = legacy && vcl.config_binding ? 1u : 0u;
@@ -2891,6 +2915,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         break;
     }
     case VCL_STEP_CFG_CLOSE:
+        if (result == FX_BUSY || result == FX_INTERRUPTED)
+            break;
+        if (result != FX_OK) {
+            vcl.cfg_write_blocked = 1u;
+            vcl.cfg_migrate = 0u;
+        }
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;
         vcl.cfg_read = 1u;
@@ -2991,6 +3021,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         }
         break;
     case VCL_STEP_LUT_CLOSE:
+        if (result == FX_BUSY || result == FX_INTERRUPTED)
+            break;
+        if (result != FX_OK) {
+            vcl.lut_failed = 1u;
+            vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
+        }
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;
         vcl.lut_ready = 0u;
@@ -3090,7 +3126,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 vcl.step = VCL_STEP_STATUS_AFTER;
             } else if (vcl.has_va) {
                 if (!vcl.va_saved_valid) {
-                    vcl.va_saved = vcl.va_read_ok ? vcl.va_mode : 0u;
+                vcl.va_saved = vcl.va_mode;
                     vcl.va_saved_valid = 1u;
                 }
                 vcl.va_target = VCL_VA_ON;
@@ -3181,11 +3217,13 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         vcl.ui_dirty = 1u;
         break;
     case VCL_STEP_CLEAN_FILE:
-        if (cleanup_should_retry(api, result, VCL_LOG_ERR_RESTORE))
+        if (result != FX_STALE && cleanup_should_retry(api, result, VCL_LOG_ERR_RESTORE))
             break;
+        if (!vcl.file_handle)
+            vcl.ui_dir_handle = 0u;
         vcl.file_handle = 0u;
         vcl.file_kind = VCL_FILE_NONE;
-        vcl.step = VCL_STEP_CLEAN_RESTORE;
+        vcl.step = vcl.ui_dir_handle ? VCL_STEP_CLEAN_FILE : VCL_STEP_CLEAN_RESTORE;
         break;
     case VCL_STEP_CLEAN_RESTORE:
         if (cleanup_should_retry(api, result, VCL_LOG_ERR_RESTORE))
@@ -3214,7 +3252,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     case VCL_STEP_CLEAN_DISPLAY:
         if (cleanup_should_retry(api, result, VCL_LOG_ERR_RESTORE))
             break;
-        if (vcl.va_owned && vcl.va_saved_valid &&
+        if (vcl.va_saved_valid &&
             (!vcl.va_read_ok || vcl.va_mode != vcl.va_saved)) {
             vcl.va_target = vcl.va_saved;
             vcl.step = VCL_STEP_CLEAN_VA;
@@ -3222,14 +3260,23 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.step = VCL_STEP_CLEAN_DONE;
         }
         break;
-    case VCL_STEP_CLEAN_VA:
-        if (cleanup_should_retry(api, result, VCL_LOG_ERR_TONE))
+    case VCL_STEP_CLEAN_VA: {
+        FxZ63VideoToneState state;
+        if (result == FX_OK &&
+            (fx_sdk_z63_video_tone_take_state(reply, &state) != FX_OK ||
+             state.value != vcl.va_target))
+            result = FX_INTEGRITY;
+        if (cleanup_should_retry(api, result == FX_STATE ? FX_INTEGRITY : result,
+                                 VCL_LOG_ERR_TONE))
             break;
+        vcl.va_mode = vcl.va_target;
+        vcl.va_read_ok = result == FX_OK;
         vcl.va_owned = 0u;
         vcl.va_saved_valid = 0u;
         vcl.va_attempted = 0u;
         vcl.step = VCL_STEP_CLEAN_DONE;
         break;
+    }
     case VCL_STEP_GET_STOCK_FILE_TYPE: {
         FxZ63VideoToneState state;
         int ok = fx_sdk_z63_video_tone_take_state(reply, &state) == FX_OK;
@@ -3274,27 +3321,17 @@ static int submit_cleanup_requests(const FxServiceModule *api)
     for (uint32_t guard = 0u; guard < 8u; ++guard) {
         switch (vcl.step) {
         case VCL_STEP_CLEAN_FILE:
-            if (!vcl.file_handle) {
+            if (!vcl.file_handle && !vcl.ui_dir_handle) {
                 vcl.step = VCL_STEP_CLEAN_RESTORE;
                 continue;
             }
-            vcl.cleanup_retry = 0u;
-            return submit_step(api, vcl.step) == FX_OK;
+            /* fall through */
         case VCL_STEP_CLEAN_RESTORE:
-            vcl.cleanup_retry = 0u;
-            return submit_step(api, vcl.step) == FX_OK;
         case VCL_STEP_CLEAN_PHOTO:
-            vcl.cleanup_retry = 0u;
-            return submit_step(api, vcl.step) == FX_OK;
         case VCL_STEP_CLEAN_DISPLAY:
-            vcl.cleanup_retry = 0u;
-            return submit_step(api, vcl.step) == FX_OK;
         case VCL_STEP_CLEAN_VA:
-            vcl.cleanup_retry = 0u;
-            return submit_step(api, vcl.step) == FX_OK;
         case VCL_STEP_GET_STOCK_FILE_TYPE:
         case VCL_STEP_SET_STOCK_TONE:
-            vcl.cleanup_retry = 0u;
             return submit_step(api, vcl.step) == FX_OK;
         default:
             return 0;
@@ -3314,8 +3351,13 @@ static void finish_cleanup(void)
     vcl.force_restore = 0u;
     vcl.cleaning = 0u;
     vcl.curve_active = 0u;
-    vcl.va_owned = 0u;
-    vcl.va_saved_valid = 0u;
+    /* A custom Log reapply deliberately skips CLEAN_DISPLAY and CLEAN_VA.
+     * Keep the original camera setting until the override is withdrawn. */
+    if (vcl.stopping || !vcl.legacy_gate_on || !vcl.cycle_requested ||
+        vcl.requested_type == VCL_LOG_NLOG || vcl.gate_off_after_cleanup) {
+        vcl.va_owned = 0u;
+        vcl.va_saved_valid = 0u;
+    }
     vcl.applied_type = VCL_LOG_NLOG;
     vcl.lut_ready = 0u;
     vcl.lut_load_pending = 0u;
@@ -3440,14 +3482,19 @@ int fenestra_module_entry(const FxModuleServices *base)
         reset_runtime(api);
     ++vcl.diag_loops;
 
-    if (api->event == FX_EVENT_STOP) {
+    int first_stop = api->event == FX_EVENT_STOP && !vcl.stopping;
+    if (first_stop) {
         vcl.stopping = 1u;
         vcl.armed = 0u;
         vcl.cleanup_needed = 1u;
-    } else if (api->event == FX_EVENT_ACTION) {
-        uint32_t wanted = api->event_value < VCL_LOG_COUNT ?
-            api->event_value : VCL_LOG_NLOG;
-        (void)accept_log_choice(wanted);
+        vcl.cleanup_retry_at = 0u;
+        vcl.stock_tone_pending = 0u;
+        if (vcl.step == VCL_STEP_STAGE_CURVE || vcl.step == VCL_STEP_STAGE_VA ||
+            vcl.step == VCL_STEP_COMMIT || vcl.step == VCL_STEP_APPLY_RESTORE)
+            vcl.force_restore = 1u;
+    } else if (!vcl.stopping && api->event == FX_EVENT_ACTION &&
+               api->event_value < VCL_LOG_COUNT) {
+        (void)accept_log_choice(api->event_value);
     }
     if (vcl.stopped)
         return 0;
@@ -3455,8 +3502,27 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (vcl.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&vcl.client, api, &reply);
-        if (taken == FX_BUSY)
+        if (taken == FX_BUSY && !first_stop)
             return 0;
+        if (first_stop && !vcl.cleaning) {
+            /* The worker may discard the last reply before sending STOP.
+             * Retain newly opened handles, but never chain another read,
+             * menu choice or apply request during shutdown. */
+            vcl.client.pending = 0u;
+            if (taken == FX_OK && reply.result == FX_OK) {
+                if (vcl.step == VCL_STEP_CFG_OPEN || vcl.step == VCL_STEP_LUT_OPEN)
+                    vcl.file_handle = reply.value[0];
+                else if (vcl.step == VCL_STEP_CFG_CLOSE || vcl.step == VCL_STEP_LUT_CLOSE)
+                    vcl.file_handle = 0u;
+                else if (vcl.step == VCL_STEP_DIR_OPEN)
+                    vcl.ui_dir_handle = reply.value[0];
+                else if (vcl.step == VCL_STEP_DIR_CLOSE)
+                    vcl.ui_dir_handle = 0u;
+            }
+            start_cleanup();
+            (void)run_cleanup(api);
+            return 0;
+        }
         if (taken != FX_OK) {
             vcl.client.pending = 0u;
             if (vcl.step == VCL_STEP_UI_WAIT) {
@@ -3627,7 +3693,11 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (vcl.ui_save_wanted && vcl.legacy_gate_on &&
         (vcl.cfg_valid || vcl.cfg_read) &&
         api->time_ms >= vcl.ui_save_retry_at) {
-        if (submit_ui_phase(api, VCL_UI_PHASE_CFG_WRITE) == FX_OK) {
+        if (vcl.cfg_write_blocked) {
+            vcl.ui_save_wanted = 0u;
+            vcl.ui_lut_error = VCL_LUT3D_ERR_SAVE;
+            vcl.ui_dirty = 1u;
+        } else if (submit_ui_phase(api, VCL_UI_PHASE_CFG_WRITE) == FX_OK) {
             vcl.ui_phase = VCL_UI_PHASE_CFG_WRITE;
             vcl.step = VCL_STEP_UI_WAIT;
         } else {

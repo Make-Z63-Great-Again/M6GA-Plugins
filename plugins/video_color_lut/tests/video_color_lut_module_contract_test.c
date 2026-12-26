@@ -40,6 +40,7 @@ static uint32_t color_generation = 1u;
 static uint32_t tone_generation = 1u;
 static uint32_t color_committed;
 static uint32_t cfg_present;
+static uint32_t cfg_short;
 static uint32_t cfg_legacy_v1;
 static uint32_t lut_present;
 static uint32_t dir_has_red;
@@ -132,6 +133,7 @@ static void reset_module(void)
     tone_generation = 1u;
     color_committed = 0u;
     cfg_present = 0u;
+    cfg_short = 0u;
     cfg_legacy_v1 = 0u;
     lut_present = 0u;
     dir_has_red = 0u;
@@ -583,7 +585,7 @@ static void respond(const FxServiceRequest *request)
                 ++file_open_calls;
                 memcpy(opened_file, file.name, sizeof(opened_file));
                 if (text_eq(file.name, "LUT.CFG")) {
-                    reply.result = cfg_present ? FX_OK : FX_IO;
+                reply.result = cfg_present ? FX_OK : FX_EMPTY;
                     reply.value[0] = cfg_present ? CFG_HANDLE : 0u;
                 } else if (text_eq(file.name, "LUTS\\LOG3G10\\red.cube")) {
                     reply.result = lut_present && lut_data_len ? FX_OK : FX_IO;
@@ -599,7 +601,7 @@ static void respond(const FxServiceRequest *request)
                     fill_cfg();
                     memcpy(reply.data, exchange.reply.data,
                            exchange.reply.bytes);
-                    reply.bytes = exchange.reply.bytes;
+                reply.bytes = exchange.reply.bytes - cfg_short;
                     reply.result = FX_OK;
                 } else if (file.handle == LUT_HANDLE) {
                     uint32_t left = lut_data_len - lut_pos;
@@ -707,6 +709,19 @@ int main(void)
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
     check(curve_stage_calls == 0u && commit_calls == 0u,
           "gate-off ignores a Log selection command");
+    check(fake_menu_press(&menu, "videocol.route", VCL_VA_MODE_COUNT), "route row");
+    drive(100u);
+    check(!menu.press_ready && !gate_set_calls && !config_write_calls,
+          "invalid route cannot turn on the plugin");
+    check(fake_menu_press(&menu, "videocol.file", 1u), "file row");
+    drive(100u);
+    check(!menu.press_ready && !gate_set_calls && !config_write_calls,
+          "an empty list has no first file and cannot enable the plugin");
+    check(fake_menu_press(&menu, "videocol.log", VCL_LOG_SLOG3), "Log row");
+    menu.press_kind = 1u; /* z63_menu_ui.c sends the same event for every row. */
+    drive(120u);
+    check(gate_on && published_view.log_type == VCL_LOG_SLOG3 && color_committed,
+          "generic menu event applies the selected Log");
 
     reset_module();
     gate_on = 1u;
@@ -862,6 +877,8 @@ int main(void)
     boot_ready();
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
     restores_before = restore_calls;
+    /* The worker can clear a just-dispatched reply on the first STOP. */
+    memset(&exchange.reply, 0, sizeof(exchange.reply));
     api.event = FX_EVENT_STOP;
     api.event_value = 0u;
     {
@@ -961,6 +978,20 @@ int main(void)
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_PHOTO_LOG, 1u);
     check(last_photo.enable == 1u && native_va == VCL_VA_ON,
           "still-photo Log with a monitor LUT turns View Assist on first");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_STRENGTH, VCL_LUT3D_STRENGTH_75);
+    check(native_va == VCL_VA_ON, "reapplying retains View Assist");
+    gate_on = 0u;
+    drive(120u);
+    check(native_va == VCL_VA_OFF, "disable restores View Assist across reapply");
+
+    reset_module();
+    gate_on = app_ready = cfg_present = cfg_short = 1u;
+    memcpy(disk_cfg.names[VCL_LOG_SLOG3], "keep.cube", 10u);
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_STRENGTH, VCL_LUT3D_STRENGTH_75);
+    check(!config_write_calls && file_close_calls > 0u &&
+          text_eq(disk_cfg.names[VCL_LOG_SLOG3], "keep.cube"),
+          "a short config read cannot authorize overwriting the other Log choices");
 
     reset_module();
     gate_on = 1u;
@@ -973,6 +1004,9 @@ int main(void)
     check(config_write_calls == 1u &&
           text_eq(disk_cfg.names[VCL_LOG_NLOG], "red.cube"),
           "a shorter file name replaces a longer one in LUT.CFG");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, UINT32_MAX);
+    check(config_write_calls == 1u && text_eq(disk_cfg.names[VCL_LOG_NLOG], "red.cube"),
+          "invalid UI slot is not the explicit Off choice");
 
     /* N-RAW has no Log mode, so no apply cycle runs. The menu still shows what
      * LUT.CFG holds, and a choice is kept without losing the rest of it. */
