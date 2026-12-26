@@ -795,6 +795,22 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
+    static const char *const k_help_zh[] = {
+        "选择照片套用的 3D LUT 风格。",
+        "调节当前照片风格的效果强弱。",
+        "选择柔焦或镜头光效处理。",
+        "选择直出照片的预设影像风格。",
+        "调节噪点或通透度效果。",
+        "显示照片风格与处理当前状态。"
+    };
+    static const char *const k_help_en[] = {
+        "Pick 3D LUT photo look.",
+        "Adjust look intensity.",
+        "Choose lens soft-focus FX.",
+        "Select photo film style.",
+        "Adjust grain or haze look.",
+        "Photo look engine status."
+    };
     static const FxhConfig c = {
         .id = "photo_look",
         .body = body,
@@ -803,6 +819,8 @@ int fenestra_module_entry(const FxModuleServices *base)
         .place = FXH_PLACE_NATIVE_PHOTO_TONE,
         .title = "照片风格",
         .title_en = "Photo look",
+        .help_zh = "套用预设色调、3D LUT 与柔焦。", .help_en = "Apply color looks & 3D LUT.",
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);
 }

@@ -73,12 +73,21 @@
         "control": "choice"
       },
       {
+        "place": "native_video_tone",
+        "path_zh": "视频拍摄菜单 › 色调模式 › LUT 设置",
+        "path_en": "Video Recording Menu > Tone Mode > LUT Settings",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage",
+        "note_zh": "包含 3D LUT 文件、强度、类型、路线与照片联动 5 个子项"
+      },
+      {
         "place": "native_monitor_assist",
         "path_zh": "自定义设定菜单 › 监看 › 视图辅助",
         "path_en": "Custom Settings > Monitor > View Assist",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage"
+        "control": "choice"
       }
     ]
   }

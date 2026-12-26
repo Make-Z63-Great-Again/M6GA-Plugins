@@ -276,7 +276,24 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
-    static const FxhConfig c = {.id = "recfx", .body = body, .rows = 5u, .status_rows = 1u << 4, .place = FXH_PLACE_NATIVE_SOUND_ROW,
-                                .title = "录音处理", .title_en = "Recorded sound"};
+    static const char *const k_help_zh[] = {
+        "选择录音的左右声道映射方式。",
+        "开启低切滤波减少风噪与低频轰鸣。",
+        "调节录音的输入音量增益大小。",
+        "开启固定频率陷波降低机身底噪。",
+        "显示录音处理服务当前状态。"
+    };
+    static const char *const k_help_en[] = {
+        "Select audio channel mode.",
+        "Reduce wind & low rumble.",
+        "Adjust recording gain level.",
+        "Notch out camera noise floor.",
+        "Recording FX status."
+    };
+    static const FxhConfig c = {.id = "recfx", .body = body, .rows = 5u, .status_rows = 1u << 4, .place = FXH_PLACE_NATIVE_PAGE(2u, 0x10Au),
+                                .title = "录音处理", .title_en = "Recorded sound",
+        .help_zh = "调整录音通道、降噪滤波与增益。", .help_en = "Audio channel, filter & gain.",
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+    };
     return fxh_entry(base, &c);
 }

@@ -413,7 +413,9 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
         return;
     switch (idx) {
     case PT_NROW_RAW:
-        *vis = 1u;
+        /* Hide the RAW uncropped row unless the Port wires full-frame RAW. */
+        *vis = ((photo.status.flags & FX_Z63_PT_F_RAW_WIRED) &&
+                (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
         *val = photo.raw_uncropped ? 1u : 0u;
         break;
     case PT_NROW_SDR:
@@ -463,12 +465,20 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
     };
     static const uint16_t k_raw_zh[] = u"RAW 保留完整画幅";
     static const uint16_t k_raw_en[] = u"RAW uncropped";
+    static const uint16_t k_raw_hz[] = u"裁剪构图时仍保存完整画幅 RAW。";
+    static const uint16_t k_raw_he[] = u"Keep full-frame RAW file.";
     static const uint16_t k_sdr_zh[] = u"SDR";
     static const uint16_t k_sdr_en[] = u"SDR";
+    static const uint16_t k_sdr_hz[] = u"选择 SDR 或 HEIF 照片色调模式。";
+    static const uint16_t k_sdr_he[] = u"Pick SDR or HEIF tone.";
     static const uint16_t k_239_zh[] = u"2.39:1 宽幅";
     static const uint16_t k_239_en[] = u"2.39:1 Wide";
+    static const uint16_t k_239_hz[] = u"启用 2.39:1 宽银幕裁剪比例。";
+    static const uint16_t k_239_he[] = u"Use 2.39:1 wide crop.";
     static const uint16_t k_xpan_zh[] = u"65:24 超宽幅";
     static const uint16_t k_xpan_en[] = u"65:24 XPan";
+    static const uint16_t k_xpan_hz[] = u"启用 65:24 超宽全景裁剪比例。";
+    static const uint16_t k_xpan_he[] = u"Use 65:24 panorama crop.";
     uint32_t vis = 0u, val = 0u;
     pt_nrow_desired(idx, &vis, &val);
     FxZ63Menu2Row row = {0};
@@ -485,6 +495,8 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
         row.order = 10;
         pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_raw_zh);
         pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_raw_en);
+        pt_m2_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, k_raw_hz);
+        pt_m2_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, k_raw_he);
         break;
     case PT_NROW_SDR:
         row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE;
@@ -492,6 +504,8 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
         row.order = 10;
         pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_sdr_zh);
         pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_sdr_en);
+        pt_m2_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, k_sdr_hz);
+        pt_m2_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, k_sdr_he);
         photo.heif_note = heif_note();
         sdr_options(row.options, photo.heif_note);
         row.option_count = 2u;
@@ -502,6 +516,8 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
         row.order = 10;
         pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_239_zh);
         pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_239_en);
+        pt_m2_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, k_239_hz);
+        pt_m2_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, k_239_he);
         break;
     case PT_NROW_XPAN:
         row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA;
@@ -509,6 +525,8 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
         row.order = 20;
         pt_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_xpan_zh);
         pt_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_xpan_en);
+        pt_m2_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, k_xpan_hz);
+        pt_m2_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, k_xpan_he);
         break;
     default:
         return 0;

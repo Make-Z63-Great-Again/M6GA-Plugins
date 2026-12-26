@@ -437,11 +437,29 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
+    static const char *const k_help_zh[] = {
+        "循环选择卡内界面配色风格文件。",
+        "独立开关卡内自定义中文字体。",
+        "重新扫描卡内风格与字体文件。",
+        "显示当前界面配色风格应用状态。",
+        "显示当前中文字体加载状态。"
+    };
+    static const char *const k_help_en[] = {
+        "Cycle card UI theme styles.",
+        "Toggle card Chinese font.",
+        "Rescan card themes & fonts.",
+        "UI theme apply status.",
+        "Chinese font load status."
+    };
+    static const char *const k_row_titles[] = { 0, 0, 0, "风格状态", "字体状态" };
     static const FxhConfig config = {
         .id = "theme", .body = body, .rows = 5u,
         .status_rows = (1u << ROW_STATUS) | (1u << ROW_FONT_STATUS),
         .place = FXH_PLACE_NATIVE_SETUP,
         .title = "显示风格", .title_en = "Display style",
+        .help_zh = "切换菜单配色风格与中文字体。", .help_en = "Switch UI theme & CN font.",
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+        .row_titles = k_row_titles,
     };
     return fxh_entry(base, &config);
 }

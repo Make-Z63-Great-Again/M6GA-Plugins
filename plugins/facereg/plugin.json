@@ -39,7 +39,7 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
   "menu": {
-    "id": "facereg.page",
+    "id": "facereg.menu",
     "place": "native_af_row",
     "order": 100,
     "title_zh": "人脸登记",
@@ -60,9 +60,10 @@
         "place": "native_af_row",
         "path_zh": "照片/视频拍摄菜单 › AF 主体侦测 › 人脸登记",
         "path_en": "Shooting Menu > AF Subject Detection > Face Registration",
-        "i_menu_path_zh": "i 菜单 › AF 主体侦测",
-        "i_menu_path_en": "i menu > AF Subject Detection",
-        "control": "subpage"
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage",
+        "note_zh": "2/0x266 仅静态证实为“调用拍摄功能”主体侦测页，尚未证实为实时 i 菜单页"
       }
     ]
   }

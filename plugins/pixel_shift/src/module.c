@@ -14,8 +14,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 40,
     .title_zh = u"像素位移合成",
     .title_en = u"Pixel shift",
-    .help_zh = u"机内直接合并多张像素位移照片。",
-    .help_en = u"Merge pixel shift in camera.",
+    .help_zh = u"当前仅支持只读扫描，合成不可用。",
+    .help_en = u"Scan only; merge unavailable.",
 };
 
 #if defined(FX_FREESTANDING)

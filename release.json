@@ -43,7 +43,7 @@
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle",
-            "note_zh": "仅在单点 AF 且检测到有效主体数据时绘制框线"
+            "note_zh": "当前仍阻塞：待 AF 模式/区域数据采集接线；仅在单点 AF 且检测到有效主体数据时绘制框线"
           }
         ]
       },
@@ -514,8 +514,8 @@
       "card_path": "FENESTRA/PLUGINS/desq.wlm",
       "name_zh": "变形镜头反挤压监看",
       "name_en": "Anamorphic Desqueeze",
-      "description_zh": "使用变形宽银幕镜头时，在监看画面按所选倍率还原正常比例取景。",
-      "description_en": "Restore normal framing proportions on live view when using anamorphic lenses.",
+      "description_zh": "使用变形宽银幕镜头时，仅在后屏实时取景按所选倍率还原画面比例。",
+      "description_en": "Restore anamorphic framing proportions on rear LCD live view only.",
       "category": "display",
       "maintainers": [
         "@Ran-ying"
@@ -539,7 +539,8 @@
             "path_en": "Custom Settings > Monitor > Anamorphic Desqueeze",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "choice"
+            "control": "choice",
+            "note_zh": "仅作用于后屏 LCD 实时取景"
           }
         ]
       },
@@ -598,9 +599,10 @@
             "place": "native_af_row",
             "path_zh": "照片/视频拍摄菜单 › AF 主体侦测 › 人脸登记",
             "path_en": "Shooting Menu > AF Subject Detection > Face Registration",
-            "i_menu_path_zh": "i 菜单 › AF 主体侦测",
-            "i_menu_path_en": "i menu > AF Subject Detection",
-            "control": "subpage"
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage",
+            "note_zh": "2/0x266 仅静态证实为“调用拍摄功能”主体侦测页，尚未证实为实时 i 菜单页"
           }
         ]
       },
@@ -647,8 +649,8 @@
       "card_path": "FENESTRA/PLUGINS/fn3.wlm",
       "name_zh": "Fn3 组合按键",
       "name_en": "Fn3 Custom Button",
-      "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键，扩展机身操作。",
-      "description_en": "Use simultaneous Fn1+Fn2 press as a third customizable function button.",
+      "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键（当前缺机型布局表，暂不可用）。",
+      "description_en": "Use Fn1+Fn2 press as a third custom button (blocked until model layout table is present).",
       "category": "assist",
       "maintainers": [
         "@Ran-ying"
@@ -917,12 +919,13 @@
         "extensions_switch": null,
         "native_menus": [
           {
-            "place": "native_photo_image",
-            "path_zh": "照片拍摄菜单 › 高光测光扩展",
-            "path_en": "Photo Shooting Menu > Highlight Metering Range",
+            "place": "native_page:2:0x007d",
+            "path_zh": "照片拍摄菜单 › 测光 › 高光测光扩展",
+            "path_en": "Photo Shooting Menu > Metering > Highlight Range",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "choice"
+            "control": "subpage",
+            "note_zh": "已从图像区域 2/0x02B 迁至照片测光 2/0x07D（0x8002007D）；视频测光为 2/0x164，0x1B1 为单行编辑器未验证可追加"
           }
         ]
       },
@@ -1047,7 +1050,7 @@
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle",
-            "note_zh": "仅在 N-Log 下激活；档位选择待 Port 补充独立槽位"
+            "note_zh": "仅在 N-Log 下激活；Port 功能码 40/bit39（默认关），四档需插件声明 nlog_nr.level"
           }
         ]
       },
@@ -1238,12 +1241,22 @@
         },
         "native_menus": [
           {
-            "place": "native_photo_image",
-            "path_zh": "照片拍摄菜单 › 照片增强选项",
-            "path_en": "Photo Shooting Menu > Photo Enhance",
+            "place": "native_page:2:0x00b0",
+            "path_zh": "照片拍摄菜单 › 延时视频 › 延时曝光平滑",
+            "path_en": "Photo Shooting Menu > Time-Lapse > Smooth Exposure",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "choice"
+            "control": "choice",
+            "note_zh": "已迁至延时视频 2/0x0B0（0x800200B0）；Port 配置读写待补齐"
+          },
+          {
+            "place": "native_page:2:0x009f",
+            "path_zh": "照片拍摄菜单 › 间隔拍摄 › 长曝结束时间",
+            "path_en": "Photo Shooting Menu > Interval Timer > Long-Exp. End",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "已迁至间隔拍摄 2/0x09F（0x8002009F）；Port 配置读写待补齐"
           }
         ]
       },
@@ -1385,7 +1398,8 @@
             "path_en": "Photo Shooting Menu > Image Quality",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "choice"
+            "control": "choice",
+            "note_zh": "RAW 保留完整画幅行仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（当前未置位，默认隐藏）"
           },
           {
             "place": "native_photo_tone",
@@ -1440,8 +1454,8 @@
       "card_path": "FENESTRA/PLUGINS/pixshift.wlm",
       "name_zh": "机内像素位移合成",
       "name_en": "In-Camera Pixel Shift Merge",
-      "description_zh": "直接在相机内合并多张像素位移照片，无需电脑即可生成高分辨率成片。",
-      "description_en": "Merge multi-shot pixel-shift frames directly in camera without a computer.",
+      "description_zh": "扫描像素位移照片分组；当前底座仅提供只读扫描，机内合成暂不可用。",
+      "description_en": "Scan pixel-shift frame groups; read-only for now, merge is unavailable.",
       "category": "photo",
       "maintainers": [
         "@Ran-ying"
@@ -1459,7 +1473,7 @@
       "menus": {
         "extensions_switch": {
           "place": "cat_photo",
-          "path_zh": "设定 › 扩展功能 › 照片功能 › 像素变化合成",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › 像素位移合成",
           "path_en": "Setup > Extensions > Photo > Pixel Shift",
           "control": "toggle"
         },
@@ -1588,13 +1602,13 @@
         "extensions_switch": null,
         "native_menus": [
           {
-            "place": "native_photo_image",
+            "place": "native_page:2:0x002e",
             "path_zh": "照片拍摄菜单 › 图像品质 › RAW 预拍摄",
             "path_en": "Photo Shooting Menu > Image Quality > RAW Pre-Capture",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
             "control": "toggle",
-            "note_zh": "i 菜单双端同步待 Port 补充照片图像品质 i 菜单投影"
+            "note_zh": "已从图像区域 2/0x02B 迁至图像品质 2/0x02E（0x8002002E）；Port 使用功能码 39/bit38（默认关）"
           }
         ]
       },
@@ -1655,12 +1669,13 @@
         "extensions_switch": null,
         "native_menus": [
           {
-            "place": "native_sound_row",
-            "path_zh": "设定菜单 › 相机声音 › 录音处理",
-            "path_en": "Setup Menu > Camera Sounds > Recording FX",
+            "place": "native_page:2:0x010a",
+            "path_zh": "视频拍摄菜单 › 录音处理",
+            "path_en": "Video Recording Menu > Recording FX",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "subpage"
+            "control": "subpage",
+            "note_zh": "已从相机声音 2/0x2EF 迁至视频根页 2/0x10A（0x8002010A）；需 Port c0d4b873/08d0367a 支持"
           }
         ]
       },
@@ -1695,7 +1710,7 @@
       "card_path": "FENESTRA/PLUGINS/safefmt.wlm",
       "name_zh": "格式化保护插件",
       "name_en": "Safe Format Guard",
-      "description_zh": "格式化存储卡时保留 FENESTRA 插件目录，照片和视频仍按原厂流程清除。",
+      "description_zh": "格式化存储卡时保留 FENESTRA 插件目录（与底座共用真实开关状态），照片和视频仍会清除。",
       "description_en": "Preserve the FENESTRA plugin folder when formatting the memory card; photos and videos are still erased.",
       "category": "system",
       "maintainers": [
@@ -1936,12 +1951,21 @@
             "control": "choice"
           },
           {
+            "place": "native_video_tone",
+            "path_zh": "视频拍摄菜单 › 色调模式 › LUT 设置",
+            "path_en": "Video Recording Menu > Tone Mode > LUT Settings",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage",
+            "note_zh": "包含 3D LUT 文件、强度、类型、路线与照片联动 5 个子项"
+          },
+          {
             "place": "native_monitor_assist",
             "path_zh": "自定义设定菜单 › 监看 › 视图辅助",
             "path_en": "Custom Settings > Monitor > View Assist",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "subpage"
+            "control": "choice"
           }
         ]
       },
@@ -2063,7 +2087,7 @@
             "path_en": "Video Recording Menu > Video Direction",
             "i_menu_path_zh": null,
             "i_menu_path_en": null,
-            "control": "choice"
+            "control": "subpage"
           }
         ]
       },

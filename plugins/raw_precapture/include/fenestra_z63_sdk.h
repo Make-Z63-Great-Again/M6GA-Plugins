@@ -57,6 +57,11 @@ enum {
     FX_Z63_MENU_PLACE_CAT_DEBUG,
     FX_Z63_MENU_PLACE_COUNT
 };
+#define FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG 0x80000000u
+#define FX_Z63_MENU_PLACE_NATIVE_PAGE(group, page_id) \
+    (FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG | (((uint32_t)(group) & 0xFFu) << 16) | ((uint32_t)(page_id) & 0xFFFFu))
+#define FX_Z63_MENU_PLACE_IS_NATIVE_PAGE(place) \
+    (((uint32_t)(place) & 0xFF000000u) == FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG)
 enum {
     FX_Z63_MENU2_CONTROL_TOGGLE = 1u,
     FX_Z63_MENU2_CONTROL_CHOICE,

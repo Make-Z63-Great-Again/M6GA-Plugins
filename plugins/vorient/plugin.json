@@ -39,7 +39,7 @@
   "user_stack_bytes": 8192,
   "optimize": "z",
   "menu": {
-    "id": "vorient.page",
+    "id": "vorient.menu",
     "place": "native_video_extra",
     "order": 100,
     "title_zh": "视频方向数据",
@@ -62,7 +62,7 @@
         "path_en": "Video Recording Menu > Video Direction",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "subpage"
       }
     ]
   }

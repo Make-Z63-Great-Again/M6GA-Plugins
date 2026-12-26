@@ -73,7 +73,8 @@
         "path_en": "Photo Shooting Menu > Image Quality",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "choice",
+        "note_zh": "RAW 保留完整画幅行仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（当前未置位，默认隐藏）"
       },
       {
         "place": "native_photo_tone",

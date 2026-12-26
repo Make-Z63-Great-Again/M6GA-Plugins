@@ -105,6 +105,14 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
+    static const char *const k_help_zh[] = {
+        "选择自动或固定视频方向标记。",
+        "显示方向标记状态与当前姿态。"
+    };
+    static const char *const k_help_en[] = {
+        "Pick auto or fixed rotation.",
+        "Orientation & posture state."
+    };
     static const FxhConfig c = {
         .id = "vorient",
         .body = body,
@@ -112,7 +120,9 @@ int fenestra_module_entry(const FxModuleServices *base)
         .status_rows = 1u << 1,
         .place = FXH_PLACE_NATIVE_VIDEO_EXTRA,
         .title = "视频方向数据",
-        .title_en = "Video direction"
+        .title_en = "Video direction",
+        .help_zh = "给竖拍视频写入旋转方向标记。", .help_en = "Tag vertical video rotation.",
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);
 }

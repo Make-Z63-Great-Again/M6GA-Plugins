@@ -77,8 +77,8 @@ static int queue_ui_page(const FxServiceModule *api) {
     row.order = 30;
     copy_u16_d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_zh);
     copy_u16_d(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_en);
-    copy_u16_d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"变形宽银幕镜头按倍率还原正常取景比例。");
-    copy_u16_d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Desqueeze anamorphic view.");
+    copy_u16_d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"后屏实时取景按倍率还原变形画面比例。");
+    copy_u16_d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"LCD live view desqueeze only.");
     desq_fill_opts(row.options);
     row.option_count = FX_Z63_MENU2_OPTIONS;
     row.value = desq_ratio_to_idx(desq.gate_on ? desq.requested_ratio : FX_Z63_DESQ_OFF);

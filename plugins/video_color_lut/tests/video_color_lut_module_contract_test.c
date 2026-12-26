@@ -1115,14 +1115,15 @@ int main(void)
     /* One row the menu does not take must not keep the rest from working. */
     {
         static const char *const ids[] = {"videocol.log", "videocol.va",
-                                          "videocol.route"};
-        for (uint32_t i = 0u; i < 3u; ++i) {
+                                          "videocol.lut", "videocol.route"};
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            uint32_t seen = 0u;
             reset_module();
             menu.refuse_id = ids[i];
             gate_on = 1u;
             app_ready = 1u;
             boot_ready();
-            check(menu.refused >= 1u && menu.live_count == 6u &&
+            check(menu.refused >= 1u && menu.live_count == 7u &&
                   !fake_menu_handle(&menu, ids[i]),
                   "all rows but the refused one are there");
             deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
@@ -1138,8 +1139,13 @@ int main(void)
                   "another row still works");
             menu.refuse_id = NULL;
             drive(200u);
-            check(fake_menu_handle(&menu, ids[i]) != 0u,
-                  "the refused row is tried again");
+            drive(200u);
+            for (uint32_t j = 0u; j < menu.count; ++j)
+                if (menu.live[j] && strcmp(menu.row[j].id, ids[i]) == 0)
+                    ++seen;
+            check(fake_menu_handle(&menu, ids[i]) != 0u &&
+                  menu.live_count == 8u && seen == 1u,
+                  "the refused row is tried again and registered once");
         }
     }
 

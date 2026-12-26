@@ -630,7 +630,28 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
+    static const char *const k_help_zh[] = {
+        "开启后合影时优先对焦登记人物。",
+        "登记当前取景画面中的人物面部。",
+        "选择要优先或编辑的已登记人物。",
+        "删除所选人物的登记数据。",
+        "采集当前人物的额外参考样张。",
+        "在取景画面显示人脸识别调试信息。",
+        "显示人脸登记与服务当前状态。"
+    };
+    static const char *const k_help_en[] = {
+        "Prioritize registered faces.",
+        "Register face in live view.",
+        "Pick registered face target.",
+        "Delete selected face entry.",
+        "Capture extra face sample.",
+        "Show face debug overlay.",
+        "Face registry status."
+    };
     static const FxhConfig c = {.id = "facereg", .body = body, .rows = ROWS, .status_rows = 1u << ROW_STATE, .place = FXH_PLACE_NATIVE_AF_ROW,
-                                .title = "人脸登记", .title_en = "Face registration"};
+                                .title = "人脸登记", .title_en = "Face registration",
+        .help_zh = "登记常拍人脸并优先对焦跟踪。", .help_en = "Register & prioritize faces.",
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+    };
     return fxh_entry(base, &c);
 }

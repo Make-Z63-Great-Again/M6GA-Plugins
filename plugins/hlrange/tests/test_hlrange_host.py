@@ -54,6 +54,9 @@ enum {
     FXH_PLACE_ASSIST = 18u,
     FXH_PLACE_DEBUG = 19u
 };
+#define FXH_PLACE_NATIVE_PAGE_FLAG 0x80000000u
+#define FXH_PLACE_NATIVE_PAGE(group, page_id) \
+    (FXH_PLACE_NATIVE_PAGE_FLAG | (((uint32_t)(group) & 0xFFu) << 16) | ((uint32_t)(page_id) & 0xFFFFu))
 
 typedef struct {
     const char *id;
@@ -62,6 +65,10 @@ typedef struct {
     uint32_t status_rows;
     uint32_t place;
     const char *title, *title_en;
+    const char *help_zh, *help_en;
+    const char *const *row_help_zh;
+    const char *const *row_help_en;
+    const char *const *row_titles;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);
@@ -194,7 +201,7 @@ int main(void) {
 
     reset_env();
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_PHOTO_IMAGE);
+    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_PAGE(2u, 0x07Du));
     assert(g_last_extra == 0);
     assert(strcmp(g_rows[ROW_EXTRA], "状态: 额外 0 (原厂)") == 0);
 

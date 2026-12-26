@@ -38,8 +38,8 @@
   "optimize": "z",
   "period_ms": 100,
   "menu": {
-    "id": "hlrange.page",
-    "place": "native_photo_image",
+    "id": "hlrange.menu",
+    "place": "native_page:2:0x007d",
     "order": 100,
     "title_zh": "高光测光扩展",
     "title_en": "Highlight metering",
@@ -56,12 +56,13 @@
     "extensions_switch": null,
     "native_menus": [
       {
-        "place": "native_photo_image",
-        "path_zh": "照片拍摄菜单 › 高光测光扩展",
-        "path_en": "Photo Shooting Menu > Highlight Metering Range",
+        "place": "native_page:2:0x007d",
+        "path_zh": "照片拍摄菜单 › 测光 › 高光测光扩展",
+        "path_en": "Photo Shooting Menu > Metering > Highlight Range",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "subpage",
+        "note_zh": "已从图像区域 2/0x02B 迁至照片测光 2/0x07D（0x8002007D）；视频测光为 2/0x164，0x1B1 为单行编辑器未验证可追加"
       }
     ]
   }

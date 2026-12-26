@@ -40,6 +40,10 @@ enum {
     FXH_PLACE_ASSIST = 18u,
     FXH_PLACE_DEBUG = 19u
 };   /* z63.menu v2 places */
+/* Generic stock-page place encoding matching z63_ext_abi.h (zero ABI change). */
+#define FXH_PLACE_NATIVE_PAGE_FLAG 0x80000000u
+#define FXH_PLACE_NATIVE_PAGE(group, page_id) \
+    (FXH_PLACE_NATIVE_PAGE_FLAG | (((uint32_t)(group) & 0xFFu) << 16) | ((uint32_t)(page_id) & 0xFFFFu))
 
 typedef struct {
     const char *id;                  /* short name: menu ids and the log file <ID>.LOG */
@@ -48,6 +52,10 @@ typedef struct {
     uint32_t status_rows;            /* bit n: row n only shows something */
     uint32_t place;                  /* FXH_PLACE_..., used by z63.menu */
     const char *title, *title_en;    /* UTF-8 titles of the module's page */
+    const char *help_zh, *help_en;   /* optional parent page ? help (<=30 UTF-16) */
+    const char *const *row_help_zh;  /* optional per-row ? help */
+    const char *const *row_help_en;
+    const char *const *row_titles;   /* optional fixed titles for status rows */
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);   /* the whole of fenestra_module_entry */

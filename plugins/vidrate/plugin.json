@@ -44,7 +44,7 @@
   "optimize": "z",
   "period_ms": 100,
   "menu": {
-    "id": "vidrate.page",
+    "id": "vidrate.menu",
     "place": "native_video_file",
     "order": 100,
     "title_zh": "录像码率",
