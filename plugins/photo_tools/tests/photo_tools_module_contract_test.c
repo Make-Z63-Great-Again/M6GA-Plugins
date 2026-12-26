@@ -83,6 +83,7 @@ static void reset_module(uint32_t gate_on)
     api.capabilities = FX_SDK_CAPS;
     api.exchange = &exchange;
     status_now.flags = FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
+                      FX_Z63_PT_F_RAW_WIRED |
                       FX_Z63_PT_F_ORDINARY | FX_Z63_PT_F_SDR_WIRED |
                       FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_ROUTEB_PREIMAGE;
     status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
@@ -691,6 +692,45 @@ static void test_wide_switch_with_raw(void)
 
 static void test_refusals(void)
 {
+    reset_module(1u);
+    status_now.flags &= ~(FX_Z63_PT_F_RAW_WIRED | FX_Z63_PT_F_ROUTEB_PREIMAGE);
+    run_ms(4000u);
+    turn(FX_EVENT_ACTION, PT_ACTION_RAW_TOGGLE);
+    run_ms(2000u);
+    turn(FX_EVENT_ACTION, PT_ACTION_WIDE_239);
+    run_ms(2000u);
+    check(!last_report_flags && !routeb_calls && !xmp_chunk_calls,
+          "missing capture paths refuse direct RAW and wide actions");
+
+    reset_module(1u);
+    run_ms(4000u);
+    turn(FX_EVENT_ACTION, PT_ACTION_RAW_TOGGLE);
+    run_ms(2000u);
+    check(last_report_flags == PT_REPORT_F_RAW_UNCROPPED, "wired RAW accepted");
+    status_now.flags &= ~FX_Z63_PT_F_RAW_WIRED;
+    run_ms(2500u);
+    check(!last_report_flags, "losing full-frame capture withdraws RAW");
+
+    reset_module(1u);
+    run_ms(4000u);
+    turn(FX_EVENT_ACTION, PT_ACTION_WIDE_239);
+    run_ms(2000u);
+    status_now.flags &= ~FX_Z63_PT_F_ROUTEB_PREIMAGE;
+    run_ms(2500u);
+    check(!last_routeb.selector && !last_report_custom, "losing wide capture withdraws the ROI");
+
+    reset_module(1u);
+    run_ms(4000u);
+    report_result = FX_IO;
+    turn(FX_EVENT_ACTION, PT_ACTION_SDR_JPEG);
+    run_ms(3000u);
+    check(tone_calls == 1u && restore_calls == 1u, "report failure after SDR requests RESTORE");
+
+    reset_module(1u);
+    status_now.tone_mode = UINT32_MAX;
+    run_ms(4000u);
+    check(!report_calls && !tone_calls, "unknown stock tone is never coerced to HLG");
+
     reset_module(1u);
     run_ms(4000u);
     press("phototls.239", 1u);

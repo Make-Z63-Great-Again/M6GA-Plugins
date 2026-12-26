@@ -251,9 +251,7 @@ static pt_state policy_state(const PhotoStatus *status)
     state.record_busy = (status->flags & FX_Z63_PT_F_RECORD_BUSY) ? 1 : 0;
     state.routeb_buffer_busy =
         (status->flags & FX_Z63_PT_F_ROUTEB_BUFFER_BUSY) ? 1 : 0;
-    state.tone_mode = status->tone_mode > PT_TONE_MODE_HLG
-                          ? PT_TONE_MODE_HLG
-                          : status->tone_mode;
+    state.tone_mode = status->tone_mode;
     state.current_stock_area = status->stock_area;
     state.stored_stock_area = status->stock_area;
     state.active_stock_area = status->stock_area;
@@ -267,7 +265,8 @@ static int status_policy_ok(const PhotoStatus *status)
 {
     /* The Port normalises a retired stock value before reporting, so a
      * non-stock identity here means the reply is not a v2 STATUS. */
-    return status->reserved == 0u && pt_stock_area_valid(status->stock_area);
+    return status->reserved == 0u && status->tone_mode <= PT_TONE_MODE_HLG &&
+           pt_stock_area_valid(status->stock_area);
 }
 
 static uint32_t photo_menu_value(const PhotoStatus *status)
@@ -788,7 +787,7 @@ static int submit_pending_action(const FxServiceModule *api)
 
     if (action == PT_ACTION_RAW_TOGGLE) {
         policy_result = pt_toggle_raw_result(&state);
-        if (policy_result != PT_OK) {
+        if (policy_result != PT_OK || !(photo.status.flags & FX_Z63_PT_F_RAW_WIRED)) {
             drop_pending(api);
             return 0;
         }
@@ -957,6 +956,8 @@ static int finish_status(const FxServiceModule *api,
             photo.pending_action = 0u;
             return 0;
         }
+        if (!(decoded.flags & FX_Z63_PT_F_RAW_WIRED) || !(decoded.flags & FX_Z63_PT_F_PREIMAGE))
+            photo.raw_uncropped = 0u;
         /* The Port drops its published REPORT when the gate arms; publish
          * our (possibly all-stock) selection once per enabled session so its
          * menu projection reflects the real stock key instead of assuming FX. */
@@ -972,10 +973,11 @@ static int finish_status(const FxServiceModule *api,
                 (flags != photo.reported_flags || pt_effective_image_area(&state) != photo.reported_area))
                 photo.report_dirty = 1u;
         }
-        /* A wide crop only exists on the FX frame: choosing DX, 1:1 or 16:9
-         * on the camera page cancels it instead of leaving it armed. */
+        /* Withdraw the independent geometry when FX or its route is lost. */
         if (photo.gate_on && photo.selected_custom && !photo.pending_action &&
-            decoded.stock_area != FX_Z63_PHOTO_TOOLS_AREA_FX) {
+            (decoded.stock_area != FX_Z63_PHOTO_TOOLS_AREA_FX ||
+             !(decoded.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ||
+             !(decoded.flags & FX_Z63_PT_F_PREIMAGE))) {
             photo.pending_action = PT_ACTION_WIDE_OFF;
             photo.apply_attempts = 0u;
         }

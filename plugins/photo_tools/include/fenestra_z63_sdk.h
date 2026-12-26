@@ -228,6 +228,7 @@ enum {
 #define FX_Z63_PT_F_ROUTEB_BUFFER_BUSY  64u
 #define FX_Z63_PT_F_BOOTED              128u
 #define FX_Z63_PT_F_SDR_WIRED           256u
+#define FX_Z63_PT_F_RAW_WIRED           512u
 typedef struct {
     uint32_t flags, stock_area, tone_mode, release_mode, stock_sdr_heif, reserved;
 } FxZ63PhotoToolsStatus;
