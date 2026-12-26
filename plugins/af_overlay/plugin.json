@@ -68,7 +68,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "toggle",
-        "note_zh": "已采集 AF 模式与区域；当前缺实时温度、性能和带宽数据；仅在单点 AF 且检测到有效主体数据时绘制框线"
+        "note_zh": "照片单点 AF 下可读取原厂主体与热状态。扩展开关尚未接通，扩展采集缺少性能和带宽实测。"
       }
     ]
   }
