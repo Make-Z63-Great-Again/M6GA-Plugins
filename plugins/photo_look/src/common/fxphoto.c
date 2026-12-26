@@ -14,7 +14,8 @@ static uint64_t finish_service, log_service;
 static int log_missing;                      /* 1 once camera.photo.log returned FX_CAPABILITY */
 static FxResult registered = FX_CAPABILITY;  /* FX_OK while the Port hands us pictures, else its last answer */
 static FxPhotoPicture now;                   /* the picture in work() */
-static uint32_t lost, wrote;                 /* the camera went on without us; rows were written */
+static uint32_t lost, wrote;                 /* interrupted lease, contiguous rows written */
+static uint32_t next_sample, samples;
 
 uint32_t fxp_seen(void) { return seen; }
 int fxp_log_available(void) { return log_service != 0u; }
@@ -49,12 +50,25 @@ static int rows_call(uint32_t op, uint32_t first, uint32_t rows, uint32_t every,
 }
 int fxp_read(uint32_t first, uint32_t rows, uint32_t every, uint8_t *y, uint8_t *c, uint32_t stride)
 {
-    return rows_call(FX_PHOTO_READ, first, rows, every, y, c, stride);
+    if (!rows_call(FX_PHOTO_READ, first, rows, every, y, c, stride)) return 0;
+    /* Gather the log's original colour samples on ordinary reads, once per row. */
+    if (every == 1u && y && c && first <= next_sample) {
+        Shot *s = &shots[seen % SHOTS];
+        for (; next_sample - first < rows; next_sample += 64u) {
+            const uint64_t off = (uint64_t)(next_sample - first) * stride;
+            for (uint32_t i = 0u; i + 1u < now.width; i += 64u) {
+                s->luma += y[off + i]; s->cb += c[off + i]; s->cr += c[off + i + 1u];
+                ++samples;
+            }
+        }
+    }
+    return 1;
 }
 int fxp_write(uint32_t first, uint32_t rows, const uint8_t *y, const uint8_t *c, uint32_t stride)
 {
+    if (first != wrote || !rows || rows > now.height - wrote) { lost = 1u; return 0; }
     const int ok = rows_call(FX_PHOTO_WRITE, first, rows, 1u, y, c, stride);
-    if (ok) wrote = 1u;
+    if (ok) wrote += rows;
     return ok;
 }
 int fxp_next(FxpBand *b)
@@ -68,42 +82,25 @@ int fxp_next(FxpBand *b)
     return fxp_read(b->first, b->rows, 1u, b->y, b->c, b->stride);
 }
 
-/* mean colour before the work, from every 64th row: shows the chroma order */
-static void mean(Shot *s)
-{
-    const uint32_t w = now.width, lines = (now.height + 63u) / 64u;
-    uint32_t room = m->window_bytes / (2u * w);
-    if (room > FX_PHOTO_ROWS_MAX) room = FX_PHOTO_ROWS_MAX;
-    uint64_t sum[3] = {0}, n = 0;
-    for (uint32_t at = 0; room && at < lines;) {
-        const uint32_t k = lines - at < room ? lines - at : room;
-        const uint8_t *y = m->window, *c = y + (uint64_t)k * w;
-        if (!fxp_read(at * 64u, k, 64u, m->window, m->window + (uint64_t)k * w, w)) return;
-        for (uint32_t r = 0; r < k; ++r)
-            for (uint32_t i = 0; i + 1u < w; i += 64u, ++n) {
-                sum[0] += y[(uint64_t)r * w + i];
-                sum[1] += c[(uint64_t)r * w + i];
-                sum[2] += c[(uint64_t)r * w + i + 1u];
-            }
-        at += k;
-    }
-    if (!n) return;
-    s->luma = (uint32_t)(sum[0] * 10u / n); s->cb = (uint32_t)(sum[1] * 10u / n); s->cr = (uint32_t)(sum[2] * 10u / n);
-}
-
 static void on_picture(void)
 {
     Shot *s = &shots[seen % SHOTS];
     *s = (Shot){.p = now};
     if (now.lease) {
         const uint32_t t0 = fxh_ms();
-        lost = wrote = 0u;
+        lost = wrote = next_sample = samples = 0u;
         if (!now.refused && !now.format && now.width >= 16u && now.height >= 16u && !(now.width & 1u)) {
-            mean(s);
-            if (!lost) s->changed = m->work(&now, s->note) && wrote;
+            s->changed = m->work(&now, s->note) && wrote == now.height;
+            if (wrote && !s->changed) lost = 1u;
         }
-        const FxPhotoDone q = {now.lease, wrote};
+        /* v1 retains rows already written. Downstream modules must see that fact. */
+        const FxPhotoDone q = {now.lease, wrote != 0u};
         if (fxh_call(finish_service, FX_PHOTO_DONE, &q, (uint32_t)sizeof q, 0) != FX_OK) lost = 1u;
+        if (samples) {
+            s->luma = s->luma * 10u / samples;
+            s->cb = s->cb * 10u / samples;
+            s->cr = s->cr * 10u / samples;
+        }
         s->ms = fxh_ms() - t0;
         s->cut = lost;
         if (lost) s->changed = 0u;

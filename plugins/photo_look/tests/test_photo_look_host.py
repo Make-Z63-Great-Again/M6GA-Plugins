@@ -27,6 +27,10 @@ typedef int32_t FxResult;
 #define FX_STATE 2
 #define FX_BUSY 4
 #define FX_CAPABILITY 12
+#define FX_TIMEOUT 13
+#define FX_INTERRUPTED 14
+#define FX_STALE 15
+#define FX_BUDGET 16
 
 typedef struct {
     uint32_t result;
@@ -970,6 +974,10 @@ class PhotoLookHostTests(unittest.TestCase):
             run = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
             self.assertIn("PHOTO_LOOK HOST TESTS PASS", run.stdout)
+            subprocess.run([cc, "-std=c11", "-O2",
+                            f"-I{tdir}", f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'include'}",
+                            str(PLUGIN_DIR / "tests/finish.c"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":
