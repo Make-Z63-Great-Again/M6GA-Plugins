@@ -104,12 +104,14 @@ static void note(void)
     if (prores.recording == line_phase && prores.recordings == line_take) return;
     line_phase = prores.recording;
     line_take = prores.recordings;
+    /* The HQ note follows two single digits, keeping the longest line at 244 bytes including NUL. */
     if (end - text > (long)sizeof text - 256) return;
     number("ms ", fxh_ms()); number(" take ", line_take); number(" phase ", line_phase);
     number(" h265 ", h265.percent); number(" row ", h265.row); number(" result ", h265.row_result);
     number(" size ", h265.width); number("x", h265.height); number(" fps ", h265.fps_num); number("/", h265.fps_den);
     number(" stock ", h265.stock_bps); number(" used ", h265.target_bps);
     number(" prores ", prores.grade); number(" ready ", prores.ready); number(" reason ", prores.reason);
+    if (!prores.ready && prores.reason == FX_CAPABILITY) end = fxh_put(end, " (FX_CAPABILITY, HQ only)");
     end = fxh_put(end, "\r\n");
 }
 static void write_log(void) { (void)fxh_save("VIDRATE.LOG", text, (uint32_t)(end - text)); }
@@ -120,7 +122,8 @@ static void body(void)
     load();
     (void)fxh_open_service(H265_RATE_NAME, H265_RATE_VERSION, &port[H265]);
     (void)fxh_open_service(PRORES_GRADE_NAME, PRORES_GRADE_VERSION, &port[PRORES]);
-    end = fxh_put(end, "VIDRATE 0.1.1\r\n");
+    end = fxh_put(end, "VIDRATE 0.1.2\r\n"
+                       "# ms=system counter timestamp (ms, low 32 bits), ready/reason=ProRes 422 non-HQ support\r\n");
     for (uint32_t k = 0; k < KINDS; ++k) if (set[k]) apply(k); else (void)look(k);
     note();
     write_log();

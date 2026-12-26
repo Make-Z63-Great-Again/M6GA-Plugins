@@ -12,20 +12,25 @@ from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = PLUGIN_DIR.parents[1]
+SDK_ROOT = Path(os.environ.get("FENESTRA_SDK_DIR") or (REPO_ROOT.parent / "M6GA-Fenestra"))
 
 MOCK_FXHOST_H = r"""
 #ifndef FXHOST_H
 #define FXHOST_H
 #include <stdint.h>
 
+#if __has_include("fenestra.h")
+#include "fenestra.h"
+#else
 typedef int32_t FxResult;
 #define FX_OK 0
 #define FX_ARGUMENT 1
 #define FX_STATE 2
-#define FX_BUSY 3
-#define FX_STALE 7
-#define FX_INTEGRITY 8
-#define FX_CAPABILITY 12
+#define FX_CAPABILITY 3
+#define FX_BUSY 5
+#define FX_STALE 6
+#define FX_INTEGRITY 10
+#endif
 
 typedef struct {
     uint32_t result;
@@ -369,7 +374,23 @@ static void test_default_stock_boot(void) {
     assert(strcmp(g_rows[0], "H.265 码率: 100%, 原厂") == 0);
     assert(strcmp(g_rows[1], "ProRes 422: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
-    assert(g_log_len > 0u && strstr(g_log_data, "VIDRATE 0.1.1") != NULL);
+    assert(g_log_len > 0u && strstr(g_log_data, "VIDRATE 0.1.2") != NULL);
+    assert(strstr(g_log_data, "prores 0 ready 1 reason 0\r\n"));
+}
+
+static void test_prores_capability_log(void) {
+    reset_env();
+    g_now_ms = 10687u;
+    g_prores_st.ready = 0u;
+    g_prores_st.reason = FX_CAPABILITY;
+    FxModuleServices base = {1u};
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_save_log_count == 1 && g_prores_set_calls == 0);
+    assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
+    assert(strstr(g_log_data, "ms=system counter timestamp"));
+    assert(strstr(g_log_data, "ready/reason=ProRes 422 non-HQ support"));
+    assert(strstr(g_log_data, "ms 10687 take 0 phase 0 "));
+    assert(strstr(g_log_data, "prores 0 ready 0 reason 3 (FX_CAPABILITY, HQ only)\r\n"));
 }
 
 static void test_press_stale_retry_and_save(void) {
@@ -442,11 +463,13 @@ static void test_cfg_restore_keeps_class_and_missing_port(void) {
     g_open_prores_ok = 0;
     assert(fenestra_module_entry(&base) == 0);
     assert(strcmp(g_rows[2], "状态: 需要新版 Port") == 0);
+    assert(strstr(g_log_data, "prores 0 ready 0 reason 0\r\n"));
 }
 
 int main(void) {
     test_bad_length_and_refused_changes();
     test_default_stock_boot();
+    test_prores_capability_log();
     test_press_stale_retry_and_save();
     test_busy_defers_until_recording_ends();
     test_cfg_restore_keeps_class_and_missing_port();
@@ -480,14 +503,13 @@ class VidrateHostTests(unittest.TestCase):
         )
 
     def test_port_headers_match_fenestra(self) -> None:
-        sdk_root = Path(os.environ.get("FENESTRA_SDK_DIR") or (REPO_ROOT.parent / "M6GA-Fenestra"))
         pairs = [
             ("include/port_video_rates.h", "src/platform/z63_c201/module_services/port_abi/port_video_rates.h"),
             ("include/h265_quality_record.h", "src/platform/z63_c201/module_services/rewrite/h265_quality/h265_quality_record.h"),
             ("include/record.h", "src/platform/z63_c201/module_services/rewrite/prores_grades/record.h"),
         ]
         for rel_local, rel_sdk in pairs:
-            fenestra_hdr = sdk_root / rel_sdk
+            fenestra_hdr = SDK_ROOT / rel_sdk
             if fenestra_hdr.is_file():
                 self.assertEqual(
                     (PLUGIN_DIR / rel_local).read_text(encoding="utf-8"),
@@ -511,6 +533,7 @@ class VidrateHostTests(unittest.TestCase):
                     f"-I{tdir}",
                     f"-I{PLUGIN_DIR / 'include'}",
                     f"-I{PLUGIN_DIR / 'src'}",
+                    f"-I{SDK_ROOT / 'include'}",
                     str(driver),
                     str(PLUGIN_DIR / "src/prores_policy_build.c"),
                     "-o", str(exe),
