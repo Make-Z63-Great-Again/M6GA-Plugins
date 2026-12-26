@@ -14,7 +14,7 @@ static uint32_t menu_gate_ev_pending, menu_gate_ev_val, menu_gate_live;
 static uint32_t menu_native_status[3], reject_gate, gate_repaired;
 static uint32_t current[3];
 static Fn3PolicyCfg file;
-static FxResult load_result;
+static FxResult load_result, store_result;
 
 static void reset(void)
 {
@@ -29,7 +29,7 @@ static void reset(void)
     menu_gate_ev_pending = menu_gate_ev_val = menu_gate_live = 0;
     memset(menu_native_status, 0, sizeof(menu_native_status));
     reject_gate = gate_repaired = 0;
-    load_result = FX_OK;
+    load_result = store_result = FX_OK;
     current[0] = 9; current[1] = 0; current[2] = 18;
     const uint32_t values[3] = {0, 24, 0};
     fn3_cfg_build(&file, 1, 2, values);
@@ -181,6 +181,7 @@ static void tick(void)
         ++saves;
         assert(q->bytes == sizeof(file));
         if (fail == q->arg[2]) a->result = FX_IO;
+        else if (store_result) a->result = store_result;
         else assert(fn3_cfg_parse(&file, q->data, q->bytes));
         break;
     case FX_Z63_FN3_PUBLISH_STATUS:
@@ -241,8 +242,19 @@ int main(void)
     assert(!result && !live && !sets && !g.cfg_ready);
     reset(); file.crc32 ^= 1; wait_ack();
     assert(result == FX_INTEGRITY && !live && !sets);
+    reset(); fn3_cfg_build(&file, 1, 0, NULL); wait_ack();
+    assert(result == FX_INTEGRITY && !live && !sets && !g.cfg_ready);
     reset(); fn3_cfg_build(&file, 0, 0, NULL); wait_ack();
     assert(!result && !live && !sets && !g.cfg_ready);
+    const FxResult lost[] = {FX_STALE, FX_EMPTY, FX_STATE, FX_ARGUMENT};
+    for (unsigned i = 0; i < COUNT(lost); ++i) {
+        reset(); wait_ack();
+        store_result = lost[i]; current[2] = 34;
+        for (unsigned j = 0; j < 40; ++j) tick();
+        assert(saves == 1 && !live && !g.cfg_ready && !g.applied && !g.cfg_valid);
+        assert(!g.status.cfg_enabled && !g.status.cfg_valid_mask && !g.status.cfg_save_count);
+        assert(g.status.cfg_save_rc == lost[i] && g.status.state < 0);
+    }
     const unsigned failures[] = {FX_Z63_FN3_SETTINGS_GET, FX_Z63_FN3_SETTINGS_SET,
         FX_Z63_FN3_SET_REPORT, FX_Z63_FN3_PUBLISH_STATUS};
     for (unsigned i = 0; i < COUNT(failures); ++i) {
