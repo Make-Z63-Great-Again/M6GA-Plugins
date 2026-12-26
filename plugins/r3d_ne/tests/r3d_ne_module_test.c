@@ -76,7 +76,8 @@ static void answer(void) {
             a.value[0] = FAKE_MENU_BINDING;
         } else if (strcmp(name, R3D_NE_BINDING) == 0) {
             a.value[0] = R3D_BINDING;
-        } else if (!app_ready) {
+        } else if (!app_ready && strcmp(name, "z63.file") != 0) {
+            ++early_calls;
             a.result = (uint32_t)FX_INTERRUPTED;
         } else if (strcmp(name, FX_Z63_CARD_CONFIG_BINDING) == 0) {
             a.value[0] = CONFIG_BINDING;
@@ -102,6 +103,7 @@ static void answer(void) {
             ++camera.revision;
             ++sets;
         }
+        camera.flags = app_ready ? 2u : 0u;
         memcpy(a.data, &camera, sizeof(camera));
         a.bytes = (uint32_t)sizeof(camera);
     }
@@ -141,6 +143,9 @@ int main(void) {
     run(3000u);
     CHECK(camera.enabled == 1u && saves == 0u);
 
+    CHECK(fake_menu_press(&menu, ROW, 2u));
+    run(500u);
+    CHECK(camera.enabled == 1u && saves == 0u);
     /* A choice in the menu is applied and saved. */
     CHECK(fake_menu_press(&menu, ROW, 0u));
     run(2000u);

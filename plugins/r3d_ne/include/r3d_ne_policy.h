@@ -11,6 +11,7 @@ extern "C" {
 /* Service, menu, naming and card-config identifiers. No firmware addresses. */
 #define R3D_NE_BINDING              "camera.video.r3d_ne"
 #define R3D_NE_BINDING_VERSION      1u
+#define R3D_NE_FLAG_READY           UINT32_C(2)
 #define R3D_NE_CONFIG_MAGIC         UINT32_C(0x52334431)
 #define R3D_NE_CONFIG_BYTES         20u
 #define R3D_NE_OPEN_RETRY_MS        5000u

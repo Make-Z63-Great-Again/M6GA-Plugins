@@ -22,8 +22,6 @@ enum {
     WAIT_R3D_OPEN,
     WAIT_R3D_STATUS,
     WAIT_R3D_ACTION,
-    WAIT_READY_PROBE_OPEN,
-    WAIT_READY_PROBE_CLOSE,
     WAIT_CARD_OPEN,
     WAIT_CFG_LOAD,
     WAIT_CFG_SAVE,
@@ -39,15 +37,7 @@ enum {
 };
 
 enum {
-    READY_PROBE_INIT = 0u,
-    READY_PROBE_WAIT,
-    READY_PROBE_READY,
-    READY_PROBE_UNAVAILABLE,
-};
-
-enum {
     STOP_CLOSE_NONE = 0u,
-    STOP_CLOSE_READY_PROBE,
     STOP_CLOSE_CARD,
     STOP_CLOSE_R3D,
 };
@@ -56,16 +46,14 @@ static FxSdkClient client;
 static uint32_t waiting;
 static uint32_t ui_stage;
 static uint32_t ui_dirty;
-static uint32_t ui_event_seen;
 static char ui_text[FX_UI_TEXT] = "R3D NE 关";
 
 static uint64_t r3d_binding;
 static uint64_t card_binding;
-static uint64_t ready_probe_binding;
 static uint64_t menu_binding;
 static uint32_t m2_handle;
 static uint64_t r3d_open_retry_at;
-static uint64_t ready_probe_retry_at;
+static uint64_t ready_retry_at;
 
 static uint32_t have_status;
 static uint32_t status_revision;
@@ -75,7 +63,6 @@ static uint32_t status_refresh;
 static uint32_t status_job;
 
 static uint32_t app_ready;
-static uint32_t ready_probe_state;
 
 static uint32_t config_load_pending;
 static uint32_t config_load_done;
@@ -259,18 +246,6 @@ static int submit_action(const FxServiceModule *api)
     return 0;
 }
 
-static int submit_ready_probe(const FxServiceModule *api)
-{
-    /* Side-effect-free APP_READY probe on Z6III C2.01. The attach path rejects
-     * with FX_INTERRUPTED until APP_READY; targets without it fall back to the
-     * first UI event, which can only occur after the native menu is live. */
-    const char probe[] = "z63.file";
-    ready_probe_state = READY_PROBE_WAIT;
-    return submit_result(
-        fx_sdk_open(&client, api, probe, R3D_NE_BINDING_VERSION),
-        WAIT_READY_PROBE_OPEN);
-}
-
 static int submit_card_open(const FxServiceModule *api)
 {
     return submit_result(
@@ -331,10 +306,9 @@ static int submit_stop_event(const FxServiceModule *api)
         WAIT_STOP_EVENT);
 }
 
-static void mark_app_ready_from_probe(void)
+static void mark_app_ready_from_status(void)
 {
     app_ready = 1u;
-    ready_probe_state = READY_PROBE_READY;
     config_load_pending = 1u;
     config_load_done = 0u;
 }
@@ -345,7 +319,6 @@ static void mark_app_ready_from_ui(void)
     /* A native menu event proves APP_READY. Skip the boot config replay so a
      * stale saved preference cannot override the user's explicit action. */
     app_ready = 1u;
-    ready_probe_state = READY_PROBE_READY;
     config_load_pending = 0u;
     config_load_done = 1u;
 }
@@ -357,7 +330,6 @@ static FxResult handle_ui_event(const FxUiEvent *event)
         (event->event == FX_INPUT_CHANGE ||
          event->event == FX_INPUT_ACCEPT ||
          event->event == FX_INPUT_ACTIVATE)) {
-        ui_event_seen = 1u;
         mark_app_ready_from_ui();
         if (!r3d_binding || !have_status) {
             set_text("服务尚未就绪");
@@ -387,7 +359,6 @@ static FxResult handle_ui_event(const FxUiEvent *event)
     }
     if (event->control == R3D_UI_ACTION_ID &&
         event->event == FX_INPUT_ACTIVATE) {
-        ui_event_seen = 1u;
         mark_app_ready_from_ui();
         status_refresh = 1u;
     }
@@ -408,8 +379,9 @@ static FxResult handle_status_reply(const FxServiceReply *reply)
     uint32_t job = status_job;
     r3d_ne_status_t status;
     if (reply->result == FX_OK &&
-        reply->bytes >= (uint32_t)sizeof(r3d_ne_status_t)) {
+        reply->bytes == (uint32_t)sizeof(r3d_ne_status_t)) {
         decode_status(reply, &status);
+        if (!app_ready && (status.flags & R3D_NE_FLAG_READY)) mark_app_ready_from_status();
         status_revision = status.revision;
         status_mode = status.mode_id;
         current_enabled = status.enabled ? 1u : 0u;
@@ -470,24 +442,25 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         }
         return FX_OK;
 
-    case WAIT_UI_POLL:
-        if (reply->result == FX_OK && reply->bytes >= 12u && m2_handle) {
-            /* FxZ63Menu2Event wire layout: {handle, event, value, reserved}. */
-            const uint8_t *p = reply->data + 4u;
-            uint32_t ev = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-                          ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-            uint32_t val = (uint32_t)p[4] | ((uint32_t)p[5] << 8) |
-                           ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
-            if (ev == FX_Z63_MENU2_CONTROL_TOGGLE) {
+    case WAIT_UI_POLL: {
+        FxZ63Menu2Event ev;
+        if (reply->result == FX_STALE) {
+            m2_handle = 0u;
+            ui_stage = 1u;
+            ui_dirty = 1u;
+        } else if (m2_handle && reply->result == FX_OK && reply->bytes == sizeof(ev)) {
+            const uint8_t *data = reply->data;
+            ev = (FxZ63Menu2Event){read_u32_le(data), read_u32_le(data + 4u),
+                                  read_u32_le(data + 8u), read_u32_le(data + 12u)};
+            if (ev.handle == m2_handle && ev.event == FX_Z63_MENU2_CONTROL_TOGGLE &&
+                ev.value <= 1u && !ev.reserved) {
                 ui_dirty = 1u;
-                FxUiEvent event = {0};
-                event.control = R3D_UI_SWITCH_ID;
-                event.event = FX_INPUT_CHANGE;
-                event.value = val ? 1u : 0u;
+                FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = ev.value};
                 return handle_ui_event(&event);
             }
         }
         return FX_OK;
+    }
 
     case WAIT_R3D_OPEN: {
         if (reply->result == FX_OK && reply->value[0]) {
@@ -543,31 +516,6 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         status_refresh = 1u;
         return FX_OK;
 
-    case WAIT_READY_PROBE_OPEN:
-        if (reply->result == FX_OK && reply->value[0]) {
-            ready_probe_binding = reply->value[0];
-            return (FxResult)submit_binding_close(
-                api, ready_probe_binding, WAIT_READY_PROBE_CLOSE);
-        }
-        if (reply->result == FX_INTERRUPTED ||
-            reply->result == FX_STATE ||
-            reply->result == FX_BUSY) {
-            ready_probe_state = READY_PROBE_WAIT;
-            ready_probe_retry_at = api->time_ms + 250u;
-        } else if (reply->result == FX_CAPABILITY && !reply->value[0]) {
-            ready_probe_state = READY_PROBE_UNAVAILABLE;
-        } else {
-            ready_probe_state = READY_PROBE_WAIT;
-            ready_probe_retry_at = api->time_ms + 1000u;
-        }
-        return FX_OK;
-
-    case WAIT_READY_PROBE_CLOSE:
-        if (reply->result == FX_OK || reply->result == FX_STALE)
-            ready_probe_binding = 0u;
-        mark_app_ready_from_probe();
-        return FX_OK;
-
     case WAIT_CARD_OPEN: {
         int was_save = config_save_pending != 0u;
         int was_load = config_load_pending != 0u && !config_load_done;
@@ -596,6 +544,9 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         if (reply->result == FX_EMPTY) return FX_OK;
         if (reply->result != FX_OK ||
             reply->bytes != (uint32_t)sizeof(FxZ63CardConfigRecord) ||
+            read_u32_le(reply->data) != FX_Z63_CARD_CONFIG_PATH_PLUGIN ||
+            read_u32_le(reply->data + 4u) != FX_Z63_CARD_CONFIG_RECORD_BYTES ||
+            read_u32_le(reply->data + 8u) || read_u32_le(reply->data + 12u) ||
             !r3d_ne_config_decode(record, &value0, &value1)) {
             set_text("配置无效");
             return FX_OK;
@@ -647,9 +598,6 @@ static FxResult handle_stop_reply(const FxServiceModule *api, uint32_t kind,
     }
     if (kind == WAIT_STOP_CLOSE) {
         switch (stop_close_kind) {
-        case STOP_CLOSE_READY_PROBE:
-            ready_probe_binding = 0u;
-            break;
         case STOP_CLOSE_CARD:
             card_binding = 0u;
             break;
@@ -681,9 +629,6 @@ static void capture_pending_for_stop(uint32_t kind,
     case WAIT_R3D_OPEN:
         if (reply->value[0]) r3d_binding = reply->value[0];
         break;
-    case WAIT_READY_PROBE_OPEN:
-        if (reply->value[0]) ready_probe_binding = reply->value[0];
-        break;
     case WAIT_CARD_OPEN:
         if (reply->value[0]) card_binding = reply->value[0];
         break;
@@ -702,10 +647,6 @@ static FxResult drive_stop(const FxServiceModule *api)
             busy_attempts = 0u;
             return (FxResult)submit_stop_clear(api);
         }
-    }
-    if (ready_probe_binding) {
-        return (FxResult)submit_stop_binding_close(
-            api, ready_probe_binding, STOP_CLOSE_READY_PROBE);
     }
     if (card_binding) {
         return (FxResult)submit_stop_binding_close(
@@ -738,15 +679,9 @@ static FxResult drive_normal(const FxServiceModule *api)
         return (FxResult)submit_status(api, job);
     }
     if (!app_ready) {
-        if (ui_event_seen) {
-            mark_app_ready_from_ui();
-        } else if (ready_probe_state == READY_PROBE_UNAVAILABLE) {
-            return (FxResult)submit_ui_poll(api);
-        } else if (api->time_ms >= ready_probe_retry_at) {
-            return (FxResult)submit_ready_probe(api);
-        } else {
-            return (FxResult)submit_ui_poll(api);
-        }
+        if (api->time_ms < ready_retry_at) return (FxResult)submit_ui_poll(api);
+        ready_retry_at = api->time_ms + 500u;
+        return (FxResult)submit_status(api, STATUS_JOB_REFRESH);
     }
     if (api->time_ms >= config_retry_at &&
         ((config_load_pending && !config_load_done) || config_save_pending)) {
