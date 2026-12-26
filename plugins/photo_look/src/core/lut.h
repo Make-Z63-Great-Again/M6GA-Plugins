@@ -10,8 +10,9 @@ enum { LUT_OK = 0, LUT_BIG = 1 /* more nodes than there is room for: size is in 
        LUT_TEXT = 3 /* not a .cube file, or damaged */ };
 
 typedef struct {
-    uint16_t *rgb;                       /* n*n*n nodes of 3, red fastest; value = (v + 0.5) * 32767 */
+    uint16_t *rgb;                       /* buffered nodes of 3, red fastest; value = (v + 0.5) * 32767 */
     uint32_t room, n, have, error, len;
+    uint32_t first;                      /* index of the first buffered RGB node in the file */
     float lo[3], hi[3];
     char line[256];
 } LutFile;
@@ -25,9 +26,9 @@ uint32_t lut_end(LutFile *f);
 typedef struct { int16_t at[LUT_GRID][LUT_GRID][LUT_GRID][4]; } LutTable;     /* [cb][cr][y] */
 
 /* one colour, 0..1 in and out, tetrahedral; values a little outside 0..1 follow the edge of the table */
-void lut_color(const LutFile *f, const float in[3], float out[3]);
-/* one plane of Cb (0..LUT_GRID-1) of the table; percent 0..100 mixes with the original */
-void lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb);
+int lut_color(const LutFile *f, const float in[3], float out[3]); /* 0 outside the buffered blue planes */
+/* One Cb plane. Returns the number of entries covered by complete pairs of buffered blue planes. */
+uint32_t lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb);
 /* rows of a picture in place: full range BT.601, luma plane and Cb Cr pairs (swap: Cr Cb); even width */
 void lut_rows(const LutTable *t, uint8_t *y, uint8_t *c, uint32_t y_stride, uint32_t c_stride, uint32_t width,
               uint32_t rows, uint32_t swap);

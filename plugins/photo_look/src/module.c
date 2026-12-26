@@ -31,6 +31,8 @@
 #define PL_WINDOW_BYTES (48u * PL_MAX_W * 2u)    /* 3 x 16 rows ring buffer (Y + C) */
 #define PL_AHEAD_BYTES  (16u * PL_MAX_W * 2u)    /* blur look-ahead buffer (Y + C) */
 #define PL_GRAIN_ROWS 16u
+#define PL_LUT_CHUNK 4096u
+#define PL_LUT_ROOM ((PL_WINDOW_BYTES - PL_LUT_CHUNK) / (3u * sizeof(uint16_t)))
 
 enum {
     ROW_LUT = 0u,
@@ -89,26 +91,28 @@ static const GhPreset k_gh_presets[] = {
 static const char *const k_lut_folder[2] = {"A:\\FENESTRA\\LUTS", "A:\\FENESTRA\\LUTS\\NLOG"};
 static const uint32_t k_lut_percent[4] = {100u, 75u, 50u, 25u};
 
-/* LUT loading/baking and in-picture processing never overlap on the module task.
- * apply() unregisters before a LUT rebuild, so both phases can share one scratch block. */
+/* Only the row window is disposable between pictures. Keep-colour and grain survive LUT changes. */
 typedef struct {
-    uint8_t window[PL_WINDOW_BYTES];
-    uint8_t ahead[PL_AHEAD_BYTES];
+    union {
+        uint8_t window[PL_WINDOW_BYTES];
+        struct {
+            uint8_t buf[PL_LUT_CHUNK];
+            uint16_t nodes[PL_LUT_ROOM * 3u];
+        } load;
+        FilmGrain grain;
+    };
     PfxWork pfx;
     FilmWork film;
-} PlWorkScratch;
-
-typedef union {
-    uint16_t lut_nodes[LUT_NODES(LUT_SIZE_MAX) * 3u];
-    PlWorkScratch work;
 } PlScratch;
 
 static PlScratch g_scratch __attribute__((aligned(16)));
-#define PL_LUT_NODES (g_scratch.lut_nodes)
-#define PL_WINDOW (g_scratch.work.window)
-#define PL_AHEAD (g_scratch.work.ahead)
-#define PL_PFX (g_scratch.work.pfx)
-#define PL_FILM (g_scratch.work.film)
+#define PL_WINDOW (g_scratch.window)
+#define PL_PFX (g_scratch.pfx)
+#define PL_FILM (g_scratch.film)
+#define PL_AHEAD (PL_PFX.ahead)
+_Static_assert(sizeof PL_AHEAD >= PL_AHEAD_BYTES, "retain the full look-ahead capacity");
+_Static_assert(PL_LUT_ROOM >= 2u * LUT_SIZE_MAX * LUT_SIZE_MAX + PL_LUT_CHUNK,
+               "two blue planes plus at most one node per input byte");
 
 /* ---- Stage 1: 3D LUT ---- */
 static char g_lut_names[2][PL_FILES][FXD_NAME_MAX];
@@ -222,19 +226,64 @@ static uint32_t find_lut_index(uint32_t k, const char *line)
     return 0u;
 }
 
-static void read_lut_file(uint32_t k, uint32_t idx)
+static int bake_lut(const LutFile *f, uint32_t strength, uint32_t *baked)
 {
-    static uint8_t buf[4096];
+    for (uint32_t cb = 0; cb < LUT_GRID; ++cb) {
+        if (fxh_stopping()) return 0;
+        *baked += lut_bake(&g_lut_table, f, k_lut_percent[strength], cb);
+        if ((cb & 3u) == 3u) fxh_sleep(1u);
+        else fxh_breathe();
+    }
+    return !fxh_stopping();
+}
+
+static void copy_domain(LutFile *to, const LutFile *from)
+{
+    for (int i = 0; i < 3; ++i) { to->lo[i] = from->lo[i]; to->hi[i] = from->hi[i]; }
+}
+
+static void read_lut_file(uint32_t k, uint32_t idx, uint32_t strength)
+{
+    LutFile *f = &g_lut_file;
+    LutFile slice;
+    lut_begin(&slice, g_scratch.load.nodes, PL_LUT_ROOM);
     char path[160], *o = fxh_put(path, k_lut_folder[k]);
     o = fxh_put(o, "\\");
     (void)fxh_put(o, g_lut_names[k][idx]);
-    lut_begin(&g_lut_file, PL_LUT_NODES, LUT_NODES(LUT_SIZE_MAX));
-    int fd = fxh_open(path, HOST_READ), n;
+    int fd = fxh_open(path, HOST_READ);
     if (fd < 0) { g_lut_error = 100u; return; }
-    while ((n = fxh_read(fd, buf, sizeof buf)) > 0 && !lut_feed(&g_lut_file, buf, (uint32_t)n))
-        if (fxh_stopping()) { n = -1; break; }
+    for (int retry = 0; retry <= 1; ++retry) {
+        uint32_t baked = 0u;
+        lut_begin(f, slice.rgb, slice.room);
+        int n;
+        while ((n = fxh_read(fd, g_scratch.load.buf, PL_LUT_CHUNK)) > 0 && !lut_feed(f, g_scratch.load.buf, (uint32_t)n)) {
+            if (fxh_stopping()) { n = -1; break; }
+            if (LUT_NODES(f->n) <= f->first + f->room || f->have - f->first + PL_LUT_CHUNK <= f->room) continue;
+            if (!f->first && !retry) copy_domain(&slice, f);
+            slice.n = f->n; slice.first = f->first; slice.have = f->have;
+            if (!bake_lut(&slice, strength, &baked)) { n = -1; break; }
+            /* Tetrahedral interpolation needs two adjacent blue planes. Retain the last complete one. */
+            const uint32_t plane = f->n * f->n, next = (f->have / plane - 1u) * plane;
+            for (uint32_t i = 0; i < (f->have - next) * 3u; ++i)
+                f->rgb[i] = f->rgb[(next - f->first) * 3u + i];
+            f->first = next;
+        }
+        g_lut_error = n < 0 ? 100u : lut_end(f);
+        if (g_lut_error) break;
+        /* Nonstandard files can override the domain after RGB data. Use their final range on one replay. */
+        int changed = 0;
+        if (f->first) for (int i = 0; i < 3; ++i)
+            if (slice.lo[i] != f->lo[i] || slice.hi[i] != f->hi[i]) changed = 1;
+        if (!changed) {
+            if (!bake_lut(f, strength, &baked)) g_lut_error = 100u;
+            else if (baked != LUT_NODES(LUT_GRID)) g_lut_error = LUT_TEXT;
+            break;
+        }
+        if (retry || fxh_stopping() || fxh_seek(fd, 0) != 0) { g_lut_error = 100u; break; }
+        copy_domain(&slice, f);
+    }
     (void)fxh_close(fd);
-    g_lut_error = n < 0 ? 100u : lut_end(&g_lut_file);
+    f->rgb = 0;
 }
 
 static int lut_current(void)
@@ -451,7 +500,7 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
         if (block > PL_ROW_BLOCK) block = PL_ROW_BLOCK;
         if (!block) return 0u;
         const uint32_t ring = 3u * block;
-        const uint32_t spare = (uint32_t)sizeof(PL_AHEAD) / (2u * w);
+        const uint32_t spare = PL_AHEAD_BYTES / (2u * w);
         uint8_t *const c = PL_WINDOW + (uint64_t)ring * w;
         const PfxSet want = {g_pfx_live & 15u, (g_pfx_live >> 4) & 15u, (g_pfx_live >> 8) & 15u};
         const uint32_t top = (want.mini && p->posture <= 3u) ? side[p->posture] : (uint32_t)PFX_TOP;
@@ -555,8 +604,9 @@ static int apply(void)
     const uint32_t new_pfx = g_cfg.mini | (g_cfg.mist << 4) | (g_cfg.keep << 8);
     const uint32_t new_film = (g_cfg.look || g_cfg.grain || g_cfg.haze) ? 1u : 0u;
     const int need_lut_rebuild = lut_idx && !lut_current();
+    const int need_grain = g_cfg.grain && (!g_grain_made || (g_grain_made > 3u) != (g_cfg.grain > 3u));
 
-    if (need_lut_rebuild || (g_cfg.keep && PL_PFX.keep_made != g_cfg.keep) || (new_film && !g_grain_made))
+    if (need_lut_rebuild || (g_cfg.keep && PL_PFX.keep_made != g_cfg.keep) || need_grain)
         fxp_pause();
 
     /* Stage 1: LUT */
@@ -568,20 +618,14 @@ static int apply(void)
         g_lut_error = 0u;
         g_lut_held.kind = g_lut_held.name = g_lut_held.strength = 0u;
         g_lut_file.rgb = 0;
-        read_lut_file(k, lut_idx - 1u);
+        read_lut_file(k, lut_idx - 1u, strength);
+        if (fxh_stopping()) return 1;
         if (!g_lut_error) {
-            for (uint32_t cb = 0; cb < LUT_GRID; ++cb) {
-                if (fxh_stopping()) { g_lut_file.rgb = 0; return 1; }
-                lut_bake(&g_lut_table, &g_lut_file, k_lut_percent[strength], cb);
-                if ((cb & 3u) == 3u) fxh_sleep(1u);
-                else fxh_breathe();
-            }
             g_lut_held.kind = k + 1u;
             g_lut_held.name = lut_idx;
             g_lut_held.strength = strength;
             g_lut_ready = k + 1u;
         }
-        g_lut_file.rgb = 0;
     }
 
     /* Stage 2: Lens FX keep-colour lookup table */
@@ -595,14 +639,14 @@ static int apply(void)
 
     /* Stage 3: Film look tables & grain tile */
     if (new_film) {
-        if (!g_grain_made && g_cfg.grain) {
-            static FilmGrain grain;
-            film_grain_begin(&grain);
-            while (film_grain_rows(&PL_FILM, &grain, PL_GRAIN_ROWS)) {
+        if (need_grain) {
+            g_grain_made = 0u;
+            film_grain_begin(&g_scratch.grain, g_cfg.grain);
+            while (film_grain_rows(&PL_FILM, &g_scratch.grain, PL_GRAIN_ROWS)) {
                 fxh_sleep(0u);
                 if (fxh_stopping()) { g_film_live = 0u; return 1; }
             }
-            g_grain_made = 1u;
+            g_grain_made = g_cfg.grain;
         }
         film_tables(&g_film_tables, g_cfg.look, g_cfg.grain, g_cfg.haze);
     }

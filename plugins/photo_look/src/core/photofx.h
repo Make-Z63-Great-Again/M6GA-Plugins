@@ -43,10 +43,11 @@ typedef struct {
     uint32_t used, row;                      /* bit per level; next row to make */
     uint32_t across;                         /* the band runs along the columns */
     int16_t cells[PFX_CELLS * 3u * 11u];
-    int32_t sum[3][2304u];
+    /* pfx_rows finishes all read_ahead calls before expanding and mixing this row. */
+    union { int32_t sum[3][2304u]; int16_t out[3][PFX_MAX]; };
     int16_t frac[PFX_MAX];                   /* miniature: 0..256 between blur step and step+1, for each pixel */
     uint8_t step[PFX_MAX];
-    int16_t e[4][3][PFX_MAX], out[3][PFX_MAX];
+    union { int16_t e[4][3][PFX_MAX]; uint8_t ahead[4u * 3u * PFX_MAX * sizeof(int16_t)]; };
     uint8_t shine[256];                      /* how much a luma counts as a light source */
     uint8_t keep[256u * 256u];               /* [cr][cb]: how much of the colour stays */
     uint32_t keep_made, keep_for, keep_next;

@@ -55,9 +55,10 @@ static uint32_t take_line(LutFile *f)
     if ((*s >= '0' && *s <= '9') || *s == '-' || *s == '+' || *s == '.') {
         if (!f->n) return LUT_KIND;
         if (!three(s, v) || f->have >= LUT_NODES(f->n)) return LUT_TEXT;
+        if (f->have - f->first >= f->room) return LUT_BIG;
         for (int i = 0; i < 3; ++i) {
             float x = (v[i] + 0.5f) * 32767.0f + 0.5f;
-            f->rgb[f->have * 3u + (uint32_t)i] = (uint16_t)(x < 0.0f ? 0.0f : x > 65535.0f ? 65535.0f : x);
+            f->rgb[(f->have - f->first) * 3u + (uint32_t)i] = (uint16_t)(x < 0.0f ? 0.0f : x > 65535.0f ? 65535.0f : x);
         }
         ++f->have;
         return LUT_OK;
@@ -67,7 +68,7 @@ static uint32_t take_line(LutFile *f)
         if (f->n || !number(a, &n)) return LUT_TEXT;
         if (n < 2.0f || n > (float)LUT_SIZE_MAX || n != (float)(uint32_t)n) return LUT_KIND;
         f->n = (uint32_t)n;
-        return LUT_NODES(f->n) > f->room ? LUT_BIG : LUT_OK;
+        return f->room < 2u * f->n * f->n ? LUT_BIG : LUT_OK;
     }
     if (word(s, "LUT_1D_SIZE")) return LUT_KIND;
     if ((a = word(s, "DOMAIN_MIN"))) return three(a, f->lo) ? LUT_OK : LUT_TEXT;
@@ -83,7 +84,7 @@ static uint32_t take_line(LutFile *f)
 
 void lut_begin(LutFile *f, uint16_t *rgb, uint32_t room_nodes)
 {
-    f->rgb = rgb; f->room = room_nodes; f->n = f->have = f->error = f->len = 0;
+    f->rgb = rgb; f->room = room_nodes; f->first = f->n = f->have = f->error = f->len = 0;
     for (int i = 0; i < 3; ++i) { f->lo[i] = 0.0f; f->hi[i] = 1.0f; }
 }
 uint32_t lut_feed(LutFile *f, const uint8_t *data, uint32_t bytes)
@@ -97,22 +98,29 @@ uint32_t lut_feed(LutFile *f, const uint8_t *data, uint32_t bytes)
     }
     return f->error;
 }
+static int valid_domain(const LutFile *f)
+{
+    for (int i = 0; i < 3; ++i)
+        if (!__builtin_isfinite(f->lo[i]) || !__builtin_isfinite(f->hi[i]) || !(f->hi[i] - f->lo[i] > 0.001f)) return 0;
+    return 1;
+}
+
 uint32_t lut_end(LutFile *f)
 {
     if (!f->error && f->len) { f->line[f->len] = 0; f->len = 0; f->error = take_line(f); }
     if (!f->error && !f->n) f->error = LUT_KIND;
     if (!f->error && f->have != LUT_NODES(f->n)) f->error = LUT_TEXT;
-    for (int i = 0; i < 3; ++i) if (!f->error && !(f->hi[i] - f->lo[i] > 0.001f)) f->error = LUT_TEXT;
+    if (!f->error && !valid_domain(f)) f->error = LUT_TEXT;
     return f->error;
 }
 
 /* ---- colour ---- */
-void lut_color(const LutFile *f, const float in[3], float out[3])
+int lut_color(const LutFile *f, const float in[3], float out[3])
 {
     const uint32_t step[3] = {3u, 3u * f->n, 3u * f->n * f->n};
-    const uint16_t *p = f->rgb;
+    uint32_t at = 0;
     float q[3];
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 2; i >= 0; --i) {
         float t = (in[i] - f->lo[i]) / (f->hi[i] - f->lo[i]) * (float)(f->n - 1u);
         /* what is far outside the table stays at its edge, what is just outside goes on in a straight line */
         const float over = 0.07f * (float)(f->n - 1u);
@@ -120,8 +128,13 @@ void lut_color(const LutFile *f, const float in[3], float out[3])
         int32_t k = t < 0.0f ? 0 : (int32_t)t;
         if (k > (int32_t)f->n - 2) k = (int32_t)f->n - 2;
         q[i] = t - (float)k;
-        p += (uint32_t)k * step[i];
+        if (i == 2) {
+            const uint32_t plane = f->n * f->n, start = (uint32_t)k * plane;
+            if (start < f->first || start + 2u * plane > f->have) return 0;
+        }
+        at += (uint32_t)k * step[i];
     }
+    const uint16_t *p = f->rgb + (at - 3u * f->first);
     /* from the near corner to the far one, along the axes in order of their fraction */
     int a = 0, b = 1, c = 2, t;
     if (q[a] < q[b]) { t = a; a = b; b = t; }
@@ -132,11 +145,14 @@ void lut_color(const LutFile *f, const float in[3], float out[3])
         float v0 = p[i], v1 = p1[i], v2 = p2[i], v3 = p3[i];
         out[i] = (v0 + q[a] * (v1 - v0) + q[b] * (v2 - v1) + q[c] * (v3 - v2)) / 32767.0f - 0.5f;
     }
+    return 1;
 }
 
 static int16_t q6(float v) { v = v * 64.0f; v = v < -32000.0f ? -32000.0f : v > 32000.0f ? 32000.0f : v; return (int16_t)(v < 0.0f ? v - 0.5f : v + 0.5f); }
-void lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
+uint32_t lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
 {
+    if (!valid_domain(f)) return 0; /* partial windows can arrive before lut_end validates the final domain */
+    uint32_t baked = 0;
     const float mix = (float)percent / 100.0f, b0 = (float)cb * 8.0f - 128.0f;
     for (uint32_t cr = 0; cr < LUT_GRID; ++cr)
         for (uint32_t i = 0; i < LUT_GRID; ++i) {
@@ -144,7 +160,7 @@ void lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
             const float in[3] = {(y0 + 1.402f * r0) / 255.0f, (y0 - 0.344136f * b0 - 0.714136f * r0) / 255.0f,
                                  (y0 + 1.772f * b0) / 255.0f};
             float o[3];
-            lut_color(f, in, o);
+            if (!lut_color(f, in, o)) continue;
             const float y = (0.299f * o[0] + 0.587f * o[1] + 0.114f * o[2]) * 255.0f;
             const float b = (o[2] * 255.0f - y) / 1.772f, r = (o[0] * 255.0f - y) / 1.402f;
             int16_t *e = t->at[cb][cr][i];
@@ -152,7 +168,9 @@ void lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
             e[1] = q6(128.0f + b0 + mix * (b - b0));
             e[2] = q6(128.0f + r0 + mix * (r - r0));
             e[3] = 0;
+            ++baked;
         }
+    return baked;
 }
 
 typedef int16_t V16 __attribute__((vector_size(8)));

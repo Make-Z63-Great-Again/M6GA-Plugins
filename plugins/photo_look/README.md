@@ -20,7 +20,7 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 - 必需服务（`requires`）：
   - `service:card.files`（读写配置、日志与读取 `.cube` LUT）
   - `service:camera.photo.finish`（单次注册顺序 `FX_PHOTO_ORDER_LUT = 100`，内部串行三阶段）
-  - `service:z63.menu`（在照片分类 `FXH_PLACE_PHOTO` 下注册 6 行菜单，旧 Port 回退标准控件）
+  - `service:z63.menu`（在原厂照片色调槽位 `FXH_PLACE_NATIVE_PHOTO_TONE` 下注册 6 行菜单）
 - 硬件能力：`required = 0x770000`、`simd = true`、`optimize = 2`
 - 冲突插件（`conflicts`）：`photolut`、`photofx`、`filmlook`、`dehaze`（请勿与上述插件同时启用）
 - `camera.photo.log` 为可选服务。仅当 `PHOTOLOOK.CFG` 设置 `L1` 时请求 N-Log 显影。服务不可用时回退至普通 SDR 流程，N-Log 显影仍待真机验证。
@@ -28,7 +28,7 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/photlook.wlm`。独立构建仍生成 `photo_look.wlm`。
-菜单位置：设定菜单 › 扩展功能 › 照片功能 › **照片风格**（`FXH_PLACE_PHOTO`，共 6 行，字库已避开缺字 `靠 / 胶 / 颗 / 粒 / 雾`）：
+菜单位置：原厂照片色调菜单 › **照片风格**（`FXH_PLACE_NATIVE_PHOTO_TONE`，共 6 行，字库已避开缺字 `靠 / 胶 / 颗 / 粒 / 雾`）：
 
 | 行 | 标题 | 选项 |
 | --- | --- | --- |
@@ -65,6 +65,11 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 
 ## 测试记录
 
+- 分段烘焙优化分支已通过独立 WLM 编译和 4 项宿主机测试。BSS 从 2,055,364 降至 1,700,964 字节，运行期镜像从 2,173,412 降至 1,824,484 字节。WLM 文件增至 112,232 字节。
+- 新增 65³ 全表比对、留色和粗细噪点切换、大文件截断、后置色域与回读失败恢复、6048 和 8256 宽度下环形缓冲与整帧像素比对。仍需真机验证加载及处理时延。
+
+以下为 v0.1.1 原始构建记录。
+
 - `python -B scripts/build_plugin.py photo_look`：通过
 - `python -B scripts/build_plugin.py photo_look --compile`：通过（`M6GA-Fenestra` v0.4.0-alpha.4 `af4a2f53` + LLVM `clang` / `ld.lld`）
   - 运行期使用互斥共享工作区，保留原 LUT 精度与处理顺序。
@@ -76,6 +81,11 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 - 真机验证：待完成（需要 Z6III C2.01 实机测试单张处理耗时、内存占用与各菜单行显示无缺字）
 
 ## 更新日志
+
+### 未发布
+
+- LUT 按相邻蓝色平面分段烘焙，复用照片行窗口。全部 33³ 个表项就绪后才启用，保留 2–65 级输入。大文件若在分段烘焙后改写输入色域，按最终色域回读一次，回读失败或色域再次变化时停用该 LUT。
+- 前瞻取样与行特效共用缓冲，通透测量、平滑和增益分阶段复用内存。仅生成当前粗细的噪点纹理，切换 LUT 时保留纹理与留色表。配置、LUT 和日志顺序复用文件句柄槽。
 
 ### v0.1.1 (2026-12-26)
 

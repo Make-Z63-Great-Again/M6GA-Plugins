@@ -27,23 +27,29 @@ typedef struct {
 #define FILM_GRID_W 100u
 #define FILM_GRID_H 100u
 typedef struct {
-    int8_t tile[2][FILM_TILE * FILM_TILE];    /* fine and coarse grain, standard deviation 32 */
-    uint8_t veil[FILM_GRID_H * FILM_GRID_W], tmp[FILM_GRID_H * FILM_GRID_W];
-    uint16_t gain[FILM_GRID_H * FILM_GRID_W]; /* 1/256 */
-    uint32_t hist[256];
-    int32_t light[256][3];                    /* sums of y, cb, cr of the samples with this darkest channel */
-    uint32_t least[FILM_GRID_W], sum[FILM_GRID_W], n[FILM_GRID_W];      /* the row of cells being measured */
+    int8_t tile[FILM_TILE * FILM_TILE];       /* selected grain size, standard deviation 32 */
+    uint8_t veil[FILM_GRID_H * FILM_GRID_W];
+    /* Haze measurement, smoothing, then per-cell gains run in that order. */
+    union {
+        struct {
+            uint32_t hist[256];
+            int32_t light[256][3];
+            uint32_t least[FILM_GRID_W], sum[FILM_GRID_W], n[FILM_GRID_W];
+        };
+        uint8_t tmp[FILM_GRID_H * FILM_GRID_W];
+        uint16_t gain[FILM_GRID_H * FILM_GRID_W]; /* 1/256 */
+    };
 } FilmWork;
 
 typedef struct { int32_t y, cb, cr; } FilmAir;
 
 void film_tables(FilmTables *t, uint32_t look, uint32_t grain, uint32_t haze);
-/* Once: makes the grain tiles. A module may run only for a limited time before it has to call the Core, so it makes
+/* Makes the requested grain tile. A module may run only for a limited time before it has to call the Core, so it makes
  * them a few rows at a time: begin, then rows until the answer is 0. film_work_init does it all at once, for tests. */
-typedef struct { uint32_t next; float scale; int32_t kernel[7][7]; int16_t noise[7][FILM_TILE + 6u]; } FilmGrain;
-void film_grain_begin(FilmGrain *g);
+typedef struct { uint32_t next, coarse; float scale; int32_t kernel[7][7]; int16_t noise[7][FILM_TILE + 6u]; } FilmGrain;
+void film_grain_begin(FilmGrain *g, uint32_t grain);
 int film_grain_rows(FilmWork *w, FilmGrain *g, uint32_t rows);
-void film_work_init(FilmWork *w);
+void film_work_init(FilmWork *w, uint32_t grain);
 /* measures the haze; returns 0 when there is nothing worth removing */
 int film_haze_measure(const FilmImage *im, const FilmTables *t, FilmWork *w, FilmAir *air);
 /* the same for a picture that is not in memory as a whole: begin (0: nothing to measure), then every 8th row from 0 on,

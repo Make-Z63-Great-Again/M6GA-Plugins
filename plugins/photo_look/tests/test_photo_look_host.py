@@ -74,6 +74,8 @@ static int g_mock_cube_open_fail;
 static int g_cube_file_open;
 static uint32_t g_cube_open_count;
 static uint32_t g_cube_read_count;
+static uint32_t g_cube_rewinds;
+static int g_seek_fail;
 static int g_stop_flag;
 static int g_stop_after_breathe;
 static FxhConfig g_cfg_seen;
@@ -118,6 +120,13 @@ int fxh_read(int fd, void *buf, uint32_t len) {
     return (int)n;
 }
 int fxh_write(int fd, const void *buf, uint32_t len) { (void)fd; (void)buf; (void)len; return -1; }
+int64_t fxh_seek(int fd, int64_t offset) {
+    assert(fd == 1 && g_cube_file_open && offset == 0);
+    ++g_cube_rewinds;
+    if (g_seek_fail) return -1;
+    g_mock_cube_pos = 0;
+    return 0;
+}
 int fxh_close(int fd) {
     if (fd != 1 || !g_cube_file_open) return -1;
     g_cube_file_open = 0;
@@ -350,6 +359,8 @@ static void reset_state(void) {
     g_cube_file_open = 0;
     g_cube_open_count = 0u;
     g_cube_read_count = 0u;
+    g_cube_rewinds = 0u;
+    g_seek_fail = 0;
     memset(&g_scratch, 0, sizeof g_scratch);
     g_lut_file.rgb = 0;
 }
@@ -475,8 +486,7 @@ static void test_optional_nlog_downgrade(void) {
     assert(g_last_log_on == 0u);          /* restored to 0 on exit */
 }
 
-static void test_3stage_pipeline_ring_equivalence(void) {
-    const uint32_t w = 256u, h = 256u;
+static void test_3stage_pipeline_ring_equivalence(uint32_t w, uint32_t h) {
     uint8_t *src_y = malloc(w * h), *src_c = malloc(w * h);
     uint8_t *ref_y = malloc(w * h), *ref_c = malloc(w * h);
     uint8_t *rev_y = malloc(w * h), *rev_c = malloc(w * h);
@@ -580,14 +590,14 @@ static void test_band_pipeline_single_pass(void) {
 }
 
 static void test_scratch_union_and_65_lut_reload(void) {
-    _Static_assert(sizeof(PlWorkScratch) >= sizeof(((PlScratch *)0)->lut_nodes),
-                   "work scratch must cover the full 65^3 LUT node buffer");
-    _Static_assert(sizeof(PlScratch) == sizeof(PlWorkScratch),
-                   "LUT nodes must overlap the in-picture scratch");
-    _Static_assert(sizeof(((PlScratch *)0)->lut_nodes) >= 1572864u,
-                   "shared LUT/work scratch must save at least 1.5 MiB");
-    assert((const void *)g_scratch.lut_nodes == (const void *)&g_scratch);
-    assert((const void *)g_scratch.work.window == (const void *)&g_scratch);
+    _Static_assert(LUT_SIZE_MAX == 65u && LUT_GRID == 33u, "retain input and output grids");
+    _Static_assert(sizeof PL_WINDOW == 48u * 6048u * 2u && sizeof g_scratch.load <= sizeof PL_WINDOW,
+                   "LUT must fit the full row window");
+    _Static_assert(sizeof(PlScratch) == sizeof PL_WINDOW + sizeof(PfxWork) + sizeof(FilmWork),
+                   "loading and look-ahead must not reserve separate buffers");
+    _Static_assert(sizeof PL_FILM.tile == FILM_TILE * FILM_TILE, "one full grain tile at a time");
+    assert((const void *)&g_scratch.load == (const void *)PL_WINDOW);
+    assert((const void *)PL_AHEAD == (const void *)PL_PFX.e);
 
     size_t len1 = 0u, len2 = 0u;
     uint8_t *cube1 = make_cube_text(LUT_SIZE_MAX, 1u, &len1);
@@ -608,7 +618,27 @@ static void test_scratch_union_and_65_lut_reload(void) {
     load_cfg();
     assert(g_lut_chosen[0] == 1u);
 
+    /* Prime both persistent caches before loading the largest allowed cube. */
+    g_lut_chosen[0] = 0u;
+    g_cfg.keep = 2u;
+    g_cfg.grain = 4u;
+    assert(apply() == 1);
+    uint8_t *keep = malloc(sizeof PL_PFX.keep);
+    int8_t *tile = malloc(sizeof PL_FILM.tile);
+    assert(keep && tile);
+    memcpy(keep, PL_PFX.keep, sizeof PL_PFX.keep);
+    memcpy(tile, PL_FILM.tile, sizeof PL_FILM.tile);
+    g_lut_chosen[0] = 1u;
     g_pause_calls = g_cube_open_count = g_cube_read_count = 0u;
+    assert(apply() == 1);
+    assert(!memcmp(keep, PL_PFX.keep, sizeof PL_PFX.keep));
+    assert(!memcmp(tile, PL_FILM.tile, sizeof PL_FILM.tile));
+    g_cfg.grain = 3u;
+    assert(apply() && memcmp(tile, PL_FILM.tile, sizeof PL_FILM.tile));
+    g_cfg.grain = 6u;
+    assert(apply() && !memcmp(tile, PL_FILM.tile, sizeof PL_FILM.tile));
+    free(keep); free(tile);
+    g_cfg.keep = g_cfg.grain = 0u;
     assert(apply() == 1);
     assert(g_pause_calls > 0u);
     assert(g_cube_open_count == 1u && g_cube_read_count > 0u);
@@ -629,6 +659,7 @@ static void test_scratch_union_and_65_lut_reload(void) {
         assert(rcnt[r] == 1u && wcnt[r] == 1u);
     }
     LutTable *table1 = reference_lut_table(cube1, (uint32_t)len1, 100u);
+    assert(!memcmp(table1, &g_lut_table, sizeof *table1));
     lut_rows(table1, ref_y, ref_c, w, w, w, h, 0u);
     assert(memcmp(src_y, ref_y, (size_t)w * h) == 0);
     assert(memcmp(src_c, ref_c, (size_t)w * h) == 0);
@@ -653,11 +684,30 @@ static void test_scratch_union_and_65_lut_reload(void) {
     assert(work(&pic, note) == 1u);
     assert(note[0] == STAGE_LUT);
     LutTable *table2 = reference_lut_table(cube2, (uint32_t)len2, 25u);
+    assert(!memcmp(table2, &g_lut_table, sizeof *table2));
+    assert(g_cube_rewinds == 0u);
     lut_rows(table2, ref_y, ref_c, w, w, w, h, 0u);
     assert(memcmp(src_y, ref_y, (size_t)w * h) == 0);
     assert(memcmp(src_c, ref_c, (size_t)w * h) == 0);
 
-    free(table1); free(table2); free(cube1); free(cube2);
+    /* Once a window is baked, a short file must not publish the partial result. */
+    g_cfg.strength = 1u;
+    set_mock_cube(cube2, len2 - 32u, "big.cube");
+    assert(apply() && g_lut_file.first && g_lut_error == LUT_TEXT && !g_lut_ready);
+    assert(!g_cube_file_open && !g_lut_file.rgb);
+
+    /* A late domain overrides the first window. A failed rewind must be recoverable. */
+    const char tail[] = "LUT_3D_INPUT_RANGE -0.25 1.4";
+    memcpy(cube2 + len2, tail, sizeof tail - 1u);
+    len2 += sizeof tail - 1u;
+    set_mock_cube(cube2, len2, "big.cube");
+    g_seek_fail = 1;
+    assert(apply() && !g_lut_ready && g_lut_error == 100u && !g_cube_file_open);
+    g_seek_fail = 0;
+    assert(apply() && g_lut_ready && !g_lut_error && g_cube_rewinds == 2u);
+    LutTable *late = reference_lut_table(cube2, (uint32_t)len2, 75u);
+    assert(!memcmp(late, &g_lut_table, sizeof *late));
+    free(late); free(table1); free(table2); free(cube1); free(cube2);
     free(src_y); free(src_c); free(ref_y); free(ref_c); free(rcnt); free(wcnt);
 }
 
@@ -792,7 +842,7 @@ static void test_lut_disabled_equivalence(void) {
     PfxSet pset = {1u, 2u, 0u};
     assert(pfx_begin(ref_pfx, &pim, &pset, PFX_TOP) == 1);
     pfx_rows(ref_pfx, h);
-    film_work_init(ref_film);
+    film_work_init(ref_film, 2u);
     film_tables(&ref_tables, 5u, 2u, 0u);
     FilmImage fim = {.y = ref_y, .c = ref_c, .y_stride = w, .c_stride = w, .w = w, .h = h, .swap = 0u, .top = 0u};
     film_rows(&fim, &ref_tables, ref_film, 0, FXP_TEST_SEED, 0u, h);
@@ -808,7 +858,9 @@ int main(void) {
     test_cfg_codec_and_corruption();
     test_cube_domain_and_haze_reads();
     test_optional_nlog_downgrade();
-    test_3stage_pipeline_ring_equivalence();
+    test_3stage_pipeline_ring_equivalence(256u, 256u);
+    test_3stage_pipeline_ring_equivalence(PL_MAX_W, 259u);
+    test_3stage_pipeline_ring_equivalence(PFX_MAX, 271u);
     test_band_pipeline_single_pass();
     test_scratch_union_and_65_lut_reload();
     test_lut_failure_and_recovery();

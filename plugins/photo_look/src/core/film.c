@@ -139,15 +139,15 @@ static int32_t white(uint32_t x, uint32_t y)
 }
 
 /* One row takes the noise of seven, and the next row all of them but one: they are kept in a ring. */
-void film_grain_begin(FilmGrain *g) { g->next = 0u; }
+void film_grain_begin(FilmGrain *g, uint32_t grain) { g->next = 0u; g->coarse = grain > 3u; }
 int film_grain_rows(FilmWork *w, FilmGrain *g, uint32_t rows)
 {
     /* 7x7 separable filters; fine: about one pixel, coarse: about two, both with the slow part taken out
        by subtracting a wider blur, so the grain does not look like blotches */
     static const int32_t f[2][2][7] = {{{0, 0, 3, 10, 3, 0, 0}, {1, 2, 3, 4, 3, 2, 1}},
                                        {{0, 3, 8, 11, 8, 3, 0}, {4, 5, 5, 5, 5, 5, 4}}};
-    for (; rows && g->next < 2u * FILM_TILE; --rows, ++g->next) {
-        const uint32_t k = g->next / FILM_TILE, y = g->next % FILM_TILE;
+    for (; rows && g->next < FILM_TILE; --rows, ++g->next) {
+        const uint32_t k = g->coarse, y = g->next;
         if (!y) {
             int64_t power = 0;
             int32_t sa = 0, sb = 0;
@@ -170,16 +170,16 @@ int film_grain_rows(FilmWork *w, FilmGrain *g, uint32_t rows)
                 const int16_t *n = g->noise[(y + i) % 7u] + x;
                 for (uint32_t j = 0; j < 7; ++j) v += g->kernel[i][j] * n[j];
             }
-            w->tile[k][y * FILM_TILE + x] = (int8_t)clampi(roundi((float)v * g->scale), -127, 127);
+            w->tile[y * FILM_TILE + x] = (int8_t)clampi(roundi((float)v * g->scale), -127, 127);
         }
     }
-    return g->next < 2u * FILM_TILE;
+    return g->next < FILM_TILE;
 }
-void film_work_init(FilmWork *w)
+void film_work_init(FilmWork *w, uint32_t grain)
 {
     FilmGrain g;
-    film_grain_begin(&g);
-    while (film_grain_rows(w, &g, 2u * FILM_TILE)) {}
+    film_grain_begin(&g, grain);
+    while (film_grain_rows(w, &g, FILM_TILE)) {}
 }
 
 /* ---- haze ---- */
@@ -339,7 +339,7 @@ static void haze_row(const FilmImage *im, const FilmWork *k, const FilmAir *air,
 
 static void grain_row(const FilmTables *t, const FilmWork *k, uint8_t *restrict y, uint32_t w, uint32_t row, uint32_t seed)
 {
-    const int8_t *tile = k->tile[t->grain > 3u];
+    const int8_t *tile = k->tile;
     for (uint32_t x = 0; x < w; x += 64u) {
         uint32_t h = mix(seed, x >> 6, row >> 6), n = w - x < 64u ? w - x : 64u;
         const int8_t *g = tile + ((h & 255u) + (row & 63u)) * FILM_TILE + (h >> 8 & 255u);
