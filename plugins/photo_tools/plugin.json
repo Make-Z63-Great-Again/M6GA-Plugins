@@ -65,7 +65,8 @@
         "path_en": "Photo Shooting Menu > Image Area",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "choice",
+        "note_zh": "仅在设置画幅与实际画幅均为 FX 且宽幅路由已核实时显示 2.39:1 与 65:24 宽幅"
       },
       {
         "place": "native_photo_image",

@@ -586,6 +586,15 @@ static void test_sdr(void)
     run_ms(4000u);
     check(!shown("phototls.raw"),
           "without FX_Z63_PT_F_RAW_WIRED the RAW row stays hidden");
+    status_now.flags |= FX_Z63_PT_F_RAW_WIRED | FX_Z63_PT_F_ROUTEB_PREIMAGE;
+    status_now.flags &= ~FX_Z63_PT_F_PREIMAGE;
+    run_ms(2500u);
+    check(!shown("phototls.raw") && !shown("phototls.239") && !shown("phototls.xpan"),
+          "without FX_Z63_PT_F_PREIMAGE RAW and both wide rows stay hidden");
+    status_now.flags |= FX_Z63_PT_F_PREIMAGE;
+    run_ms(2500u);
+    check(shown("phototls.raw") && shown("phototls.239") && shown("phototls.xpan"),
+          "restoring FX_Z63_PT_F_PREIMAGE restores RAW and wide rows");
     turn(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
     run_ms(2500u);
     check(tone_calls == 0u, "direct HEIF action also needs the SDR preimage");
