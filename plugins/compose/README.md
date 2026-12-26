@@ -9,11 +9,11 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:z63.menu`、`service:z63.gate`、`service:camera.card.config`、`service:camera.display.scene` v1（需含 `FX_SCENE_CAP_VIEW`）
 - 可选服务：`camera.video.orientation` v1（只读查询 `ORIENTATION_STATUS` 获取机身姿态，未写入 `requires`；缺失或被其他插件占用时自动降级为手动框线）
 - 冲突插件：无
-- 闪存 / NVM：不写入，仅保存配置到存储卡 `A:\FENESTRA\P_COMPOSE.CFG`（16 字节记录，向后兼容旧版 v1 格式）
+- 闪存 / NVM：不写入。由 `camera.card.config` 管理插件配置，当前 Port 按模块编号命名为 `FENESTRA\P_XXXX.CFG`，16 字节有效记录写入时补齐至 248 字节。
 
 ## 功能与使用
 
@@ -46,6 +46,7 @@
 
 ### 未发布（竖屏 9:16 与姿态联动升级）
 
+- 校验配置长度、菜单事件与画面边界。姿态回复损坏时恢复手动框线，场景服务忙时保留隐藏请求并重试，避免关掉构图辅助后残留框线。
 - 内联同步最新版 `include/port_orientation.h`，以可选只读服务方式接入 `camera.video.orientation` v1（不加入 `requires`，缺失或被占用时自动降级）。
 - `compose_policy.{h,c}` 与 `src/module.c` 新增「自动竖屏」开关（默认关闭）：`CCW90` / `CW90` 竖拍时自动切换 `9:16` 主框 + `4:5` 内框参考线并绘制边沿方向锁定细色条，回正后恢复用户所选横屏框线；严格受 `DS_COMMANDS=32` / `DS_PIXELS=32768` 预算约束。
 - 升级 `P_COMPOSE.CFG` 为 v2（仍为 16 字节），完全向后兼容旧版 v1 配置记录。

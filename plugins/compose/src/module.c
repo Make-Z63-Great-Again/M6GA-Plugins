@@ -19,7 +19,7 @@ typedef struct {
     FxSdkClient client;
     uint32_t owner, generation, op;
     uint64_t menu, gate, config, scene, orient;
-    uint64_t retry_at, view_at, press_at, gate_at, save_at, orient_at, orient_retry_at;
+    uint64_t retry_at, view_at, press_at, gate_at, save_at, orient_at, orient_retry_at, scene_retry_at;
     uint32_t feature, gate_known, on, want_on, set_gate, keep_gate;
     uint32_t loaded, save, listed, rows, handle[ROWS], press, show_on;
     uint32_t able, refused;             /* the scene service can do what this needs; or it said no for good */
@@ -141,17 +141,17 @@ static void next(const FxServiceModule *api)
     } else if (s.rows < ROWS) ask(OP_REGISTER, register_row(api, s.rows));
     else if (!s.listed) ask(OP_LIST, set_list(api));
     else if (s.set_gate) ask(OP_GATE_SET, fx_sdk_z63_gate_set(&s.client, api, s.gate, s.feature, s.want_on));
+    else if (!s.on && s.drawn) ask(OP_HIDE, fx_sdk_platform(&s.client, api, FX_BIND_CALL, s.scene, FX_SCENE_HIDE, 0u, 0, 0u));
     else if (s.show_on) {
         FxZ63Menu2Update u = {0};
         u.handle = s.handle[ROW_ON]; u.value = s.on && !s.refused; u.visible = 1u;
         u.enabled = !s.refused;         /* a Port that cannot draw: no switch that does nothing */
         ask(OP_UPDATE, fx_sdk_z63_menu2_update(&s.client, api, s.menu, &u));
     } else if (s.keep_gate) ask(OP_GATE_KEEP, fx_sdk_z63_gate_persist(&s.client, api, s.gate));
-    else if (!s.on && s.drawn) ask(OP_HIDE, fx_sdk_platform(&s.client, api, FX_BIND_CALL, s.scene, FX_SCENE_HIDE, 0u, 0, 0u));
     else if ((!s.on || !s.set.auto_vertical) && s.orient)
         ask(OP_CLOSE_ORIENT, fx_sdk_platform(&s.client, api, FX_BIND_CLOSE, s.orient, 0u, 0u, 0, 0u));
-    else if (s.on && !s.scene && !s.refused) ask(OP_OPEN_SCENE, fx_sdk_open(&s.client, api, "camera.display.scene", 1u));
-    else if (s.on && s.scene && !s.able && !s.refused)
+    else if (s.on && !s.scene && !s.refused && now >= s.scene_retry_at) ask(OP_OPEN_SCENE, fx_sdk_open(&s.client, api, "camera.display.scene", 1u));
+    else if (s.on && s.scene && !s.able && !s.refused && now >= s.scene_retry_at)
         ask(OP_CAPS, fx_sdk_platform(&s.client, api, FX_BIND_CALL, s.scene, FX_SCENE_QUERY, 0u, 0, 0u));
     else if (s.on && s.set.auto_vertical && !s.orient && now >= s.orient_retry_at)
         ask(OP_OPEN_ORIENT, fx_sdk_open(&s.client, api, ORIENTATION_NAME, ORIENTATION_VERSION));
@@ -186,6 +186,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         if (e == FX_OK) *binding = r->value[0];
         if (*binding) break;
         if (op == OP_OPEN_SCENE && e == FX_CAPABILITY && s.on) s.refused = s.show_on = 1u;
+        else if (op == OP_OPEN_SCENE) s.scene_retry_at = later;
         else s.retry_at = later;
         break;
     }
@@ -201,6 +202,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         }
         break;
     case OP_CLOSE_ORIENT:
+        if (e == FX_BUSY) break;
         s.orient = 0u;
         s.orient_at = 0u;
         s.orient_retry_at = 0u;
@@ -210,14 +212,14 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         if (e == FX_OK && r->bytes == sizeof(OrientationStatus)) {
             OrientationStatus st;
             for (uint32_t i = 0u; i < sizeof st; ++i) ((uint8_t *)&st)[i] = r->data[i];
-            const uint32_t next_p = st.posture < POSTURE_UNKNOWN ? st.posture : POSTURE_UNKNOWN;
+            const uint32_t next_p = !st.reserved && st.posture < POSTURE_UNKNOWN ? st.posture : POSTURE_UNKNOWN;
             const int was_v = compose_is_vertical(s.posture);
             const int now_v = compose_is_vertical(next_p);
             if (was_v != now_v || (was_v && now_v && s.posture != next_p)) s.redraw = 1u;
             s.posture = next_p;
-        } else if (e == FX_STALE || e == FX_CAPABILITY) {
+        } else if (e != FX_BUSY) {
             if (compose_is_vertical(s.posture)) s.redraw = 1u;
-            s.orient = 0u;
+            if (e == FX_STALE) s.orient = 0u;
             s.posture = POSTURE_UNKNOWN;
             s.orient_retry_at = api->time_ms + ORIENT_RETRY_MS;
         }
@@ -231,7 +233,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         if (e != FX_OK) { if (!s.gate_known) s.retry_at = later; break; }
         s.gate_known = 1u;
         if (s.on != (r->value[0] == 1u)) {
-            s.on = !s.on;
+            s.on = r->value[0] == 1u;
             s.show_on = s.rows == ROWS;
             s.live = s.refused = 0u;
             if (!s.on) s.posture = POSTURE_UNKNOWN;
@@ -241,7 +243,9 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         FxZ63CardConfigRecord record;
         if (e == FX_OK && r->bytes == sizeof record) {
             for (uint32_t i = 0u; i < sizeof record; ++i) ((uint8_t *)&record)[i] = r->data[i];
-            (void)compose_decode(record.record, &s.set);
+            if (record.path == FX_Z63_CARD_CONFIG_PATH_PLUGIN && !record.rc && !record.step &&
+                (record.bytes == COMPOSE_RECORD || record.bytes == sizeof record.record))
+                (void)compose_decode(record.record, &s.set);
         } else if (e == FX_INTERRUPTED || e == FX_BUSY) { s.retry_at = later; break; }        /* card or camera not ready */
         s.loaded = 1u;                  /* no file yet, or a damaged one: the defaults */
         break;
@@ -255,7 +259,11 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         break;
     case OP_PRESS: {
         FxZ63Menu2Event event;
-        if (fx_sdk_z63_menu2_take_event(r, &event) == FX_OK) pressed(&event);
+        if (fx_sdk_z63_menu2_take_event(r, &event) == FX_OK &&
+            event.handle == s.handle[s.press] && !event.reserved &&
+            (event.event == 1u || event.event == row_text[s.press].control) &&
+            (s.press == ROW_FRAME ? event.value < COMPOSE_FRAMES : event.value <= 1u))
+            pressed(&event);
         break;
     }
     case OP_GATE_SET:
@@ -274,22 +282,24 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
     case OP_SAVE:                       /* refused while a video is recorded: again until it is on the card */
         if (e == FX_OK) s.save = 0u; else s.save_at = later;
         break;
-    case OP_HIDE: s.drawn = 0u; break;  /* a refusal means that the feature is off: the Port has taken it away itself */
+    case OP_HIDE: if (e != FX_BUSY) s.drawn = 0u; break; /* master off already hides the scene */
     case OP_CAPS: {
         const uint32_t need = FX_SCENE_CAP_GLOBAL | FX_SCENE_CAP_ALPHA | FX_SCENE_CAP_VIEW;
         FxSceneInfo info;
-        if (e != FX_OK || r->bytes != sizeof info) { s.retry_at = later; break; }
+        if (e != FX_OK || r->bytes != sizeof info) { s.scene_retry_at = later; break; }
         for (uint32_t i = 0u; i < sizeof info; ++i) ((uint8_t *)&info)[i] = r->data[i];
-        s.able = (info.capabilities & need) == need && info.max_commands > COMPOSE_RECTS;
+        s.able = info.abi == FX_SCENE_ABI && info.bytes == sizeof info &&
+                 (info.capabilities & need) == need && info.max_commands > COMPOSE_RECTS;
         s.refused = s.show_on = !s.able;
         break;
     }
     case OP_VIEW: {
         FxSceneView v;
         s.view_at = api->time_ms + VIEW_MS;
-        if (fx_sdk_scene_take_view(r, &v) != FX_OK) { s.live = s.drawn = 0u; break; }     /* off at the main switch: the scene is gone */
-        s.live = v.flags & FX_SCENE_VIEW_LIVE;
-        if (!s.live) break;
+        s.live = fx_sdk_scene_take_view(r, &v) == FX_OK && (v.flags & FX_SCENE_VIEW_LIVE) &&
+                 v.w && v.h && v.width <= FX_SCENE_EXTENT && v.height <= FX_SCENE_EXTENT &&
+                 v.x + v.w <= v.width && v.y + v.h <= v.height;
+        if (!s.live) { s.redraw = 1u; break; }
         s.area = (ComposeArea){v.x, v.y, v.w, v.h};
         s.layer_w = v.width; s.layer_h = v.height;
         break;

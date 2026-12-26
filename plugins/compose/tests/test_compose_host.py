@@ -194,6 +194,77 @@ int main(void) {
 """
 
 
+MODULE_TEST_C = r"""
+#include "module.c"
+#include <assert.h>
+#include <string.h>
+
+int main(void) {
+    FxServiceExchange x = {0};
+    FxServiceModule api = {.service_abi = FX_SERVICE_ABI, .exchange = &x};
+    FxServiceReply r = {.result = FX_OK};
+    ComposeSettings saved = {COMPOSE_FRAME_1_1, 0u, 1u};
+    FxZ63CardConfigRecord rec = {.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN, .bytes = COMPOSE_RECORD};
+    compose_encode(&saved, rec.record);
+    compose_defaults(&s.set);
+    r.bytes = sizeof rec;
+    FxZ63CardConfigRecord broken = rec;
+    broken.bytes = COMPOSE_RECORD - 1u;
+    memcpy(r.data, &broken, sizeof rec);
+    s.op = OP_LOAD; answered(&api, &r);
+    assert(s.set.frame == COMPOSE_FRAME_239);
+    memcpy(r.data, &rec, sizeof rec);
+    s.op = OP_LOAD; answered(&api, &r);
+    assert(s.set.frame == COMPOSE_FRAME_1_1 && s.set.auto_vertical);
+    rec.bytes = sizeof rec.record;
+    compose_defaults(&s.set); memcpy(r.data, &rec, sizeof rec);
+    s.op = OP_LOAD; answered(&api, &r);
+    assert(s.set.auto_vertical);
+
+    s.press = ROW_ON; s.handle[ROW_ON] = 7u;
+    FxZ63Menu2Event bad = {7u, 1u, 2u, 0u};
+    r.bytes = sizeof bad; memcpy(r.data, &bad, sizeof bad);
+    s.op = OP_PRESS; answered(&api, &r);
+    bad.handle++; bad.value = 1u;
+    memcpy(r.data, &bad, sizeof bad);
+    s.op = OP_PRESS; answered(&api, &r);
+    assert(!s.set_gate);
+    bad.handle = 7u; memcpy(r.data, &bad, sizeof bad);
+    s.op = OP_PRESS; answered(&api, &r);
+    assert(s.set_gate && s.want_on);
+    s.set_gate = 0u;
+    FxSceneView v = {.abi=FX_SCENE_ABI, .bytes=sizeof v, .flags=FX_SCENE_VIEW_LIVE,
+                     .width=1024u, .height=682u, .x=1u, .w=1024u, .h=682u};
+    s.posture = POSTURE_NEEDS_CW90;
+    r.bytes = sizeof v; memcpy(r.data, &v, sizeof v);
+    s.op = OP_VIEW; answered(&api, &r);
+    assert(!s.live && s.redraw);
+    s.redraw = 0u;
+    s.posture = POSTURE_NEEDS_CW90; r.bytes = 0u;
+    r.result = FX_BUSY; s.op = OP_ORIENT; answered(&api, &r);
+    assert(s.posture == POSTURE_NEEDS_CW90);
+    r.result = FX_OK; s.op = OP_ORIENT; answered(&api, &r);
+    assert(s.posture == POSTURE_UNKNOWN && s.redraw);
+
+    s.menu = s.gate = s.config = s.feature = s.gate_known = s.loaded = s.listed = 1u;
+    s.rows = ROWS; s.on = 1u; s.scene = 9u; s.drawn = 1u;
+    r.result = FX_BUSY; s.op = OP_VIEW; answered(&api, &r);
+    r.result = FX_OK; r.value[0] = 0u; s.op = OP_GATE_GET; answered(&api, &r);
+    assert(!s.on);
+    next(&api);
+    assert(s.op == OP_HIDE && x.request.arg[1] == 9u);
+    r.result = FX_BUSY; s.client.pending = 0u; answered(&api, &r);
+    assert(s.drawn == 1u);
+    api.time_ms += RETRY_MS; next(&api);
+    assert(s.op == OP_HIDE && x.request.arg[1] == 9u);
+    s.client.pending = 0u;
+    r.result = FX_OK; answered(&api, &r);
+    assert(!s.drawn);
+    return 0;
+}
+"""
+
+
 class ComposeHostTests(unittest.TestCase):
     def test_manifest_and_readme_valid(self) -> None:
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -247,18 +318,27 @@ class ComposeHostTests(unittest.TestCase):
         )
 
     def test_policy_on_host(self) -> None:
+        self.compile_and_run(POLICY_TEST_C)
+
+    def test_module_replies_and_disable(self) -> None:
+        sdk = os.environ.get("FENESTRA_SDK_DIR")
+        if not sdk:
+            self.skipTest("FENESTRA_SDK_DIR not set")
+        self.compile_and_run(MODULE_TEST_C, f"-I{Path(sdk) / 'include'}", f"-I{PLUGIN_DIR / 'src'}")
+
+    def compile_and_run(self, source: str, *flags: str) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
         if not cc:
             self.skipTest("no host C compiler available")
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
             driver = tdir / "driver.c"
-            driver.write_text(POLICY_TEST_C, encoding="utf-8")
+            driver.write_text(source, encoding="utf-8")
             exe = tdir / "compose_test.exe"
             comp = subprocess.run(
                 [
                     cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
-                    f"-I{PLUGIN_DIR / 'include'}",
+                    f"-I{PLUGIN_DIR / 'include'}", *flags,
                     str(PLUGIN_DIR / "src/compose_policy.c"),
                     str(driver),
                     "-o", str(exe),
@@ -268,7 +348,8 @@ class ComposeHostTests(unittest.TestCase):
             self.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
             run = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
-            self.assertIn("COMPOSE HOST TESTS PASS", run.stdout)
+            if source == POLICY_TEST_C:
+                self.assertIn("COMPOSE HOST TESTS PASS", run.stdout)
 
 
 if __name__ == "__main__":
