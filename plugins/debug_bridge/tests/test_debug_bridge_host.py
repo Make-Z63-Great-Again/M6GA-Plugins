@@ -42,6 +42,8 @@ class DebugBridgeHostTests(unittest.TestCase):
         self.assertEqual(manifest["target"], "portable")
         self.assertIn("@Ran-ying", manifest["maintainers"])
         self.assertEqual(manifest["requires"], ["service:camera.debug.control"])
+        self.assertEqual(manifest.get("period_ms"), 8)
+        self.assertEqual(manifest.get("optimize"), "2")
         for key in ("includes", "sources"):
             for rel in manifest.get(key, []):
                 self.assertNotIn("..", Path(rel).parts, rel)

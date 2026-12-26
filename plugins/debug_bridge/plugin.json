@@ -1,9 +1,11 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "debug_bridge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "portable",
   "target": "portable",
+  "period_ms": 8,
+  "optimize": "2",
   "maintainers": [
     "@Ran-ying"
   ],

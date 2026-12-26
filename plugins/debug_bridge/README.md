@@ -23,11 +23,21 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（通过，2/2：清单/README/无越界校验、`camera.debug.control` v2 ABI 静态断言）
-- 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（通过，`-Wall -Wextra -Wconversion -Wshadow -Werror` 0 警告，`debug_bridge.wlm` `24,128 B`，SHA-256 `ebff0b4b9de7d4a38d69176126ca036d211ebd4c3139c62a910fcf0010ef6972`，portable EL0，5 目标预检通过）
-- 待扩展 Port / 真机验证：完整 `card-port` 链接出包、QEMU 冷启与 USB/IP 联调、真机 PTP 写卡与菜单控制。
+- 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（通过，2/2：清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
+- 构建校验：`python -B scripts/build_plugin.py debug_bridge --compile`（通过，`-O2 --period-ms 8 -Wall -Wextra -Wconversion -Wshadow -Werror` 0 警告，`debug_bridge.wlm` `26,172 B`，SHA-256 `9e3d9e087c00c3f4257993a8e10977508ae2504043fe5899b886f342d62f50ae`，portable EL0，5 目标预检通过）
+- 待扩展 Port / 真机验证：完整 `card-port` 链接出包、QEMU 冷启与 USB/IP 联调、真机 PTP 写卡吞吐实测与菜单控制。
 
 ## 更新日志
+
+### v0.3.1 (2026-12-26)
+
+- **性能优化与传输缺陷修复**：
+  - 调度配置 `period_ms: 8`（默认 33 ms → 8 ms）、`optimize: "2"`（`-Os` → `-O2`）；在 `PENDING_COMMIT` / `PENDING_BULK_COMMIT` 后直接链式发起 `PTP_NEXT`，热态 `hot_until = 5000 ms` 期间跳过 UI 事件轮询，避免传输抢占。
+  - 修复 `FS_READ_CHUNK` / `FS_AUDIT` / `DIAG_READ` 请求帧 `<= 544 B` 时未带 `FLAG_BULK` 导致静默回退 512 B 的瓶颈，并同步缓存 `FS_CAPS` 返回的 `negotiated_chunk` 与 `bulk_payload_cap`。
+  - 修复 `BULK_OPEN` 句柄泄漏，新增只读句柄缓存（`rd_cache_h`），顺序 32 KiB 读复用已打开句柄与文件长度（每块仅 1 次 `BULK_READ_FD_COMMIT` + 链式 `PTP_NEXT`），闲置 2 s 或切换/写入前自动关闭。
+  - 配合精简 Port 新增 `fx_port_card_read_aligned`（512 B 对齐 32 KiB 单次 DMA 读，零 `memcpy`、跳过 2 KiB bounce 循环）与无状态 `FX_Z63_DBG_IO_FS_DIGEST_FD`（复用 core `fx_sha256_*`），使 `FS_STAT` 从 512 B/tick（1 MiB 需 2,048 轮）降至 3 次 IPC 往返，并打通批量写 `FS_WRITE_COMMIT` 完整 CRC32/SHA-256 校验。
+  - 修复 `FS_READ_CHUNK` 16 B 头布局为 `<4I`（`off32, len32, total32, crc32`）、`FS_WRITE_BEGIN` 返回 `active_max_chunk()` 而非 `wr_total`、以及 `FS_WRITE_COMMIT` 支持空负载校验。
+  - EL0 与 Port 双方 CRC32 均升级为 16 项半字节查表（64 B `.rodata`，0 BSS）。
 
 ### v0.3.0 (2026-12-26)
 

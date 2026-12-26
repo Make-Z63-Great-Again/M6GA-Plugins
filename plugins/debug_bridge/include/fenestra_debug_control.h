@@ -78,6 +78,7 @@ enum {
     FX_Z63_DBG_IO_FS_MKDIR,
     FX_Z63_DBG_IO_FS_DIR,
     FX_Z63_DBG_IO_TIME_MS,
+    FX_Z63_DBG_IO_FS_DIGEST_FD,
 };
 
 /* Generic pointer-free syscall envelope (fits FxServiceRequest). */
