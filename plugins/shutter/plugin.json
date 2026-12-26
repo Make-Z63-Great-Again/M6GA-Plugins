@@ -1,0 +1,40 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "shutter",
+  "version": "0.3.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S",
+    "src/wav.c"
+  ],
+  "includes": [
+    "include/common",
+    "include",
+    "src"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.shutter",
+  "requires": [
+    "service:card.files",
+    "service:camera.photo.wav_shutter",
+    "service:z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [
+    "wav_shutter"
+  ],
+  "switch": {
+    "id": "shutter",
+    "name_zh": "快门声",
+    "description": "在原厂声音类型菜单中列出 FENESTRA/SHUTTER_SOUND 下的 WAV 自定义快门声，并支持 3 种播放方式",
+    "default": false,
+    "group": "assist"
+  }
+}
