@@ -36,7 +36,7 @@
     "id": "blacklvl.stills",
     "place": "native_monitor_row",
     "order": 10,
-    "title_zh": "黑电平静态",
+    "title_zh": "静态照片黑电平",
     "title_en": "Black level",
     "help_zh": "开关静态照片暗部基准校正，排查暗部偏色。",
     "help_en": "Toggle stills black level."
@@ -56,7 +56,7 @@
     "native_menus": [
       {
         "place": "native_monitor_row",
-        "path_zh": "自定义设定菜单 › 监看 › 黑电平静态",
+        "path_zh": "自定义设定菜单 › 监看 › 静态照片黑电平",
         "path_en": "Custom Settings > Monitor > Black Level",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
