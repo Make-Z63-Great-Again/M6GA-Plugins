@@ -11,6 +11,7 @@ typedef struct {
     uint32_t orientation, iso, exposure[2], aperture[2], focal[2];
     uint32_t burst, ordinal, shutter;
     uint8_t body[8], black[8], crop[8];
+    uint8_t shift_mode, shift_code;
 } pxs_nef_frame;
 
 typedef struct {
@@ -24,7 +25,7 @@ enum { PXS_NEF_INVALID = -1, PXS_NEF_MORE = 0, PXS_NEF_READY = 1 };
 int pxs_nef_start(pxs_nef_probe *p, uint64_t size);
 /* Supply exactly [offset, offset + bytes). Only READY publishes frame. */
 int pxs_nef_feed(pxs_nef_probe *p, const uint8_t *data, uint32_t bytes);
-/* Negative filter only. A compatible burst does not establish sensor shifts. */
+/* Capture and frame codes do not establish physical X/Y displacements. */
 typedef struct {
     pxs_nef_frame first;
     uint32_t seen, group;

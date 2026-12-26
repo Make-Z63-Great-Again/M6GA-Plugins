@@ -51,8 +51,8 @@
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "机内像素位移合成",
   "name_en": "In-Camera Pixel Shift Merge",
-  "description_zh": "扫描像素位移照片分组；当前底座仅提供只读扫描，机内合成暂不可用。",
-  "description_en": "Scan pixel-shift frame groups; read-only for now, merge is unavailable.",
+  "description_zh": "只读扫描候选照片，选帧后可核对位移组和帧码。机内合成暂不可用。",
+  "description_en": "Scan NEFs and validate selected pixel shift frame codes. In-camera merge is unavailable.",
   "category": "photo",
   "menus": {
     "extensions_switch": {

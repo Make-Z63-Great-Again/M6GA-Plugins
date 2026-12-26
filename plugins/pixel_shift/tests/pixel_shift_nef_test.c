@@ -24,38 +24,54 @@ static void test_inputs(void)
     assert(pxs_nef_start(&p, 767) == PXS_NEF_INVALID);
     assert(pxs_nef_start(&p, (uint64_t)UINT32_MAX + 1) == PXS_NEF_INVALID);
     pxs_nef_frame f;
-    make_nef(1);
+    make_nef(4, 1);
     assert(read_fixture(&f) == PXS_NEF_READY && f.strip == FIX_STRIP && f.iso == 160u);
     const uint32_t corrupt[] = { 0, 4, 10, 200, 220, 240, 260, FIX_NOTE, FIX_DATA,
-        FIX_DATA + 1600, FIX_CFA + 10, FIX_CFA + 46, FIX_CFA + 58, FIX_CFA + 154,
+        FIX_DATA + 1600, FIX_DATA + 1760, FIX_CFA + 10, FIX_CFA + 46, FIX_CFA + 58, FIX_CFA + 154,
         FIX_STRIP, FIX_STRIP + 45, FIX_STRIP + 51, FIX_STRIP + 83, FIX_STRIP + 153, FIX_SIZE - 1 };
     for (size_t i = 0; i < sizeof(corrupt)/sizeof(*corrupt); ++i) {
-        make_nef(1);
+        make_nef(4, 1);
         nef[corrupt[i]] ^= 0xff;
         assert(read_fixture(&f) == PXS_NEF_INVALID);
     }
-    make_nef(1);
+    make_nef(4, 1);
+    word(FIX_DATA + 66, 1599u); /* Overlap with the burst record. */
+    assert(read_fixture(&f) == PXS_NEF_INVALID);
+    make_nef(4, 1);
+    word(FIX_DATA + 66, 1763u); /* Valid file offset, beyond the MakerNote. */
+    assert(read_fixture(&f) == PXS_NEF_INVALID);
+    make_nef(4, 1);
     word(FIX_CFA + 82, UINT32_MAX - 42u);
     assert(read_fixture(&f) == PXS_NEF_INVALID);
-    make_nef(1);
+    make_nef(4, 1);
     word(1004, 0);
     assert(read_fixture(&f) == PXS_NEF_INVALID);
-    make_nef(1);
+    make_nef(4, 1);
     word(22, 271u | (2u << 16));
     assert(read_fixture(&f) == PXS_NEF_INVALID);
 
     for (uint32_t group = 4; group <= 32; group *= 2) {
         pxs_nef_burst burst = {0};
         for (uint32_t i = group; i > 0; --i) {
-            make_nef(i);
+            make_nef(group, i);
             assert(read_fixture(&f) == PXS_NEF_READY);
             assert(pxs_nef_add(&burst, &f, group) == (i == 1 ? PXS_NEF_READY : PXS_NEF_MORE));
             assert(pxs_nef_add(&burst, &f, group) == PXS_NEF_INVALID);
         }
     }
     pxs_nef_burst burst = {0};
+    make_nef(4, 1);
+    word(FIX_DATA + 1764, 0u); /* An ordinary burst can have 0x56 byte 12 set. */
+    assert(read_fixture(&f) == PXS_NEF_READY && pxs_nef_add(&burst, &f, 4) == PXS_NEF_INVALID);
+    make_nef(8, 5);
+    nef[FIX_DATA + 1765] = 5; /* Eight-shot groups use 1..4, 17..20. */
+    assert(read_fixture(&f) == PXS_NEF_READY && pxs_nef_add(&burst, &f, 8) == PXS_NEF_INVALID);
+    make_nef(8, 1);
+    assert(read_fixture(&f) == PXS_NEF_READY && pxs_nef_add(&burst, &f, 4) == PXS_NEF_INVALID);
+    make_nef(4, 1);
+    assert(read_fixture(&f) == PXS_NEF_READY);
     assert(pxs_nef_add(&burst, &f, 4) == PXS_NEF_MORE);
-    make_nef(2);
+    make_nef(4, 2);
     assert(read_fixture(&f) == PXS_NEF_READY);
     const pxs_nef_frame b = f;
     assert(pxs_nef_add(&burst, &f, 8) == PXS_NEF_INVALID);
@@ -63,6 +79,7 @@ static void test_inputs(void)
     REJECT(f.burst = 0); REJECT(++f.burst); REJECT(f.ordinal = 0); REJECT(f.ordinal = 5);
     REJECT(++f.shutter); REJECT(++f.body[0]); REJECT(++f.iso); REJECT(++f.exposure[0]);
     REJECT(++f.aperture[1]); REJECT(++f.focal[1]); REJECT(++f.black[0]); REJECT(++f.crop[1]);
+    REJECT(f.shift_mode = 0); REJECT(f.shift_mode = 5); REJECT(f.shift_code = 1);
     REJECT(++f.width); REJECT(++f.orientation); REJECT(++f.length);
 #undef REJECT
     assert(burst.seen == 1 && pxs_nef_add(&burst, &b, 4) == PXS_NEF_MORE);
