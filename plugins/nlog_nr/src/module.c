@@ -497,7 +497,7 @@ static int step_restore(const FxServiceModule *api)
         finish_restore(api);
         return 0;
     }
-    if (runtime.nr_open && runtime.sent_plan.active) {
+    if (runtime.nr_open && (!runtime.wire_sent || runtime.sent_plan.active)) {
         /* Never let a repeated restore turn into a fresh request after native input. */
         if (!submit_configure(api)) schedule(api, NLOG_NR_BUSY_RETRY_MS);
         return 1;
@@ -545,6 +545,8 @@ static void handle_reply(const FxServiceModule *api,
         done != NLOG_NR_CALL_OPEN_TONE &&
         done != NLOG_NR_CALL_OPEN_LOG &&
         done != NLOG_NR_CALL_OPEN_NR &&
+        done != NLOG_NR_CALL_CONFIGURE &&
+        done != NLOG_NR_CALL_CLOSE &&
         done != NLOG_NR_CALL_MENU_UNREGISTER &&
         done != NLOG_NR_CALL_NR_RESTORE &&
         done != NLOG_NR_CALL_RESTORE_VERIFY) {
@@ -625,7 +627,14 @@ static void handle_reply(const FxServiceModule *api,
             runtime.request_due = api->time_ms;
         } else {
             runtime.wire_sent = 0;
-            schedule(api, NLOG_NR_BUSY_RETRY_MS);
+            if (runtime.restore_pending &&
+                ++runtime.restore_attempts >= NLOG_NR_STOP_RESTORE_ATTEMPTS) {
+                /* Never issue a restore SET under an unconfirmed active plan.
+                 * Closing the service hands its protected rollback to the Port. */
+                runtime.policy.saved_valid = 0u;
+                runtime.gate_on = 0;
+                finish_restore(api);
+            } else schedule(api, runtime.stopping ? 0u : NLOG_NR_BUSY_RETRY_MS);
         }
         break;
     case NLOG_NR_CALL_TAKE_REQUEST:
@@ -918,6 +927,16 @@ static void handle_reply(const FxServiceModule *api,
     }
 }
 
+static void close_next_binding(const FxServiceModule *api)
+{
+    uint64_t binding = runtime.nr_open ? runtime.nr_binding :
+                       runtime.log_open ? runtime.log_binding :
+                       runtime.tone_open ? runtime.tone_binding : 0u;
+    if (binding)
+        (void)submitted(fx_sdk_platform(&runtime.client, api, FX_BIND_CLOSE,
+                                        binding, 0u, 0u, 0, 0u), NLOG_NR_CALL_CLOSE);
+}
+
 static void step_normal(const FxServiceModule *api)
 {
     const uint64_t now = api->time_ms;
@@ -939,12 +958,7 @@ static void step_normal(const FxServiceModule *api)
             runtime.menu_due = deadline(api, 300u);
         }
         /* Closing the NR lease also removes its active frame policy. */
-        uint64_t binding = runtime.nr_open ? runtime.nr_binding :
-                           runtime.log_open ? runtime.log_binding :
-                           runtime.tone_open ? runtime.tone_binding : 0u;
-        if (binding)
-            (void)submitted(fx_sdk_platform(&runtime.client, api, FX_BIND_CLOSE,
-                                            binding, 0u, 0u, 0, 0u), NLOG_NR_CALL_CLOSE);
+        close_next_binding(api);
         return;
     }
     if (!runtime.tone_open) {
@@ -1077,6 +1091,10 @@ static void step_stop(const FxServiceModule *api)
         return;
     if (runtime.restore_pending && step_restore(api))
         return;
+    if (runtime.nr_open || runtime.log_open || runtime.tone_open) {
+        close_next_binding(api);
+        return;
+    }
     if (runtime.menu_registered) {
         if (submit_menu_unregister(api))
             return;
@@ -1116,6 +1134,12 @@ int fenestra_module_entry(const FxModuleServices *base)
         reset_session(api);
 
     if (api->event == FX_EVENT_STOP) {
+        if (!runtime.stopping && !api->exchange->reply.sequence) {
+            /* The first grace step may wipe the previous reply. A SET may
+             * already have taken effect, so preserve the saved level. */
+            runtime.client.pending = 0u;
+            runtime.call = NLOG_NR_CALL_NONE;
+        }
         begin_stop();
     } else if (api->event == FX_EVENT_ACTION) {
         (void)select_tier(api->event_value);
@@ -1133,9 +1157,11 @@ int fenestra_module_entry(const FxModuleServices *base)
             return 0;
         }
         handle_reply(api, &reply);
-        return 0;
+        if (!runtime.stopping || runtime.client.pending) return 0;
     }
-    if (mm2_waiting(&m2, api) || runtime.wait_until > api->time_ms)
+    if ((!runtime.stopping || api->exchange->reply.sequence) && mm2_waiting(&m2, api))
+        return 0;
+    if (!runtime.stopping && runtime.wait_until > api->time_ms)
         return 0;
     if (runtime.stopping) {
         step_stop(api);

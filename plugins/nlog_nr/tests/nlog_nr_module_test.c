@@ -16,12 +16,16 @@ static void scenario(unsigned test) {
     api.event = FX_EVENT_TICK;
     uint32_t level = 2u, active = 0, changed = 0, restores = 0, reads = 0, requests = 0;
     unsigned probes = 0, formats = 0, tones = 0, disarmed = 0, closed = 0;
+    unsigned sequence = 0, refused = 0, grace = 0;
     for (uint32_t i = 0; i < 300; ++i) {
-        api.time_ms += 100;
+        if (api.event == FX_EVENT_STOP) {
+            if (++grace > 16u) break;
+            ++api.time_ms;
+        } else api.time_ms += 100;
         assert(fenestra_module_entry(&api.base) == 0);
         FxServiceRequest *q = &ex.request;
-        if (q->sequence == ex.reply.sequence) continue;
-        assert(q->sequence == ex.reply.sequence + 1u);
+        if (q->sequence == sequence) continue;
+        assert(q->sequence == ++sequence);
         assert(q->operation == FX_S_PLATFORM);
         FxServiceReply r = {.sequence = q->sequence, .result = FX_OK};
         uint32_t op = (uint32_t)q->arg[2];
@@ -39,7 +43,10 @@ static void scenario(unsigned test) {
             }
         } else if (q->arg[0] == FX_BIND_CLOSE) {
             assert(q->arg[1] >= 3 && q->arg[1] <= 5);
-            if (q->arg[1] == 5) active = 0;
+            if (q->arg[1] == 5) {
+                active = 0;
+                if (test == 9) level = 2; /* guarded service rollback on detach */
+            }
             ++closed;
         } else if (q->arg[1] == 1u) {
             if (op == FX_Z63_GATE_LOOKUP) {
@@ -88,7 +95,7 @@ static void scenario(unsigned test) {
                 level = 3u;
                 ++changed;
             } else {
-                assert(kv[1] == 2u && changed);
+                assert(kv[1] == 2u && changed && !active);
                 if (++restores == 2u || test) level = 2u; /* first SET acknowledged but ignored */
             }
         } else if (q->arg[1] == 4u) {
@@ -100,24 +107,35 @@ static void scenario(unsigned test) {
             FxZ63NlogNrPlan plan;
             assert(q->bytes == sizeof(plan));
             memcpy(&plan, q->data, sizeof(plan));
-            if (plan.active) assert(formats && tones && (test < 3 || test == 6));
-            if (!plan.active && active) ++disarmed;
-            active = plan.active;
+            if (plan.active) assert(formats && tones && (test < 3 || test >= 6));
+            if (!plan.active && test >= 8 && (test == 9 || !refused)) {
+                ++refused;
+                r.result = FX_BUSY;
+            }
+            else {
+                if (!plan.active && active) ++disarmed;
+                active = plan.active;
+            }
         } else {
             assert(active && op == FX_Z63_NLOG_NR_TAKE_REQUEST);
             if (!requests++) r.value[0] = 3u;
             else r.result = FX_EMPTY;
         }
+        if (changed && api.event != FX_EVENT_STOP && (test == 7 || (test >= 8 && q->arg[1] == 2))) {
+            api.event = FX_EVENT_STOP;
+            r = (FxServiceReply){0}; /* STOP replaces a pending service or gate-client reply. */
+        }
         ex.reply = r;
     }
     assert(probes && level == 2u);
-    if (!test) assert(changed && restores == 2u && reads == 2u);
+    if (!test) assert(changed && restores == 2u && reads == 2u && closed == 3u);
+    else if (test == 9) assert(changed && refused == 3u && !restores && !active && closed == 3u);
     else if (test <= 2) assert(changed && restores == 1u && reads == 1u && disarmed && !active);
-    else if (test == 6) assert(changed && restores == 1u && reads == 1u && !active && closed == 3u);
+    else if (test >= 6) assert(changed && restores == 1u && reads == 1u && disarmed && !active && closed == 3u);
     else assert(!active && !requests && !changed && !restores);
 }
 
 int main(void) {
-    for (unsigned test = 0; test <= 6; ++test) scenario(test);
+    for (unsigned test = 0; test <= 9; ++test) scenario(test);
     return 0;
 }
