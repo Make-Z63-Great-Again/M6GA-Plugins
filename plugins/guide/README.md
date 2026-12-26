@@ -9,7 +9,7 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:card.files`（写入）、`service:camera.stabilizer.guide` v1、`service:z63.menu`
 - 冲突插件：无（可与 `compose` 同时使用）
 - 闪存 / NVM：不写入；仅改防抖芯片运行内存参数，关闭或关机时恢复，修改前自动备份原始参数到 `A:\FENESTRA\VRPARn.DAT`
@@ -32,13 +32,14 @@
 ## 测试记录
 
 - 宿主机测试：`python -B -m unittest discover -s plugins/guide/tests -v`（通过，3/3：清单/README 与 `FXH_PLACE_ASSIST` 校验、`port_stabilizer_guide.h` ABI 一致性、`guide_motion.c`/`guide_draw.c`/`guide_record.c` 基础测试）
-- 构建校验：`python -B scripts/build_plugin.py guide --compile`（通过，`guide.wlm` 31,016 B，portable EL0，`required=0x370000`）
+- 构建校验：`python -B scripts/build_plugin.py guide --compile`（通过，portable EL0，`required=0x370000`）
 - 待真机验证：Nikon Z6III C2.01 像素位移连拍/长曝光亮屏保持、防抖参数备份与恢复、以及 `VRPARn.DAT` / `GUIDEn.DAT` 读写。
 
 ## 更新日志
 
 ### v0.2.2 (2026-12-26)
 
+- 修复手持辅助配置短读和只读文件服务的写权限判断，服务忙时重试。
 - 迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。
 - 同步最新 `fxhost` 公共文件（支持 `FXH_PLACE_ASSIST` 回退 `FXH_PLACE_PHOTO`）与 `include/port_stabilizer_guide.h`。
 - 菜单挂载调整为拍摄辅助（`FXH_PLACE_ASSIST`），旧版 Port 自动回退照片功能。
