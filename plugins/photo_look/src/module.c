@@ -89,16 +89,32 @@ static const GhPreset k_gh_presets[] = {
 static const char *const k_lut_folder[2] = {"A:\\FENESTRA\\LUTS", "A:\\FENESTRA\\LUTS\\NLOG"};
 static const uint32_t k_lut_percent[4] = {100u, 75u, 50u, 25u};
 
-/* ---- shared picture row buffers (single read / single write) ---- */
-static uint8_t g_window[PL_WINDOW_BYTES] __attribute__((aligned(16)));
-static uint8_t g_ahead[PL_AHEAD_BYTES] __attribute__((aligned(16)));
+/* LUT loading/baking and in-picture processing never overlap on the module task.
+ * apply() unregisters before a LUT rebuild, so both phases can share one scratch block. */
+typedef struct {
+    uint8_t window[PL_WINDOW_BYTES];
+    uint8_t ahead[PL_AHEAD_BYTES];
+    PfxWork pfx;
+    FilmWork film;
+} PlWorkScratch;
+
+typedef union {
+    uint16_t lut_nodes[LUT_NODES(LUT_SIZE_MAX) * 3u];
+    PlWorkScratch work;
+} PlScratch;
+
+static PlScratch g_scratch __attribute__((aligned(16)));
+#define PL_LUT_NODES (g_scratch.lut_nodes)
+#define PL_WINDOW (g_scratch.work.window)
+#define PL_AHEAD (g_scratch.work.ahead)
+#define PL_PFX (g_scratch.work.pfx)
+#define PL_FILM (g_scratch.work.film)
 
 /* ---- Stage 1: 3D LUT ---- */
 static char g_lut_names[2][PL_FILES][FXD_NAME_MAX];
 static uint32_t g_lut_count[2];
 static uint32_t g_lut_chosen[2];                 /* 0: none, else index + 1 */
 static LutTable g_lut_table __attribute__((aligned(16)));
-static uint16_t g_lut_nodes[LUT_NODES(LUT_SIZE_MAX) * 3u] __attribute__((aligned(16)));
 static LutFile g_lut_file;
 static uint32_t g_lut_ready;                     /* 0: off/unbuilt, 1: SDR, 2: N-Log */
 static struct { uint32_t kind, name, strength; } g_lut_held;
@@ -108,12 +124,10 @@ static uint32_t g_nlog_active;                   /* 1 only when Port supports & 
 static FxResult g_nlog_answer = FX_OK;
 
 /* ---- Stage 2: Lens FX ---- */
-static PfxWork g_pfx_work __attribute__((aligned(16)));
 static uint32_t g_pfx_live;                      /* mini | (mist << 4) | (keep << 8) */
 
 /* ---- Stage 3: Film Look ---- */
 static FilmTables g_film_tables __attribute__((aligned(16)));
-static FilmWork g_film_work __attribute__((aligned(16)));
 static uint32_t g_film_live;                     /* 1 when look || grain || haze */
 static uint32_t g_grain_made;
 
@@ -133,6 +147,7 @@ typedef struct {
 } PlCfg;
 
 static PlCfg g_cfg;
+static int g_save_failed;
 
 /* ---- helpers ---- */
 static uint32_t lut_kind(void) { return g_nlog_active ? 1u : 0u; }
@@ -213,7 +228,7 @@ static void read_lut_file(uint32_t k, uint32_t idx)
     char path[160], *o = fxh_put(path, k_lut_folder[k]);
     o = fxh_put(o, "\\");
     (void)fxh_put(o, g_lut_names[k][idx]);
-    lut_begin(&g_lut_file, g_lut_nodes, LUT_NODES(LUT_SIZE_MAX));
+    lut_begin(&g_lut_file, PL_LUT_NODES, LUT_NODES(LUT_SIZE_MAX));
     int fd = fxh_open(path, HOST_READ), n;
     if (fd < 0) { g_lut_error = 100u; return; }
     while ((n = fxh_read(fd, buf, sizeof buf)) > 0 && !lut_feed(&g_lut_file, buf, (uint32_t)n))
@@ -255,7 +270,7 @@ static int parse_tag_digit(const char *s, char tag, uint32_t max_val, uint32_t *
     return 1;
 }
 
-/* Returns 1 if line 1 is valid and decoded into *out; 0 on corruption (caller keeps defaults). */
+/* Accept the complete three-line record before publishing any settings. */
 static int pl_cfg_decode(const char *buf, int len, PlCfg *out, const char **line2, const char **line3)
 {
     PlCfg tmp;
@@ -273,24 +288,26 @@ static int pl_cfg_decode(const char *buf, int len, PlCfg *out, const char **line
     if (!parse_tag_digit(buf + 16, 'H', FILM_HAZES - 1u, &tmp.haze)) return 0;
     int pos = 18;
     if (pos < len && buf[pos] == 'C') { tmp.swap = 1u; ++pos; }
-    if (pos < len && buf[pos] != '\r' && buf[pos] != '\n' && buf[pos] != '\0') return 0;
+    const char *names[2];
+    for (int line = 0; line < 3; ++line) {
+        if (line) {
+            const int start = pos;
+            names[line - 1] = buf + start;
+            while (pos < len && buf[pos] != '\r' && buf[pos] != '\n') {
+                if (!buf[pos] || pos - start >= (int)FXD_NAME_MAX - 1) return 0;
+                ++pos;
+            }
+        }
+        if (pos < len && buf[pos] == '\r') ++pos;
+        if (pos == len || buf[pos++] != '\n') return 0;
+    }
+    if (pos != len) return 0;
     uint32_t idx = 0;
     tmp.fx_custom = !find_fx_preset(tmp.mini, tmp.mist, tmp.keep, &idx);
     tmp.gh_custom = !find_gh_preset(tmp.grain, tmp.haze, &idx);
     *out = tmp;
-    if (pos < len) {
-        const char *p = buf + pos;
-        while (p < buf + len && *p && *p != '\n') ++p;
-        if (p < buf + len && *p == '\n') {
-            ++p;
-            if (line2) *line2 = p;
-            while (p < buf + len && *p && *p != '\n') ++p;
-            if (p < buf + len && *p == '\n') {
-                ++p;
-                if (line3) *line3 = p;
-            }
-        }
-    }
+    if (line2) *line2 = names[0];
+    if (line3) *line3 = names[1];
     return 1;
 }
 
@@ -363,7 +380,7 @@ static void save_cfg(void)
     const char *sdr = g_lut_chosen[0] ? g_lut_names[0][g_lut_chosen[0] - 1u] : 0;
     const char *nlog = g_lut_chosen[1] ? g_lut_names[1][g_lut_chosen[1] - 1u] : 0;
     uint32_t len = pl_cfg_encode(buf, &g_cfg, sdr, nlog);
-    (void)fxh_save(PL_CFG, buf, len);
+    g_save_failed = fxh_save(PL_CFG, buf, len) != 0;
 }
 
 /* ---- single-read / single-write 3-stage pipeline ---- */
@@ -371,7 +388,7 @@ static uint32_t g_work_lut_on;                   /* set during work() for fetch_
 
 static void fetch_ahead(uint32_t first, uint32_t rows, uint32_t every, uint8_t *y, uint8_t *c)
 {
-    const uint32_t w = g_pfx_work.im.w;
+    const uint32_t w = PL_PFX.im.w;
     if (!fxp_read(first, rows, every, y, c, w)) return;
     if (g_work_lut_on)
         lut_rows(&g_lut_table, y, c, w, w, w, rows, fxp_swap);
@@ -379,19 +396,21 @@ static void fetch_ahead(uint32_t first, uint32_t rows, uint32_t every, uint8_t *
 
 static int measure_haze(const FilmImage *im, int lut_on, FilmAir *air)
 {
-    if (!film_haze_begin(im, &g_film_tables, &g_film_work)) return 0;
-    const uint32_t w = im->w, lines = (im->h + 7u) / 8u, room = (uint32_t)sizeof g_window / (2u * w);
+    if (!film_haze_begin(im, &g_film_tables, &PL_FILM)) return 0;
+    const uint32_t w = im->w, lines = (im->h + 7u) / 8u;
+    uint32_t room = (uint32_t)sizeof(PL_WINDOW) / (2u * w);
+    if (room > FX_PHOTO_ROWS_MAX) room = FX_PHOTO_ROWS_MAX;
     if (!room) return 0;
-    uint8_t *const c = g_window + (uint64_t)room * w;
+    uint8_t *const c = PL_WINDOW + (uint64_t)room * w;
     for (uint32_t at = 0; at < lines; at += room) {
         const uint32_t n = lines - at < room ? lines - at : room;
-        if (!fxp_read(at * 8u, n, 8u, g_window, c, w)) return 0;
+        if (!fxp_read(at * 8u, n, 8u, PL_WINDOW, c, w)) return 0;
         if (lut_on)
-            lut_rows(&g_lut_table, g_window, c, w, w, w, n, fxp_swap);
+            lut_rows(&g_lut_table, PL_WINDOW, c, w, w, w, n, fxp_swap);
         for (uint32_t i = 0; i < n; ++i)
-            film_haze_row(im, &g_film_work, (at + i) * 8u, g_window + (uint64_t)i * w, c + (uint64_t)i * w);
+            film_haze_row(im, &PL_FILM, (at + i) * 8u, PL_WINDOW + (uint64_t)i * w, c + (uint64_t)i * w);
     }
-    return film_haze_end(im, &g_film_tables, &g_film_work, air);
+    return film_haze_end(im, &g_film_tables, &PL_FILM, air);
 }
 
 static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
@@ -428,23 +447,23 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
 
     if (fx_on) {
         /* Ring buffer path: reads each row once, applies 1) LUT -> 2) Lens FX -> 3) Film, writes back once. */
-        uint32_t block = (uint32_t)sizeof g_window / (6u * w);
+        uint32_t block = (uint32_t)sizeof(PL_WINDOW) / (6u * w);
         if (block > PL_ROW_BLOCK) block = PL_ROW_BLOCK;
         if (!block) return 0u;
         const uint32_t ring = 3u * block;
-        const uint32_t spare = (uint32_t)sizeof g_ahead / (2u * w);
-        uint8_t *const c = g_window + (uint64_t)ring * w;
+        const uint32_t spare = (uint32_t)sizeof(PL_AHEAD) / (2u * w);
+        uint8_t *const c = PL_WINDOW + (uint64_t)ring * w;
         const PfxSet want = {g_pfx_live & 15u, (g_pfx_live >> 4) & 15u, (g_pfx_live >> 8) & 15u};
         const uint32_t top = (want.mini && p->posture <= 3u) ? side[p->posture] : (uint32_t)PFX_TOP;
         PfxImage pim = {
-            .y = g_window, .c = c, .y_stride = w, .c_stride = w, .w = w, .h = h, .swap = fxp_swap,
+            .y = PL_WINDOW, .c = c, .y_stride = w, .c_stride = w, .w = w, .h = h, .swap = fxp_swap,
             .ring = ring, .end = ring, .fetch = fetch_ahead,
-            .ahead_y = g_ahead, .ahead_c = g_ahead + (uint64_t)spare * w, .ahead_rows = spare
+            .ahead_y = PL_AHEAD, .ahead_c = PL_AHEAD + (uint64_t)spare * w, .ahead_rows = spare
         };
         g_work_lut_on = (uint32_t)lut_on;
         note[0] = stages;
         note[1] = want.mini ? top : p->flags;
-        if (!pfx_begin(&g_pfx_work, &pim, &want, top) || !fxp_read(0u, ring < h ? ring : h, 1u, g_window, c, w)) {
+        if (!pfx_begin(&PL_PFX, &pim, &want, top) || !fxp_read(0u, ring < h ? ring : h, 1u, PL_WINDOW, c, w)) {
             g_work_lut_on = 0u;
             return 0u;
         }
@@ -453,7 +472,7 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
             const uint32_t init_rows = ring < h ? ring : h;
             for (uint32_t i = 0; i < init_rows; i += 4u) {
                 if (i) fxh_breathe();
-                lut_rows(&g_lut_table, g_window + (uint64_t)i * w, c + (uint64_t)i * w,
+                lut_rows(&g_lut_table, PL_WINDOW + (uint64_t)i * w, c + (uint64_t)i * w,
                          w, w, w, init_rows - i < 4u ? init_rows - i : 4u, fxp_swap);
             }
         }
@@ -464,33 +483,33 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
             /* Stage 2: Lens FX in chunks of 4 rows */
             for (uint32_t i = 0; i < n; i += 4u) {
                 if (i) fxh_breathe();
-                pfx_rows(&g_pfx_work, n - i < 4u ? n - i : 4u);
+                pfx_rows(&PL_PFX, n - i < 4u ? n - i : 4u);
             }
             /* Stage 3: Film look / grain / haze in place on the exact same rows */
             if (film_on) {
-                fim.y = g_window + at;
+                fim.y = PL_WINDOW + at;
                 fim.c = c + at;
                 fim.y_stride = fim.c_stride = w;
                 fim.top = r;
                 for (uint32_t i = 0; i < n; i += 4u) {
                     fxh_breathe();
-                    film_rows(&fim, &g_film_tables, &g_film_work, haze ? &air : 0, seed,
+                    film_rows(&fim, &g_film_tables, &PL_FILM, haze ? &air : 0, seed,
                               r + i, n - i < 4u ? n - i : 4u);
                 }
             }
             /* Single write back for this block */
-            if (!fxp_write(r, n, g_window + at, c + at, w)) break;
+            if (!fxp_write(r, n, PL_WINDOW + at, c + at, w)) break;
             if (next < h) {
                 const uint32_t m = h - next < block ? h - next : block;
-                if (!fxp_read(next, m, 1u, g_window + at, c + at, w)) break;
+                if (!fxp_read(next, m, 1u, PL_WINDOW + at, c + at, w)) break;
                 if (lut_on) {
                     for (uint32_t i = 0; i < m; i += 4u) {
                         if (i) fxh_breathe();
-                        lut_rows(&g_lut_table, g_window + at + (uint64_t)i * w, c + at + (uint64_t)i * w,
+                        lut_rows(&g_lut_table, PL_WINDOW + at + (uint64_t)i * w, c + at + (uint64_t)i * w,
                                  w, w, w, m - i < 4u ? m - i : 4u, fxp_swap);
                     }
                 }
-                pfx_have(&g_pfx_work, next + m);
+                pfx_have(&PL_PFX, next + m);
             }
         }
         g_work_lut_on = 0u;
@@ -508,7 +527,7 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
                 fim.c = b.c;
                 fim.y_stride = fim.c_stride = b.stride;
                 fim.top = b.first;
-                film_rows(&fim, &g_film_tables, &g_film_work, haze ? &air : 0, seed, b.first, b.rows);
+                film_rows(&fim, &g_film_tables, &PL_FILM, haze ? &air : 0, seed, b.first, b.rows);
             }
         }
     }
@@ -537,7 +556,7 @@ static int apply(void)
     const uint32_t new_film = (g_cfg.look || g_cfg.grain || g_cfg.haze) ? 1u : 0u;
     const int need_lut_rebuild = lut_idx && !lut_current();
 
-    if (need_lut_rebuild || (g_cfg.keep && g_pfx_work.keep_made != g_cfg.keep) || (new_film && !g_grain_made))
+    if (need_lut_rebuild || (g_cfg.keep && PL_PFX.keep_made != g_cfg.keep) || (new_film && !g_grain_made))
         fxp_pause();
 
     /* Stage 1: LUT */
@@ -547,13 +566,12 @@ static int apply(void)
     } else if (need_lut_rebuild) {
         g_lut_ready = 0u;
         g_lut_error = 0u;
-        if (g_lut_held.kind != k + 1u || g_lut_held.name != lut_idx) {
-            read_lut_file(k, lut_idx - 1u);
-            g_lut_held.kind = 0u;
-        }
+        g_lut_held.kind = g_lut_held.name = g_lut_held.strength = 0u;
+        g_lut_file.rgb = 0;
+        read_lut_file(k, lut_idx - 1u);
         if (!g_lut_error) {
             for (uint32_t cb = 0; cb < LUT_GRID; ++cb) {
-                if (fxh_stopping()) return 1;
+                if (fxh_stopping()) { g_lut_file.rgb = 0; return 1; }
                 lut_bake(&g_lut_table, &g_lut_file, k_lut_percent[strength], cb);
                 if ((cb & 3u) == 3u) fxh_sleep(1u);
                 else fxh_breathe();
@@ -563,11 +581,12 @@ static int apply(void)
             g_lut_held.strength = strength;
             g_lut_ready = k + 1u;
         }
+        g_lut_file.rgb = 0;
     }
 
     /* Stage 2: Lens FX keep-colour lookup table */
     if (g_cfg.keep) {
-        while (pfx_keep(&g_pfx_work, g_cfg.keep, 16u)) {
+        while (pfx_keep(&PL_PFX, g_cfg.keep, 16u)) {
             fxh_breathe();
             if (fxh_stopping()) return 1;
         }
@@ -579,7 +598,7 @@ static int apply(void)
         if (!g_grain_made && g_cfg.grain) {
             static FilmGrain grain;
             film_grain_begin(&grain);
-            while (film_grain_rows(&g_film_work, &grain, PL_GRAIN_ROWS)) {
+            while (film_grain_rows(&PL_FILM, &grain, PL_GRAIN_ROWS)) {
                 fxh_sleep(0u);
                 if (fxh_stopping()) { g_film_live = 0u; return 1; }
             }
@@ -598,6 +617,7 @@ static int is_on(void)
 
 static const char *trouble(void)
 {
+    if (g_save_failed) return "状态: 设置未保存";
     if (g_nlog_want && !g_nlog_active && g_nlog_answer != FX_CAPABILITY)
         return g_nlog_answer == FX_BUSY ? "状态: N-Log 已被占用" : "状态: N-Log 未能开启";
     if (g_lut_chosen[lut_kind()] && !g_lut_error && !lut_current())
@@ -707,12 +727,12 @@ static void on_pressed(uint32_t row)
 static void body(void)
 {
     static const FxpModule m = {
-        .version = "photo-look 0.1.0",
+        .version = "photo-look 0.1.1",
         .cfg = PL_CFG,
         .rows = ROW_COUNT,
         .order = FX_PHOTO_ORDER_LUT,
-        .window = g_window,
-        .window_bytes = sizeof g_window,
+        .window = PL_WINDOW,
+        .window_bytes = sizeof(PL_WINDOW),
         .band = 4u,
         .count = row_count,
         .label = row_label,

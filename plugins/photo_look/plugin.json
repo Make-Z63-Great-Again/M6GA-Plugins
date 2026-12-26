@@ -1,7 +1,8 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "photo_look",
-  "version": "0.1.0",
+  "card_stem": "photlook",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -40,6 +41,7 @@
   ],
   "switch": {
     "id": "photo_look",
+  "card_stem": "photlook",
     "name_zh": "照片风格",
     "description": "三合一照片处理：3D LUT（.cube）、镜头特效（微缩/柔光/留色）、影像风格（色调/噪点/通透去雾），单次读写流水线",
     "default": false,

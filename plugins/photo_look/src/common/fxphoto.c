@@ -71,7 +71,9 @@ int fxp_next(FxpBand *b)
 /* mean colour before the work, from every 64th row: shows the chroma order */
 static void mean(Shot *s)
 {
-    const uint32_t w = now.width, lines = (now.height + 63u) / 64u, room = m->window_bytes / (2u * w);
+    const uint32_t w = now.width, lines = (now.height + 63u) / 64u;
+    uint32_t room = m->window_bytes / (2u * w);
+    if (room > FX_PHOTO_ROWS_MAX) room = FX_PHOTO_ROWS_MAX;
     uint64_t sum[3] = {0}, n = 0;
     for (uint32_t at = 0; room && at < lines;) {
         const uint32_t k = lines - at < room ? lines - at : room;
@@ -96,7 +98,7 @@ static void on_picture(void)
     if (now.lease) {
         const uint32_t t0 = fxh_ms();
         lost = wrote = 0u;
-        if (now.width >= 16u && now.height >= 16u && !(now.width & 1u)) {
+        if (!now.refused && !now.format && now.width >= 16u && now.height >= 16u && !(now.width & 1u)) {
             mean(s);
             if (!lost) s->changed = m->work(&now, s->note) && wrote;
         }

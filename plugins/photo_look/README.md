@@ -14,18 +14,20 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 
 ## 支持环境与依赖
 
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 目标平台：尼康 Z6III（C2.01），Fenestra Portable EL0 模块（`m6ga.plugin/v1`）
-- SDK 版本：基于 `M6GA-Fenestra` v0.4.0-alpha.3（`99d60bb3`）权威 `port_photo_finish.h`
+- SDK 版本：基于 `M6GA-Fenestra` v0.4.0-alpha.4（`af4a2f53`）权威 `port_photo_finish.h`
 - 必需服务（`requires`）：
   - `service:card.files`（读写配置、日志与读取 `.cube` LUT）
   - `service:camera.photo.finish`（单次注册顺序 `FX_PHOTO_ORDER_LUT = 100`，内部串行三阶段）
   - `service:z63.menu`（在照片分类 `FXH_PLACE_PHOTO` 下注册 6 行菜单，旧 Port 回退标准控件）
 - 硬件能力：`required = 0x770000`、`simd = true`、`optimize = 2`
 - 冲突插件（`conflicts`）：`photolut`、`photofx`、`filmlook`、`dehaze`（请勿与上述插件同时启用）
-- 关于 `camera.photo.log`：新版 C2.01 `port_photo_finish.h` 注释明确说明不提供 `camera.photo.log`，因此本插件**未**将其写入必需 `requires`。运行时仅当用户在 `PHOTOLOOK.CFG` 中显式设置 `L1` 时才安全探测该可选服务；若 Port 返回 `FX_CAPABILITY` 则自动降级回普通 SDR 流程并在 `PHOTOLOOK.LOG` 中记录 `nlog 0`，不影响正常拍照与其余功能。
+- `camera.photo.log` 为可选服务。仅当 `PHOTOLOOK.CFG` 设置 `L1` 时请求 N-Log 显影。服务不可用时回退至普通 SDR 流程，N-Log 显影仍待真机验证。
 
 ## 功能与使用
 
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/photlook.wlm`。独立构建仍生成 `photo_look.wlm`。
 菜单位置：设定菜单 › 扩展功能 › 照片功能 › **照片风格**（`FXH_PLACE_PHOTO`，共 6 行，字库已避开缺字 `靠 / 胶 / 颗 / 粒 / 雾`）：
 
 | 行 | 标题 | 选项 |
@@ -64,20 +66,27 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 ## 测试记录
 
 - `python -B scripts/build_plugin.py photo_look`：通过
-- `python -B scripts/build_plugin.py photo_look --compile`：通过（`M6GA-Fenestra` v0.4.0-alpha.3 `99d60bb3` + LLVM `clang` / `ld.lld`）
-  - 产物：`build/photo_look/photo_look.wlm`（106,552 bytes，SHA-256 `77bea21375934cafad2851218ea345460f256fc623590b0729c05a54ec0447eb`）
-  - 运行期镜像（含全部三套算法表与共享缓冲 BSS）：`image_bytes = 3,820,996` bytes（约 3.64 MiB），4 段，47 重定位，全部 5 个目标预检通过（`z63-c201` / `z9-c532` / `z9-c533` / `zr-c110` / `zr-c200`）
+- `python -B scripts/build_plugin.py photo_look --compile`：通过（`M6GA-Fenestra` v0.4.0-alpha.4 `af4a2f53` + LLVM `clang` / `ld.lld`）
+  - 运行期使用互斥共享工作区，保留原 LUT 精度与处理顺序。
 - `python -B -m unittest discover -s plugins/photo_look/tests -v`：通过（4/4 OK）
   - `test_manifest_and_readme_valid`：manifest / README / PR 单目录规则 / 冲突与依赖校验通过
   - `test_port_photo_finish_abi_matches_sdk`：与权威 SDK `port_photo_finish.h` 一致且 ABI 尺寸校验通过
   - `test_menu_strings_glyph_safe_and_fit_limits`：菜单字库无缺字（避开 `靠/胶/颗/粒/雾`）
-  - `test_module_behavior_and_3stage_pipeline_on_host`：宿主机 `-Wall -Wextra -Werror` C11 单测通过，验证配置编解码与损坏回退、无 `camera.photo.log` 安全降级、环形缓冲与 band 双路径单次读写且像素级等价于 `1) LUT -> 2) 镜头特效 -> 3) 影像风格` 顺序执行
+  - `test_module_behavior_and_3stage_pipeline_on_host`：宿主机 `-Wall -Wextra -Werror` C11 单测通过，验证配置编解码与损坏回退、无 `camera.photo.log` 安全降级、环形缓冲与 band 双路径单次读写、像素级等价于 `1) LUT -> 2) 镜头特效 -> 3) 影像风格` 顺序执行，以及 65³ LUT 重读/重烘焙、缺失/损坏/中止恢复、LUT 关闭时处理等效和共享暂存区阶段互斥
 - 真机验证：待完成（需要 Z6III C2.01 实机测试单张处理耗时、内存占用与各菜单行显示无缺字）
 
 ## 更新日志
 
+### v0.1.1 (2026-12-26)
+
+- 让仅在 LUT 加载/烘焙期使用的 `g_lut_nodes` 与处理期窗口、前瞻、镜头特效及影像风格工作区共用同一块静态暂存区。
+- LUT 重建改为重新读取并烘焙，覆盖文件变化、强度变化和失败恢复路径，保持 65³ LUT、像素输出与关闭 LUT 时行为不变。
+- 增加共享区阶段互斥、失败恢复及无 LUT 像素等效宿主回归。
+
 ### v0.1.0 (2026-12-26)
 
+- 按三行完整记录读取配置（LF 或 CRLF，两行 LUT 名可空），拒绝截断、超长或带内嵌空字节的数据，保存失败显示提示。拒绝超出浮点范围的 LUT 数值。
+- 通透和平均色采样每次最多读取 256 行。服务拒绝的照片和不支持的格式不参与处理。
 - 合并 `photolut`（0.2.3）、`photofx`（0.3.3）、`filmlook`（0.3.3），替代占位 `dehaze`。
 - 同步 `M6GA-Fenestra` v0.4.0-alpha.3 `port_photo_finish.h` 与 `grid_unlock` 最新版 `common/fxhost.*`。
 - 实现单一 `camera.photo.finish` 通道的 1) LUT → 2) 镜头特效 → 3) 影像风格单次读写流水线。

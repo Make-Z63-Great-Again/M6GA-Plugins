@@ -1,6 +1,7 @@
 /* See lut.h.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md). */
 #include "lut.h"
+#include <float.h>
 #pragma STDC FP_CONTRACT OFF
 
 /* ---- text ---- */
@@ -31,6 +32,7 @@ static const char *number(const char *s, float *out)          /* 0 when there is
     if (exp < -60) exp = -60;
     for (; exp > 0; --exp) d *= 10.0;
     for (; exp < 0; ++exp) d /= 10.0;
+    if (d > FLT_MAX) return 0;  /* An infinite domain endpoint breaks interpolation. */
     *out = (float)(neg ? -d : d);
     return s;
 }
