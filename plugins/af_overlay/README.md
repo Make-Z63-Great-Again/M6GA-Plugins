@@ -9,7 +9,7 @@ Nikon Z6III（C2.01）单点 AF 主体叠加插件，默认关闭。插件负责
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 当前底座状态：`M6GA-Fenestra` v0.4.0-alpha.3（`99d60bb3`）已提供 `service:z63.menu`、`service:camera.af.subjects` v1 与 `service:camera.display.scene` v1（含 `FX_SCENE_CAP_VIEW`），但**尚未就绪** `service:camera.af.subject_overlay`；运行时需配合含该服务的扩展 Port 分支（如 `dev-all-features-20261224` 或后续版本）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 必需依赖：`service:z63.menu`、`service:camera.af.subject_overlay` v1
 - 可选依赖：`service:camera.af.subjects` v1、`service:camera.display.scene` v1（缺失或能力不足时自动降级回仅门控/状态模式，不破坏旧 Port 兼容）
 - 冲突插件：无
@@ -17,7 +17,7 @@ Nikon Z6III（C2.01）单点 AF 主体叠加插件，默认关闭。插件负责
 
 ## 功能与使用
 
-- 插件放置：`FENESTRA/PLUGINS/af_overlay.wlm`
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/afoverly.wlm`。独立构建仍生成 `af_overlay.wlm`。
 - 功能说明：
   - 在单点 AF 模式下按条件叠加主体识别框；缺少新鲜 telemetry、非单点 AF、过热、带宽不足或原厂接口异常时自动保持关闭并回退原厂行为。
   - 当主门控与叠加开关开启（`allowed && selected`）且检测到可选服务 `camera.af.subjects` v1 与 `camera.display.scene` v1 时，实时读取主体列表（约 100 ms 周期）与画面区域（`FX_SCENE_VIEW`，200 ms 周期），绘制最多 **4 个主体**的轻量叠加框：
@@ -37,6 +37,7 @@ Nikon Z6III（C2.01）单点 AF 主体叠加插件，默认关闭。插件负责
 
 ### v0.2.0 (2026-12-26)
 
+- 只在单点对焦且状态有效时绘制主体框，状态丢失或停用时清除残留。
 - 接入可选服务 `camera.af.subjects` v1 与 `camera.display.scene` v1（缺失时自动降级回仅门控/状态模式，不加入必需 `requires`）。
 - 新增 `af_overlay_scene.{h,c}`：最多绘制 4 个主体框，活跃 AF 目标使用绿色四角角标，其余使用细矩形框，严格限制在 `DS_COMMANDS=32` 与 `DS_PIXELS=32768` 内。
 - 内联同步最新版 `include/port_subjects.h` 与 `include/port_scene_view.h`。

@@ -75,6 +75,21 @@ class AfOverlayHostTests(unittest.TestCase):
                 sdk_hdr.read_text(encoding="utf-8"),
             )
 
+    def test_module_optional_services_and_focus(self) -> None:
+        cc = find_cc()
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("requires host compiler and FENESTRA_SDK_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "af_overlay_module_test.exe"
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(sdk),
+                "-Iinclude", "-Isrc", "src/af_codec_gate_core.c", "src/af_overlay_policy.c",
+                "src/af_overlay_menu.c", "src/af_overlay_scene.c", "src/af_text.c",
+                "tests/af_overlay_module_test.c", "-o", str(exe),
+            ], cwd=PLUGIN_DIR, check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_c_policy_and_menu(self) -> None:
         cc = find_cc()
         if not cc:
