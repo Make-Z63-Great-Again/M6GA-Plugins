@@ -43,6 +43,20 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/shutter"
+    },
+    {
+      "id": "vorient",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.video.orientation",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/vorient"
     }
   ]
 }
