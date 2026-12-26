@@ -116,6 +116,7 @@ static int32_t header_ok(ThemeHeader *h, const PortThemeInfo *camera)
     if (h->version < 4u) h->bkgd_off = 0u;
     if (!h->count && !h->colr_off && !h->font_off && !h->layt_off && !h->bkgd_off) return TH_HEADER;
     if (h->count > h->icons || h->data_bytes > DATA_MAX || h->data_off < h->bytes + h->count * THEME_ICON_BYTES) return TH_HEADER;
+    if (h->data_bytes > UINT32_MAX - h->data_off) return TH_HEADER;
     const uint32_t end = h->data_off + h->data_bytes, s[4] = {h->colr_off, h->font_off, h->layt_off, h->bkgd_off};
     for (uint32_t i = 0; i < 4u; ++i) if (s[i] && s[i] < end) return TH_HEADER;
     return 0;

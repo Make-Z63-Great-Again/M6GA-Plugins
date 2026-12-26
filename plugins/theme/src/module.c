@@ -37,11 +37,12 @@ static PortThemeInfo camera;
 static ThemeFile file;
 static ZhFontInfo font_info;
 
-static uint32_t applied_idx;             /* count means stock / not applied by us */
+static uint32_t applied_key;             /* a rescan can reorder or remove files */
 static uint32_t applied_has_fonts;       /* 1 if active theme declared a FONT section */
 static uint32_t applied_overrides_zh;    /* 1 if active theme replaced slot THEME_ZH_FONT_SLOT */
 
 static uint32_t zh_has_pref;             /* 1 if config explicitly stored ZH_CN.HIF preference */
+static uint32_t zh_pref;                 /* preserve the preference if the font fails to load */
 static uint32_t zh_on;                   /* current effective toggle state */
 static uint32_t zh_published_by_us;      /* 1 if we called zh_font_apply() and published a block */
 static const char *zh_note;              /* latest human-readable font status */
@@ -75,6 +76,7 @@ static void list(void)
     if (!c) fxh_log("no camera.ui.theme service\r\n");
     fxd_keep = keep;
     const int32_t n = fxd_list("A:\\FENESTRA\\THEMES", FXD_FILES, names, 0, THEMES_MAX);
+    fxd_keep = 0;
     count = 0;
     for (int32_t i = 0; i < n; ++i) {
         ThemeHeader h;
@@ -117,9 +119,9 @@ static void cfg_load(uint32_t *theme_key, uint32_t *has_zh, uint32_t *zh_val)
     /* an answer, also "key 0", counts; only no record at all leads to the file */
     if (config_ready() && fxh_call(config_service, CONFIG_READ, &q, (uint32_t)sizeof q, &r) == FX_OK && r->bytes == sizeof q) {
         const Config *a = (const Config *)(const void *)r->data;
-        if (a->bytes == CONFIG_BYTES) {
+        if (a->bytes == CONFIG_BYTES || a->bytes == 12u || a->bytes == 24u) {
             *theme_key = key_of(a->v);
-            if (a->v[3] == ZH_CFG_MAGIC && a->v[5] == ~a->v[4]) {
+            if (a->bytes >= 24u && a->v[3] == ZH_CFG_MAGIC && a->v[5] == ~a->v[4]) {
                 *has_zh = 1u;
                 *zh_val = a->v[4] ? 1u : 0u;
             }
@@ -251,7 +253,7 @@ static int32_t apply_zh_font(uint32_t want)
         zh_on = want ? 1u : 0u;
         if (want && q == ZHF_OK) zh_published_by_us = 1u;
         if (!want) zh_published_by_us = 0u;
-        zh_note = want ? (applied_overrides_zh ? "主题优先" : "已加载") : "未启用";
+        zh_note = 0;
         log_code("zh_font result ", q);
         (void)zh_font_query(&font_info);
     } else {
@@ -284,38 +286,31 @@ static int32_t apply(uint32_t i)
     }
     if (q == TH_STOPPED || fxh_stopping()) return TH_STOPPED;
     if (!q) {
-        applied_idx = i;
+        applied_key = i < count ? themes[i].key : 0u;
         applied_has_fonts = new_has_fonts && !(left & (PORT_THEME_LEFT_FONTS_FULL | PORT_THEME_LEFT_FONT_BAD));
         applied_overrides_zh = new_overrides_zh && !(left & (PORT_THEME_LEFT_FONTS_FULL | PORT_THEME_LEFT_FONT_BAD));
-        if (i == count) {
-            applied_has_fonts = 0u;
-            applied_overrides_zh = 0u;
-            refresh_font_status();
-        } else if (applied_overrides_zh) {
-            zh_note = "主题优先";
-        } else if (zh_on) {
-            zh_note = "已加载";
-        }
+        if (i == count) refresh_font_status();
     }
     log_code("result ", q);
     if (left) fxh_log_num("left out ", left);
-    const int saved = !q && cfg_save(i < count ? themes[i].key : 0u, zh_has_pref, zh_on);
+    const int saved = !q && cfg_save(applied_key, zh_has_pref, zh_pref);
     const char *note = q ? failed(q) : left_out(left);
     show(i, note ? note : saved ? "已应用" : "已应用, 未保存");
     fxh_log_save();
     return q;
 }
 
+static uint32_t find(uint32_t key);
+
 /* Toggle ZH_CN.HIF cleanly around an active .Z6T theme that owns font slots. */
 static void toggle_zh_font(uint32_t sel, uint32_t want)
 {
-    uint32_t saved_key = (applied_idx < count) ? themes[applied_idx].key : 0u;
-    const uint32_t had_theme_fonts = (applied_idx < count && applied_has_fonts);
-    const uint32_t theme_to_reapply = applied_idx;
+    const uint32_t had_theme_fonts = applied_has_fonts;
+    const uint32_t theme_to_reapply = find(applied_key);
 
     if (had_theme_fonts) {
         fxh_log("re-sequencing theme around zh_font change\r\n");
-        int32_t rq = theme_revert();
+        const int32_t rq = theme_to_reapply == count ? TH_OPEN : theme_revert();
         if (rq) {
             zh_note = "请先切回默认";
             log_code("theme revert before font failed ", rq);
@@ -323,23 +318,24 @@ static void toggle_zh_font(uint32_t sel, uint32_t want)
             fxh_log_save();
             return;
         }
-        applied_idx = count;
+        applied_key = 0u;
         applied_has_fonts = 0u;
         applied_overrides_zh = 0u;
     }
 
     int32_t fq = apply_zh_font(want);
-    if (fq == ZHF_OK || fq == ZHF_ALREADY_ACTIVE || fq == ZHF_REUSED_CACHE) {
+    const int changed = fq == ZHF_OK || fq == ZHF_ALREADY_ACTIVE || fq == ZHF_REUSED_CACHE;
+    if (changed) {
         zh_has_pref = 1u;
+        zh_pref = zh_on;
     }
 
     if (had_theme_fonts) {
         (void)apply(theme_to_reapply);
+        return;  /* apply already reports and saves the result if successful */
     }
-    if (zh_has_pref) {
-        (void)cfg_save(saved_key, 1u, zh_on);
-    }
-    show(sel, camera.abi ? (applied_idx < count ? "已应用" : "可按 OK 切换") : failed(TH_NO_SERVICE));
+    if (changed && !cfg_save(applied_key, 1u, zh_pref)) zh_note = "已应用, 未保存";
+    show(sel, camera.abi ? (applied_key ? "已应用" : "可按 OK 切换") : failed(TH_NO_SERVICE));
     fxh_log_save();
 }
 
@@ -353,7 +349,7 @@ static uint32_t find(uint32_t key)
 static void body(void)
 {
     uint32_t sel = 0, saved_theme = 0;
-    applied_idx = 0u;
+    applied_key = 0u;
     applied_has_fonts = 0u;
     applied_overrides_zh = 0u;
     zh_has_pref = 0u;
@@ -363,20 +359,18 @@ static void body(void)
 
     fxh_row(ROW_READ, "重新读取");
     show(0, "准备中...");
-    (void)fxh_wait_ui(120000u);
+    if (!fxh_wait_ui(120000u)) return;
 
     list();
-    applied_idx = count;
     sel = shown();
-    uint32_t cfg_zh_on = 0u;
-    cfg_load(&saved_theme, &zh_has_pref, &cfg_zh_on);
+    cfg_load(&saved_theme, &zh_has_pref, &zh_pref);
 
     /* Reconcile ZH_CN.HIF before applying a .Z6T theme so ui_theme snapshots the right font_home. */
     refresh_font_status();
     if (zh_has_pref && font_info.available) {
-        if (cfg_zh_on && !(font_info.active && font_info.handle)) {
+        if (zh_pref && !(font_info.active && font_info.handle)) {
             (void)apply_zh_font(1u);
-        } else if (!cfg_zh_on && font_info.active && font_info.handle && font_info.handle != UINT32_MAX) {
+        } else if (!zh_pref && font_info.active && font_info.handle && font_info.handle != UINT32_MAX) {
             (void)apply_zh_font(0u);
         }
     }
@@ -428,12 +422,14 @@ static void body(void)
         if (pending && ++quiet >= 12u) {                      /* about 1.2 s without a press */
             pending = 0;
             const uint32_t now = shown();
-            if (now == sel && camera.abi && camera.look != PORT_THEME_LOOK_OTHER) show(sel, "已应用");
+            if (now == sel && camera.abi && camera.look == (sel < count ? PORT_THEME_LOOK_THEME : PORT_THEME_LOOK_STOCK)) show(sel, "已应用");
             else (void)apply(sel);
         }
     }
 
     if (zh_published_by_us) {
+        /* A theme-owned font table hides the HIF handle until REVERT. */
+        if (applied_has_fonts) (void)theme_revert();
         (void)zh_font_restore();
         zh_published_by_us = 0u;
     }

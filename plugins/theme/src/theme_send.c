@@ -109,8 +109,10 @@ static int32_t icons(const ThemeFile *t, const char *path, Reader *r)
     if (!reader_open(&d, path, theme_buf2, THEME_BUF2)) return TH_OPEN;
     if (!reader_seek(&d, t->h.bytes)) q = TH_DIR_READ;
     for (uint32_t k = 0; !q && k < t->h.count; ++k) {
-        ThemeIcon e;
+        ThemeIcon e = {0};
         if (!reader_get(&d, &e, (uint32_t)sizeof e)) q = TH_DIR_READ;
+        else if (e.icon >= t->h.icons || e.bytes < 33u || e.off > t->h.data_bytes || e.bytes > t->h.data_bytes - e.off)
+            q = TH_ICON_ENTRY;
         else if (e.mask > 1u) q = TH_ICON_KIND;
         else {
             PortThemeIcon m = {.icon = e.icon, .mask = e.mask, .bytes = e.bytes, .crc = e.crc};
@@ -153,7 +155,11 @@ static int32_t layout(const ThemeFile *t, Reader *r)
         const uint32_t w = theme_get32(p + 4);
         PortThemeLayout m = {.transaction = transaction, .screen = theme_get32(p), .elements = w & 0xffffu, .place_count = w >> 16,
                              .crc = theme_get32(p + 8), .moves = theme_get32(p + 12) & 0xffffu};
-        at += THEME_SCREEN_BYTES + 4u * m.place_count + THEME_MOVE_BYTES * m.moves;
+        /* This is a second open. Check the counts again before copying into m.place. */
+        if (!m.place_count || m.place_count > PORT_THEME_PLACES_MAX || !m.moves || m.moves > m.elements) return TH_LAYOUT;
+        const uint32_t bytes = THEME_SCREEN_BYTES + 4u * m.place_count + THEME_MOVE_BYTES * m.moves;
+        if (bytes > t->h.layt_off + 16u + t->layout.bytes - at) return TH_LAYOUT_DATA;
+        at += bytes;
         reader_skip(r, THEME_SCREEN_BYTES);
         if (!reader_get(r, m.place, 4u * m.place_count)) return TH_LAYOUT_DATA;
         for (uint32_t left = m.moves, first = 1u; left; first = 0u) {

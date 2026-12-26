@@ -24,11 +24,11 @@ typedef int32_t FxResult;
 #define FX_OK 0
 #define FX_ARGUMENT 1
 #define FX_STATE 2
-#define FX_BUSY 4
-#define FX_IO 5
-#define FX_TIMEOUT 6
-#define FX_INTERRUPTED 7
-#define FX_CAPABILITY 12
+#define FX_BUSY 5
+#define FX_IO 8
+#define FX_TIMEOUT 7
+#define FX_INTERRUPTED 13
+#define FX_CAPABILITY 3
 
 typedef struct {
     uint32_t result;
@@ -95,7 +95,7 @@ MOCK_FXDIR_H = r"""
 #define FXD_NAME_MAX 64u
 #define FXD_FILES 1u
 extern int (*fxd_keep)(const char *name);
-int32_t fxd_list(const char *dir, uint32_t flags, char (*names)[FXD_NAME_MAX], uint32_t *sizes, uint32_t cap);
+int32_t fxd_list(const char *dir, uint32_t flags, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap);
 #endif
 """
 
@@ -123,6 +123,7 @@ static uint32_t g_log_saved;
 /* config storage */
 static int g_cfg_svc_ok;
 static int g_has_cfg_rec;
+static uint32_t g_cfg_rec_bytes;
 static uint32_t g_cfg_rec_words[62];
 static int g_has_cfg_file;
 static uint8_t g_cfg_file[64];
@@ -203,7 +204,8 @@ static void reset_env(void) {
     count = 0u;
     font_service = 0u;
     config_service = 0u;
-    applied_idx = 0u;
+    applied_key = 0u;
+    zh_pref = 0u;
     applied_has_fonts = 0u;
     applied_overrides_zh = 0u;
     zh_has_pref = 0u;
@@ -219,6 +221,7 @@ static void reset_env(void) {
 
     g_cfg_svc_ok = 1;
     g_has_cfg_rec = 0;
+    g_cfg_rec_bytes = CONFIG_BYTES;
     g_has_cfg_file = 0;
     g_cfg_file_len = 0u;
     g_cfg_save_count = 0u;
@@ -329,7 +332,7 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data, uint32_t byte
     if (binding == 200u) {
         if (op == CONFIG_READ) {
             if (!g_has_cfg_rec) { g_reply.result = FX_IO; return FX_IO; }
-            Config a = {.path = CONFIG_OWN, .bytes = CONFIG_BYTES};
+            Config a = {.path = CONFIG_OWN, .bytes = g_cfg_rec_bytes};
             memcpy(a.v, g_cfg_rec_words, sizeof(a.v));
             memcpy(g_reply.data, &a, sizeof(a));
             g_reply.bytes = (uint32_t)sizeof(a);
@@ -488,7 +491,7 @@ char *fxh_num(char *o, uint64_t v) {
     memcpy(o, tmp, (size_t)n + 1u);
     return o + n;
 }
-int32_t fxd_list(const char *dir, uint32_t flags, char (*names)[FXD_NAME_MAX], uint32_t *sizes, uint32_t cap) {
+int32_t fxd_list(const char *dir, uint32_t flags, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap) {
     (void)dir; (void)flags; (void)sizes;
     uint32_t out = 0u;
     for (uint32_t i = 0u; i < g_theme_file_count && out < cap; ++i) {
@@ -701,6 +704,24 @@ static void test_stop_rollback_and_degradation(void) {
     assert(g_cfg_save_count == 1u);
     assert(g_cfg_saved_words[4] == 1u); /* config preserved across stop */
 
+    /* With theme fonts active, reveal our HIF handle before restoring it. */
+    reset_env();
+    make_valid_hif(600u, 0u);
+    g_theme_file_count = g_theme_font_counts[0] = 1u;
+    g_theme_file_names[0] = "FONT.Z6T";
+    g_theme_keys[0] = 33u;
+    g_has_cfg_rec = 1;
+    g_cfg_rec_words[0] = CFG_MAGIC;
+    g_cfg_rec_words[1] = 33u;
+    g_cfg_rec_words[2] = ~33u;
+    g_cfg_rec_words[3] = ZH_CFG_MAGIC;
+    g_cfg_rec_words[4] = 1u;
+    g_cfg_rec_words[5] = ~1u;
+    g_sleep_limit = 1u;
+    body();
+    assert(g_event_count == 4u && !strcmp(g_events[2], "theme_revert"));
+    assert(!strcmp(g_events[3], "font_restore") && g_cfg_save_count == 1u);
+
     /* Both services missing: graceful degradation */
     reset_env();
     g_sleep_limit = 1u;
@@ -740,6 +761,65 @@ static void test_theme_revert_refreshes_font_status(void) {
     assert(strcmp(g_rows[4], "字体: 已加载") == 0);
 }
 
+static void test_font_toggle_after_rescan(void) {
+    reset_env();
+    make_valid_hif(600u, 0u);
+    g_sleep_limit = 1u;
+    g_theme_file_count = 1u;
+    g_theme_file_names[0] = "FULL.Z6T";
+    g_theme_keys[0] = 33u;
+    g_theme_font_counts[0] = g_theme_font_slot2[0] = 1u;
+    list();
+    assert(apply(0u) == 0);
+    /* A newly discovered theme now precedes the active one. */
+    g_theme_file_count = 2u;
+    g_theme_file_names[1] = g_theme_file_names[0];
+    g_theme_keys[1] = 33u;
+    g_theme_font_counts[1] = g_theme_font_slot2[1] = 1u;
+    g_theme_file_names[0] = "PLAIN.Z6T";
+    g_theme_keys[0] = 55u;
+    g_theme_font_counts[0] = 0u;
+    list();
+    toggle_zh_font(shown(), 1u);
+    assert(g_theme_info.key == 33u && g_cfg_saved_words[1] == 33u);
+    assert(g_cfg_save_count == 2u);
+    g_theme_file_count = 1u;
+    list();
+    toggle_zh_font(shown(), 0u);
+    assert(g_theme_info.key == 33u && g_font_restore_calls == 0u);
+    assert(strcmp(g_rows[4], "字体: 请先切回默认") == 0);
+    g_theme_file_count = 2u;
+    list();
+    g_theme_send_rc = TH_MEMORY;
+    toggle_zh_font(shown(), 0u);
+    assert(strcmp(g_rows[3], "状态: 失败, 内存不足") == 0);
+    assert(g_cfg_save_count == 2u);
+}
+
+static void test_short_records_and_missing_font(void) {
+    reset_env();
+    g_has_cfg_rec = 1;
+    g_cfg_rec_words[0] = CFG_MAGIC;
+    g_cfg_rec_words[1] = 33u;
+    g_cfg_rec_words[2] = ~33u;
+    g_cfg_rec_words[3] = ZH_CFG_MAGIC;
+    g_cfg_rec_words[4] = 1u;
+    g_cfg_rec_words[5] = ~1u;
+    uint32_t key, has, want;
+    g_cfg_rec_bytes = 12u;
+    cfg_load(&key, &has, &want);
+    assert(key == 33u && !has);
+    g_cfg_rec_bytes = 24u;
+    g_theme_file_count = 1u;
+    g_theme_file_names[0] = "DARK.Z6T";
+    g_theme_keys[0] = 33u;
+    g_sleep_limit = 1u;
+    body();
+    assert(g_theme_send_count == 1u && !g_font_publish_calls);
+    assert(strcmp(g_rows[4], "字体: 未找到 ZH_CN.HIF") == 0);
+    assert(g_cfg_saved_words[3] == ZH_CFG_MAGIC && g_cfg_saved_words[4] == 1u);
+}
+
 int main(void) {
     test_hif_policy();
     test_zh_font_send_edge_cases();
@@ -747,6 +827,8 @@ int main(void) {
     test_boot_order_and_resequencing();
     test_stop_rollback_and_degradation();
     test_theme_revert_refreshes_font_status();
+    test_font_toggle_after_rescan();
+    test_short_records_and_missing_font();
     printf("THEME HOST TESTS PASS\n");
     return 0;
 }
@@ -792,6 +874,21 @@ class ThemeHostTests(unittest.TestCase):
         for path in PLUGIN_DIR.rglob("*.[ch]"):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("../", text, f"unexpected parent include in {path}")
+
+    def test_theme_stream_validation(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("no host C compiler available")
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / "fxhost.h").write_text(MOCK_FXHOST_H, encoding="utf-8")
+            exe = tdir / "stream"
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{tdir}",
+                f"-I{PLUGIN_DIR / 'include'}", f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'src'}",
+                str(PLUGIN_DIR / "tests/stream.c"), "-o", str(exe),
+            ], check=True)
+            subprocess.run([str(exe)], check=True, timeout=10)
 
     def test_module_and_font_behavior_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
