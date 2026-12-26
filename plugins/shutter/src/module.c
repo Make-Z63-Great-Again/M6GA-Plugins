@@ -295,6 +295,16 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
+    static const char *const k_help_zh[] = {
+        "选择机身原厂或卡内快门声 WAV。",
+        "选择快门声在连拍时的播放方式。",
+        "显示快门声当前应用与文件状态。"
+    };
+    static const char *const k_help_en[] = {
+        "Pick stock or card WAV sound.",
+        "Choose sound playback mode.",
+        "Shutter sound status."
+    };
     static const FxhConfig c = {
         .id = "shutter",
         .body = body,
@@ -302,7 +312,9 @@ int fenestra_module_entry(const FxModuleServices *base)
         .status_rows = 1u << 2,
         .place = FXH_PLACE_NATIVE_SOUND_ROW,
         .title = "快门声",
-        .title_en = "Shutter sound"
+        .title_en = "Shutter sound",
+        .help_zh = "更换自定义快门声与播放方式。", .help_en = "Custom shutter sound & mode.",
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);
 }

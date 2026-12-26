@@ -40,7 +40,7 @@
   "user_stack_bytes": 8192,
   "optimize": "z",
   "menu": {
-    "id": "guide.page",
+    "id": "guide.menu",
     "place": "native_monitor_assist",
     "order": 100,
     "title_zh": "手持辅助",

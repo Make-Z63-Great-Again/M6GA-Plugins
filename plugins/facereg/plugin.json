@@ -39,7 +39,7 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
   "menu": {
-    "id": "facereg.page",
+    "id": "facereg.menu",
     "place": "native_af_row",
     "order": 100,
     "title_zh": "人脸登记",

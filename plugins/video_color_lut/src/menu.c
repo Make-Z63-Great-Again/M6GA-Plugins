@@ -169,6 +169,24 @@ void vcl_menu_update_va(FxZ63Menu2Update *change, uint32_t handle,
     fill_va_options(change->options);
 }
 
+void vcl_menu_fill_lut_page(FxZ63Menu2Row *row)
+{
+    if (!row) return;
+    zero_bytes(row, (uint32_t)sizeof(*row));
+    row->size = (uint32_t)sizeof(*row);
+    row->version = FX_Z63_MENU2_VERSION;
+    put_id(row->id, "videocol.lut");
+    row->place = FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE;
+    row->order = 42;
+    row->control = FX_Z63_MENU2_CONTROL_SUBPAGE;
+    PUT_TEXT(row->title_zh, u"LUT 设置");
+    PUT_TEXT(row->title_en, u"LUT settings");
+    PUT_TEXT(row->help_zh, u"进入 3D LUT 文件与参数子页。");
+    PUT_TEXT(row->help_en, u"Open 3D LUT settings page.");
+    row->visible = 1u;
+    row->enabled = 1u;
+}
+
 void vcl_menu_fill_sub(FxZ63Menu2Row *row, uint32_t which, uint32_t value)
 {
     if (!row || which >= VCL_SUB_COUNT) return;

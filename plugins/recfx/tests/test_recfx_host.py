@@ -66,6 +66,10 @@ typedef struct {
     uint32_t status_rows;
     uint32_t place;
     const char *title, *title_en;
+    const char *help_zh, *help_en;
+    const char *const *row_help_zh;
+    const char *const *row_help_en;
+    const char *const *row_titles;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);

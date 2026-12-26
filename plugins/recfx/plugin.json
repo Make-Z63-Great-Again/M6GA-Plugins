@@ -39,7 +39,7 @@
   "user_stack_bytes": 8192,
   "optimize": "z",
   "menu": {
-    "id": "recfx.page",
+    "id": "recfx.menu",
     "place": "native_sound_row",
     "order": 100,
     "title_zh": "录音处理",

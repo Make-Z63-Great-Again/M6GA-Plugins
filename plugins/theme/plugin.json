@@ -45,7 +45,7 @@
   "user_stack_bytes": 8192,
   "optimize": "z",
   "menu": {
-    "id": "theme.page",
+    "id": "theme.menu",
     "place": "native_setup",
     "order": 100,
     "title_zh": "显示风格",

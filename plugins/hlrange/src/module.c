@@ -124,7 +124,24 @@ static void body(void)
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
+    static const char *const k_help_zh[] = {
+        "显示当前高光测光偏移量。",
+        "将高光测光偏移减少 1/3 EV。",
+        "将高光测光偏移增加 1/3 EV。",
+        "将高光测光偏移重置为原厂 0。",
+        "显示高光测光服务当前状态。"
+    };
+    static const char *const k_help_en[] = {
+        "Current highlight EV offset.",
+        "Lower offset by 1/3 EV.",
+        "Raise offset by 1/3 EV.",
+        "Reset offset to stock 0.",
+        "Highlight metering status."
+    };
     static const FxhConfig c = {.id = "hlrange", .body = body, .rows = ROWS, .status_rows = 1u << ROW_EXTRA | 1u << ROW_STATE,
-                                .place = FXH_PLACE_NATIVE_PHOTO_IMAGE, .title = "高光测光扩展", .title_en = "Highlight metering"};
+                                .place = FXH_PLACE_NATIVE_PHOTO_IMAGE, .title = "高光测光扩展", .title_en = "Highlight metering",
+        .help_zh = "微调高光重点测光的曝光保护范围。", .help_en = "Tune highlight metering EV.",
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+    };
     return fxh_entry(base, &c);
 }

@@ -487,6 +487,8 @@ static FxResult menu2_page(void)
     utf16(q.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, cfg->title, length(cfg->title));
     const char *en = cfg->title_en ? cfg->title_en : cfg->id;
     utf16(q.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
+    if (cfg->help_zh) utf16(q.help_zh, MENU2_HELP, 30u, cfg->help_zh, length(cfg->help_zh));
+    if (cfg->help_en) utf16(q.help_en, MENU2_HELP, 30u, cfg->help_en, length(cfg->help_en));
     q.visible = q.enabled = 1u;
     FxResult r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, 0);
     if (r == FX_ARGUMENT && q.place == FXH_PLACE_ASSIST) {
@@ -507,11 +509,13 @@ static FxResult menu2_row(uint32_t i)
     const uint32_t status = cfg->status_rows >> i & 1u;
     uint32_t n, at = split(w->text, &n);
     if (status) {                                             /* one fixed name, so that the row stays where it is */
-        static const char word[] = "状态";
+        const char *word = (cfg->row_titles && cfg->row_titles[i]) ? cfg->row_titles[i] : "状态";
+        const uint32_t wlen = length(word);
         uint32_t k = 0;
         while (word[k] && w->text[k] == word[k]) ++k;
-        at = !word[k] && at == k + 2u ? at : 0u;
-        utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, word, (uint32_t)sizeof word - 1u);
+        if (!cfg->row_titles || !cfg->row_titles[i])
+            at = !word[k] && at == k + 2u ? at : 0u;
+        utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, word, wlen);
     } else utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, w->text, n);
     const uint32_t valued = at != 0u || status;
     uint32_t same = w->handle != 0u && w->valued == valued;
@@ -535,6 +539,10 @@ static FxResult menu2_row(uint32_t i)
     menu2_id(q.id, i);
     q.place = MENU2_OWN_PAGE; q.order = (int32_t)(i + 1u) * 10;
     for (uint32_t k = 0; k < MENU2_TEXT; ++k) q.title_zh[k] = q.title_en[k] = w->name[k] = name[k];
+    if (cfg->row_help_zh && cfg->row_help_zh[i])
+        utf16(q.help_zh, MENU2_HELP, 30u, cfg->row_help_zh[i], length(cfg->row_help_zh[i]));
+    if (cfg->row_help_en && cfg->row_help_en[i])
+        utf16(q.help_en, MENU2_HELP, 30u, cfg->row_help_en[i], length(cfg->row_help_en[i]));
     /* a pressable row with a value is a choice between twice the same text: each press is one event */
     q.control = status ? MENU2_STATUS : valued ? MENU2_CHOICE : MENU2_ACTION;
     q.option_count = status ? 1u : valued ? 2u : 0u;

@@ -21,8 +21,8 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 - LUT 文件放置：`FENESTRA/LUTS/`（如 `LUTS\SLOG3\*.cube`、`LUTS\LOG3G10\*.cube`），支持 17/33/65 点 `.cube`（65 点原地降采样到 33 点）。
 - 菜单位置：
   - 原厂视频色调页（`native_video_tone`，`order: 40`，`videocol.log`）：`N-Log` / `S-Log3` / `Log3G10`（默认 `N-Log`）
+  - 原厂视频色调页（`native_video_tone`，`order: 42`，`videocol.lut` 子页入口）：进入 LUT 文件列表、强度、类型、路线与照片联动
   - 原厂监视器 View Assist 页（`native_monitor_assist`，`videocol.va`）：4 选 1 预览模式
-  - 插件自有子页（`own_page`）：LUT 文件列表、强度、类型、路线与照片联动
 - 注意事项：
   - 机身菜单字体缺「监」字，菜单文案使用「预览」。
   - 录制路线曲线按场景亮度排列（`out[i] = LUT(base[i])`）；“预览+录制”时 View Assist 记录仅补颜色。

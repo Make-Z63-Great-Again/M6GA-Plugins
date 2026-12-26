@@ -18,6 +18,7 @@ void vcl_menu_update_log(FxZ63Menu2Update *change, uint32_t handle,
 void vcl_menu_fill_va(FxZ63Menu2Row *row, uint32_t value);
 void vcl_menu_update_va(FxZ63Menu2Update *change, uint32_t handle,
                         uint32_t value);
+void vcl_menu_fill_lut_page(FxZ63Menu2Row *row);
 void vcl_menu_fill_sub(FxZ63Menu2Row *row, uint32_t which, uint32_t value);
 void vcl_menu_update_sub(FxZ63Menu2Update *change, uint32_t which,
                          uint32_t handle, uint32_t value);

@@ -48,6 +48,10 @@ typedef struct {
     uint32_t status_rows;            /* bit n: row n only shows something */
     uint32_t place;                  /* FXH_PLACE_..., used by z63.menu */
     const char *title, *title_en;    /* UTF-8 titles of the module's page */
+    const char *help_zh, *help_en;   /* optional parent page ? help (<=30 UTF-16) */
+    const char *const *row_help_zh;  /* optional per-row ? help */
+    const char *const *row_help_en;
+    const char *const *row_titles;   /* optional fixed titles for status rows */
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);   /* the whole of fenestra_module_entry */

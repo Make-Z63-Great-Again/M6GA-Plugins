@@ -38,7 +38,7 @@
   "optimize": "z",
   "period_ms": 100,
   "menu": {
-    "id": "hlrange.page",
+    "id": "hlrange.menu",
     "place": "native_photo_image",
     "order": 100,
     "title_zh": "高光测光扩展",
@@ -61,7 +61,7 @@
         "path_en": "Photo Shooting Menu > Highlight Metering Range",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "subpage"
       }
     ]
   }

@@ -14,7 +14,8 @@ void af_overlay_menu_plan(AfOverlayMenuPlan *out)
     out->setting_af_area_key = 0x0600056Du;
     out->setting_subject_key = 0x0600058Du;
     out->stock_page_id = 0x92u;
-    out->option_page_id = 0x7011u;
+    /* Avoid Z63_PAGE_CAT_* range [0x7010..0x7019] (0x7011 collides with Z63_PAGE_CAT_VIDEO). */
+    out->option_page_id = 0x7031u;
     out->row_text_base = 3424u;
     out->menu_row_id = 0x7f88u;
 }
