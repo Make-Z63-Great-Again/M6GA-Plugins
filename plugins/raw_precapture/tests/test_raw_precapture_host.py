@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,9 @@ int main(void) {
     assert(raw_pc_ring_pin(&ring, (uintptr_t)1u, 99u) == RAW_PC_RING_DUPLICATE);
     assert(raw_pc_ring_pin(&ring, (uintptr_t)99u, 99u) == RAW_PC_RING_FULL);
     assert(ring.rejected == 1u);
+    ring.rejected = UINT32_MAX;
+    assert(raw_pc_ring_pin(&ring, 100u, 99u) == RAW_PC_RING_FULL);
+    assert(ring.rejected == UINT32_MAX);
     assert(raw_pc_ring_holds(&ring, (uintptr_t)4u));
     assert(raw_pc_ring_unpin(&ring, (uintptr_t)4u) == (uintptr_t)4u);
     assert(raw_pc_ring_unpin(&ring, (uintptr_t)4u) == 0u);
@@ -40,6 +44,20 @@ int main(void) {
     assert(raw_pc_he_release(RAW_PC_C120, RAW_PC_COMP_HE_STAR));
     assert(!raw_pc_he_release(RAW_PC_C60, 1u));
 
+    raw_pc_quality_shadow_t shadow = {RAW_PC_TYPE_RAW, RAW_PC_COMP_HE, 2u, 1u};
+    assert(raw_pc_combo_enabled(RAW_PC_C30, &shadow, 1));
+    assert(!raw_pc_combo_enabled(RAW_PC_C30, &shadow, 0));
+    shadow.type = RAW_PC_TYPE_RAWJPEG;
+    assert(raw_pc_combo_enabled(RAW_PC_C120, &shadow, 1));
+    shadow.star = 2u;
+    assert(!raw_pc_combo_enabled(RAW_PC_C30, &shadow, 1));
+    shadow.star = 0u;
+    shadow.type = RAW_PC_TYPE_JPEG;
+    assert(!raw_pc_combo_enabled(RAW_PC_C30, &shadow, 1));
+    raw_pc_id_list_t ids = {.groups = 2u, .counts = {1u, 3u}, .ids = {{2u}}};
+    assert(!raw_pc_has_raw(&ids));
+    ids.counts[1] = 0u;
+    assert(raw_pc_has_raw(&ids));
     uint32_t mode = 99u;
     assert(raw_pc_selection(RAW_PC_C30, RAW_PC_TYPE_RAW, RAW_PC_COMP_HE, &mode));
     assert(mode == RAW_PC_FRAME_MODE_RAW);
@@ -116,6 +134,19 @@ class RawPrecaptureHostTests(unittest.TestCase):
                 "plugins/raw_precapture/README.md",
             ])
         )
+
+    def test_runtime_gate_and_menu(self) -> None:
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("host compiler and FENESTRA_SDK_DIR required")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "raw_runtime.exe"
+            subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            f"-I{PLUGIN_DIR / 'include'}", f"-I{sdk}",
+                            *map(str, (PLUGIN_DIR / "src").glob("*.c")),
+                            str(PLUGIN_DIR / "tests/runtime.c"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
     def test_policy_and_ring_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")

@@ -2,7 +2,7 @@
 #define M6GA_MENU2_TOGGLE_H
 
 /* Shared self-declared z63.menu v2 toggle backed by z63.gate for M6GA plugins.
- * Runs on a single FxSdkClient with non-overlapping exchanges, updates the
+ * Shares the module's request numbering, one exchange at a time, updates the
  * visible row immediately on press, and persists via z63.gate. */
 
 #include "fenestra_sdk.h"
@@ -21,6 +21,10 @@ enum {
     MM2_UPDATE,
     MM2_PERSIST,
 };
+
+/* The switch can change without this row: the saved state is compared after
+ * boot, and other menus and tools can set it. */
+#define MM2_GATE_POLL_MS 2000u
 
 typedef struct {
     const char *row_id;
@@ -54,6 +58,7 @@ typedef struct {
     uint8_t persist_after_update;
     uint64_t retry_at;
     uint64_t next_poll_at;
+    uint64_t gate_poll_at;
 } M6gaMenu2Toggle;
 
 static inline void mm2_zero(void *p, uint32_t n) {
@@ -129,9 +134,8 @@ static inline int mm2_update(M6gaMenu2Toggle *m, const FxServiceModule *api) {
     return 1;
 }
 
-/* Returns 1 when an exchange is in flight, 0 when idle. */
-static inline int mm2_step(M6gaMenu2Toggle *m, const FxServiceModule *api,
-                           const M6gaMenu2Spec *spec) {
+static inline int mm2_run(M6gaMenu2Toggle *m, const FxServiceModule *api,
+                          const M6gaMenu2Spec *spec) {
     if (!m || !api || !spec) return 0;
     if (!m->ready || m->owner != api->owner || m->generation != api->generation)
         mm2_reset(m, api->owner, api->generation);
@@ -145,6 +149,7 @@ static inline int mm2_step(M6gaMenu2Toggle *m, const FxServiceModule *api,
         m->task = MM2_IDLE;
         if (taken != FX_OK) {
             m->client.pending = 0u;
+            m->value_ready = 0u;
             m->retry_at = api->time_ms + 1000u;
             return 0;
         }
@@ -176,14 +181,18 @@ static inline int mm2_step(M6gaMenu2Toggle *m, const FxServiceModule *api,
         }
         case MM2_GET:
         case MM2_RESYNC_GET:
+            m->gate_poll_at = api->time_ms + MM2_GATE_POLL_MS;
             if (res == FX_OK && reply.value[0] <= 1u) {
+                const uint32_t was = m->gate_value;
                 m->gate_value = (uint32_t)reply.value[0];
                 m->value_ready = 1u;
-                if (done == MM2_RESYNC_GET) {
+                if (done == MM2_RESYNC_GET ||
+                    (m->row_registered && m->gate_value != was)) {
                     m->update_pending = 1u;
                     m->persist_after_update = 0u;
                 }
             } else {
+                m->value_ready = 0u;
                 m->retry_at = api->time_ms + 1000u;
             }
             break;
@@ -203,7 +212,7 @@ static inline int mm2_step(M6gaMenu2Toggle *m, const FxServiceModule *api,
             FxResult r = fx_sdk_z63_menu2_take_event(&reply, &ev);
             m->next_poll_at = api->time_ms + 250u;
             if (r == FX_OK && ev.handle == m->menu_handle &&
-                ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && ev.value <= 1u) {
+                ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && !ev.reserved && ev.value <= 1u) {
                 m->pending_value = ev.value;
                 if (fx_sdk_z63_gate_set(&m->client, api, m->gate_binding,
                                         m->feature_code, ev.value) == FX_OK) {
@@ -238,6 +247,12 @@ static inline int mm2_step(M6gaMenu2Toggle *m, const FxServiceModule *api,
                     m->persist_after_update = 0u;
                     m->persist_pending = 1u;
                 }
+            } else if (res == FX_STALE || res == FX_CAPABILITY) {
+                m->row_registered = 0u;
+                m->menu_handle = 0u;
+                m->update_pending = 0u;
+                m->persist_pending |= m->persist_after_update;
+                m->persist_after_update = 0u;
             } else {
                 m->update_pending = 1u;
                 m->retry_at = api->time_ms + 500u;
@@ -307,6 +322,13 @@ static inline int mm2_step(M6gaMenu2Toggle *m, const FxServiceModule *api,
         m->retry_at = api->time_ms + 250u;
         return 0;
     }
+    if (api->time_ms >= m->gate_poll_at) {
+        if (fx_sdk_z63_gate_get(&m->client, api, m->gate_binding, m->feature_code) == FX_OK) {
+            m->task = MM2_GET;
+            return 1;
+        }
+        m->gate_poll_at = api->time_ms + 250u;
+    }
     if (api->time_ms >= m->next_poll_at) {
         if (fx_sdk_z63_menu2_event(&m->client, api, m->menu_binding, m->menu_handle) == FX_OK) {
             m->task = MM2_EVENT;
@@ -315,6 +337,30 @@ static inline int mm2_step(M6gaMenu2Toggle *m, const FxServiceModule *api,
         m->next_poll_at = api->time_ms + 250u;
     }
     return 0;
+}
+
+/* 1 while a menu request is still waiting for its reply. Check it before a stop
+ * path submits anything: the module has a single request slot. A reply that is
+ * already past ours means ours was answered and dropped by the stop path. */
+static inline int mm2_waiting(const M6gaMenu2Toggle *m, const FxServiceModule *api) {
+    return m->owner == api->owner && m->generation == api->generation &&
+           m->client.pending && api->exchange &&
+           api->exchange->reply.sequence < m->client.pending;
+}
+
+/* Returns 1 when a menu exchange is in flight, 0 when idle.
+ * Core numbers all requests of one module as a single gapless series, so the
+ * menu continues the numbering of the module's own client and hands it back.
+ * It never submits while that client has a request in flight. */
+static inline int mm2_step(M6gaMenu2Toggle *m, FxSdkClient *client,
+                           const FxServiceModule *api, const M6gaMenu2Spec *spec) {
+    if (!m || !client || !api || !spec || client->pending) return 0;
+    if (!m->ready || m->owner != api->owner || m->generation != api->generation)
+        mm2_reset(m, api->owner, api->generation);
+    m->client.sequence = client->sequence;
+    int busy = mm2_run(m, api, spec);
+    client->sequence = m->client.sequence;
+    return busy;
 }
 
 #endif

@@ -24,9 +24,6 @@ static const M6gaMenu2Spec k_m2_spec = {
     .help_en = u"Buffer RAW pre-capture.",
 };
 
-/* Z6III C2.01 catalog identity for Z63_FEATURE_RAW_PRECAPTURE. */
-#define FX_Z63_RAW_PRECAPTURE_ID 16u
-
 _Static_assert(FX_Z63_GATE_VERSION == 1u, "raw_precapture gate ABI");
 _Static_assert(FX_Z63_RAW_PRECAPTURE_VERSION == 1u,
                "raw_precapture status ABI");
@@ -34,16 +31,12 @@ _Static_assert(sizeof(FxZ63RawPrecaptureStatus) == 52u,
                "raw_precapture status size");
 
 enum {
-    PC_OP_OPEN_GATE = 1,
-    PC_OP_GATE_GET,
+    PC_OP_IDLE,
     PC_OP_OPEN_RAW,
     PC_OP_RAW_SNAPSHOT,
     PC_OP_RAW_CONFIGURE,
     PC_OP_RAW_STATUS,
-    PC_OP_GATE_DISABLE,
-    PC_OP_STOP_GATE,
-    PC_OP_STOP_PERSIST,
-    PC_OP_STOPPED,
+    PC_OP_CLEAR,
 };
 
 typedef struct {
@@ -54,12 +47,10 @@ typedef struct {
     uint32_t owner;
     uint32_t generation;
     uint32_t op;
-    uint32_t ready;
     uint32_t gate_on;
-    uint32_t needs_persist;
-    uint32_t stopping;
+    uint32_t active;
     uint32_t stopped;
-    uint64_t gate_binding;
+    uint64_t retry_at;
     uint64_t raw_binding;
 } RawPcRuntime;
 
@@ -87,8 +78,8 @@ static void build_plan(RawPcRuntime *runtime)
     in = &runtime->inputs;
     plan = &runtime->plan;
     *plan = (FxZ63RawPrecapturePlan){0};
-    control = runtime->gate_on && in->control_on;
-    plan->valid = 1u;
+    control = runtime->gate_on && in->control_on == 1u;
+    plan->valid = control ? 1u : 0u;
     plan->control_on = control ? 1u : 0u;
     plan->hdr_mode = in->hdr_mode;
     plan->raw_lossless = in->raw_lossless;
@@ -105,7 +96,7 @@ static void build_plan(RawPcRuntime *runtime)
     };
     plan->combo_enabled = raw_pc_combo_enabled(in->release, &shadow,
                                                 control) ? 1u : 0u;
-    selected = raw_pc_selection(in->release, in->quality, in->compression,
+    selected = control && raw_pc_selection(in->release, in->quality, in->compression,
                                 &selected_mode);
     plan->selected = selected ? 1u : 0u;
     plan->selected_mode = selected ? selected_mode : RAW_PC_FRAME_MODE_JPEG;
@@ -117,12 +108,6 @@ static void build_plan(RawPcRuntime *runtime)
     plan->status_hsfc = plan->hsfc_result;
     plan->status_frame_mode = raw_pc_combo(
         plan->hsfc_result, plan->selected_mode);
-}
-
-static int is_stop_op(uint32_t op)
-{
-    return op == PC_OP_STOP_GATE || op == PC_OP_STOP_PERSIST ||
-           op == PC_OP_STOPPED;
 }
 
 static void reset_observation(RawPcRuntime *runtime)
@@ -196,11 +181,14 @@ static int evaluate_status(RawPcRuntime *runtime,
     if (!sync_ring(runtime, status))
         return 0;
 
-    if (allowed && status->quality == RAW_PC_TYPE_RAW) {
-        /* RAW ignores jpeg_tier; STATUS carries no tier field. */
-        display = raw_pc_display_quality(
-            status->release, status->quality, status->compression, 0u,
-            allowed);
+    if (allowed && selected && status->release == runtime->inputs.release &&
+        status->quality == runtime->inputs.quality &&
+        status->compression == runtime->inputs.compression) {
+        /* STATUS lacks the JPEG tier. Only compare against a matching snapshot. */
+        display = raw_pc_display_quality(status->release, status->quality,
+            status->compression, runtime->inputs.jpeg_tier, allowed);
+        if (display != runtime->plan.display_quality)
+            return 0;
         if (raw_pc_quality_read(RAW_PC_KEY_EFF_QUALITY, status->quality,
                                 display) !=
             (display == RAW_PC_DISPLAY_NONE ? status->quality : display))
@@ -215,224 +203,91 @@ static int evaluate_status(RawPcRuntime *runtime,
     return 1;
 }
 
-static FxResult submit_gate_set(const FxServiceModule *api, uint32_t on)
-{
-    return fx_sdk_z63_gate_set(&pc.client, api, pc.gate_binding,
-                               FX_Z63_RAW_PRECAPTURE_ID, on);
-}
-
-static int submit_stop(const FxServiceModule *api)
-{
-    (void)api;
-    /* Shutdown must never disable the user's saved GATE.CFG switch. */
-    pc.gate_on = 0u;
-    pc.needs_persist = 0u;
-    reset_observation(&pc);
-    pc.op = PC_OP_STOPPED;
-    pc.stopped = 1u;
-    return 0;
-}
-
-static void finish_reply(const FxServiceReply *reply)
+static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply)
 {
     uint32_t op = pc.op;
-    FxResult result = (FxResult)reply->result;
-
-    if (op == PC_OP_OPEN_GATE) {
-        if (result == FX_OK && reply->value[0] != 0u) {
-            pc.gate_binding = reply->value[0];
-            pc.op = PC_OP_GATE_GET;
-        }
+    pc.op = PC_OP_IDLE;
+    if (op == PC_OP_OPEN_RAW && mm2_open_ok(reply)) {
+        pc.raw_binding = reply->value[0];
         return;
     }
-    if (op == PC_OP_GATE_GET) {
-        if (result == FX_OK) {
-            uint32_t on = reply->value[0] == 1u ? 1u : 0u;
-            pc.ready = 1u;
-            if (on != pc.gate_on)
-                reset_observation(&pc);
-            pc.gate_on = on;
-            if (on) {
-                pc.needs_persist = 0u;
-                pc.op = pc.raw_binding ? PC_OP_RAW_SNAPSHOT : PC_OP_OPEN_RAW;
-            } else {
-                reset_observation(&pc);
-                pc.op = PC_OP_GATE_GET;
-            }
-        } else {
-            pc.ready = 0u;
-            pc.gate_on = 0u;
-            reset_observation(&pc);
-            pc.op = PC_OP_GATE_GET;
-        }
-        return;
-    }
-    if (op == PC_OP_OPEN_RAW) {
-        if (result == FX_OK && reply->value[0] != 0u) {
-            pc.raw_binding = reply->value[0];
-            pc.op = PC_OP_RAW_SNAPSHOT;
-        } else if (result == FX_INTERRUPTED) {
-            pc.ready = 0u;
-            pc.op = PC_OP_GATE_GET;
-        } else {
-            /* Stay passive without modifying the user's saved GATE.CFG. */
-            reset_observation(&pc);
-            pc.op = PC_OP_GATE_GET;
-        }
-        return;
-    }
-    if (op == PC_OP_RAW_SNAPSHOT) {
-        if (result == FX_OK &&
-            reply->bytes == (uint32_t)sizeof(FxZ63RawPrecaptureInputs)) {
-            decode_bytes(&pc.inputs, reply->data, (uint32_t)sizeof(pc.inputs));
+    if (reply->result == FX_OK) {
+        if (op == PC_OP_RAW_SNAPSHOT && reply->bytes == sizeof(pc.inputs)) {
+            decode_bytes(&pc.inputs, reply->data, sizeof(pc.inputs));
             build_plan(&pc);
             pc.op = PC_OP_RAW_CONFIGURE;
-        } else if (result == FX_INTERRUPTED) {
-            pc.ready = 0u;
-            pc.op = PC_OP_GATE_GET;
-        } else {
-            reset_observation(&pc);
-            pc.op = PC_OP_GATE_GET;
+            return;
         }
-        return;
-    }
-    if (op == PC_OP_RAW_CONFIGURE) {
-        if (result == FX_OK) {
-            pc.op = PC_OP_RAW_STATUS;
-        } else if (result == FX_INTERRUPTED) {
-            pc.ready = 0u;
-            pc.op = PC_OP_GATE_GET;
-        } else {
-            reset_observation(&pc);
-            pc.op = PC_OP_GATE_GET;
+        if (op == PC_OP_CLEAR || op == PC_OP_RAW_CONFIGURE) {
+            pc.active = pc.plan.valid;
+            if (pc.active) pc.op = PC_OP_RAW_STATUS;
+            return;
         }
-        return;
-    }
-    if (op == PC_OP_RAW_STATUS) {
-        if (result == FX_OK &&
-            reply->bytes == (uint32_t)sizeof(FxZ63RawPrecaptureStatus)) {
+        if (op == PC_OP_RAW_STATUS && reply->bytes == sizeof(FxZ63RawPrecaptureStatus)) {
             FxZ63RawPrecaptureStatus status;
-            decode_bytes(&status, reply->data, (uint32_t)sizeof(status));
-            if (!evaluate_status(&pc, &status))
-                reset_observation(&pc);
-            /* Never auto-disable GATE.CFG on transient hsfc/frame_mode mismatch. */
-            pc.op = PC_OP_GATE_GET;
-        } else if (result == FX_INTERRUPTED) {
-            pc.ready = 0u;
-            pc.op = PC_OP_GATE_GET;
-        } else {
-            reset_observation(&pc);
-            pc.op = PC_OP_GATE_GET;
+            decode_bytes(&status, reply->data, sizeof(status));
+            if (!evaluate_status(&pc, &status)) reset_observation(&pc);
+            return;
         }
-        return;
     }
-    if (op == PC_OP_GATE_DISABLE) {
-        pc.gate_on = 0u;
-        if (result == FX_OK)
-            pc.needs_persist = 1u;
-        reset_observation(&pc);
-        pc.op = PC_OP_GATE_GET;
-        return;
-    }
-    if (op == PC_OP_STOP_GATE) {
-        pc.gate_on = 0u;
-        pc.needs_persist = result == FX_OK ? 1u : 0u;
-        reset_observation(&pc);
-        pc.op = (result == FX_OK && pc.gate_binding && pc.ready)
-                    ? PC_OP_STOP_PERSIST
-                    : PC_OP_STOPPED;
-        return;
-    }
-    if (op == PC_OP_STOP_PERSIST) {
-        pc.gate_on = 0u;
-        pc.needs_persist = 0u;
-        reset_observation(&pc);
-        pc.op = PC_OP_STOPPED;
-        return;
-    }
-    if (op == PC_OP_STOPPED) {
-        reset_observation(&pc);
-        pc.stopped = 1u;
-    }
+    if (reply->result == FX_STALE) pc.raw_binding = 0u;
+    reset_observation(&pc);
+    pc.retry_at = api->time_ms + 500u;
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
-    if (!base || base->abi != FX_ABI ||
-        base->bytes < (uint32_t)sizeof(FxServiceModule))
+    if (!base || base->abi != FX_ABI || base->bytes < sizeof(FxServiceModule))
         return FX_ARGUMENT;
     const FxServiceModule *api = (const FxServiceModule *)base;
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange)
         return FX_ARGUMENT;
-
     if (pc.owner != api->owner || pc.generation != api->generation) {
-        pc = (RawPcRuntime){0};
-        pc.owner = api->owner;
-        pc.generation = api->generation;
-        pc.op = PC_OP_OPEN_GATE;
-        reset_observation(&pc);
+        pc = (RawPcRuntime){.owner = api->owner, .generation = api->generation};
     }
-    if (api->event == FX_EVENT_STOP && !pc.stopping)
-        pc.stopping = 1u;
-    if (pc.stopped)
-        return 0;
-
+    if (api->event == FX_EVENT_STOP) pc.stopped = 1u;
+    if (pc.stopped) return 0; /* Port clears its plan on detach. Never change the saved gate. */
     if (pc.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&pc.client, api, &reply);
-        if (taken == FX_BUSY)
-            return 0;
-        if (taken != FX_OK) {
+        if (taken == FX_BUSY) return 0;
+        if (taken == FX_OK) finish_reply(api, &reply);
+        else {
             pc.client.pending = 0u;
-            return 0;
+            pc.op = PC_OP_IDLE;
+            pc.retry_at = api->time_ms + 500u;
         }
-        finish_reply(&reply);
-        if (pc.op == PC_OP_STOPPED)
-            pc.stopped = 1u;
-        if (pc.stopping && !is_stop_op(pc.op))
-            pc.op = PC_OP_STOP_GATE;
         return 0;
     }
-    if (pc.stopping) {
-        if (!is_stop_op(pc.op))
-            pc.op = PC_OP_STOP_GATE;
-        return submit_stop(api);
+    if (mm2_step(&m2, &pc.client, api, &k_m2_spec)) return 0;
+    if (api->time_ms < pc.retry_at) return 0;
+    pc.gate_on = m2.value_ready && m2.gate_value && m2.row_registered;
+    if (!pc.gate_on) {
+        reset_observation(&pc);
+        pc.op = PC_OP_IDLE;
+        if (!pc.active || !pc.raw_binding) return 0;
+        /* Port retains valid until explicitly cleared or the binding closes. */
+        pc.plan = (FxZ63RawPrecapturePlan){0};
+        pc.op = PC_OP_CLEAR;
+    } else if (!pc.raw_binding) {
+        pc.op = PC_OP_OPEN_RAW;
+    } else if (pc.op == PC_OP_IDLE) {
+        pc.op = PC_OP_RAW_SNAPSHOT;
     }
-
     switch (pc.op) {
-    case PC_OP_OPEN_GATE:
-        (void)fx_sdk_open(&pc.client, api, FX_Z63_GATE_BINDING,
-                          FX_Z63_GATE_VERSION);
-        break;
-    case PC_OP_GATE_GET:
-        (void)fx_sdk_z63_gate_get(&pc.client, api, pc.gate_binding,
-                                  FX_Z63_RAW_PRECAPTURE_ID);
-        break;
     case PC_OP_OPEN_RAW:
         (void)fx_sdk_open(&pc.client, api, FX_Z63_RAW_PRECAPTURE_BINDING,
                           FX_Z63_RAW_PRECAPTURE_VERSION);
         break;
     case PC_OP_RAW_SNAPSHOT:
-        (void)fx_sdk_z63_raw_precapture_snapshot(
-            &pc.client, api, pc.raw_binding);
+        (void)fx_sdk_z63_raw_precapture_snapshot(&pc.client, api, pc.raw_binding);
         break;
+    case PC_OP_CLEAR:
     case PC_OP_RAW_CONFIGURE:
-        (void)fx_sdk_z63_raw_precapture_configure(
-            &pc.client, api, pc.raw_binding, &pc.plan);
+        (void)fx_sdk_z63_raw_precapture_configure(&pc.client, api, pc.raw_binding, &pc.plan);
         break;
     case PC_OP_RAW_STATUS:
-        /* Register/poll menu only after RAW pre-capture is already configured
-         * so pre-capture comes up first on boot. */
-        if (mm2_step(&m2, api, &k_m2_spec))
-            return 0;
-        (void)fx_sdk_z63_raw_precapture_status(
-            &pc.client, api, pc.raw_binding);
-        break;
-    case PC_OP_GATE_DISABLE:
-        (void)submit_gate_set(api, 0u);
-        break;
-    default:
-        pc.op = PC_OP_OPEN_GATE;
+        (void)fx_sdk_z63_raw_precapture_status(&pc.client, api, pc.raw_binding);
         break;
     }
     return 0;

@@ -32,8 +32,8 @@ int raw_pc_combo_enabled(uint32_t release,
                          const raw_pc_quality_shadow_t *shadow,
                          int control_on)
 {
-    return shadow && control_on && raw_pc_release_in_hsfc(release) &&
-           shadow->type == RAW_PC_TYPE_RAWJPEG &&
+    return shadow && control_on &&
+           (shadow->type == RAW_PC_TYPE_RAWJPEG || shadow->type == RAW_PC_TYPE_RAW) &&
            raw_pc_he_release(release, shadow->compression) &&
            shadow->jpeg_tier <= RAW_PC_JPEG_TIER_MAX &&
            shadow->star <= RAW_PC_STAR_MAX;
@@ -109,6 +109,7 @@ int32_t raw_pc_quality_batch(int32_t stock_result, const uint32_t *keys,
 
 int raw_pc_has_raw(const raw_pc_id_list_t *ids)
 {
+    int found = 0;
     if (!ids || !ids->groups || ids->groups > RAW_PC_ID_GROUPS_MAX)
         return 0;
     for (uint32_t i = 0u; i < ids->groups; ++i) {
@@ -117,10 +118,10 @@ int raw_pc_has_raw(const raw_pc_id_list_t *ids)
             return 0;
         for (uint32_t k = 0u; k < count; ++k) {
             if ((ids->ids[i][k] & 0x0fu) == RAW_PC_RAW_ID_NIBBLE)
-                return 1;
+                found = 1;
         }
     }
-    return 0;
+    return found;
 }
 
 int raw_pc_frame_meta_ok(uint32_t kind, uint32_t mode, uint32_t write)
@@ -208,7 +209,7 @@ void raw_pc_admit_plan(const raw_pc_admit_input_t *input,
         out->refuse_reason = RAW_PC_REFUSE_FRAME;
         return;
     }
-    if (!view->strip_ok) {
+    if (!view->strip_ok || view->strip_reason != RAW_PC_REFUSE_OK) {
         out->refuse_reason = view->strip_reason
             ? view->strip_reason : RAW_PC_REFUSE_STRIP_ADDRESS;
         return;

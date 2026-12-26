@@ -36,7 +36,8 @@ raw_pc_ring_result_t raw_pc_ring_pin(raw_pc_ring_t *ring, uintptr_t strip,
             return RAW_PC_RING_OK;
         }
     }
-    ++ring->rejected;
+    if (ring->rejected != UINT32_MAX)
+        ++ring->rejected;
     return RAW_PC_RING_FULL;
 }
 
