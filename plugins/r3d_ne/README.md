@@ -12,7 +12,7 @@ Nikon Z6III C2.01 的 R3D NE 格式与命名策略便携 WLM 插件；默认关�
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:camera.video.r3d_ne` v1、`service:camera.card.config` v1、`service:z63.menu`
 - 冲突插件：无（实际站点占用与 cave 冲突由 Port 服务拒绝）
-- 闪存 / NVM：不写入；配置保存于插件自身记录文件（开头 20 B，magic `0x52334431`，version 1，`value0` 仅接受 0/1）
+- 闪存 / NVM：不写入；Alpha 5 功能分支按模块文件名保存配置，保留旧编号文件但不自动读取。首次升级或改用不同文件名后，请重新确认开关。配置记录格式（开头 20 B，magic `0x52334431`，version 1，`value0` 仅接受 0/1）
 
 ## 功能与使用
 
