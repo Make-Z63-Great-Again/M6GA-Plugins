@@ -22,7 +22,7 @@ static uint32_t menu_opens, pixel_opens, pixel_closes, scans, scan_ends, statuse
 static uint32_t scanning, running, steps;
 static uint32_t preference, frames, cursor, duplicate, bad_count, invalid_busy, runs, selections;
 static uint32_t done, incomplete, empty_file, wrong_type;
-static uint32_t reads, completed_inputs, old_port, short_reply, mixed, runner_flag;
+static uint32_t reads, completed_inputs, old_port, short_reply, mixed, ordinary, runner_flag;
 static FxZ63PixelShiftSelection selected;
 static unsigned checks, failures;
 
@@ -133,7 +133,8 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         CHECK(r.scan_index == selected.scan_index[completed_inputs]);
         ++reads;
         if (old_port) { a->result = FX_ARGUMENT; return; }
-        make_nef(selected.count - completed_inputs);
+        make_nef(selected.count, selected.count - completed_inputs);
+        if (ordinary) word(FIX_DATA + 1764, 0u);
         if (mixed && completed_inputs == 1u) word(FIX_DATA + 1604, 124u);
         memcpy(a->data, nef + r.offset, r.bytes);
         a->bytes = r.bytes - short_reply;
@@ -292,6 +293,12 @@ int main(void) {
         reads = 0;
     }
     /* A runner bit is not evidence of group membership or displacement. */
+    runner_flag = ordinary = 1u;
+    completed_inputs = 0;
+    act(PXM_ACTION_MERGE);
+    run(1500u);
+    CHECK(completed_inputs == 1u && reads == 9u && !runs);
+    ordinary = reads = 0;
     runner_flag = mixed = 1u;
     completed_inputs = 0;
     act(PXM_ACTION_MERGE);

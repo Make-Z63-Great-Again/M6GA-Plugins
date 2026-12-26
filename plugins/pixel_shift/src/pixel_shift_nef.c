@@ -140,16 +140,22 @@ static int maker(pxs_nef_probe *p)
     const uint8_t *d = directory(base, available, le32(base + 4));
     const uint8_t *body = tag(d, 0x1d, ASCII, 8), *black = tag(d, 0x3d, SHORT, 4);
     const uint8_t *crop = tag(d, 0x45, SHORT, 4), *burst = tag(d, 0x56, UNDEFINED, 16);
-    if (!body || !black || !crop || !burst || !range(le32(body + 8), 8, available) ||
+    const uint8_t *shift = tag(d, 0x5e, UNDEFINED, 28);
+    if (!body || !black || !crop || !burst || !shift || !range(le32(body + 8), 8, available) ||
         !range(le32(black + 8), 8, available) || !range(le32(crop + 8), 8, available) ||
         !range(le32(burst + 8), 16, p->maker_size - 10u)) return PXS_NEF_INVALID;
+    /* Read both records in one bounded request. Use their TIFF offsets. */
+    uint32_t start = le32(burst + 8), at = le32(shift + 8);
+    if (start < le32(base + 4) + 6u + 12u * le16(d) || at < start + 16u ||
+        !range(at, 28u, p->maker_size - 10u) || at - start > PXS_NEF_CHUNK - 28u)
+        return PXS_NEF_INVALID;
     pxs_nef_frame *f = &p->frame;
     memcpy(f->body, base + le32(body + 8), 8);
     memcpy(f->black, base + le32(black + 8), 8);
     memcpy(f->crop, base + le32(crop + 8), 8);
     f->shutter = scalar(d, 0xa7, LONG);
     if (!f->shutter || !f->body[0] || f->body[7]) return PXS_NEF_INVALID;
-    return next(p, BURST, p->maker + 10u + le32(burst + 8), 16);
+    return next(p, BURST, p->maker + 10u + start, at - start + 28u);
 }
 
 static int sub_ifd(pxs_nef_probe *p, const uint8_t *b)
@@ -208,10 +214,13 @@ int pxs_nef_feed(pxs_nef_probe *p, const uint8_t *b, uint32_t bytes)
         memcpy(p->note + PXS_NEF_CHUNK, b, PXS_NEF_CHUNK);
         return maker(p);
     case BURST:
-        if (memcmp(b, "0100", 4)) return PXS_NEF_INVALID;
+        if (bytes < 44u || memcmp(b, "0100", 4) || memcmp(b + bytes - 28u, "0100", 4))
+            return PXS_NEF_INVALID;
         /* Ordinary continuous shooting can also set byte 12. Never infer a shift. */
         p->frame.burst = le32(b + 4);
         p->frame.ordinal = le32(b + 8);
+        p->frame.shift_mode = b[bytes - 24u];
+        p->frame.shift_code = b[bytes - 23u];
         return next(p, SUB, p->sub[0], 256);
     case SUB: return sub_ifd(p, b);
     case HEADER:
@@ -240,6 +249,11 @@ int pxs_nef_add(pxs_nef_burst *burst, const pxs_nef_frame *frame, uint32_t group
 {
     if (!burst || !frame || !pxs_supported_group(group) || !frame->burst ||
         !frame->ordinal || frame->ordinal > group || frame->shutter < frame->ordinal)
+        return PXS_NEF_INVALID;
+    /* C2.01 uses codes 17..20 for the second pass of an eight-shot set. */
+    uint32_t code = frame->ordinal;
+    if (group == 8u && code > 4u) code += 12u;
+    if (pxs_preferred_group((uint32_t)frame->shift_mode - 1u) != group || frame->shift_code != code)
         return PXS_NEF_INVALID;
     uint32_t bit = UINT32_C(1) << (frame->ordinal - 1u);
     if (burst->seen && (burst->group != group || (burst->seen & bit) ||

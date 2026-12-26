@@ -24,7 +24,7 @@ static void field(uint32_t dir, uint32_t id, uint32_t type, uint32_t count, uint
     word(pos + 8u, value);
 }
 
-static void make_nef(uint32_t ordinal)
+static void make_nef(uint32_t group, uint32_t ordinal)
 {
     memset(nef, 0, sizeof(nef));
     word(0, 0x002a4949);
@@ -54,12 +54,16 @@ static void make_nef(uint32_t ordinal)
     field(FIX_DATA + 8, 0x3d, 3, 4, 140);
     field(FIX_DATA + 8, 0x45, 3, 4, 156);
     field(FIX_DATA + 8, 0x56, 7, 16, 1600);
+    field(FIX_DATA + 8, 0x5e, 7, 28, 1760);
     field(FIX_DATA + 8, 0xa7, 4, 1, 100u + ordinal);
     memcpy(nef + FIX_DATA + 120, "TEST001", 8);
     memcpy(nef + FIX_DATA + 1600, "0100", 4);
     word(FIX_DATA + 1604, 123);
     word(FIX_DATA + 1608, ordinal);
     word(FIX_DATA + 1612, 1);
+    memcpy(nef + FIX_DATA + 1760, "0100", 4);
+    nef[FIX_DATA + 1764] = group == 4 ? 1 : group == 8 ? 2 : group == 16 ? 3 : 4;
+    nef[FIX_DATA + 1765] = (uint8_t)(group == 8 && ordinal > 4 ? ordinal + 12 : ordinal);
     field(FIX_PREVIEW, 254, 4, 1, 1);
     field(FIX_CFA, 254, 4, 1, 0);
     field(FIX_CFA, 256, 4, 1, 6064);
