@@ -20,7 +20,7 @@ static FakeMenu menu;
 static uint32_t gate_on, gate_sets, gate_saves, no_card;
 static uint32_t menu_opens, pixel_opens, pixel_closes, scans, scan_ends, statuses;
 static uint32_t scanning, running, steps;
-static uint32_t frames, cursor, duplicate, bad_count, invalid_busy, runs, selections;
+static uint32_t preference, frames, cursor, duplicate, bad_count, invalid_busy, runs, selections;
 static uint32_t done, incomplete, empty_file, wrong_type;
 static uint32_t reads, completed_inputs, old_port, short_reply, mixed, runner_flag;
 static FxZ63PixelShiftSelection selected;
@@ -86,7 +86,9 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
             a->result = (uint32_t)FX_IO;
             return;
         }
-        a->bytes = (uint32_t)sizeof(FxZ63PixelShiftScanBegin);
+        FxZ63PixelShiftScanBegin begin = {preference, 0u};
+        memcpy(a->data, &begin, sizeof(begin));
+        a->bytes = (uint32_t)sizeof(begin);
     } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_SCAN_NEXT) {
         FxZ63PixelShiftScanEntry entry;
         memset(&entry, 0, sizeof(entry));
@@ -267,7 +269,12 @@ int main(void) {
     act(4u);
     run(2000u);
     for (uint32_t group = 4u; group <= 32u; group *= 2u) {
-        if (group > 4u) act(PXM_ACTION_CYCLE_SIZE);
+        if (group == 16u) {
+            preference = 2u; /* Adopt the stock camera setting on a fresh scan. */
+            act(4u);
+            run(2000u);
+            preference = 0u;
+        } else if (group > 4u) act(PXM_ACTION_CYCLE_SIZE);
         for (uint32_t i = 0u; i < group; ++i) act(16u + i);
         CHECK(selected.count == group);
         for (uint32_t i = 0u; i < group; ++i) CHECK(selected.scan_index[i] == 31u - i);
@@ -306,6 +313,10 @@ int main(void) {
     invalid_busy = running = 0u;
     run(2000u);
     /* A full count without a runner and a partial count with one both fail. */
+    /* The idle reply is waiting when the action arrives. It must not authorize it. */
+    before = statuses;
+    for (unsigned i = 0; i < 100 && statuses == before; ++i) run(step_ms);
+    CHECK(statuses == before + 1u);
     uint32_t last = selections;
     done = 1u;
     act(PXM_ACTION_CLEAR);
@@ -317,6 +328,11 @@ int main(void) {
     CHECK(selections == last);
     done = incomplete = 0u;
     run(2000u);
+    running = 1u;
+    act(PXM_ACTION_CLEAR);
+    running = 0u;
+    run(1500u);
+    CHECK(selections == last); /* Do not replay the rejected clear when idle. */
     frames = 4u;
     duplicate = 1u;
     act(4u);
