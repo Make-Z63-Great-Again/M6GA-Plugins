@@ -37,5 +37,14 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z"
+  "optimize": "z",
+  "menu": {
+    "id": "recfx.page",
+    "place": "cat_video",
+    "order": 100,
+    "title_zh": "录音处理",
+    "title_en": "Recorded sound",
+    "help_zh": "声道、低切与录音增益处理",
+    "help_en": "Channel, low-cut, and gain processing"
+  }
 }

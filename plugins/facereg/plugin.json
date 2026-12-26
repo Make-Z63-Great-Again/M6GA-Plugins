@@ -37,5 +37,14 @@
     "group": "focus"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 8192
+  "user_stack_bytes": 8192,
+  "menu": {
+    "id": "facereg.page",
+    "place": "cat_focus",
+    "order": 100,
+    "title_zh": "人脸登记",
+    "title_en": "Face registration",
+    "help_zh": "登记并优先对焦指定人脸",
+    "help_en": "Register faces and prioritize AF"
+  }
 }

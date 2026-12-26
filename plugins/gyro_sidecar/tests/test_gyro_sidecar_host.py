@@ -595,7 +595,7 @@ class GyroSidecarHostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "gyro_sidecar")
-        self.assertEqual(manifest["version"], "0.2.0")
+        self.assertEqual(manifest["version"], "0.2.1")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertEqual(manifest["includes"], ["include"])
         self.assertEqual(

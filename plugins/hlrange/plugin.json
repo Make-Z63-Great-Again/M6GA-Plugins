@@ -36,5 +36,14 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "menu": {
+    "id": "hlrange.page",
+    "place": "cat_photo",
+    "order": 100,
+    "title_zh": "高光测光扩展",
+    "title_en": "Highlight metering",
+    "help_zh": "扩展高光重点测光微调范围",
+    "help_en": "Extend highlight-weighted metering"
+  }
 }

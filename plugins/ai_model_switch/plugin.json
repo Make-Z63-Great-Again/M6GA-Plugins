@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "ai_model_switch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [

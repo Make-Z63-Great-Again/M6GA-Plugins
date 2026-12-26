@@ -38,5 +38,14 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z"
+  "optimize": "z",
+  "menu": {
+    "id": "guide.page",
+    "place": "cat_assist",
+    "order": 100,
+    "title_zh": "手持辅助",
+    "title_en": "Handheld guide",
+    "help_zh": "显示手持稳定性与方向提示",
+    "help_en": "Show handheld stability guide"
+  }
 }

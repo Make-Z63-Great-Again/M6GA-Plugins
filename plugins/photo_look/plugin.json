@@ -46,5 +46,14 @@
     "group": "photo"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 8192
+  "user_stack_bytes": 8192,
+  "menu": {
+    "id": "photo_look.page",
+    "place": "cat_photo",
+    "order": 100,
+    "title_zh": "照片风格",
+    "title_en": "Photo look",
+    "help_zh": "3D LUT、镜头特效与影像风格",
+    "help_en": "3D LUT, lens FX, and film look"
+  }
 }

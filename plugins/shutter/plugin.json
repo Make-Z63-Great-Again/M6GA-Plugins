@@ -39,5 +39,14 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z"
+  "optimize": "z",
+  "menu": {
+    "id": "shutter.page",
+    "place": "cat_assist",
+    "order": 100,
+    "title_zh": "快门声",
+    "title_en": "Shutter sound",
+    "help_zh": "自定义快门声音与播放模式",
+    "help_en": "Custom shutter sound and playback"
+  }
 }

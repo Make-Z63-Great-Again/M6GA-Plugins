@@ -42,5 +42,14 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "menu": {
+    "id": "vidrate.page",
+    "place": "cat_video",
+    "order": 100,
+    "title_zh": "录像码率",
+    "title_en": "Movie data rate",
+    "help_zh": "调整 H.265/ProRes 录像码率",
+    "help_en": "Adjust H.265/ProRes movie data rate"
+  }
 }

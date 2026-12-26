@@ -37,5 +37,14 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z"
+  "optimize": "z",
+  "menu": {
+    "id": "vorient.page",
+    "place": "cat_video",
+    "order": 100,
+    "title_zh": "视频方向数据",
+    "title_en": "Video direction",
+    "help_zh": "写入或覆盖视频方向元数据",
+    "help_en": "Write or override video orientation"
+  }
 }

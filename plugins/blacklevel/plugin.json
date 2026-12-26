@@ -32,7 +32,7 @@
   },
   "menu": {
     "id": "blacklvl.stills",
-    "place": "native_monitor_row",
+    "place": "cat_video",
     "order": 10,
     "title_zh": "黑电平静态",
     "title_en": "Black level",

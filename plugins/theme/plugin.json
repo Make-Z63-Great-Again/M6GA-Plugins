@@ -43,5 +43,14 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z"
+  "optimize": "z",
+  "menu": {
+    "id": "theme.page",
+    "place": "cat_system",
+    "order": 100,
+    "title_zh": "显示风格",
+    "title_en": "Display style",
+    "help_zh": "切换界面主题与中文字体",
+    "help_en": "Switch UI theme and CJK font"
+  }
 }

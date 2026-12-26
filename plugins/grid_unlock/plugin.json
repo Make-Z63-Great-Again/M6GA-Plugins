@@ -36,5 +36,14 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "menu": {
+    "id": "grid_unlock.page",
+    "place": "cat_assist",
+    "order": 100,
+    "title_zh": "参考线解锁",
+    "title_en": "Framing grid",
+    "help_zh": "解锁更多实时取景参考线",
+    "help_en": "Unlock extra framing grid displays"
+  }
 }

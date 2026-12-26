@@ -34,4 +34,6 @@
 
 ## 更新日志
 
-- **0.1.0**（2026-12-26）：按 `m6ga.plugin/v1` 规范迁入，接入 `M6GA-Fenestra` `camera.video.orientation` v1 三处写入时机 Hook。
+### v0.1.0 (2026-12-26)
+
+- 按 `m6ga.plugin/v1` 规范迁入，接入 `M6GA-Fenestra` `camera.video.orientation` v1 三处写入时机 Hook。

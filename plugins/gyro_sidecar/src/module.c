@@ -8,7 +8,7 @@ static M6gaMenu2Toggle m2;
 static const M6gaMenu2Spec k_m2_spec = {
     .row_id = "gyroside.gate",
     .gate_id = "gyro_gcsv",
-    .place = FX_Z63_MENU_PLACE_CAT_SYSTEM,
+    .place = FX_Z63_MENU_PLACE_CAT_VIDEO,
     .order = 10,
     .title_zh = u"动作数据导出",
     .title_en = u"Gyro sidecar",

@@ -76,7 +76,8 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 
 ## 更新日志
 
-### 0.1.0
+### v0.1.0 (2026-12-26)
+
 - 合并 `photolut`（0.2.3）、`photofx`（0.3.3）、`filmlook`（0.3.3），替代占位 `dehaze`。
 - 同步 `M6GA-Fenestra` v0.4.0-alpha.3 `port_photo_finish.h` 与 `grid_unlock` 最新版 `common/fxhost.*`。
 - 实现单一 `camera.photo.finish` 通道的 1) LUT → 2) 镜头特效 → 3) 影像风格单次读写流水线。

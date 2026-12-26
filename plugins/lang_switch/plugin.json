@@ -36,5 +36,14 @@
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
   "optimize": "z",
-  "period_ms": 100
+  "period_ms": 100,
+  "menu": {
+    "id": "lang_switch.page",
+    "place": "cat_system",
+    "order": 100,
+    "title_zh": "语言切换",
+    "title_en": "Language",
+    "help_zh": "切换机身菜单显示语言",
+    "help_en": "Switch camera menu language"
+  }
 }

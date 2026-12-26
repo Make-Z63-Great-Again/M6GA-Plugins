@@ -39,5 +39,7 @@
 
 ## 更新日志
 
-- **0.3.0**（2026-12-26）：目录改为 `FENESTRA/SHUTTER_SOUND/`；接入原厂「相机声音 › 类型」菜单（Type A–E + 最多 13 个自定义 WAV）与即时试听；Fenestra 控制面板迁至「拍摄辅助」。
-- **0.2.2**：历史社区分支版本（`FENESTRA/SOUNDS/` + 8–48 kHz 重采样）。
+### v0.3.0 (2026-12-26)
+
+- 目录改为 `FENESTRA/SHUTTER_SOUND/`；接入原厂「相机声音 › 类型」菜单（Type A–E + 最多 13 个自定义 WAV）与即时试听；Fenestra 控制面板迁至「拍摄辅助」。
+- 历史社区分支版本 `0.2.2`：`FENESTRA/SOUNDS/` + 8–48 kHz 重采样。

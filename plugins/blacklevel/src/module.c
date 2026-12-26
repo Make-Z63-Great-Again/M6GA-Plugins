@@ -222,7 +222,7 @@ static int queue_menu_reg(const FxServiceModule *api)
     row.enabled = 1u;
     if (m2_step == 0u) {
         copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.stills");
-        row.place = FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW;
+        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
         row.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
         row.order = 10;
         copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_title_zh);
