@@ -9,14 +9,14 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（EL0 Portable 模块）
-- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.3（`99d60bb3`，ABI 3）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 必选依赖服务：
   - `service:card.files`（读写配置与日志）
   - `service:camera.audio.record` v1
   - `service:z63.menu` v2
 - 可选服务（运行时安全探测，缺失时优雅降级不报错）：
   - `service:camera.audio.capture_filter` v1（原 `noise_filter` 插件能力：24 Hz 低切 + 28.8 / 80.6 / 155.6 / 1648.4 Hz 四级固定陷波，Q2.30 系数内联于 `include/port_audio_capture_filter.h`）
-  - 在 `M6GA-Fenestra` v0.4.0-alpha.3 上该服务不存在时，「底噪陷波」行显示「需新版 Port」，不影响原有声道 / 低切 / 增益功能。
+  - 缺少可选滤波服务时，底噪陷波行显示需要新版 Port，声道、低切与增益仍可独立调整。
   - 在提供 `camera.audio.capture_filter` 的扩展 Port 上可正常探测、下发系数、清除并在门禁恢复后自动重发。
 - 冲突插件：`noise_filter`（能力已作为可选选项合入本插件）。
 - 闪存 / NVM：不写入；仅通过命名服务请求 Port 在编码前处理采样副本，停止 / 卸载后立即恢复原厂音频路径。
@@ -49,6 +49,12 @@
   - 可选底噪陷波（`camera.audio.capture_filter`）仅完成宿主机测试与编译校验，**待支持该服务的扩展 Port 上真机确认滤波效果、声音格式与性能**。
 
 ## 更新日志
+
+### 未发布（仅宿主机验证）
+
+- 录音状态查询暂时失败后继续轮询。关闭陷波失败时显示错误并重试，按实际启用状态和服务就绪状态显示结果。录音设置被拒时保留原配置。
+- 新增宿主测试覆盖状态恢复、关闭陷波遇忙后重试及设置拒绝。
+- 修复 `fxhost` 将 `z63.file` 的非空读取误判为文件结束的问题。文件服务临时忙时重试，只读时不发起写入打开请求。
 
 ### v0.3.0 (2026-12-26)
 

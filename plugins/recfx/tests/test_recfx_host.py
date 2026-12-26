@@ -22,11 +22,11 @@ typedef int32_t FxResult;
 #define FX_OK 0
 #define FX_ARGUMENT 1
 #define FX_STATE 2
-#define FX_BUSY 3
-#define FX_STALE 5
-#define FX_EMPTY 6
-#define FX_INTEGRITY 8
-#define FX_CAPABILITY 12
+#define FX_BUSY 5
+#define FX_STALE 6
+#define FX_EMPTY 12
+#define FX_INTEGRITY 10
+#define FX_CAPABILITY 3
 
 typedef struct {
     uint32_t result;
@@ -97,6 +97,7 @@ static uint32_t g_fail_reason;
 static RecordSet g_sets[32];
 static uint32_t g_set_count;
 static uint32_t g_status_calls;
+static int g_status_busy, g_clear_busy;
 static uint32_t g_take_calls;
 static RecordStatus g_cur_status;
 
@@ -165,6 +166,7 @@ static void reset_env(void) {
     memset(g_sets, 0, sizeof(g_sets));
     g_set_count = 0u;
     g_status_calls = 0u;
+    g_status_busy = g_clear_busy = 0;
     g_take_calls = 0u;
     memset(&g_cur_status, 0, sizeof(g_cur_status));
     memset(&g_filter_status, 0, sizeof(g_filter_status));
@@ -281,6 +283,7 @@ static FxResult handle_filter_call(uint32_t operation, const void *data,
     if (operation == AUDIO_FILTER_CLEAR) {
         assert(bytes == 0u);
         ++g_filter_clear_count;
+        if (g_clear_busy) { --g_clear_busy; return FX_BUSY; }
         g_filter_status.active = 0u;
         g_filter_status.revision++;
         if (reply) *reply = &g_reply;
@@ -315,6 +318,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (operation == RECORD_STATUS) {
         assert(bytes == 0u);
         ++g_status_calls;
+        if (g_status_busy) { --g_status_busy; return FX_BUSY; }
         memcpy(g_reply.data, &g_cur_status, sizeof(g_cur_status));
         g_reply.bytes = (uint32_t)sizeof(g_cur_status);
         if (reply) *reply = &g_reply;
@@ -515,6 +519,34 @@ static void test_filter_gate_not_ready_then_ready(void) {
     assert(strcmp(g_rows[4], "状态: 底噪陷波已开启") == 0);
 }
 
+static void test_transient_status_and_clear_failures(void) {
+    FxModuleServices base = {1u};
+    reset_env();
+    g_status_busy = 1;
+    g_press_step[0][0] = g_press_steps = 1u;
+    g_sleep_limit = 3u;
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_status_calls == 2u && g_set_count == 2u);
+    assert(strcmp(g_rows[4], "状态: 等待录像") == 0);
+
+    for (uint32_t ticks = 2u; ticks <= 3u; ++ticks) {
+        reset_env();
+        g_filter_open_ok = g_clear_busy = 1;
+        g_press_steps = 2u;
+        g_press_step[0][3] = g_press_step[1][3] = 1u;
+        g_sleep_limit = ticks;
+        assert(fenestra_module_entry(&base) == 0);
+        if (ticks == 2u) {
+            assert(g_filter_status.active == 1u);
+            assert(strcmp(g_rows[3], "底噪陷波: 关闭失败") == 0);
+            assert(strcmp(g_rows[4], "状态: 底噪陷波失败") == 0);
+        } else {
+            assert(g_filter_clear_count == 2u && !g_filter_status.active);
+            assert(strcmp(g_rows[4], "状态: 关闭, 录音不变") == 0);
+        }
+    }
+}
+
 static void test_taken_failed_and_missing_port(void) {
     reset_env();
     g_fail_set = 1;
@@ -527,7 +559,9 @@ static void test_taken_failed_and_missing_port(void) {
     reset_env();
     g_fail_set = 1;
     g_fail_reason = RECORD_FAILED;
+    g_press_step[0][2] = g_press_steps = g_sleep_limit = 1u;
     assert(fenestra_module_entry(&base) == 0);
+    assert(g_save_cfg_count == 0);
     assert(strcmp(g_rows[4], "状态: 安装失败") == 0);
 
     reset_env();
@@ -543,6 +577,7 @@ int main(void) {
     test_legacy_3digit_cfg_and_refused_status();
     test_filter_present_enable_republish_and_clear();
     test_filter_gate_not_ready_then_ready();
+    test_transient_status_and_clear_failures();
     test_taken_failed_and_missing_port();
     printf("RECFX HOST TESTS PASS\n");
     return 0;
