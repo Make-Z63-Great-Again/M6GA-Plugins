@@ -44,7 +44,7 @@ static uint32_t cfg_short;
 static uint32_t cfg_legacy_v1;
 static uint32_t lut_present;
 static uint32_t dir_has_red;
-static uint32_t dir_open_fail;
+static uint32_t dir_open_fail, dir_fault, commit_fault;
 static uint32_t dir_entry_index;
 static uint8_t lut_data[30000];
 static uint32_t lut_data_len;
@@ -137,7 +137,7 @@ static void reset_module(void)
     cfg_legacy_v1 = 0u;
     lut_present = 0u;
     dir_has_red = 0u;
-    dir_open_fail = 0u;
+    dir_open_fail = dir_fault = commit_fault = 0u;
     dir_entry_index = 0u;
     lut_data_len = 0u;
     lut_pos = 0u;
@@ -350,6 +350,7 @@ static void respond(const FxServiceRequest *request)
                 ++color_generation;
                 color_committed = 1u;
                 reply.value[0] = color_generation;
+                reply.value[1] = last_commit.log_type;
                 reply.result = FX_OK;
             }
         } else if (op == FX_Z63_VIDEO_COLOR_RESTORE &&
@@ -373,6 +374,8 @@ static void respond(const FxServiceRequest *request)
             status.flags = color_committed
                 ? FX_Z63_VIDEO_COLOR_STATUS_COMMITTED
                 : FX_Z63_VIDEO_COLOR_STATUS_ATTACHED;
+            if (color_committed && commit_fault == 1u) status.flags = FX_Z63_VIDEO_COLOR_STATUS_ATTACHED;
+            if (color_committed && commit_fault == 2u) ++status.generation;
             memcpy(reply.data, &status, sizeof(status));
             reply.bytes = (uint32_t)sizeof(status);
             reply.result = FX_OK;
@@ -566,16 +569,23 @@ static void respond(const FxServiceRequest *request)
             ++dir_next_calls;
             if (request->arg[3] != DIR_HANDLE || request->bytes != 0u) {
                 reply.result = FX_STALE;
+            } else if (dir_fault == 3u && dir_entry_index == 0u) {
+                ++dir_entry_index;
+                fill_dir_entry(&reply, "123456789012345678901234567890123456789012345678901234567.cube");
+                reply.result = FX_OK;
+            } else if (dir_fault == 4u) {
+                fill_dir_entry(&reply, "never.cube");
+                reply.result = FX_OK;
             } else if (dir_has_red && dir_entry_index++ == 0u) {
                 fill_dir_entry(&reply, "red.cube");
                 reply.result = FX_OK;
             } else {
-                reply.result = FX_EMPTY;
+                reply.result = dir_fault == 1u ? FX_IO : FX_EMPTY;
             }
         } else if (op == FX_FILE_DIRECTORY_CLOSE) {
             ++dir_close_calls;
             reply.result = request->arg[3] == DIR_HANDLE &&
-                           request->bytes == 0u ? FX_OK : FX_STALE;
+                           request->bytes == 0u ? (dir_fault == 2u ? FX_CLOSE : FX_OK) : FX_STALE;
         } else if (request->bytes != sizeof(FxFileRequest)) {
             reply.result = FX_ARGUMENT;
         } else {
@@ -701,11 +711,11 @@ int main(void)
     drive(40u);
     check(gate_on == 0u && !(published_view.flags & FX_Z63_VIDEO_COLOR_VIEW_ACTIVE),
           "default-off publishes an inactive view");
-    check(dir_open_calls <= VCL_LOG_COUNT && file_open_calls == 0u &&
+    check(dir_open_calls == 1u && text_eq(opened_dir, "LUTS\\NLOG") && file_open_calls == 0u &&
           config_write_calls == 0u && tone_set_calls == 0u &&
           photo_publish_calls == 0u &&
           curve_stage_calls == 0u && commit_calls == 0u,
-          "default-off only lists each LUT folder once and writes nothing");
+          "default-off only lists N-Log after APP_READY and never loads a file");
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
     check(curve_stage_calls == 0u && commit_calls == 0u,
           "gate-off ignores a Log selection command");
@@ -928,6 +938,30 @@ int main(void)
           published_view.curve_active == 1u &&
           published_view.curve_type == VCL_LOG_LOG3G10,
           "unreadable LUT folder keeps the IO error and built-in Log");
+
+    for (uint32_t fault = 1u; fault <= 4u; ++fault) {
+        reset_module();
+        gate_on = app_ready = dir_has_red = 1u;
+        dir_fault = fault;
+        drive(400u);
+        check(dir_open_calls == 1u && dir_close_calls == 1u && dir_next_calls <= 257u,
+              "one bounded scan of the active folder closes its handle");
+        check(!published_view.lut_file_count && !published_view.lut_selected,
+              "partial or unopenable names never become a usable list");
+        deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LUT, 0u);
+        check(!config_write_calls, "failed scan does not leave a selectable cache");
+    }
+    for (uint32_t fault = 1u; fault <= 2u; ++fault) {
+        reset_module();
+        gate_on = app_ready = 1u;
+        file_type = VCL_LOG_FILE_H265_10;
+        commit_fault = fault;
+        boot_ready();
+        deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+        check(commit_calls == 1u && restore_calls && !color_committed &&
+              !published_view.curve_active && !photo_publish_calls,
+              "missing commit flag or stale generation restores stock before publication");
+    }
 
     /* Still-photo Log: the row must reach the Port's camera.video.photo_log
      * cache, survive a LUT.CFG already on the card, and switch off again. */

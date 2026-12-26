@@ -87,6 +87,7 @@ typedef struct {
     uint32_t va_staged_count;
     int curve_committed_before_lut_done;
     int color_committed_once;
+    uint32_t generation, committed;
     uint32_t sim_va_mode;
     /* Vertical LUT list & display clear tracking */
     int lut_list_sim_enabled;
@@ -264,7 +265,8 @@ static void pump_exchange(void) {
         } else if (strcmp(b->name, FX_Z63_VIDEO_COLOR_BINDING) == 0) {
             delay = g_sim.delay_ms;
             if (subop == FX_Z63_VIDEO_COLOR_STATUS) {
-                FxZ63VideoColorStatus st = {1u, 0u};
+                FxZ63VideoColorStatus st = {g_sim.generation, FX_Z63_VIDEO_COLOR_STATUS_ATTACHED |
+                    (g_sim.committed ? FX_Z63_VIDEO_COLOR_STATUS_COMMITTED : 0u)};
                 memcpy(out.data, &st, sizeof(st));
                 out.bytes = (uint32_t)sizeof(st);
             } else if (subop == FX_Z63_VIDEO_COLOR_UI_VIEW) {
@@ -290,11 +292,18 @@ static void pump_exchange(void) {
                     ++g_sim.commit_refused;
                     out.result = (uint32_t)FX_BUSY;
                 } else if (subop == FX_Z63_VIDEO_COLOR_COMMIT) {
-                    g_sim.color_committed_once = 1;
+                    FxZ63VideoColorCommit commit;
+                    memcpy(&commit, req->data, sizeof(commit));
+                    g_sim.color_committed_once = g_sim.committed = 1;
+                    out.value[0] = ++g_sim.generation;
+                    out.value[1] = commit.log_type;
                     if (g_sim.lut_sim_enabled &&
                         g_sim.lut_sim_pos < g_sim.lut_sim_len)
                         g_sim.curve_committed_before_lut_done = 1;
                 }
+            } else if (subop == FX_Z63_VIDEO_COLOR_RESTORE) {
+                g_sim.committed = 0u;
+                out.value[0] = ++g_sim.generation;
             } else if (subop == FX_Z63_VIDEO_COLOR_STAGE_VIEW_ASSIST) {
                 ++g_sim.va_staged_count;
             } else if (subop == FX_Z63_VIDEO_COLOR_UI_POLL) {

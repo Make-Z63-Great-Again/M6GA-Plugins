@@ -128,7 +128,7 @@ enum {
     VCL_UI_PHASE_DIAG,
 };
 
-#define VCL_LUT_CACHE_MAX 32u
+#define VCL_LUT_DIR_LIMIT 256u
 
 enum {
     VCL_LOG_ERR_NONE = 0,
@@ -263,10 +263,6 @@ typedef struct {
     uint32_t ui_scan_wanted;
     uint32_t ui_scan_log;
     uint32_t ui_poll_due;
-    uint32_t prescan_mask;
-    uint32_t scan_cache_valid_mask;
-    uint32_t scan_cache_count[VCL_LOG_COUNT];
-    char scan_cache[VCL_LOG_COUNT][VCL_LUT_CACHE_MAX][64];
     uint64_t ui_dir_handle;
     uint32_t ui_dir_entries;
     uint32_t ui_publish_retry;
@@ -398,12 +394,8 @@ static uint32_t ui_page_count(void)
 
 static uint32_t active_list_source(uint32_t lt, const char (**names)[64])
 {
-    if (lt < VCL_LOG_COUNT && (vcl.scan_cache_valid_mask & (1u << lt))) {
-        if (names) *names = vcl.scan_cache[lt];
-        return vcl.scan_cache_count[lt];
-    }
     if (names) *names = vcl.scan.names;
-    return vcl.scan.count;
+    return vcl.ui_scan_done && vcl.ui_scan_log == lt ? vcl.scan.count : 0u;
 }
 
 static uint32_t ui_selected_file(void)
@@ -724,7 +716,6 @@ static void reset_runtime(const FxServiceModule *api)
     vcl.pending_kind_log = UINT32_MAX;
     vcl.pending_photo_log = UINT32_MAX;
     vcl.stock_tone_target = UINT32_MAX;
-    vcl.prescan_mask = 0x7u;
     vcl.step = VCL_STEP_OPEN_COLOR;
     vcl.lut_bulk_ok = 1u;
     vcl_lut3d_init(&vcl.lut);
@@ -2538,19 +2529,12 @@ static void finish_scan(uint32_t error)
     vcl.ui_dir_handle = 0u;
     vcl.ui_scan_done = 1u;
     vcl.ui_scan_wanted = 0u;
-    vcl.prescan_mask &= ~(1u << lt);
+    if (error || lt != vcl.requested_type)
+        vcl_lut_scan_reset(&vcl.scan);
     /* Keep DIAG clean when the configured .cube already loaded fine. */
     if (error == 0u || !vcl.lut_ready)
         vcl.ui_lut_error = (int32_t)error;
     vcl.ui_page = 0u;
-    if (vcl.scan.count <= VCL_LUT_CACHE_MAX) {
-        vcl.scan_cache_count[lt] = vcl.scan.count;
-        for (uint32_t i = 0u; i < vcl.scan.count; ++i)
-            text_copy(vcl.scan_cache[lt][i], 64u, vcl.scan.names[i]);
-        vcl.scan_cache_valid_mask |= (1u << lt);
-    } else {
-        vcl.scan_cache_valid_mask &= ~(1u << lt);
-    }
     if (lt == vcl.requested_type) {
         ui_refresh_selection();
         vcl.menu_file_list_dirty = 1u;
@@ -2627,9 +2611,14 @@ static void handle_ui_reply(const FxServiceModule *api,
             FxFileDirectoryEntry entry;
             char name[VCL_LUT3D_FILE_NAME_MAX];
             copy_bytes(&entry, reply->data, (uint32_t)sizeof(entry));
-            ++vcl.ui_dir_entries;
-            if (vcl_lut_cfg_scan_name(entry.name, 256u, entry.attributes,
-                                      name) == 1)
+            if (++vcl.ui_dir_entries > VCL_LUT_DIR_LIMIT) {
+                vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
+                vcl.step = VCL_STEP_DIR_CLOSE;
+                break;
+            }
+            if (entry.bytes <= VCL_LUT3D_FILE_MAX &&
+                vcl_lut_cfg_scan_name(entry.name, 256u, entry.attributes, name) == 1 &&
+                text_length(ui_log_dir(vcl.ui_scan_log)) + 1u + text_length(name) < sizeof(vcl.file_name))
                 (void)vcl_lut_scan_insert(&vcl.scan, name, 0u);
             if (submit_dir_next(api) == FX_OK) {
                 vcl.ui_phase = VCL_UI_PHASE_DIR_NEXT;
@@ -2654,6 +2643,8 @@ static void handle_ui_reply(const FxServiceModule *api,
         }
         break;
     case VCL_UI_PHASE_DIR_CLOSE:
+        if (result != FX_OK)
+            vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
         finish_scan(vcl.ui_lut_error < 0 ? (uint32_t)vcl.ui_lut_error :
                     0u);
         break;
@@ -3118,9 +3109,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.dirty_tone = 1u;
             if (vcl.va_stage)
                 vcl.dirty_va = 1u;
-            vcl.curve_active = vcl.has_curve ? 1u : 0u;
-            if (reply->value[0] != 0u && reply->value[0] != UINT32_MAX)
-                vcl.color_generation = (uint32_t)reply->value[0];
+            if (!reply->value[0] || reply->value[0] > UINT32_MAX ||
+                reply->value[1] != vcl.commit_type) {
+                fail_to_stock(VCL_LOG_ERR_COMMIT, 0);
+                break;
+            }
+            vcl.color_generation = (uint32_t)reply->value[0];
             if (vcl.has_va && vcl.va_read_ok && vcl.va_mode == VCL_VA_ON) {
                 vcl.va_owned = 1u;
                 vcl.step = VCL_STEP_STATUS_AFTER;
@@ -3173,8 +3167,13 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
     }
     case VCL_STEP_STATUS_AFTER: {
         FxZ63VideoColorStatus status;
-        if (fx_sdk_z63_video_color_take_status(reply, &status) == FX_OK)
-            vcl.color_generation = status.generation;
+        if (fx_sdk_z63_video_color_take_status(reply, &status) != FX_OK ||
+            !(status.flags & FX_Z63_VIDEO_COLOR_STATUS_COMMITTED) ||
+            status.generation != vcl.color_generation) {
+            fail_to_stock(VCL_LOG_ERR_COMMIT, 0);
+            break;
+        }
+        vcl.curve_active = vcl.has_curve;
         vcl.ui_format_ready = 1u;
         if ((vcl.requested_type == VCL_LOG_SLOG3 ||
              vcl.requested_type == VCL_LOG_LOG3G10) &&
@@ -3525,7 +3524,11 @@ int fenestra_module_entry(const FxModuleServices *base)
         }
         if (taken != FX_OK) {
             vcl.client.pending = 0u;
-            if (vcl.step == VCL_STEP_UI_WAIT) {
+            if (vcl.step == VCL_STEP_UI_WAIT && vcl.ui_phase == VCL_UI_PHASE_DIR_NEXT) {
+                vcl.ui_phase = VCL_UI_PHASE_NONE;
+                vcl.ui_lut_error = VCL_LUT3D_ERR_IO;
+                vcl.step = VCL_STEP_DIR_CLOSE;
+            } else if (vcl.step == VCL_STEP_UI_WAIT) {
                 uint32_t restore = vcl.ui_phase == VCL_UI_PHASE_DIAG ?
                     vcl.diag_saved_step : VCL_STEP_IDLE;
                 if (vcl.ui_phase == VCL_UI_PHASE_DIAG)
@@ -3657,7 +3660,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         }
         return 0;
     }
-    if (vcl.ui_scan_wanted) {
+    if (vcl.legacy_gate_on && vcl.ui_scan_wanted) {
         start_scan();
         if (submit_step(api, VCL_STEP_DIR_OPEN) != FX_OK) {
             vcl.step = VCL_STEP_IDLE;
@@ -3713,17 +3716,13 @@ int fenestra_module_entry(const FxModuleServices *base)
             return 0;
         }
     }
-    if (vcl.prescan_mask && vcl.ui_format_ready && !vcl.ui_dirty &&
-        !vcl.menu_file_list_dirty && vcl.step == VCL_STEP_IDLE) {
-        uint32_t lt = (vcl.prescan_mask & 4u) ? VCL_LOG_LOG3G10
-                    : (vcl.prescan_mask & 2u) ? VCL_LOG_SLOG3
-                    : VCL_LOG_NLOG;
-        vcl.ui_scan_log = lt;
+    /* After APP_READY, list only the current folder so the first N-Log choice works. */
+    if ((!vcl.ui_scan_done || vcl.ui_scan_log != vcl.requested_type) && vcl.ui_format_ready &&
+        !vcl.ui_dirty && !vcl.menu_file_list_dirty && vcl.step == VCL_STEP_IDLE) {
+        vcl.ui_scan_log = vcl.requested_type;
         start_scan();
-        if (submit_step(api, VCL_STEP_DIR_OPEN) != FX_OK) {
-            vcl.step = VCL_STEP_IDLE;
-            vcl.prescan_mask &= ~(1u << lt);
-        }
+        if (submit_step(api, VCL_STEP_DIR_OPEN) != FX_OK)
+            finish_scan((uint32_t)VCL_LUT3D_ERR_IO);
         return 0;
     }
     if (vcl.ui_dirty) {
