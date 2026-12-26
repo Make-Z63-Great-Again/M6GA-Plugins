@@ -70,6 +70,25 @@ class Fn3HostTests(unittest.TestCase):
             ], cwd=PLUGIN_DIR, check=True)
             subprocess.run([str(exe)], check=True)
 
+    def test_input_route_lifecycle(self) -> None:
+        cc = find_cc()
+        sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
+        if not cc or not (sdk / "fenestra_sdk.h").is_file():
+            self.skipTest("requires host compiler and FENESTRA_SDK_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            # Test interface only. Production headers require the pinned image.
+            (Path(tmp) / "fn3_layout.h").write_text(
+                "#define FN3_INPUT_ROUTE_ID 123u\n#define FN3_INPUT_KEY_COUNT 3u\n"
+                "#define FN3_INPUT_KEY_0 0x020015bfu\n#define FN3_INPUT_KEY_1 0x0200182du\n"
+                "#define FN3_INPUT_KEY_2 0x020015cau\n", encoding="ascii")
+            exe = Path(tmp) / "fn3_input_test.exe"
+            subprocess.run([
+                cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", tmp, "-I", str(sdk),
+                "-Iinclude", "-Isrc", "src/fn3_policy.c", "tests/fn3_input_test.c",
+                "-o", str(exe),
+            ], cwd=PLUGIN_DIR, check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_c_policy(self) -> None:
         cc = find_cc()
         if not cc:

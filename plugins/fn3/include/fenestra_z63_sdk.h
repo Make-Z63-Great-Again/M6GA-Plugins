@@ -47,10 +47,9 @@ static inline FxResult fx_sdk_z63_callback_detach(FxSdkClient *c,const FxService
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_CB_DETACH,0u,&request,sizeof(request));
 }
 
-/* z63.fn3 v1: Port-side privileged word/cave/card primitives for the Fn3
- * plugin. Layout, preimage policy, config encoding, recovery and the switch
- * state machine live in the WLM; only bounded reads, preimage-checked writes,
- * the Port report blob copy and APP_READY card operations cross this ABI. */
+/* camera.controls.fn3 v1. REPORT_SIZE returns the compiled filter size and
+ * the checked input route ID. Only the Port owns report dispatch. Old operation
+ * numbers are reserved and the input route rejects address-based calls. */
 #define FX_Z63_FN3_BINDING "camera.controls.fn3"
 #define FX_Z63_FN3_VERSION 1u
 enum { FX_Z63_FN3_READ=0u, FX_Z63_FN3_CODE_WRITABLE=1u, FX_Z63_FN3_CODE_WRITE=2u,

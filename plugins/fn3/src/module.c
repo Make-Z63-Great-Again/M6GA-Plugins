@@ -1,6 +1,5 @@
-/* Fn3 business module: FN3.CFG, stock preimage policy, install/restore state
- * machine and setting observation. Port keeps only fn3_report.S, its state
- * slot and the bounded privileged primitives behind camera.controls.fn3. */
+/* Portable Fn3 input policy. Only the checked, matching Port route may
+ * deliver the chord. The plugin owns configuration and assignment policy. */
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "fn3_policy.h"
@@ -23,8 +22,23 @@ struct fn3_native_window { uint64_t address, descriptor; uint32_t identity; };
 struct fn3_patch { uint64_t va; uint32_t stock, target; };
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #if __has_include("fn3_layout.h")
-#define FN3_LAYOUT_PRESENT 1
 #include "fn3_layout.h"
+#endif
+#if defined(FN3_INPUT_ROUTE_ID)
+/* The current Port owns the checked input route. Never accept a mixed header
+ * or substitute a truncated native table for the input interface. */
+#ifdef FN3_NATIVE_PATCH_COUNT
+#error "mixed Fn3 layouts"
+#endif
+_Static_assert(FN3_INPUT_ROUTE_ID && FN3_INPUT_KEY_COUNT == 3u &&
+               FN3_INPUT_KEY_0 == UINT32_C(0x020015BF) &&
+               FN3_INPUT_KEY_1 == UINT32_C(0x0200182D) &&
+               FN3_INPUT_KEY_2 == UINT32_C(0x020015CA), "wrong Fn3 input keys");
+#else
+#define FN3_INPUT_ROUTE_ID 0u
+#endif
+#if __has_include("fn3_layout.h") && !FN3_INPUT_ROUTE_ID
+#define FN3_LAYOUT_PRESENT 1
 #define FN3_NATIVE_BLOB_COUNT COUNT(fn3_native_blobs)
 #define FN3_NATIVE_PAGE_COUNT COUNT(fn3_native_pages)
 #define FN3_NATIVE_WINDOW_COUNT COUNT(fn3_native_windows)
@@ -80,7 +94,7 @@ typedef struct {
     uint32_t stock_ok, ours_ok, zero, same, i, j, k, count, chunk, result;
     int32_t first_error, install_error;
     uint32_t rollback_after_install;
-    uint32_t last_settings[3], pending_settings[3], settings_seen, have_cfg;
+    uint32_t last_settings[3], pending_settings[3], settings_seen;
     uint64_t next_settings_ms;
     FxZ63Fn3Patch patches[32];
     FxZ63Fn3Word words[32];
@@ -131,11 +145,10 @@ static void schedule_publish(void)
 } while (0)
 #define CO_START(line) switch (line) { case 0:
 #define CO_CALL(line, expression) do { \
-    (line) = __LINE__; \
     FxResult _submitted = (expression); \
-    if (_submitted == FX_BUSY) return 0; \
-    if (_submitted != FX_OK) { (line) = 0; return -(int)_submitted; } \
-    return 0; \
+    if (_submitted == FX_OK) { (line) = __LINE__; return 0; } \
+    g.reply.result = (uint32_t)_submitted; \
+    g.reply.bytes = 0u; \
     case __LINE__: ; \
 } while (0)
 #define CO_YIELD(line) do { (line) = __LINE__; return 0; case __LINE__: ; } while (0)
@@ -312,10 +325,10 @@ static void clear_rollback(void)
 }
 
 #define WORK_WAIT(line, function, api) do { \
-    (line) = __LINE__; \
-    if (!(function)(api)) return 0; \
     case __LINE__: \
-    if (!(function)(api)) return 0; \
+    (line) = __LINE__; \
+    int _progress = (function)(api); \
+    if (_progress <= 0) return _progress; \
 } while (0)
 
 static int install_step(const FxServiceModule *api)
@@ -390,13 +403,6 @@ static int install_step(const FxServiceModule *api)
         }
     }
 
-    CO_CALL(g.install_line,
-            fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding,
-                                      g.action_enabled, 0u));
-    if (g.reply.result != FX_OK) {
-        g.first_error = FN3_ERR_WRITE;
-        goto done;
-    }
     for (g.k = 0u; g.k < COUNT(fn3_native_entry); ++g.k) {
         g.patches[g.k].va = fn3_native_entry[g.k].va;
         g.patches[g.k].expected = fn3_native_entry[g.k].stock;
@@ -432,7 +438,8 @@ static int install_step(const FxServiceModule *api)
         g.first_error = FN3_ERR_WRITE;
         goto done;
     }
-    set_state(g.action_enabled ? FN3_ON : FN3_OFF);
+    /* Only an independently verified live report can become active. */
+    g.rollback_after_install = 1u;
 done:
     g.install_done = 1u;
     g.install_line = 0u;
@@ -558,7 +565,8 @@ static int work_step(const FxServiceModule *api)
         g.result = FX_ARGUMENT;
         goto finish_without_publish;
     }
-    if (!FN3_LAYOUT_PRESENT) {
+    /* Legacy projection-only headers do not authorize this input path. */
+    if (!FN3_INPUT_ROUTE_ID) {
         g.result = (uint32_t)FX_CAPABILITY;
         goto finish_without_publish;
     }
@@ -570,126 +578,150 @@ static int work_step(const FxServiceModule *api)
             goto finish_without_publish;
         }
         g.fn3_binding = g.reply.value[0];
+        g.fn3_opened = 1u;
+    }
+    if (g.request_kind == FX_Z63_CB_FN3_BOOT || g.request_kind == FX_Z63_CB_FN3_ARM) {
         CO_CALL(g.work_line,
                 fx_sdk_z63_fn3_report_size(&g.client, api, g.fn3_binding));
-        if (g.reply.result != FX_OK || g.reply.value[0] < 16u || g.reply.value[0] > 256u) {
+        if (g.reply.result != FX_OK || g.reply.value[0] < 16u || g.reply.value[0] > 256u ||
+            g.reply.value[1] != FN3_INPUT_ROUTE_ID) {
             g.result = (uint32_t)FX_CAPABILITY;
             goto finish_without_publish;
         }
         g.report_size = (uint32_t)g.reply.value[0];
-        g.fn3_opened = 1u;
     }
     g.first_error = 0;
-    g.result = 0u;
-    if (g.request_kind == FX_Z63_CB_FN3_BOOT ||
-        g.request_kind == FX_Z63_CB_FN3_ARM) {
+    g.cfg_ready = g.settings_seen = g.cfg_restoring = 0u;
+    g.rollback_after_install = 0u;
+    set_state(FN3_OFF);
+    /* Disarm first, including reload after a stale/missing record. On the
+     * input route this also releases the Port's managed settings snapshot. */
+    CO_CALL(g.work_line,
+            fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
+    if (g.reply.result != FX_OK) {
+        g.first_error = FN3_ERR_WRITE;
+        goto publish;
+    }
+    if (g.request_kind != FX_Z63_CB_FN3_BOOT && g.request_kind != FX_Z63_CB_FN3_ARM) {
+        if (g.request_kind == FX_Z63_CB_FN3_RESET)
+            g.cfg_valid = g.cfg_enabled = g.action_enabled = 0u;
+        goto rollback;
+    }
+    CO_CALL(g.work_line, fx_sdk_z63_fn3_cfg_load(&g.client, api, g.fn3_binding));
+    g.first_error = (int32_t)read_config(&g.reply);
+    if (g.first_error) goto publish;
+    if (!g.cfg_enabled) {
+        /* Only the packaged legacy '0' may wait for a first assignment.
+         * A missing, corrupt or explicitly disabled record stays dormant. */
+        if (g.reply.result != FX_OK || g.reply.bytes != 1u || g.reply.data[0] != '0')
+            goto publish;
         CO_CALL(g.work_line,
-                fx_sdk_z63_fn3_cfg_load(&g.client, api, g.fn3_binding));
-        g.first_error = (int32_t)read_config(&g.reply);
-        if (!g.cfg_enabled) {
-            /* Never start an installation on a missing, invalid or disabled record. */
-            CO_CALL(g.work_line,
-                    fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
-            if (g.reply.result != FX_OK) g.first_error = FN3_ERR_WRITE;
-            set_state(g.reply.result == FX_OK ? FN3_OFF : FN3_ERR_WRITE);
-            goto finish_with_publish;
+                fx_sdk_z63_fn3_settings_get(&g.client, api, g.fn3_binding, k_keys));
+        if (g.reply.result != FX_OK) {
+            g.first_error = (int32_t)g.reply.result;
+            goto publish;
         }
+        for (g.i = 0u; g.i < 3u; ++g.i) g.last_settings[g.i] = (uint32_t)g.reply.value[g.i];
+        g.cfg_ready = g.settings_seen = 1u;
+        g.next_settings_ms = api->time_ms + 250u;
+        goto publish;
+    }
+
+    if (FN3_LAYOUT_PRESENT) {
         clear_inspect();
         WORK_WAIT(g.work_line, inspect_step, api);
         if (g.inspect_state == (uint32_t)-1) {
-            set_state(FN3_ERR_PREIMAGE);
             g.first_error = FN3_ERR_PREIMAGE;
-        } else if (g.inspect_state == 1u) {
-            set_state(g.cfg_enabled ? FN3_ON : FN3_OFF);
-            CO_CALL(g.work_line,
-                    fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding,
-                                              g.action_enabled, 0u));
-            if (g.reply.result != FX_OK) {
-                set_state(FN3_ERR_WRITE);
-                g.first_error = FN3_ERR_WRITE;
-            }
-        } else {
+            goto publish;
+        }
+        if (g.inspect_state != 1u) {
             clear_install();
             WORK_WAIT(g.work_line, install_step, api);
-            if (g.first_error) {
-                g.install_error = g.first_error;
-                set_state(g.install_error);
-                if (g.rollback_after_install) {
-                    clear_inspect();
-                    WORK_WAIT(g.work_line, inspect_step, api);
-                    clear_rollback();
-                    WORK_WAIT(g.work_line, rollback_step, api);
-                    g.first_error = g.install_error;
-                    set_state(g.install_error);
-                }
+            if (g.first_error) goto rollback;
+            clear_inspect();
+            WORK_WAIT(g.work_line, inspect_step, api);
+            if (g.inspect_state != 1u || !g.hooks_live) {
+                g.first_error = FN3_ERR_PREIMAGE;
+                goto rollback;
             }
         }
-        if (!g.first_error && g.state >= 0 && g.action_enabled &&
-            g.cfg_valid && g.cfg.valid_mask) {
-            g.cfg_restoring = 1u;
-            CO_CALL(g.work_line,
-                    fx_sdk_z63_fn3_settings_set(&g.client, api, g.fn3_binding,
-                                                k_keys, g.cfg.values));
-            g.cfg_restoring = 0u;
-            if (g.reply.result == FX_OK) {
-                set_state(FN3_ON);
-                CO_CALL(g.work_line,
-                        fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding,
-                                                  1u, 0u));
-                if (g.reply.result != FX_OK) {
-                    set_state(FN3_ERR_WRITE);
-                    g.first_error = FN3_ERR_WRITE;
-                }
-            } else {
-                g.save_rc = ~UINT32_C(0);
-                set_state(FN3_OFF);
-                CO_CALL(g.work_line,
-                        fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding,
-                                                  0u, 0u));
-            }
-        } else if (!g.first_error && g.state >= 0 && g.cfg_enabled) {
-            set_state(FN3_ON);
-        }
-        g.cfg_ready = g.state >= 0 ? 1u : 0u;
-        g.settings_seen = 0u;
-        goto finish_with_publish;
     }
-    if (g.request_kind == FX_Z63_CB_FN3_RESTORE ||
-        g.request_kind == FX_Z63_CB_FN3_ROLLBACK ||
-        g.request_kind == FX_Z63_CB_FN3_RESET) {
-        g.cfg_ready = 0u;
-        g.settings_seen = 0u;
+    /* Take the observation baseline before enabling input. Unassigned slots
+     * keep their live values, even when a valid assignment is zero. */
+    CO_CALL(g.work_line,
+            fx_sdk_z63_fn3_settings_get(&g.client, api, g.fn3_binding, k_keys));
+    if (g.reply.result != FX_OK) {
+        g.first_error = (int32_t)g.reply.result;
+        goto rollback;
+    }
+    for (g.i = 0u; g.i < 3u; ++g.i)
+        g.last_settings[g.i] = (g.cfg.valid_mask & (1u << g.i)) ?
+            g.cfg.values[g.i] : (uint32_t)g.reply.value[g.i];
+    if (g.cfg.valid_mask) {
+        g.cfg_restoring = 1u;
+        CO_CALL(g.work_line,
+                fx_sdk_z63_fn3_settings_set(&g.client, api, g.fn3_binding,
+                                            k_keys, g.last_settings));
+        g.cfg_restoring = 0u;
+        if (g.reply.result != FX_OK) {
+            g.first_error = (int32_t)g.reply.result;
+            goto rollback;
+        }
+    }
+    CO_CALL(g.work_line,
+            fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 1u, 0u));
+    if (g.reply.result != FX_OK) {
+        g.first_error = FN3_ERR_WRITE;
+        goto rollback;
+    }
+    g.cfg_ready = g.settings_seen = 1u;
+    g.next_settings_ms = api->time_ms + 250u;
+    set_state(FN3_ON);
+    goto publish;
+
+rollback:
+    g.install_error = g.first_error;
+    g.cfg_ready = g.settings_seen = 0u;
+    set_state(FN3_OFF);
+    if (FN3_LAYOUT_PRESENT) {
         clear_inspect();
         WORK_WAIT(g.work_line, inspect_step, api);
-        if (g.inspect_state == (uint32_t)-1) {
-            g.first_error = FN3_ERR_PREIMAGE;
-            set_state(FN3_ERR_PREIMAGE);
-        } else {
-            clear_rollback();
-            WORK_WAIT(g.work_line, rollback_step, api);
-            if (g.first_error) set_state(g.first_error);
-            else set_state(FN3_OFF);
-        }
-        if (g.request_kind == FX_Z63_CB_FN3_RESET) {
-            g.cfg_valid = 0u;
-            g.cfg_enabled = 0u;
-            g.action_enabled = 0u;
-        }
-        goto finish_with_publish;
+        clear_rollback();
+        WORK_WAIT(g.work_line, rollback_step, api);
+    } else if (g.install_error) {
+        CO_CALL(g.work_line,
+                fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
+        if (g.reply.result != FX_OK) g.first_error = FN3_ERR_WRITE;
     }
-    goto finish_with_publish;
-
-finish_with_publish:
+    if (g.install_error) g.first_error = g.install_error;
+publish:
+    if (g.first_error) set_state(g.first_error < 0 ? g.first_error : FN3_ERR_WRITE);
     g.result = (uint32_t)g.first_error;
     schedule_publish();
     CO_CALL(g.work_line,
             fx_sdk_z63_fn3_publish_status(&g.client, api, g.fn3_binding, &g.status));
-    if (!g.result) g.result = g.reply.result;
+    if (!g.result && g.reply.result != FX_OK) {
+        g.result = g.reply.result;
+        if (g.applied || g.cfg_ready) {
+            g.first_error = (int32_t)g.result;
+            goto rollback;
+        }
+    }
 finish_without_publish:
     CO_CALL(g.work_line,
             fx_sdk_z63_callback_ack(&g.client, api, g.callback_binding,
                                     FX_Z63_CB_FN3, g.request_sequence,
                                     (int32_t)g.result));
+    if (g.reply.result != FX_OK) {
+        /* A stale owner must relinquish its lease before exiting. */
+        if (g.fn3_opened && (g.applied || g.cfg_ready)) {
+            g.cfg_ready = g.settings_seen = 0u;
+            set_state(FN3_ERR_WRITE);
+            CO_CALL(g.work_line,
+                    fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
+        }
+        return 4;
+    }
     g.request_sequence = 0u;
     g.work_line = 0u;
     return 0;
@@ -763,26 +795,47 @@ static int main_step(const FxServiceModule *api)
                     if (g.reply.result == FX_OK) {
                         ++g.save_count;
                         g.save_rc = 0u;
-                        g.action_enabled = 1u;
-                        set_state(FN3_ON);
-                        CO_CALL(g.main_line,
-                                fx_sdk_z63_fn3_set_report(&g.client, api,
-                                                          g.fn3_binding, 1u, 0u));
+                        /* Only the first committed assignment can arm from '0'.
+                         * Re-arming a live report would clear its release latch. */
+                        if (!g.applied) {
+                            CO_CALL(g.main_line,
+                                    fx_sdk_z63_fn3_set_report(&g.client, api,
+                                                              g.fn3_binding, 1u, 0u));
+                            if (g.reply.result != FX_OK) goto stop_observing;
+                            g.action_enabled = 1u;
+                            set_state(FN3_ON);
+                        }
+                        for (g.i = 0u; g.i < 3u; ++g.i)
+                            g.last_settings[g.i] = g.pending_settings[g.i];
                     } else {
                         g.cfg = g.saved_cfg;
                         g.cfg_valid = g.saved_cfg_valid;
                         g.cfg_enabled = g.saved_cfg_enabled;
                         g.state = g.saved_state;
                         g.applied = g.saved_applied;
-                        g.save_rc = 1u;
+                        g.save_rc = g.reply.result;
+                        /* A missing/replaced primary or failed recovery needs
+                         * a fresh opt-in. Do not overwrite it on the next tick. */
+                        if (g.save_rc == FX_STALE || g.save_rc == FX_EMPTY ||
+                            g.save_rc == FX_STATE || g.save_rc == FX_ARGUMENT)
+                            goto stop_observing;
                     }
-                    for (g.i = 0u; g.i < 3u; ++g.i)
-                        g.last_settings[g.i] = g.pending_settings[g.i];
                     schedule_publish();
                     CO_CALL(g.main_line,
                             fx_sdk_z63_fn3_publish_status(&g.client, api,
                                                           g.fn3_binding, &g.status));
+                    if (g.reply.result != FX_OK) goto stop_observing;
                 }
+            } else {
+stop_observing:
+                g.cfg_ready = g.settings_seen = 0u;
+                set_state(FN3_ERR_WRITE);
+                CO_CALL(g.main_line,
+                        fx_sdk_z63_fn3_set_report(&g.client, api, g.fn3_binding, 0u, 0u));
+                if (g.reply.result != FX_OK) return 5;
+                schedule_publish();
+                CO_CALL(g.main_line,
+                        fx_sdk_z63_fn3_publish_status(&g.client, api, g.fn3_binding, &g.status));
             }
         }
         CO_YIELD(g.main_line);
