@@ -56,7 +56,7 @@
   "menus": {
     "extensions_switch": {
       "place": "cat_photo",
-      "path_zh": "设定 › 扩展功能 › 照片功能 › 像素变化合成",
+      "path_zh": "设定 › 扩展功能 › 照片功能 › 像素位移合成",
       "path_en": "Setup > Extensions > Photo > Pixel Shift",
       "control": "toggle"
     },

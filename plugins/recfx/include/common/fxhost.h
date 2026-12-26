@@ -40,6 +40,10 @@ enum {
     FXH_PLACE_ASSIST = 18u,
     FXH_PLACE_DEBUG = 19u
 };   /* z63.menu v2 places */
+/* Generic stock-page place encoding matching z63_ext_abi.h (zero ABI change). */
+#define FXH_PLACE_NATIVE_PAGE_FLAG 0x80000000u
+#define FXH_PLACE_NATIVE_PAGE(group, page_id) \
+    (FXH_PLACE_NATIVE_PAGE_FLAG | (((uint32_t)(group) & 0xFFu) << 16) | ((uint32_t)(page_id) & 0xFFFFu))
 
 typedef struct {
     const char *id;                  /* short name: menu ids and the log file <ID>.LOG */

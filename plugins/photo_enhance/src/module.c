@@ -67,15 +67,16 @@ enum { PE_ROW_SMOOTH = 0u, PE_ROW_DARK = 1u, PE_ROW_COUNT = 2u };
 /* The two level rows. They are shown only while the switch is on. */
 static const struct {
     const char *id;
+    uint32_t place;
     int32_t order;
     uint32_t options;
     const uint16_t *title_zh, *title_en, *help_zh, *help_en;
     const uint16_t *option[3];
 } k_rows[PE_ROW_COUNT] = {
-    {"photoenh.smooth", 31, PE_FLICKER_SMOOTH_COUNT, u"延时曝光平滑", u"Smooth exposure",
+    {"photoenh.smooth", FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x0B0u), 31, PE_FLICKER_SMOOTH_COUNT, u"延时曝光平滑", u"Smooth exposure",
      u"延时视频相邻画面的曝光变化更平缓", u"Smoother time-lapse exposure",
      {u"关", u"低", u"高"}},
-    {"photoenh.dark", 32, PE_DARK_CURRENT_COUNT, u"长曝结束时间", u"Long-exp. end",
+    {"photoenh.dark", FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x09Fu), 32, PE_DARK_CURRENT_COUNT, u"长曝结束时间", u"Long-exp. end",
      u"间隔拍摄的预计结束时间计入长曝降噪", u"Count NR in the end time",
      {u"默认", u"延长", NULL}},
 };
@@ -92,7 +93,7 @@ static FxResult pe_m2_register(FxSdkClient *c, const FxServiceModule *api, uint6
     row.size = (uint32_t)sizeof(row);
     row.version = FX_Z63_MENU2_VERSION;
     pe_m2_copy_id(row.id, k_rows[which].id);
-    row.place = FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE;
+    row.place = k_rows[which].place;
     row.control = FX_Z63_MENU2_CONTROL_CHOICE;
     row.order = k_rows[which].order;
     pe_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_rows[which].title_zh);

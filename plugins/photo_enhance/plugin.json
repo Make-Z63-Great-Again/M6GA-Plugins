@@ -59,12 +59,22 @@
     },
     "native_menus": [
       {
-        "place": "native_photo_image",
-        "path_zh": "照片拍摄菜单 › 照片增强选项",
-        "path_en": "Photo Shooting Menu > Photo Enhance",
+        "place": "native_page:2:0x00b0",
+        "path_zh": "照片拍摄菜单 › 延时视频 › 延时曝光平滑",
+        "path_en": "Photo Shooting Menu > Time-Lapse > Smooth Exposure",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "choice",
+        "note_zh": "已迁至延时视频 2/0x0B0（0x800200B0）；Port 配置读写待补齐"
+      },
+      {
+        "place": "native_page:2:0x009f",
+        "path_zh": "照片拍摄菜单 › 间隔拍摄 › 长曝结束时间",
+        "path_en": "Photo Shooting Menu > Interval Timer > Long-Exp. End",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "已迁至间隔拍摄 2/0x09F（0x8002009F）；Port 配置读写待补齐"
       }
     ]
   }

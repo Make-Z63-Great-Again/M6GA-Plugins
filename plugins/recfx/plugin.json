@@ -40,7 +40,7 @@
   "optimize": "z",
   "menu": {
     "id": "recfx.menu",
-    "place": "native_sound_row",
+    "place": "native_page:2:0x010a",
     "order": 100,
     "title_zh": "录音处理",
     "title_en": "Recorded sound",
@@ -57,12 +57,13 @@
     "extensions_switch": null,
     "native_menus": [
       {
-        "place": "native_sound_row",
-        "path_zh": "设定菜单 › 相机声音 › 录音处理",
-        "path_en": "Setup Menu > Camera Sounds > Recording FX",
+        "place": "native_page:2:0x010a",
+        "path_zh": "视频拍摄菜单 › 录音处理",
+        "path_en": "Video Recording Menu > Recording FX",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage"
+        "control": "subpage",
+        "note_zh": "已从相机声音 2/0x2EF 迁至视频根页 2/0x10A（0x8002010A）；需 Port c0d4b873/08d0367a 支持"
       }
     ]
   }

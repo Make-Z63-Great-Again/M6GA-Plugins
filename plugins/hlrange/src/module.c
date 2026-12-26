@@ -139,7 +139,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         "Highlight metering status."
     };
     static const FxhConfig c = {.id = "hlrange", .body = body, .rows = ROWS, .status_rows = 1u << ROW_EXTRA | 1u << ROW_STATE,
-                                .place = FXH_PLACE_NATIVE_PHOTO_IMAGE, .title = "高光测光扩展", .title_en = "Highlight metering",
+                                .place = FXH_PLACE_NATIVE_PAGE(2u, 0x07Du), .title = "高光测光扩展", .title_en = "Highlight metering",
         .help_zh = "微调高光重点测光的曝光保护范围。", .help_en = "Tune highlight metering EV.",
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };

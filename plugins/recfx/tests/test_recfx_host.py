@@ -58,6 +58,9 @@ enum {
     FXH_PLACE_ASSIST = 18u,
     FXH_PLACE_DEBUG = 19u
 };
+#define FXH_PLACE_NATIVE_PAGE_FLAG 0x80000000u
+#define FXH_PLACE_NATIVE_PAGE(group, page_id) \
+    (FXH_PLACE_NATIVE_PAGE_FLAG | (((uint32_t)(group) & 0xFFu) << 16) | ((uint32_t)(page_id) & 0xFFFFu))
 
 typedef struct {
     const char *id;
@@ -416,7 +419,7 @@ static void test_default_off_boot_missing_filter_port(void) {
     reset_env();
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_SOUND_ROW);
+    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_PAGE(2u, 0x10Au));
     assert(g_cfg_seen.rows == 5u);
     assert(g_cfg_seen.status_rows == (1u << 4));
     assert(g_rows_shown == 1);

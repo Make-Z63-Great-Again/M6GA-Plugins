@@ -24,6 +24,7 @@ Nikon Z6III C2.01 像素变化合成 portable WLM 插件（默认关闭），拥
   - 开启后经 `SCAN_BEGIN` / `SCAN_NEXT` 分页扫描（每批最多 16 项），由插件排序并维护排序名次到原始 `scan_index` 的映射。
   - 帧组支持 `4 / 8 / 16 / 32` 循环切换，勾选/清空变更经 `SELECT` 同步给 Port。
   - 合并预检要求已选数量等于帧组、非 busy 且 `runner_present=1`；满足后调用 `RUN` 并按每周期一次 `STEP` 分片推进。若 Port 暂无原生 NEF 解码 runner，则如实报告能力缺口（bit 30 / `FX_CAPABILITY`），不伪称已完成合并。
+- Port R4 说明：`camera.photo.pixel_shift` v2 已注册，但目前仅支持只读扫描与选帧（`runner_present=0`），**合成功能必须保持关闭**；C2.01 静态核对拍摄页 `2/0x0C9`、旧润饰 `2/0x33B`、回放 i 润饰 `3/0x60E` 均无原厂合成入口。
 - 停用与回滚：收到 `FX_EVENT_STOP` 时取消/清空 Port 侧选择并关闭绑定，不会在停止时把开关保存为关闭。
 - 格式说明：`FNX1` 为本项目内部流式容器格式，不宣称与 Nikon / NX Studio `.NEFX` 格式兼容。
 

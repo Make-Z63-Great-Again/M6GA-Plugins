@@ -61,7 +61,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "toggle",
-        "note_zh": "仅在 N-Log 下激活；档位选择待 Port 补充独立槽位"
+        "note_zh": "仅在 N-Log 下激活；Port 功能码 40/bit39（默认关），四档需插件声明 nlog_nr.level"
       }
     ]
   }

@@ -17,10 +17,12 @@ Nikon Z6III C2.01 照片增强 portable WLM 插件（默认关闭），提供延
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：总开关 `photoenh.gate` 保留于扩展功能「照片功能」（`CAT_PHOTO`）；选项行已迁至 `FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE`（原厂照片拍摄菜单 `43`/`0x2B`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：总开关 `photoenh.gate` 保留于扩展功能「照片功能」（`CAT_PHOTO`）；选项行已从图像区域 `2/0x02B` 拆挂至延时视频 `2/0x0B0`（`photoenh.smooth`）与间隔拍摄 `2/0x09F`（`photoenh.dark`）；Port 配置读写与真机回归待补齐。
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/photenh.wlm`。独立构建仍生成 `photo_enhance.wlm`。
-- 在设定 › 扩展功能 › 照片功能开启 **照片增强** 总开关（`cat_photo`，`order: 30`），再到原厂照片拍摄菜单 `43`/`0x2B`（`FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE`）选择以下两项的档位。
+- 在设定 › 扩展功能 › 照片功能开启 **照片增强** 总开关（`cat_photo`，`order: 30`），再到以下原厂菜单选择档位：
+  - **延时曝光平滑**（原厂延时视频 `2/0x0B0`，`FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x0B0u)`）
+  - **长曝结束时间**（原厂间隔拍摄 `2/0x09F`，`FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x09Fu)`）
   - **延时曝光平滑**（`关 / 低 / 高`）：低、高会打开相机“延时视频”里的曝光平滑，并限制快门、光圈、ISO 每次写入的变化量（高比低更平缓）；不影响间隔拍摄自身的曝光平滑。
   - **长曝结束时间**（`默认 / 延长`）：调整间隔拍摄页“预计结束时间”的计算，曝光够长时计入长曝降噪时间；不改变照片内容，也不会多拍暗场。
 - 注意事项：
