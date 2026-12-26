@@ -15,7 +15,8 @@ int main(void) {
     api.exchange = &ex;
     api.event = FX_EVENT_TICK;
     uint32_t enabled = 0, published = 0, closes = 0, revision = 9, events = 0;
-    for (uint32_t i = 0; i < 600; ++i) {
+    uint32_t opens = 0, stale = 0, busy = 0;
+    for (uint32_t i = 0; i < 800; ++i) {
         api.time_ms += 10;
         assert(fenestra_module_entry(&api.base) == 0);
         FxServiceRequest *q = &ex.request;
@@ -33,6 +34,8 @@ int main(void) {
             else {
                 assert(enabled && !strcmp(name, FX_Z63_OPENGATE_BINDING));
                 assert(q->arg[1] == 2u);
+                assert(opens == closes);
+                ++opens;
                 r.value[0] = 3u;
             }
         } else if (q->arg[0] == FX_BIND_CLOSE) {
@@ -58,7 +61,7 @@ int main(void) {
                     assert(fenestra_module_entry(&api.base) == 0);
                     assert(q->sequence == r.sequence); /* no overwrite before the reply */
                     r.result = FX_EMPTY;
-                } else if (!events || (published == 1u && events == 1u) || (closes && events == 2u)) {
+                } else if (!events || (published == 1u && events == 1u) || (closes == 3u && events == 2u)) {
                     FxZ63Menu2Event ev = {4u, 1u, ++events & 1u, 0u};
                     memcpy(r.data, &ev, sizeof(ev));
                     r.bytes = sizeof(ev);
@@ -66,6 +69,8 @@ int main(void) {
             } else assert(op == 512u + FX_Z63_MENU2_UPDATE);
         } else if (op == FX_Z63_OPENGATE_STATUS) {
             FxZ63OpenGateStatus status = {.revision = revision};
+            if (opens == 1u) status.reserved = 1u;
+            else if (!busy) { r.result = FX_BUSY; busy = 1u; }
             memcpy(r.data, &status, sizeof(status));
             r.bytes = sizeof(status);
         } else {
@@ -73,12 +78,23 @@ int main(void) {
             assert(op == FX_Z63_OPENGATE_POLICY && q->bytes == sizeof(set));
             memcpy(&set, q->data, sizeof(set));
             assert(enabled && set.expected_revision == revision);
-            if (revision == 9u) r.result = FX_STALE;
-            else ++published;
-            r.value[0] = ++revision;
+            assert(opens > 1u); /* malformed status must close before publishing */
+            assert(!set.p.rate_h265_mask && !set.p.rate_p422_6k_mask && !set.p.rate_p422_4k_mask);
+            assert(set.p.rate_nraw_6k_mask == 0x1c0u && set.p.rate_nraw_4k_mask == 0x1c0u);
+            assert(set.p.rate_praw_6k_mask == 0x180u && set.p.rate_praw_4k_mask == 0x1c0u);
+            if (!stale) {
+                stale = 1u;
+                r.result = FX_STALE;
+                ++revision;
+            } else if (opens == 2u) {
+                r.value[0] = revision; /* a false OK must also release the binding */
+            } else {
+                ++published;
+                r.value[0] = ++revision;
+            }
         }
         ex.reply = r;
     }
-    assert(events == 3u && published == 2u && closes == 2u);
+    assert(busy && stale && events == 3u && published == 2u && opens == 4u && closes == opens);
     return 0;
 }

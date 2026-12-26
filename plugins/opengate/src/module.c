@@ -107,12 +107,16 @@ static int parse_status(const FxServiceReply *reply) {
         return 0;
     FxZ63OpenGateStatus status;
     copy_bytes((uint8_t *)&status, reply->data, (uint32_t)sizeof(status));
+    /* This is the file-neutral revision query. A saturated revision cannot advance. */
+    if (status.file_type || status.allowed || status.kind || status.rate ||
+        status.reserved || status.revision == UINT32_MAX)
+        return 0;
     revision = status.revision;
     return 1;
 }
 
 static int take_revision(const FxServiceReply *reply) {
-    if (reply->value[0] > UINT32_MAX)
+    if (reply->bytes || reply->value[0] != (uint64_t)revision + 1u)
         return 0;
     revision = (uint32_t)reply->value[0];
     return 1;
@@ -148,7 +152,7 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         if (reply->result == (uint32_t)FX_OK && reply->value[0] != 0u) {
             binding = reply->value[0];
             if (!submit_status(api))
-                schedule_boot(api, 100u);
+                schedule_retry_status(api, 100u);
         } else {
             schedule_boot(api, 500u);
         }
@@ -156,7 +160,7 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
     case PH_STATUS_WAIT:
         if (parse_status(reply)) {
             if (!submit_policy(api))
-                schedule_boot(api, 100u);
+                schedule_retry_status(api, 100u);
         } else if (reply->result == (uint32_t)FX_BUSY) {
             schedule_retry_status(api, 100u);
         } else {
@@ -169,10 +173,7 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
                 (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
             else
                 phase = PH_READY;
-        } else if (reply->result == (uint32_t)FX_STALE) {
-            if (!submit_status(api))
-                (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
-        } else if (reply->result == (uint32_t)FX_BUSY) {
+        } else if (reply->result == (uint32_t)FX_STALE || reply->result == (uint32_t)FX_BUSY) {
             schedule_retry_status(api, 100u);
         } else {
             (void)begin_close(api, PH_CLOSE_ERROR_WAIT);
@@ -230,7 +231,7 @@ static int drive(const FxServiceModule *api) {
     case PH_RETRY_STATUS:
         if (api->time_ms >= next_retry_ms) {
             if (!submit_status(api))
-                schedule_boot(api, 100u);
+                schedule_retry_status(api, 100u);
         }
         break;
     case PH_READY:

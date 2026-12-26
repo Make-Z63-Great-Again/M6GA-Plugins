@@ -44,11 +44,10 @@ int og_policy_config(og_policy_config_t *out)
         const uint32_t praw6_rates = (1u << 7) | (1u << 8);
         c.rate_nraw_6k_mask = std_rates;
         c.rate_nraw_4k_mask = std_rates;
-        c.rate_p422_6k_mask = std_rates;
-        c.rate_p422_4k_mask = std_rates;
+        /* 422 lacks a qualified ring and H.265 lacks a session owner.
+         * Leave their rate masks empty even on a Port without these checks. */
         c.rate_praw_6k_mask = praw6_rates;
         c.rate_praw_4k_mask = std_rates;
-        c.rate_h265_mask = std_rates;
     }
     c.prores_geom[0][0] = 5376u; c.prores_geom[0][1] = 3024u; c.prores_geom[0][2] = 3584u;
     c.prores_geom[1][0] = 3840u; c.prores_geom[1][1] = 2160u; c.prores_geom[1][2] = 2560u;
