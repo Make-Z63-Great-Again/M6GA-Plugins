@@ -16,6 +16,7 @@
 enum {
     PH_IDLE = 0,
     PH_OPEN_SVC,
+    PH_REBIND,
     PH_STATUS,
     PH_OPEN_MENU,
     PH_REG_MENU,
@@ -42,6 +43,7 @@ static uint32_t stopping;
 static uint64_t retry_at;
 static uint64_t next_status_at;
 static uint32_t observed_revision;
+static uint32_t writable;
 static uint32_t observed_tier = NRAW_TIER_NONE;
 static uint32_t fail_row;
 static uint32_t pending_row;
@@ -246,23 +248,36 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         schedule(api, NRAW_RETRY_MS);
         return 0;
     }
+    if (phase == PH_REBIND) {
+        if (reply->result == FX_OK || reply->result == FX_STALE)
+            svc_binding = 0u;
+        schedule(api, NRAW_RETRY_MS);
+        return 0;
+    }
     if (phase == PH_STATUS) {
-        if (reply->result == FX_OK && reply->bytes >= NRAW_TIER_CODEC_STATUS_BYTES) {
-            nraw_tier_codec_status_t st;
-            if (nraw_tier_parse_codec_status(reply->data, reply->bytes, &st)) {
-                observed_revision = st.revision;
-                observed_tier = st.observed_tier;
-            }
+        nraw_tier_codec_status_t st;
+        int valid = reply->result == FX_OK &&
+                    nraw_tier_parse_codec_status(reply->data, reply->bytes, &st);
+        writable = valid && st.bound && st.writable;
+        if (valid && st.bound) {
+            observed_revision = st.revision;
+            observed_tier = st.observed_tier;
             if (pending_row) {
                 uint32_t wanted = k_row_tier[pending_row - 1u];
                 fail_row = observed_tier == wanted ? 0u : pending_row;
                 pending_row = 0u;
             }
             m2_upd_dirty = 1u;
-        } else if (reply->result == FX_CAPABILITY || reply->result == FX_INTERRUPTED) {
+        } else if (reply->result != FX_BUSY) {
             observed_tier = NRAW_TIER_NONE;
             if (pending_row) { fail_row = pending_row; pending_row = 0u; }
             m2_upd_dirty = 1u;
+            /* A master reset can leave STATUS callable on a detached lease. */
+            if ((valid || reply->result == FX_STALE || reply->result == FX_INTERRUPTED) &&
+                fx_sdk_platform(&client, api, FX_BIND_CLOSE, svc_binding, 0u, 0u, 0, 0u) == FX_OK) {
+                phase = PH_REBIND;
+                return 0;
+            }
         }
         next_status_at = api->time_ms > UINT64_MAX - NRAW_STATUS_MS
             ? UINT64_MAX : api->time_ms + NRAW_STATUS_MS;
@@ -324,7 +339,11 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
              * z63_menu2_select's optimistic slot->value change. */
             shown_valid = 0u;
             m2_upd_dirty = 1u;
-            return queue_apply(api, clicked_idx);
+            if (ev.handle == m2_handle[clicked_idx + 1u] && !ev.reserved &&
+                (ev.event == 1u || ev.event == FX_Z63_MENU2_CONTROL_RADIO) && ev.value <= NRAW_OPT_FAIL) {
+                if (writable) return queue_apply(api, clicked_idx);
+                fail_row = clicked_idx + 1u;
+            }
         }
         phase = PH_IDLE;
         return 0;
@@ -334,8 +353,9 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
 }
 
 static int stop_next(const FxServiceModule *api) {
-    if (svc_binding && observed_tier != NRAW_TIER_NONE) {
+    if (svc_binding && (observed_tier != NRAW_TIER_NONE || pending_row)) {
         observed_tier = NRAW_TIER_NONE;
+        pending_row = 0u;
         if (fx_sdk_z63_nraw_restore(&client, api, svc_binding) == FX_OK) {
             phase = PH_STOP_CLEAR;
             return 0;
@@ -390,7 +410,13 @@ int fenestra_module_entry(const FxModuleServices *base) {
             phase = PH_IDLE;
             return 0;
         }
-        if (stopping) { phase = PH_IDLE; return stop_next(api); }
+        if (stopping) {
+            if (phase == PH_OPEN_SVC && reply.result == FX_OK) svc_binding = reply.value[0];
+            if (phase == PH_OPEN_MENU && reply.result == FX_OK) menu_binding = reply.value[0];
+            if (phase == PH_REBIND && reply.result == FX_OK) svc_binding = 0u;
+            phase = PH_IDLE;
+            return stop_next(api);
+        }
         return handle_reply(api, &reply);
     }
     if (stopping) return stop_next(api);

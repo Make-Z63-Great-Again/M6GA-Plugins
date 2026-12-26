@@ -316,12 +316,20 @@ static uint32_t nraw_tier_read_le32(const uint8_t *data)
 int nraw_tier_parse_codec_status(const uint8_t *data, uint32_t bytes,
                                  nraw_tier_codec_status_t *out)
 {
-    if (!data || !out || bytes < NRAW_TIER_CODEC_STATUS_BYTES)
+    if (!data || !out || bytes != NRAW_TIER_CODEC_STATUS_BYTES)
+        return 0;
+    uint32_t tier = nraw_tier_read_le32(data + 12u);
+    if ((tier != NRAW_TIER_NONE && !nraw_tier_set_tier_valid(tier)) ||
+        nraw_tier_read_le32(data + 60u) != (uint32_t)(tier != NRAW_TIER_NONE) ||
+        nraw_tier_read_le32(data + 4u) != 1u || nraw_tier_read_le32(data + 8u) > 1u ||
+        nraw_tier_read_le32(data + 28u) > 1u || nraw_tier_read_le32(data + 64u) ||
+        nraw_tier_read_le32(data + 68u))
         return 0;
     out->revision = nraw_tier_read_le32(data + 0u);
     out->readable = nraw_tier_read_le32(data + 4u);
     out->writable = nraw_tier_read_le32(data + 8u);
-    out->observed_tier = nraw_tier_read_le32(data + 12u);
+    out->observed_tier = tier;
+    out->bound = nraw_tier_read_le32(data + 28u);
     return 1;
 }
 

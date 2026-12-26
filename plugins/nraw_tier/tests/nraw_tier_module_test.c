@@ -13,6 +13,7 @@ static const uint32_t tiers[5] = {
 };
 static uint32_t revision = 1u, tier = NRAW_TIER_NONE;
 static uint32_t sets, sets_ok, clears;
+static uint32_t writable = 1u, bound = 1u;
 static FxResult set_result = FX_OK, status_result = FX_OK;
 
 static int policy_matches(const FxZ63NrawPolicySet *set) {
@@ -47,7 +48,9 @@ static void tier_call(uint32_t op, const FxServiceRequest *request,
         FxZ63NrawStatus status;
         memset(&status, 0, sizeof(status));
         status.revision = revision;
-        status.readable = status.writable = 1u;
+        status.readable = 1u;
+        status.writable = writable;
+        status.bound = bound;
         status.tier = tier;
         status.active = tier < FX_Z63_NRAW_TIER_COUNT;
         reply->result = (uint32_t)status_result;
@@ -128,6 +131,27 @@ static void mode_status(void) {
     CHECK(clears == 1u && tier == NRAW_TIER_NONE);
 }
 
+static void mode_rebind(void) {
+    boot();
+    writable = 0u;
+    RUN(120u);
+    CHECK(fake_menu_press(&menu, ids[1], ROW_ACTIVE));
+    RUN(30u);
+    CHECK(sets == 0u && tier == NRAW_TIER_NONE);
+    bound = 0u; /* master off detached the original lease */
+    for (unsigned i = 0; i < 120 && !service_closes; ++i) RUN(1u);
+    CHECK(service_closes == 1u);
+    writable = bound = 1u;
+    RUN(150u);
+    CHECK(service_opens == 2u && menu_opens == 1u);
+    CHECK(fake_menu_press(&menu, ids[4], ROW_ACTIVE));
+    for (unsigned i = 0; i < 40 && !sets_ok; ++i) RUN(1u);
+    CHECK(tier == NRAW_TIER_BASIC);
+    api.event = FX_EVENT_STOP; /* SET completed, STATUS not yet read */
+    RUN(40u);
+    CHECK(clears == 1u && service_closes == 2u && tier == NRAW_TIER_NONE);
+}
+
 static void mode_disable(void) {
     service_open = FX_CAPABILITY;
     RUN(200u);
@@ -146,6 +170,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "select") == 0) mode_select();
     else if (strcmp(argv[1], "refused") == 0) mode_refused();
     else if (strcmp(argv[1], "status") == 0) mode_status();
+    else if (strcmp(argv[1], "rebind") == 0) mode_rebind();
     else if (strcmp(argv[1], "disable") == 0) mode_disable();
     else return 2;
     printf("%s module-%s: %u/%u checks\n", failures ? "FAIL" : "PASS",

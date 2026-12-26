@@ -54,7 +54,7 @@ static void answer(const char *service, uint32_t version) {
             reply.value[0] = menu_open == FX_OK ? FAKE_MENU_BINDING : 0u;
         }
     } else if (request->operation == FX_S_PLATFORM && request->arg[0] == FX_BIND_CALL) {
-        if (request->arg[1] == TIER_BINDING && !service_closes)
+        if (request->arg[1] == TIER_BINDING && service_opens > service_closes)
             tier_call((uint32_t)request->arg[2], request, &reply);
         else if (request->arg[1] == TIER_BINDING)
             ++clear_after_close;

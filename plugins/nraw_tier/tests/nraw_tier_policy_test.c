@@ -808,11 +808,19 @@ int main(void)
         put_le32(codec + 4u, 1u);
         put_le32(codec + 8u, 1u);
         put_le32(codec + 12u, 2u);
+        put_le32(codec + 28u, 1u);
+        put_le32(codec + 60u, 1u);
         memset(&cs, 0, sizeof(cs));
         check_true("codec status: 72-byte payload parses",
                    nraw_tier_parse_codec_status(codec, sizeof(codec), &cs) == 1 &&
                    cs.revision == 7u && cs.readable == 1u &&
-                   cs.writable == 1u && cs.observed_tier == 2u);
+                   cs.writable == 1u && cs.observed_tier == 2u && cs.bound);
+        put_le32(codec + 12u, 4u);
+        check_true("codec status: invalid tier rejected",
+                   !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
+        put_le32(codec + 12u, NRAW_TIER_NONE);
+        check_true("codec status: active without tier rejected",
+                   !nraw_tier_parse_codec_status(codec, sizeof(codec), &cs));
         check_true("codec status: short payload rejected",
                    nraw_tier_parse_codec_status(codec, 71u, &cs) == 0);
         check_true("codec status: null payload rejected",

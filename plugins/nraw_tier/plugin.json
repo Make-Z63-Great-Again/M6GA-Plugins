@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "nraw_tier",
+  "card_stem": "nrawtier",
   "version": "0.3.0",
   "kind": "portable",
   "target": "portable",
@@ -25,6 +26,7 @@
   "conflicts": [],
   "switch": {
     "id": "nraw_tier",
+  "card_stem": "nrawtier",
     "name_zh": "N-RAW 档位",
     "description": "N-RAW 档位映射、6K Open Gate 码率上限与剩余时长行码率策略（纯业务模块，功能默认关闭）",
     "default": false,

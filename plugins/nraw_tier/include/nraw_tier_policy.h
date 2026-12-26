@@ -212,6 +212,7 @@ typedef struct {
     uint32_t readable;
     uint32_t writable;
     uint32_t observed_tier;
+    uint32_t bound;
 } nraw_tier_codec_status_t;
 
 typedef struct {
