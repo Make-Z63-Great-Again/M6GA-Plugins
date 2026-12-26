@@ -1,6 +1,6 @@
 # M6GA-Plugins
 
-本项目收录**已通过验证、可正式发布**的 Fenestra Portable（EL0）WLM 插件。
+本项目维护 Fenestra Portable（EL0）WLM 插件。`main` 仅收录通过真机验收的版本。开发分支的验证范围见各插件 README。
 
 > 历史未逐一验收的插件已归档至本地分支 `archive/pack2plus-20261225`，`main` 分支仅保留正式规范与已验收插件。
 
@@ -18,12 +18,25 @@
 ```sh
 make validate       # 校验所有插件的 plugin.json 与 README.md
 make plugins        # 编译 plugins/ 下所有已收录插件（需设置 FENESTRA_SDK_DIR）
+make pack           # 将所选插件以 FAT32 短文件名放入 build/FENESTRA/PLUGINS
+make pack PLUGINS="guide shutter" PACK_DIR=build/subset  # 改选插件时用新的输出目录，保留旧包
 make test           # 运行仓库规范与所有 plugins/*/tests 宿主机测试
 make check          # 运行公开导出脱敏检查
 make release-json   # 从 plugins/*/plugin.json 自动生成 release.json（维护者发版时使用）
 
 # 单独构建/测试某个插件（插件目录完全自包含）
-make -C plugins/lang_switch validate test build FENESTRA_SDK_DIR=../M6GA-Fenestra
+make -C plugins/lang_switch validate test build FENESTRA_SDK_DIR=/path/to/M6GA-Fenestra
+```
+
+## 分组验证
+
+`make pack` 使用清单中的 FAT32 短文件名，`release.json` 通过 `card_file` 列出对应关系。独立编译仍保留完整插件 ID。请勿直接把长文件名产物当作 FAT32 安装目录使用。切换插件组合时指定新的 `PACK_DIR`，防止混用旧文件。
+
+Z6III C2.01 的 Alpha 4 开发版在 QEMU 中一次枚举了 32 个插件，但出现 `FX_BUDGET`，仅 22 个进入运行态。下面两组分别冷启动时，13 个和 19 个插件均进入运行态。此结果只覆盖启动，功能效果仍需逐项验证。
+
+```sh
+make pack PACK_DIR=build/group-a PLUGINS="af_overlay ai_model_switch battery_guard blacklevel burst_c40 cfgmenu compose debug_bridge desqueeze facereg fn3 grid_unlock photo_look"
+make pack PACK_DIR=build/group-b PLUGINS="guide gyro_sidecar hlrange lang_switch nlog_nr nraw_tier opengate photo_enhance photo_tools pixel_shift r3d_ne raw_precapture recfx safe_format shutter theme video_color_lut vidrate vorient"
 ```
 
 ## 许可证

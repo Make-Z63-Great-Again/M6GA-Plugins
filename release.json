@@ -5,6 +5,7 @@
     {
       "id": "af_overlay",
       "version": "0.2.0",
+      "card_file": "afoverly.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -13,11 +14,13 @@
         "service:camera.af.subject_overlay"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/af_overlay"
+      "source_dir": "plugins/af_overlay",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "ai_model_switch",
       "version": "0.1.1",
+      "card_file": "aimodels.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -26,11 +29,13 @@
         "service:camera.plugin.callback"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/ai_model_switch"
+      "source_dir": "plugins/ai_model_switch",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "battery_guard",
       "version": "0.1.0",
+      "card_file": "batguard.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -40,11 +45,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/battery_guard"
+      "source_dir": "plugins/battery_guard",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "blacklevel",
       "version": "0.1.0",
+      "card_file": "blklvl.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -53,11 +60,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/blacklevel"
+      "source_dir": "plugins/blacklevel",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "burst_c40",
       "version": "0.1.1",
+      "card_file": "burstc40.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -66,11 +75,13 @@
         "service:z63.gate"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/burst_c40"
+      "source_dir": "plugins/burst_c40",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "cfgmenu",
       "version": "0.1.0",
+      "card_file": "cfgmenu.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -79,11 +90,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/cfgmenu"
+      "source_dir": "plugins/cfgmenu",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "compose",
       "version": "0.1.0",
+      "card_file": "compose.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -94,11 +107,13 @@
         "service:camera.display.scene"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/compose"
+      "source_dir": "plugins/compose",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "debug_bridge",
       "version": "0.3.1",
+      "card_file": "dbgbrdg.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -106,24 +121,29 @@
         "service:camera.debug.control"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/debug_bridge"
+      "source_dir": "plugins/debug_bridge",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "desqueeze",
       "version": "0.1.0",
+      "card_file": "desq.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
       "required_sdk_services": [
         "service:z63.menu",
-        "service:z63.gate"
+        "service:z63.gate",
+        "service:camera.video.desqueeze"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/desqueeze"
+      "source_dir": "plugins/desqueeze",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "facereg",
       "version": "0.4.0",
+      "card_file": "facereg.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -134,11 +154,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/facereg"
+      "source_dir": "plugins/facereg",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "fn3",
       "version": "0.1.0",
+      "card_file": "fn3.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -147,11 +169,13 @@
         "service:camera.controls.fn3"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/fn3"
+      "source_dir": "plugins/fn3",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "grid_unlock",
       "version": "0.1.0",
+      "card_file": "gridunlk.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -161,11 +185,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/grid_unlock"
+      "source_dir": "plugins/grid_unlock",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "guide",
       "version": "0.2.2",
+      "card_file": "guide.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -175,11 +201,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/guide"
+      "source_dir": "plugins/guide",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "gyro_sidecar",
       "version": "0.2.1",
+      "card_file": "gyroside.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -190,11 +218,13 @@
         "service:z63.gate"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/gyro_sidecar"
+      "source_dir": "plugins/gyro_sidecar",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "hlrange",
       "version": "0.2.0",
+      "card_file": "hlrange.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -204,11 +234,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/hlrange"
+      "source_dir": "plugins/hlrange",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "lang_switch",
       "version": "0.1.0",
+      "card_file": "langsw.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -218,11 +250,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/lang_switch"
+      "source_dir": "plugins/lang_switch",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "nlog_nr",
       "version": "0.1.0",
+      "card_file": "nlog_nr.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -234,11 +268,13 @@
         "service:z63.nlog_nr"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/nlog_nr"
+      "source_dir": "plugins/nlog_nr",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "nraw_tier",
       "version": "0.3.0",
+      "card_file": "nrawtier.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -247,11 +283,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/nraw_tier"
+      "source_dir": "plugins/nraw_tier",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "opengate",
       "version": "0.2.0",
+      "card_file": "opengate.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -261,11 +299,13 @@
         "service:z63.gate"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/opengate"
+      "source_dir": "plugins/opengate",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "photo_enhance",
       "version": "0.1.0",
+      "card_file": "photenh.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -275,11 +315,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/photo_enhance"
+      "source_dir": "plugins/photo_enhance",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "photo_look",
-      "version": "0.1.0",
+      "version": "0.1.1",
+      "card_file": "photlook.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -289,11 +331,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/photo_look"
+      "source_dir": "plugins/photo_look",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "photo_tools",
       "version": "0.1.2",
+      "card_file": "phottool.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -303,11 +347,13 @@
         "service:z63.gate"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/photo_tools"
+      "source_dir": "plugins/photo_tools",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "pixel_shift",
       "version": "0.1.0",
+      "card_file": "pixshift.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -317,11 +363,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/pixel_shift"
+      "source_dir": "plugins/pixel_shift",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "r3d_ne",
       "version": "0.1.0",
+      "card_file": "r3d_ne.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -331,11 +379,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/r3d_ne"
+      "source_dir": "plugins/r3d_ne",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "raw_precapture",
       "version": "0.1.0",
+      "card_file": "rawprec.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -345,11 +395,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/raw_precapture"
+      "source_dir": "plugins/raw_precapture",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "recfx",
       "version": "0.3.0",
+      "card_file": "recfx.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -359,11 +411,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/recfx"
+      "source_dir": "plugins/recfx",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "safe_format",
       "version": "0.1.0",
+      "card_file": "safefmt.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -372,11 +426,13 @@
         "service:z63.gate"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/safe_format"
+      "source_dir": "plugins/safe_format",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "shutter",
       "version": "0.3.0",
+      "card_file": "shutter.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -386,11 +442,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/shutter"
+      "source_dir": "plugins/shutter",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "theme",
       "version": "0.4.0",
+      "card_file": "theme.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -402,11 +460,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/theme"
+      "source_dir": "plugins/theme",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "video_color_lut",
       "version": "0.1.3",
+      "card_file": "videocol.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -421,11 +481,13 @@
         "service:z63.gate"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/video_color_lut"
+      "source_dir": "plugins/video_color_lut",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "vidrate",
       "version": "0.1.1",
+      "card_file": "vidrate.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -436,11 +498,13 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/vidrate"
+      "source_dir": "plugins/vidrate",
+      "min_port_version": "v0.4.0-alpha.4"
     },
     {
       "id": "vorient",
       "version": "0.1.0",
+      "card_file": "vorient.wlm",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -450,7 +514,8 @@
         "service:z63.menu"
       ],
       "default_state": "disabled",
-      "source_dir": "plugins/vorient"
+      "source_dir": "plugins/vorient",
+      "min_port_version": "v0.4.0-alpha.4"
     }
   ]
 }

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -39,7 +41,7 @@ VALID_README = """# Demo Plugin
 """
 
 
-def write_demo_plugin(base: Path, pid: str = "demo_plug", **overrides) -> Path:
+def write_demo_plugin(base: Path, pid: str = "demo", **overrides) -> Path:
     pdir = base / pid
     (pdir / "src").mkdir(parents=True)
     (pdir / "include").mkdir(parents=True)
@@ -64,6 +66,88 @@ def write_demo_plugin(base: Path, pid: str = "demo_plug", **overrides) -> Path:
 
 
 class RepoSpecTests(unittest.TestCase):
+    def test_reject_invalid_fields_before_build_or_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = [
+                {"switch": {"default": "false"}}, {"switch": {"default": True}},
+                {"menu": {"help_zh": "", "help_en": "Help"}},
+                {"menu": {"help_zh": "好", "help_en": "x" * 29 + "📷"}},
+                {"requires": "service:z63.menu"}, {"sources": None}, {"simd": "false"},
+                {"card_stem": "not_short"}, {"card_stem": "con"}, {"card_stem": "../name"},
+                {"version": "bad"}, {"required": "0x100000000"}, {"optional": 1},
+                {"min_port_version": None}, {"min_port_version": "v0.4.0-alpha.64"},
+            ]
+            for i, fields in enumerate(cases):
+                with self.subTest(fields=fields), self.assertRaises(SystemExit):
+                    bp.validate_manifest(write_demo_plugin(Path(tmp), f"bad{i}", **fields))
+            good = write_demo_plugin(Path(tmp), min_port_version="v0.4.0-beta.9",
+                                     menu={"help_zh": "好", "help_en": "x" * 28 + "📷"})
+            bp.validate_manifest(good)
+
+    def test_stage_only_selected_short_names_and_preserve_existing_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bp, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            pid = "demo_plugin"
+            with self.assertRaises(SystemExit):
+                bp.validate_manifest(write_demo_plugin(root / "missing", pid))
+            write_demo_plugin(root / "plugins", pid, card_stem="demo")
+            payload = bp.generate_release_json(root / "plugins", root / "release.json")
+            self.assertEqual(payload["plugins"][0]["card_file"], "demo.wlm")
+            for name in (pid, "other"):
+                path = root / "build" / name / f"{name}.wlm"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(name.encode())
+            dest = root / "build" / "out"
+            selected = {pid: {"card_stem": "demo"}}
+            bp.stage_plugins(dest, selected)
+            target = dest / "PLUGINS"
+            self.assertEqual([p.name for p in target.iterdir()], ["demo.wlm"])
+            self.assertEqual((target / "demo.wlm").read_bytes(), pid.encode())
+            (target / "notes.txt").touch()
+            bp.stage_plugins(dest, selected)
+            self.assertTrue((target / "notes.txt").exists())
+            (target / "old.WLM").write_bytes(b"keep")
+            with self.assertRaises(SystemExit):
+                bp.stage_plugins(dest, selected)
+            self.assertEqual((target / "old.WLM").read_bytes(), b"keep")
+
+    def test_card_names_must_be_unique(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bp, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            for pid in ("one", "two"):
+                write_demo_plugin(root / "plugins", pid, card_stem="dup")
+                path = root / "build" / pid / f"{pid}.wlm"
+                path.parent.mkdir(parents=True)
+                path.touch()
+            with self.assertRaisesRegex(SystemExit, "duplicate"):
+                bp.generate_release_json(root / "plugins", root / "release.json")
+            with self.assertRaisesRegex(SystemExit, "unique"):
+                bp.stage_plugins(root / "out", {pid: {"card_stem": "dup"} for pid in ("one", "two")})
+
+    def test_explicit_compile_requires_builder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(SystemExit):
+                bp.validate_sdk_dir()
+            os.environ["FENESTRA_SDK_DIR"] = tmp
+            (Path(tmp) / "fenestra_sdk.h").touch()
+            with self.assertRaises(SystemExit):
+                bp.validate_sdk_dir()
+
+    def test_readme_rejects_extra_documents_and_similar_headings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = write_demo_plugin(Path(tmp))
+            manifest = bp.validate_manifest(pdir)
+            extra = pdir / "src" / "other.md"
+            extra.touch()
+            with self.assertRaises(SystemExit):
+                bp.validate_readme(pdir, manifest)
+            extra.unlink()
+            for wrong in (VALID_README.replace("## 维护者", "### 维护者"),
+                          VALID_README.replace("@Ran-ying", "@Ran-ying-other")):
+                (pdir / "README.md").write_text(wrong, encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    bp.validate_readme(pdir, manifest)
+
     def test_valid_plugin_passes_manifest_and_readme(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pdir = write_demo_plugin(Path(tmp))
@@ -169,6 +253,13 @@ class RepoSpecTests(unittest.TestCase):
                 bpdir = write_demo_plugin(Path(tmp), pid=f"bad_{idx}", **bad)
                 with self.assertRaises(SystemExit, msg=f"case {bad} should fail"):
                     bp.validate_manifest(bpdir)
+
+    def test_release_includes_min_port_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_demo_plugin(root / "plugins", min_port_version="v0.4.0-alpha.4")
+            payload = bp.generate_release_json(root / "plugins", root / "release.json")
+            self.assertEqual(payload["plugins"][0]["min_port_version"], "v0.4.0-alpha.4")
 
     def test_min_port_version_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

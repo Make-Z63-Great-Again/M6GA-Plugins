@@ -8,6 +8,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "example_plugin",
+  "card_stem": "example",
   "version": "0.1.0",
   "kind": "portable",
   "target": "portable",
@@ -23,8 +24,8 @@
   "optional": "0x0",
   "feature_id": "org.m6ga.example_plugin",
   "requires": [
-    "card.files",
-    "z63.menu"
+    "service:card.files",
+    "service:z63.menu"
   ],
   "min_port_version": "v0.4.0-alpha.4",
   "provides": [],
@@ -43,7 +44,7 @@
     "title_zh": "示例插件",
     "title_en": "Example plugin",
     "help_zh": "用一句话通俗说明该功能的作用，方便小白按问号键看懂。",
-    "help_en": "Plain one-line help shown on ? key."
+    "help_en": "Show extra menu options."
   }
 }
 ```
@@ -62,7 +63,7 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.2（ABI 3）
+- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.4（ABI 3）
 - 依赖服务：`card.files`、`z63.menu`
 - 冲突插件：无
 - 闪存 / NVM：不写入，仅会话级生效

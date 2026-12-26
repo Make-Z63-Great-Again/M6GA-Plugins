@@ -67,6 +67,7 @@ plugins/<id>/
 | `user_stack_bytes` | 否 | WLM v3 EL0 模块栈字节数，范围 `4096..8388608`，4 KiB 页对齐 |
 | `period_ms` | 否 | 空闲轮询周期建议值（ms），范围 `8..5000` |
 | `budget_ms` | 否 | 单 tick 预算建议值（ms），范围 `10..2000` |
+| `card_stem` | ID 超过 8 位时必填 | FAT32 打包短名，使用 1 到 8 位小写字母、数字、下划线或短横线，以字母或数字开头。超过 8 位的插件 ID 需指定短名。 |
 | `min_port_version` | 否 | 最低兼容 Port 版本（SemVer，如 `"v0.4.0-alpha.4"`）；打包进 `.wlm` 扩展头，旧 Port 拒绝加载并提示所需版本 |
 
 完整可复制模板见 [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)。
@@ -90,7 +91,7 @@ plugins/<id>/
   - `camera.system.language` v1、`camera.display.grid` v1、`camera.photo.wav_shutter` v2、`camera.video.orientation` v1
   - `camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1
   - `camera.ui.theme` v1、`camera.audio.record` v1、`camera.photo.finish` v1、`camera.photo.log` v1
-  - `camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v1、`camera.video.prores` v1
+  - `camera.display.scene` v1、`camera.stabilizer.guide` v1、`camera.video.quality` v2、`camera.video.prores` v1
   - `module.memory` v1（仅 `QUERY` 返回内存池统计；`BORROW` 返回 `FX_CAPABILITY`）
 - **扩展 Port 服务（依赖对齐后的 `M6GA-Fenestra` 扩展 Port）**：
   - `camera.af.subject_overlay`、`camera.ai.model`、`camera.controls.fn3`、`camera.debug.control`、`camera.motion.gyro`
