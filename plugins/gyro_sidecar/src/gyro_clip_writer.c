@@ -15,7 +15,6 @@ enum {
     GW_SAMPLES,
     GW_BATCH,
     GW_CLOSE,
-    GW_REMOVE_FINAL,
     GW_RENAME,
     GW_REMOVE_FAILED,
     GW_RELEASE,
@@ -73,7 +72,6 @@ static void apply_finish(GyroClipWriter *w)
         w->step = GW_CLOSE;
         return;
     case GW_CLOSE:
-    case GW_REMOVE_FINAL:
     case GW_RENAME:
     case GW_REMOVE_FAILED:
         return;
@@ -220,9 +218,6 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
         result = fx_sdk_z63_gyro_file_close(client, api, binding,
                                             FX_Z63_GYRO_HANDLE_ANY);
         break;
-    case GW_REMOVE_FINAL:
-        result = fx_sdk_z63_gyro_file_remove(client, api, binding, w->path);
-        break;
     case GW_RENAME:
         result = fx_sdk_z63_gyro_file_rename(client, api, binding, w->temp,
                                              w->path);
@@ -248,21 +243,23 @@ static void take_clip(GyroClipWriter *w, const FxServiceModule *api,
                       const FxServiceReply *reply)
 {
     FxZ63GyroClip clip;
-    if (!reply->value[0] || reply->bytes != (uint32_t)sizeof(clip)) {
+    if (reply->value[0] != 1u || reply->bytes != (uint32_t)sizeof(clip)) {
         w->retry_at = api->time_ms + GYRO_WRITER_POLL_MS;
         return;
     }
     memcpy(&clip, reply->data, sizeof(clip));
-    clip.path[sizeof(clip.path) - 1u] = '\0';
     begin_clip(w, &clip, reply);
 }
 
 static void take_clip_meta(GyroClipWriter *w, const FxServiceReply *reply)
 {
     FxZ63GyroClipMeta meta;
-    if (reply->value[0] && reply->bytes == (uint32_t)sizeof(meta)) {
+    if (reply->value[0] == 1u && reply->bytes == (uint32_t)sizeof(meta)) {
         memcpy(&meta, reply->data, sizeof(meta));
-        if (meta.version == FX_Z63_GYRO_META_VERSION && meta.id == w->clip) {
+        if (meta.version == FX_Z63_GYRO_META_VERSION && meta.id == w->clip &&
+            !meta.reserved && meta.tick_hz == w->clip_tick_hz && meta.samples == w->clip_samples &&
+            (!meta.fps_num || meta.fps_den) &&
+            (!(meta.scale_flags & FX_Z63_GYRO_SCALE_CALIBRATED) || meta.gscale_ppb)) {
             w->tscale_fs = meta.tscale_fs;
             w->gscale_ppb = meta.gscale_ppb;
             w->sample_rate_hz = meta.sample_rate_hz;
@@ -304,8 +301,14 @@ static void fill_batch(GyroClipWriter *w)
 static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
 {
     uint32_t count = reply->bytes / (uint32_t)sizeof(w->samples[0]);
-    if (count > GYRO_WRITER_READ_SAMPLES)
-        count = GYRO_WRITER_READ_SAMPLES;
+    if (reply->bytes % sizeof(w->samples[0]) || count > GYRO_WRITER_READ_SAMPLES ||
+        reply->value[0] != count || count > w->clip_samples || (!count && w->clip_samples)) {
+        note_result(w, &w->results.write_rc, FX_INTEGRITY);
+        w->failed = 1u;
+        w->step = GW_CLOSE;
+        return;
+    }
+    w->clip_samples -= count;
     w->next_sample = 0u;
     w->sample_count = count;
     if (!count) {
@@ -336,7 +339,7 @@ static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
     case GW_OPEN:
         note_result(w, &w->results.open_rc, result);
         w->failed = 1u;
-        w->step = GW_CLOSE;
+        w->step = GW_RELEASE;
         return;
     case GW_HEADER:
     case GW_SAMPLES:
@@ -346,10 +349,8 @@ static void take_refusal(GyroClipWriter *w, const FxServiceModule *api,
         w->step = GW_CLOSE;
         return;
     case GW_CLOSE:
-        w->step = w->failed ? GW_REMOVE_FAILED : GW_REMOVE_FINAL;
-        return;
-    case GW_REMOVE_FINAL:
-        w->step = GW_RENAME;
+        note_result(w, &w->results.close_rc, result);
+        w->step = GW_REMOVE_FAILED;
         return;
     case GW_RENAME:
         note_result(w, &w->results.commit_rc, result);
@@ -428,10 +429,8 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         return;
     case GW_CLOSE:
         note_result(w, &w->results.close_rc, value);
-        w->step = w->failed || value ? GW_REMOVE_FAILED : GW_REMOVE_FINAL;
-        return;
-    case GW_REMOVE_FINAL:
-        w->step = GW_RENAME;
+        /* Never unlink an existing sidecar before a rename that can fail. */
+        w->step = w->failed || value || !w->rows ? GW_REMOVE_FAILED : GW_RENAME;
         return;
     case GW_RENAME:
         note_result(w, &w->results.commit_rc, value);

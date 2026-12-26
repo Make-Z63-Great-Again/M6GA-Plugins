@@ -9,10 +9,10 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（EL0 Portable 模块）
+- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 底座与服务要求：
-  - 本插件**需要配合提供 `camera.motion.gyro` v1（含 `CLIP_GET` / `CLIP_SAMPLES` / `CLIP_RELEASE` ops 11–13；可选 `CLIP_META` op 14 与 `RATE_CONFIG` op 15）的扩展 Port 使用**。`M6GA-Fenestra` v0.4.0-alpha.3（`99d60bb3`）标准发布底座未内置 `camera.motion.gyro` 服务，在未提供该服务的底座上无法导出动作数据。
+  - 配套 Port 已登记 `camera.motion.gyro` v1。导出仍依赖采集端提供完整片段，实际视频同步效果待真机验证。
   - 若扩展 Port 提供 `CLIP_META`（op 14）或 `CLIP_GET` 附加返回值 `value[1..3]`，插件会动态写入 `gscale_ppb`、`tscale_fs` 并在表头添加 `# fps` / `# sample_rate_hz` / `# scale_flags` 注释行（未校准则标注 `uncalibrated`）；面对不含 op 14 的旧 Port 时自动优雅回退到固定 `gscale,0.001` 原行为。
-  - 编译校验通过 `M6GA-Fenestra` v0.4.0-alpha.3（`99d60bb3`，ABI 3）SDK。
 - 依赖服务：
   - `service:camera.motion.gyro` v1
   - `service:card.files` v1
@@ -22,8 +22,8 @@
 
 ## 功能与使用
 
-- 插件放置：`<启动盘>:\FENESTRA\PLUGINS\gyro_sidecar.wlm`
-- 菜单位置：设定菜单 › 扩展功能 › 系统与调试 › **动作数据导出**（开关，默认关闭；对应 `z63.gate` 开关 `gyro_gcsv`，编号 `5`）。
+- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/gyroside.wlm`。独立构建仍生成 `gyro_sidecar.wlm`。
+- 菜单位置：设定 › 扩展功能 › 视频 › 动作数据导出。默认关闭，使用 `gyro_gcsv` 开关。
 - 导出流程：
   - Port 按录制段分别缓存文件名、起点时间与样本（最多 8 段）。录像结束后插件逐段拉取，先写同目录 `.tmp`，写入头与三轴数据并关闭，再改名为同名 `.gcsv`。
   - 支持 `.mov`（大小写不敏感）及录制临时后缀 `.~OV` / `.~EV` / `.~P4`。
@@ -45,6 +45,7 @@
 
 ### v0.2.1 (2026-12-26)
 
+- 校验输出路径、采样数量和长度，提前结束或关闭失败时不提交文件，不预删已有成品。
 - 对齐 `port_gyro.h` 新增的 `FX_Z63_GYRO_CLIP_META`（op 14）、`FX_Z63_GYRO_RATE_CONFIG`（op 15）、`FxZ63GyroClipMeta`（88 B）、`FxZ63GyroRateConfig`（24 B）与 `CLIP_GET` `value[1..3]`。
 - 新增 `gyro_sidecar_format_header_ex()` / `gyro_sidecar_plan_stop_ex()`，支持动态 `gscale_ppb`（默认回退 `1000000` 即 `0.001`）与 `tscale_fs`（从 `tick_hz` 精确推导），并写出 `# fps` / `# sample_rate_hz` / `# scale_flags` 注释行（未校准则诚实标注 `uncalibrated`）。
 - `GyroClipWriter` 在 `CLIP_GET` 后查询 `CLIP_META`；旧 Port 拒绝 op 14 时自动优雅回退到 `CLIP_GET value[1..3]` 或 `0.001` 原行为。

@@ -26,8 +26,8 @@ static const M6gaMenu2Spec k_m2_spec = {
  *   z63.menu            v1 row registration/show/dispatch
  *   z63.gate            v1 GET/SET/PERSIST
  *
- * A successful z63.gate GET is the APP_READY observation. Card calls and
- * gate persistence are withheld until then. On unload the bindings are closed,
+ * GET reports effective switch state. The Port guards file operations and
+ * gate persistence until APP_READY. On unload the bindings are closed,
  * so the Port rolls back to stock operation; the switch stays as the user set
  * it and is not saved as off.
  */
@@ -340,7 +340,8 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
                     apply_enabled();
                 else
                     gyro.enabled = 0u;
-                gyro.op = GY_OP_OPEN_CARD;
+                gyro.setup_done = 1u;
+                gyro.op = GY_OP_IDLE;
                 return;
             }
             if (observed != gyro.gate_on) {
@@ -731,6 +732,10 @@ static void submit_idle(const FxServiceModule *api)
     }
     int active = gyro_sidecar_tick_allowed(gyro.ready,
                                            gyro.gate_on && gyro.enabled);
+    if (active && !gyro.card_binding) {
+        gyro.op = GY_OP_OPEN_CARD;
+        return;
+    }
     if (active && gyro.card_binding && !gyro.card_checked) {
         gyro.op = GY_OP_CARD_QUERY;
         if (submit_card_query(api) == FX_OK)
@@ -876,7 +881,7 @@ int fenestra_module_entry(const FxModuleServices *sdk)
             return 0;
         if (taken != FX_OK) {
             gyro.client.pending = 0u;
-            return 0;
+            reply = (FxServiceReply){.result = FX_INTEGRITY};
         }
         finish_reply(api, &reply);
         if (gyro.stopping && !gyro.stopped &&

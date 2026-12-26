@@ -88,8 +88,13 @@ int gyro_sidecar_movie_file(const char *path)
     uint32_t length = 0u;
     if (!path)
         return 0;
-    while (path[length] && length < GYRO_SIDECAR_MOVIE_PATH_MAX)
+    while (length < GYRO_SIDECAR_MOVIE_PATH_MAX && path[length]) {
+        if ((path[length] == '/' || path[length] == '\\') && length >= 2u &&
+            path[length - 1u] == '.' && path[length - 2u] == '.' &&
+            (length == 2u || path[length - 3u] == '/' || path[length - 3u] == '\\'))
+            return 0;
         ++length;
+    }
     if (length < 12u || length >= GYRO_SIDECAR_MOVIE_PATH_MAX)
         return 0;
     const char *ext = path + length - 4u;
@@ -519,8 +524,7 @@ gyro_sidecar_stop_plan gyro_sidecar_plan_stop_ex(
     if (!sidecar_path || !sidecar_path[0])
         return plan;
     size_t path_length = 0u;
-    while (sidecar_path[path_length] &&
-           path_length < GYRO_SIDECAR_PATH_MAX)
+    while (path_length < GYRO_SIDECAR_PATH_MAX && sidecar_path[path_length])
         ++path_length;
     if (path_length == 0u || path_length >= GYRO_SIDECAR_PATH_MAX)
         return plan;

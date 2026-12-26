@@ -204,6 +204,10 @@ static void test_policy_paths_and_gcsv_format(void) {
     assert(gyro_sidecar_movie_file("A:\\DCIM\\153_JXCZ\\DSC_3112.MoV"));
     assert(!gyro_sidecar_movie_file("A:\\DCIM\\DSC_3110.mp4"));
     assert(!gyro_sidecar_movie_file("A:\\abcd.mov"));
+    char unterminated[GYRO_SIDECAR_MOVIE_PATH_MAX] = {0};
+    memset(unterminated, 'a', sizeof unterminated);
+    assert(!gyro_sidecar_movie_file(unterminated));
+    assert(!gyro_sidecar_movie_file("A:\\DCIM\\..\\DSC_0012.MOV"));
 
     char sidecar[GYRO_SIDECAR_PATH_MAX];
     char temp[GYRO_SIDECAR_PATH_MAX];
@@ -396,7 +400,22 @@ static void test_clip_writer_full_export(void) {
     };
     memset(&rep, 0, sizeof(rep));
     rep.bytes = sizeof(samples);
+    rep.value[0] = 2u;
     memcpy(rep.data, samples, sizeof(samples));
+    for (int i = 0; i < 3; ++i) {
+        GyroClipWriter bad = w;
+        FxServiceReply malformed = rep;
+        if (i == 0) malformed.bytes--;
+        if (i == 1) malformed.value[0]++;
+        if (i == 2) malformed = (FxServiceReply){0};
+        gyro_writer_reply(&bad, &api, &malformed);
+        assert(bad.failed && bad.last_error && !bad.rows);
+        assert(gyro_writer_submit(&bad, &c, &api, 42u));
+        assert(g_last_op == FX_Z63_GYRO_FILE_CLOSE);
+        gyro_writer_reply(&bad, &api, &(FxServiceReply){0});
+        assert(gyro_writer_submit(&bad, &c, &api, 42u));
+        assert(g_last_op == FX_Z63_GYRO_FILE_REMOVE && strstr(g_last_remove_path, ".tmp"));
+    }
     gyro_writer_reply(&w, &api, &rep);
 
     /* 6. CLIP_SAMPLES returns 0 -> triggers BATCH flush */
@@ -414,15 +433,14 @@ static void test_clip_writer_full_export(void) {
     /* 8. CLOSE */
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
     assert(g_last_op == FX_Z63_GYRO_FILE_CLOSE);
+    GyroClipWriter refused = w;
+    gyro_writer_reply(&refused, &api, &(FxServiceReply){.result=FX_INTERRUPTED});
+    assert(gyro_writer_submit(&refused, &c, &api, 42u));
+    assert(g_last_op == FX_Z63_GYRO_FILE_REMOVE && strstr(g_last_remove_path, ".tmp"));
+    assert(refused.last_error && !refused.clips_done);
     gyro_writer_reply(&w, &api, &rep);
 
-    /* 9. REMOVE_FINAL */
-    assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
-    assert(g_last_op == FX_Z63_GYRO_FILE_REMOVE);
-    assert(strcmp(g_last_remove_path, "A:\\DCIM\\100NCZ_6\\DSC_0001.gcsv") == 0);
-    gyro_writer_reply(&w, &api, &rep);
-
-    /* 10. RENAME */
+    /* Rename directly so a rejected rename cannot destroy the previous file. */
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
     assert(g_last_op == FX_Z63_GYRO_FILE_RENAME);
     assert(strcmp(g_last_rename_from, "A:\\DCIM\\100NCZ_6\\DSC_0001.tmp") == 0);
