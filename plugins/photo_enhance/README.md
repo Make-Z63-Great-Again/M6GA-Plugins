@@ -17,6 +17,8 @@ Nikon Z6III C2.01 照片增强 portable WLM 插件（默认关闭），提供延
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：总开关 `photoenh.gate` 保留于扩展功能「照片功能」（`CAT_PHOTO`）；选项行已迁至 `FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE`（原厂照片拍摄菜单 `43`/`0x2B`）；待配合新 Port 真机回归验收。
+
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/photenh.wlm`。独立构建仍生成 `photo_enhance.wlm`。
 - 菜单位置：设定 -> 扩展功能 -> 照片功能 -> **照片增强**（`cat_photo`，`order: 30`；开启总开关后显示以下两行档位）
   - **延时曝光平滑**（`关 / 低 / 高`）：低、高会打开相机“延时视频”里的曝光平滑，并限制快门、光圈、ISO 每次写入的变化量（高比低更平缓）；不影响间隔拍摄自身的曝光平滑。

@@ -20,6 +20,8 @@
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：自定义 WAV 选择已在原厂「设定菜单 › 相机声音 › 类型」（`0x2f1`/`0x2ef`）；播放方式与状态面板已迁至 `FXH_PLACE_NATIVE_SOUND_ROW`（原厂相机声音菜单 `0x2ef`）；待配合新 Port 真机回归验收。
+
 1. 将 `shutter.wlm` 放入 `<启动盘>:\FENESTRA\PLUGINS\`。
 2. 新建 `<启动盘>:\FENESTRA\SHUTTER_SOUND\`，放入 `.wav` 文件（仓库默认随附 `plugins/shutter/assets/HAJIMI.WAV`）。
    - 插件启动时自动遍历该目录下的所有 `.wav` 文件（最多 13 个，纯 ASCII 文件名），**无需填写任何配置文件**。

@@ -16,6 +16,8 @@
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：低电量防护档位与状态已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_SETUP`（原厂 Setup 菜单 `FX_PORT_SETUP_ID`）；待配合新 Port 真机回归验收。
+
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/batguard.wlm`。独立构建仍生成 `battery_guard.wlm`。
 - 菜单位置：设定 -> 扩展功能 -> 系统与调试 -> **电池防护**（`cat_system`，`order: 40`）
   - **电池防护**：关闭 / `低于10%` / `低于20%` / `低于30%`

@@ -17,6 +17,8 @@
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：构图辅助子页与选择项已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；待配合新 Port 真机回归验收。
+
 - 插件放置：`FENESTRA/PLUGINS/compose.wlm`
 - 菜单位置：设定 -> 扩展功能 -> 视频功能 -> **构图辅助**（`cat_video`，`order: 25`）
   - **显示构图线**：开启 / 关闭（对应 `z63.gate` 开关 `compose`，保存于 `GATE.CFG`）
