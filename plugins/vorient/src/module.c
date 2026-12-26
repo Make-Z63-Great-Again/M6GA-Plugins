@@ -16,20 +16,25 @@
 static uint64_t port;
 static OrientationStatus now = {0u, ORIENTATION_FAILED, POSTURE_UNKNOWN, 0u};
 
-static int ask(uint32_t op, const void *data, uint32_t bytes)
+static FxResult ask(uint32_t op, const void *data, uint32_t bytes)
 {
     const FxServiceReply *r = 0;
     const FxResult e = fxh_call(port, op, data, bytes, &r);
-    if (r && r->bytes >= sizeof now) {
-        for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
-    }
-    return e == FX_OK && r && r->bytes >= sizeof now;
+    if (e != FX_OK) return e;
+    if (!r || r->bytes < sizeof now) return FX_INTEGRITY;
+    for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
+    return FX_OK;
 }
 
 static int set_mode(uint32_t mode)
 {
     const OrientationSet q = {mode, 0u};
-    return ask(ORIENTATION_SET, &q, (uint32_t)sizeof q) && now.direction == mode;
+    const FxResult e = ask(ORIENTATION_SET, &q, (uint32_t)sizeof q);
+    if (e == FX_OK) return now.direction == mode && now.reason == ORIENTATION_READY;
+    /* SET may return no payload. STATUS reports placement, not the writer lease. */
+    if (e == FX_BUSY) now.reason = ORIENTATION_TAKEN;
+    else if (ask(ORIENTATION_STATUS, 0, 0u) != FX_OK) now.reason = ORIENTATION_FAILED;
+    return 0;
 }
 
 static uint32_t saved_mode(void)
@@ -85,7 +90,7 @@ static void body(void)
         const uint32_t p = fxh_presses(0u);
         if (p == seen) {
             const uint32_t was = now.posture;
-            if (ok && mode == ORIENTATION_AUTO && ask(ORIENTATION_STATUS, 0, 0u) && now.posture != was)
+            if (ok && mode == ORIENTATION_AUTO && ask(ORIENTATION_STATUS, 0, 0u) == FX_OK && now.posture != was)
                 show(mode, ok);
             continue;
         }
@@ -94,7 +99,7 @@ static void body(void)
         show(mode, ok);
         fxh_sleep(0u);
         const char c[3] = {(char)('0' + mode), '\r', '\n'};
-        (void)fxh_save("VORIENT.CFG", c, 3u);
+        if (ok && fxh_save("VORIENT.CFG", c, 3u) != 0) fxh_row(1u, "状态: 已生效, 未保存");
     }
 }
 

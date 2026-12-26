@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = PLUGIN_DIR.parents[1]
+SDK_ROOT = Path(os.environ.get("FENESTRA_SDK_DIR") or (REPO_ROOT.parent / "M6GA-Fenestra"))
 
 MOCK_FXHOST_H = r"""
 #ifndef FXHOST_H
@@ -21,7 +23,9 @@ typedef int32_t FxResult;
 #define FX_OK 0
 #define FX_ARGUMENT 1
 #define FX_STATE 2
-#define FX_CAPABILITY 12
+#define FX_BUSY 5
+#define FX_INTEGRITY 10
+#define FX_CAPABILITY 3
 
 typedef struct {
     uint32_t result;
@@ -79,6 +83,7 @@ static int g_has_cfg;
 static char g_cfg_data[16];
 static uint32_t g_cfg_len;
 static int g_save_count;
+static int g_no_write;
 static int g_log_saved;
 static int g_rows_shown;
 static int g_open_ok;
@@ -113,6 +118,7 @@ static void reset_env(void) {
     g_has_cfg = 0;
     g_cfg_len = 0u;
     g_save_count = 0;
+    g_no_write = 0;
     g_log_saved = 0;
     g_rows_shown = 0;
     g_open_ok = 1;
@@ -180,11 +186,9 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data,
         memcpy(&req, data, sizeof(req));
         if (g_set_count < 16u) g_set_calls[g_set_count++] = req.direction;
         if (g_fail_set) {
-            st = (OrientationStatus){g_cur_dir, g_fail_reason, g_cur_posture, 0u};
-            memcpy(g_reply.data, &st, sizeof(st));
-            g_reply.bytes = (uint32_t)sizeof(st);
+            g_reply.bytes = 0u; /* Port returns before writing OrientationStatus. */
             *reply = &g_reply;
-            return FX_STATE;
+            return g_fail_set;
         }
         g_cur_dir = req.direction;
         st = (OrientationStatus){g_cur_dir, ORIENTATION_READY, g_cur_posture, 0u};
@@ -206,6 +210,7 @@ int fxh_load(const char *path, void *buf, uint32_t cap) {
 int fxh_save(const char *path, const void *buf, uint32_t len) {
     assert(strcmp(path, "VORIENT.CFG") == 0);
     assert(len <= sizeof(g_cfg_data));
+    if (g_no_write) return -1;
     memcpy(g_cfg_data, buf, len);
     g_cfg_len = len;
     g_has_cfg = 1;
@@ -266,10 +271,26 @@ int main(void) {
 
     /* 3. ORIENTATION_TAKEN error handling */
     reset_env();
-    g_fail_set = 1;
+    g_fail_set = FX_STATE;
     g_fail_reason = ORIENTATION_TAKEN;
     fenestra_module_entry(&base);
+    assert(g_status_calls == 1u);
     assert(strcmp(g_rows[1], "状态: 已被占用, 未安装") == 0);
+
+    /* A different writer owns SET even while STATUS is READY. */
+    reset_env();
+    g_fail_set = FX_BUSY;
+    g_press_seq[0] = g_press_total = g_sleep_limit = 1u;
+    fenestra_module_entry(&base);
+    assert(g_save_count == 0);
+    assert(strcmp(g_rows[1], "状态: 已被占用, 未安装") == 0);
+
+    reset_env();
+    g_no_write = 1;
+    g_press_seq[0] = g_press_total = g_sleep_limit = 1u;
+    fenestra_module_entry(&base);
+    assert(g_cur_dir == ORIENTATION_AUTO && g_save_count == 0);
+    assert(strcmp(g_rows[1], "状态: 已生效, 未保存") == 0);
 
     /* 4. Missing Port service */
     reset_env();
@@ -295,8 +316,7 @@ class VorientHostTests(unittest.TestCase):
 
     def test_port_orientation_abi_matches_fenestra(self) -> None:
         fenestra_hdr = (
-            REPO_ROOT.parent
-            / "M6GA-Fenestra"
+            SDK_ROOT
             / "src"
             / "platform"
             / "z63_c201"
@@ -305,12 +325,24 @@ class VorientHostTests(unittest.TestCase):
             / "port_orientation.h"
         )
         if not fenestra_hdr.is_file():
-            self.skipTest("sibling M6GA-Fenestra checkout not present")
+            self.skipTest("M6GA-Fenestra orientation header not present")
         local_hdr = PLUGIN_DIR / "include" / "port_orientation.h"
         self.assertEqual(
             local_hdr.read_text(encoding="utf-8"),
             fenestra_hdr.read_text(encoding="utf-8"),
         )
+
+    def test_fxhost_read_only_service(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
+        if not cc or not (SDK_ROOT / "include/fenestra_sdk.h").is_file():
+            self.skipTest("requires a C compiler and Fenestra SDK headers")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "fxhost_read"
+            subprocess.run([
+                cc, "-std=c11", f"-I{SDK_ROOT / 'include'}", f"-I{PLUGIN_DIR / 'include/common'}",
+                f"-I{PLUGIN_DIR / 'src'}", str(PLUGIN_DIR / "tests/fxhost_read.c"), "-o", str(exe),
+            ], check=True)
+            subprocess.run([str(exe)], check=True, timeout=10)
 
     def test_module_behavior_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
