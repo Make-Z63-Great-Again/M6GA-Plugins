@@ -28,6 +28,7 @@ static ProresGradeStatus prores;
 static int ask(uint32_t kind, uint32_t op, const void *data, uint32_t bytes, void *out, uint32_t room)
 {
     const FxServiceReply *r = 0;
+    if (fxh_stopping()) return 0;
     if (!port[kind]) { failed[kind] = FX_CAPABILITY; return 0; }
     const FxResult e = fxh_call(port[kind], op, data, bytes, &r);
     if (e == FX_OK && r && r->bytes == room)
@@ -135,22 +136,36 @@ static void apply(uint32_t kind)
     if (failed[kind] != FX_BUSY) set[kind] = used[kind];
 }
 
-static void load(void)
+/* Only a known missing file or a complete record gives us a safe base for edits. */
+static int load(void)
 {
     char b[8] = {0};
     const int n = fxh_load("VIDRATE.CFG", b, sizeof b);
-    if (n != 2 && !(n == 3 && b[2] == '\n') && !(n == 4 && b[2] == '\r' && b[3] == '\n')) return;
-    for (int i = 0; i < (int)KINDS; ++i)
-        if (b[i] >= '0' && (uint32_t)(b[i] - '0') < limit[i]) set[i] = saved[i] = (uint32_t)(b[i] - '0');
+    if (n == FXH_MISSING) return 1;
+    if (n != 2 && !(n == 3 && b[2] == '\n') && !(n == 4 && b[2] == '\r' && b[3] == '\n')) return 0;
+    for (uint32_t k = 0; k < KINDS; ++k) if ((uint32_t)(b[k] - '0') >= limit[k]) return 0;
+    for (uint32_t k = 0; k < KINDS; ++k) set[k] = saved[k] = (uint32_t)(b[k] - '0');
+    return 1;
 }
-static void save(uint32_t changed)
+
+/* ProRes reports the phase for every format. A missing peer must not consume
+ * the other service's busy retry, or turn an unavailable H.265 status into idle. */
+static int idle_for_write(void)
 {
-    /* Only store applied grades. Leave each pending or refused grade unchanged. */
-    const uint32_t h = (changed & (1u << H265)) && !failed[H265] ? used[H265] : saved[H265];
-    const uint32_t p = (changed & (1u << PRORES)) && !failed[PRORES] ? used[PRORES] : saved[PRORES];
-    if (h == saved[H265] && p == saved[PRORES]) return;
-    const char b[4] = {(char)('0' + h), (char)('0' + p), '\r', '\n'};
-    if (!fxh_save("VIDRATE.CFG", b, sizeof b)) { saved[H265] = h; saved[PRORES] = p; }
+    const uint32_t k = port[PRORES] ? PRORES : H265;
+    const uint32_t previous = failed[k];
+    const int idle = look(k) && !recording(H265) && !recording(PRORES) &&
+                     (k == PRORES || (h265.writable && h265.blocked_by == RWHQ_REASON_NONE));
+    failed[k] = previous;
+    return idle && !fxh_stopping();
+}
+
+static int save(const uint32_t target[KINDS])
+{
+    const char b[4] = {(char)('0' + target[H265]), (char)('0' + target[PRORES]), '\r', '\n'};
+    const int result = fxh_save("VIDRATE.CFG", b, sizeof b);
+    if (!result) for (uint32_t k = 0; k < KINDS; ++k) saved[k] = target[k];
+    return result;
 }
 
 static void show(void)
@@ -195,8 +210,11 @@ static void write_log(void) { (void)fxh_save("VIDRATE.LOG", text, (uint32_t)(end
 
 static void body(void)
 {
-    if (!fxh_wait_ui(180000u)) return;
-    load();
+    if (!fxh_wait_ui(180000u) || fxh_stopping()) return;
+    const int editable = load();
+    if (fxh_stopping()) return;
+    uint32_t target[KINDS] = {saved[H265], saved[PRORES]};
+    int uncertain = 0;
     (void)fxh_open_service(H265_RATE_NAME, H265_RATE_VERSION, &port[H265]);
     (void)fxh_open_service(PRORES_GRADE_NAME, PRORES_GRADE_VERSION, &port[PRORES]);
     end = fxh_put(end, "VIDRATE 0.1.2\r\n"
@@ -204,14 +222,16 @@ static void body(void)
                        "# used=encoder row target (bit/s), row_applied=copy scaled, file bitrate unknown\r\n");
     for (uint32_t k = 0; k < KINDS; ++k) if (set[k]) apply(k); else (void)look(k);
     note();
-    write_log();
     show();
     (void)fxh_rows_show();
-    uint32_t presses[KINDS], logged = 0, turn = 0;
+    uint32_t presses[KINDS], log_due = 0, save_tries = 0, turn = 0;
     for (uint32_t k = 0; k < KINDS; ++k) presses[k] = fxh_presses(k);
     while (!fxh_stopping()) {
-        const uint32_t on = set[H265] || set[PRORES] || used[H265] || used[PRORES] || clearing[H265] || clearing[PRORES];
+        const uint32_t on = set[H265] || set[PRORES] || used[H265] || used[PRORES] ||
+                            clearing[H265] || clearing[PRORES] || save_tries || log_due;
         fxh_sleep(200u);
+        if (fxh_stopping()) break;
+        const uint32_t was = prores.recording, result = h265.row_result, ready = prores.ready;
         uint32_t changed = 0;
         for (uint32_t k = 0; k < KINDS; ++k) {
             const uint32_t p = fxh_presses(k), n = p - presses[k];
@@ -221,11 +241,9 @@ static void body(void)
             apply(k);
             changed |= 1u << k;
         }
-        if (changed) { save(changed); show(); continue; }
-        if (!on || ++turn % 2u) continue;
-        const uint32_t was = prores.recording, result = h265.row_result, ready = prores.ready;
-        int sampled[KINDS];
-        for (uint32_t k = 0; k < KINDS; ++k) {
+        if (!changed && (!on || ++turn % 2u)) continue;
+        int sampled[KINDS] = {0};
+        if (!changed) for (uint32_t k = 0; k < KINDS; ++k) {
             const int pending = failed[k] == FX_BUSY && used[k] != set[k];
             sampled[k] = look(k);
             if (!sampled[k]) {
@@ -240,11 +258,34 @@ static void body(void)
                 else { apply(k); changed |= 1u << k; }
             }
         }
-        if (sampled[H265] && sampled[PRORES]) note();
-        if (changed) save(changed);
+        if (fxh_stopping()) break;
+        if (sampled[H265] && sampled[PRORES]) {
+            if (line_phase && !prores.recording) log_due = 1u;
+            note();
+        }
+        /* Keep confirmed edits across a failed save. A refusal or an automatic
+         * rollback must never replace either preference with stock. */
+        if (editable && changed) {
+            for (uint32_t k = 0; k < KINDS; ++k) {
+                if (!(changed & (1u << k))) continue;
+                if (!failed[k]) {
+                    target[k] = used[k];
+                    save_tries = 2u;
+                } else if (clearing[k] || target[k] != used[k]) target[k] = saved[k];
+            }
+            if (!uncertain && target[H265] == saved[H265] && target[PRORES] == saved[PRORES]) save_tries = 0u;
+        }
+        if (save_tries && idle_for_write()) {
+            const int status = save(target);
+            if (status == FXH_BUSY) --save_tries; /* only a busy OPEN can be retried without another edit */
+            else {
+                save_tries = 0u;
+                uncertain = status != 0; /* a failed write or close may already have changed the file */
+            }
+            if (status && !save_tries) log_due = 0;
+        }
+        if (log_due && !save_tries && idle_for_write()) { log_due = 0; write_log(); }
         if (changed || !sampled[H265] || !sampled[PRORES] || prores.recording != was || h265.row_result != result || prores.ready != ready) show();
-        if (!prores.recording && was) logged = 1;
-        if (logged && !prores.recording) { logged = 0; write_log(); }
     }
 }
 

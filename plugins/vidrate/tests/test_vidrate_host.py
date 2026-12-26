@@ -86,6 +86,7 @@ int fxh_wait_ui(uint32_t max_ms);
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding);
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply);
+enum { FXH_MISSING = -2, FXH_BUSY = -3 };
 int fxh_load(const char *path, void *buf, uint32_t cap);
 int fxh_save(const char *path, const void *buf, uint32_t len);
 void fxh_row(uint32_t row, const char *utf8);
@@ -108,6 +109,9 @@ static int g_has_cfg;
 static char g_cfg_data[32];
 static uint32_t g_cfg_len;
 static int g_save_cfg_count;
+static int g_load_error, g_load_count, g_save_error, g_save_attempts, g_ui_unavailable, g_stop;
+static uint32_t g_stop_at, g_start_rec_at, g_first_save_at;
+static int g_record_after_set, g_busy_status, g_stop_after_set;
 static char g_log_data[4096];
 static uint32_t g_log_len;
 static int g_save_log_count;
@@ -164,6 +168,9 @@ static void reset_env(void) {
     line_take = line_result = 0u;
 
     g_has_cfg = 0;
+    g_load_error = g_load_count = g_save_error = g_save_attempts = g_ui_unavailable = g_stop = 0;
+    g_stop_at = g_start_rec_at = g_first_save_at = 0u;
+    g_record_after_set = g_busy_status = g_stop_after_set = 0;
     memset(g_cfg_data, 0, sizeof(g_cfg_data));
     g_cfg_len = 0u;
     g_save_cfg_count = 0;
@@ -209,14 +216,17 @@ int fxh_entry(const FxModuleServices *base, const FxhConfig *config) {
     return 0;
 }
 
-int fxh_stopping(void) { return g_sleep_count >= g_sleep_limit; }
+int fxh_stopping(void) { return g_stop; }
 
 void fxh_sleep(uint32_t ms) {
+    if (g_sleep_count == g_sleep_limit) { g_stop = 1; return; }
     g_now_ms += ms;
     if (g_sleep_count < g_press_steps) {
         for (uint32_t i = 0; i < 2u; ++i) g_press_now[i] += g_press_step[g_sleep_count][i];
     }
     ++g_sleep_count;
+    if (g_sleep_count == g_stop_at) g_stop = 1;
+    if (g_sleep_count == g_start_rec_at) g_prores_st.recording = 1u;
     if (g_bad_readback == 2 && g_sleep_count == 2u) g_prores_st.ready = 0u;
     if (g_bad_readback == 4 && g_sleep_count == 2u) {
         g_prores_st.recording = 2u;
@@ -235,7 +245,7 @@ void fxh_sleep(uint32_t ms) {
     }
 }
 
-int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return 1; }
+int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return !g_ui_unavailable; }
 
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding) {
     if (strcmp(name, H265_RATE_NAME) == 0) {
@@ -287,6 +297,8 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                 return FX_BUSY;
             }
             ++g_h265_set_calls;
+            if (g_record_after_set) g_prores_st.recording = 1u;
+            if (g_stop_after_set) g_stop = 1;
             g_last_h265_percent = q.percent;
             g_h265_st.percent = q.percent;
             g_h265_st.formats = q.formats;
@@ -320,6 +332,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (binding == 22u) {
         if (operation == PRORES_GRADE_STATUS) {
             assert(bytes == 0u);
+            if (g_busy_status && g_h265_set_calls) { g_busy_status = 0; return FX_BUSY; }
             if (g_bad_readback == 1 && g_prores_set_calls) g_prores_st.active = 0u;
             memcpy(g_reply.data, &g_prores_st, sizeof(g_prores_st));
             g_reply.bytes = (uint32_t)sizeof(g_prores_st);
@@ -354,14 +367,19 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
 
 int fxh_load(const char *path, void *buf, uint32_t cap) {
     assert(strcmp(path, "VIDRATE.CFG") == 0);
-    if (!g_has_cfg) return -1;
+    ++g_load_count;
+    if (g_load_error) return g_load_error;
+    if (!g_has_cfg) return FXH_MISSING;
     uint32_t n = g_cfg_len < cap ? g_cfg_len : cap;
     memcpy(buf, g_cfg_data, n);
     return (int)n;
 }
 
 int fxh_save(const char *path, const void *buf, uint32_t len) {
+    assert(!g_stop && !g_prores_st.recording && g_h265_st.blocked_by != RWHQ_REASON_RECORDING);
     if (strcmp(path, "VIDRATE.CFG") == 0) {
+        if (!g_save_attempts++) g_first_save_at = g_sleep_count;
+        if (g_save_error) { int e = g_save_error; g_save_error = 0; return e; }
         assert(len < sizeof(g_cfg_data));
         memcpy(g_cfg_data, buf, len);
         g_cfg_data[len] = '\0';
@@ -402,13 +420,13 @@ static void test_default_stock_boot(void) {
     assert(g_cfg_seen.rows == 3u);
     assert(g_cfg_seen.status_rows == (1u << 2));
     assert(g_rows_shown == 1);
-    assert(g_save_log_count == 1);
+    assert(!g_save_log_count && !g_log_len && g_load_count == 1);
     assert(g_save_cfg_count == 0);
     assert(strcmp(g_rows[0], "H.265 码率: 100%, 原厂") == 0);
     assert(strcmp(g_rows[1], "ProRes 422: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
-    assert(g_log_len > 0u && strstr(g_log_data, "VIDRATE 0.1.2") != NULL);
-    assert(strstr(g_log_data, "prores 0 ready 1 reason 0\r\n"));
+    assert(strstr(text, "VIDRATE 0.1.2"));
+    assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
 }
 
 static void test_prores_capability_log(void) {
@@ -418,12 +436,12 @@ static void test_prores_capability_log(void) {
     g_prores_st.reason = FX_CAPABILITY;
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_save_log_count == 1 && g_prores_set_calls == 0);
+    assert(!g_save_log_count && g_prores_set_calls == 0);
     assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
-    assert(strstr(g_log_data, "ms=system counter timestamp"));
-    assert(strstr(g_log_data, "ready/reason=ProRes 422 non-HQ support"));
-    assert(strstr(g_log_data, "ms 10687 take 0 phase 0 "));
-    assert(strstr(g_log_data, "prores 0 ready 0 reason 3 (FX_CAPABILITY, HQ only)\r\n"));
+    assert(strstr(text, "ms=system counter timestamp"));
+    assert(strstr(text, "ready/reason=ProRes 422 non-HQ support"));
+    assert(strstr(text, "ms 10687 take 0 phase 0 "));
+    assert(strstr(text, "prores 0 ready 0 reason 3 (FX_CAPABILITY, HQ only)\r\n"));
 }
 
 static void test_press_stale_retry_and_save(void) {
@@ -456,7 +474,8 @@ static void test_busy_defers_until_recording_ends(void) {
     assert(fenestra_module_entry(&base) == 0);
     assert(g_prores_set_calls == 1 && g_last_prores_grade == 2u);
     assert(strcmp(g_cfg_data, "02\r\n") == 0);
-    assert(g_save_log_count == 2);
+    assert(g_save_log_count == 1 && g_log_len && g_first_save_at >= g_end_rec_at);
+    assert(strstr(g_log_data, "take 1 phase 2 ") && strstr(g_log_data, "take 1 phase 0 "));
 }
 
 static void test_rollback_after_lost_confirmation(void) {
@@ -553,7 +572,7 @@ static void test_bad_length_and_refused_changes(void) {
 static void test_cfg_restore_keeps_class_and_missing_port(void) {
     reset_env();
     g_has_cfg = 1;
-    memcpy(g_cfg_data, "19\r\n", 4u); /* '9' invalid -> ProRes stays 0 */
+    memcpy(g_cfg_data, "10\r\n", 4u);
     g_cfg_len = 4u;
     g_h265_st.row_result = RWHQ_ROW_KEEPS_CLASS;
     FxModuleServices base = {1u};
@@ -565,7 +584,7 @@ static void test_cfg_restore_keeps_class_and_missing_port(void) {
     g_open_prores_ok = 0;
     assert(fenestra_module_entry(&base) == 0);
     assert(strcmp(g_rows[2], "状态: 需要新版 Port") == 0);
-    assert(strstr(g_log_data, "prores 0 ready 0 reason 0\r\n"));
+    assert(strstr(text, "prores 0 ready 0 reason 0\r\n"));
 }
 
 static void test_locked_or_unconfirmed_settings(void) {
@@ -584,7 +603,7 @@ static void test_locked_or_unconfirmed_settings(void) {
     assert(!set[H265] && !set[PRORES] && !used[H265] && !used[PRORES]);
     assert(failed[H265] == FX_CAPABILITY && failed[PRORES] == FX_CAPABILITY);
     assert(saved[H265] == 2u && saved[PRORES] == 3u);
-    assert(strstr(g_log_data, "row_applied 0 blocked 1 unverified 10 "));
+    assert(strstr(text, "row_applied 0 blocked 1 unverified 10 "));
 
     reset_env();
     g_h265_st.unverified = 1u << 31;
@@ -642,6 +661,137 @@ static void test_locked_or_unconfirmed_settings(void) {
     assert(!used[H265] && !used[PRORES]);
 }
 
+static void config(const char *bytes) {
+    g_has_cfg = 1;
+    g_cfg_len = (uint32_t)strlen(bytes);
+    memcpy(g_cfg_data, bytes, g_cfg_len);
+}
+
+static void test_config_is_one_record(void) {
+    const char *bad[] = {"19\r\n", "x3", "53\n", "44", "/2", "", "4", "23\r", "23\n\n", "23\r\nx", "23junkjunk"};
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        reset_env();
+        config(bad[i]);
+        body();
+        assert(!g_h265_set_calls && !g_prores_set_calls && !saved[0] && !saved[1]);
+        assert(!g_save_attempts && !g_save_log_count);
+    }
+    const char *eol[] = {"", "\n", "\r\n"};
+    for (unsigned i = 0; i < 3; ++i) for (unsigned h = 0; h < 5; ++h) for (unsigned p = 0; p < 4; ++p) {
+        reset_env();
+        char record[5] = {(char)('0' + h), (char)('0' + p)};
+        strcpy(record + 2, eol[i]);
+        config(record);
+        body();
+        assert(used[H265] == h && saved[H265] == h && used[PRORES] == p && saved[PRORES] == p);
+        assert(!g_save_attempts && !g_save_log_count);
+    }
+    for (int error = 0; error <= 1; ++error) {
+        reset_env();
+        config(error ? "23" : "x3");
+        g_load_error = -error;
+        g_sleep_limit = g_press_steps = 1u;
+        g_press_step[0][0] = 1u;
+        body();
+        assert(used[H265] == 1u && !used[PRORES] && !g_save_attempts);
+    }
+}
+
+static void test_save_failures_and_unavailable_card(void) {
+    reset_env();
+    g_ui_unavailable = 1;
+    body();
+    assert(!g_load_count && !g_save_attempts && !g_save_log_count && !g_rows_shown);
+
+    reset_env();
+    config("13\n");
+    g_prores_st.ready = 0u; /* never replace a locked choice with stock */
+    g_sleep_limit = 8u;
+    g_press_steps = 1u;
+    g_press_step[0][0] = 1u;
+    g_save_error = -1;
+    body();
+    assert(g_save_attempts == 1 && !g_save_cfg_count && !g_save_log_count);
+    assert(saved[H265] == 1u && saved[PRORES] == 3u && used[H265] == 2u && !used[PRORES]);
+
+    reset_env();
+    config("13");
+    g_save_error = -1;
+    g_sleep_limit = g_press_steps = 2u;
+    g_press_step[0][0] = 1u;
+    g_press_step[1][1] = 1u;
+    body();
+    assert(g_save_attempts == 2 && g_save_cfg_count == 1 && !strcmp(g_cfg_data, "20\r\n"));
+
+    reset_env();
+    config("13");
+    g_prores_st.ready = 0u;
+    g_save_error = FXH_BUSY;
+    g_sleep_limit = 6u;
+    g_press_steps = 1u;
+    g_press_step[0][0] = 4u; /* last active choice back to stock, retry still runs */
+    body();
+    assert(g_save_attempts == 2 && g_save_cfg_count == 1 && !strcmp(g_cfg_data, "03\r\n"));
+
+    reset_env();
+    config("10");
+    g_bad_readback = 5; /* permission revoked before the deferred save */
+    g_save_error = FXH_BUSY;
+    g_sleep_limit = 6u;
+    g_press_steps = 1u;
+    g_press_step[0][0] = 1u;
+    body();
+    assert(g_save_attempts == 1 && !used[H265] && !strcmp(g_cfg_data, "10"));
+
+    reset_env();
+    config("00");
+    g_save_error = -1; /* CLOSE could have failed after the new bytes reached the file */
+    g_sleep_limit = g_press_steps = 2u;
+    g_press_step[0][0] = 1u;
+    g_press_step[1][0] = 4u;
+    body();
+    assert(g_save_attempts == 2 && g_save_cfg_count == 1 && !strcmp(g_cfg_data, "00\r\n"));
+
+    reset_env();
+    config("13");
+    g_sleep_limit = g_press_steps = 1u;
+    g_press_step[0][0] = 5u;
+    g_press_step[0][1] = 4u;
+    body();
+    assert(!g_save_attempts && !g_save_log_count && !strcmp(g_cfg_data, "13"));
+}
+
+static void test_deferred_io_and_stop(void) {
+    for (int busy = 0; busy <= 1; ++busy) {
+        reset_env();
+        g_busy_status = busy;
+        g_record_after_set = !busy;
+        g_start_rec_at = 2u;
+        g_end_rec_at = 5u;
+        g_sleep_limit = 8u;
+        g_press_steps = 1u;
+        g_press_step[0][0] = 2u;
+        body();
+        assert(g_h265_set_calls == 1 && g_save_attempts == 1 && g_first_save_at >= g_end_rec_at);
+        assert(!strcmp(g_cfg_data, "20\r\n") && g_save_log_count == 1);
+    }
+    for (int during = 0; during <= 1; ++during) {
+        reset_env();
+        g_stop_after_set = during;
+        g_stop_at = during ? 0u : 1u;
+        g_sleep_limit = g_press_steps = 1u;
+        g_press_step[0][0] = g_press_step[0][1] = 1u;
+        body();
+        assert(g_h265_set_calls == during && !g_prores_set_calls && !g_save_attempts && !g_save_log_count);
+    }
+    reset_env();
+    config("23");
+    g_prores_st.recording = 3u;
+    g_sleep_limit = 4u;
+    body();
+    assert(!g_h265_set_calls && !g_prores_set_calls && !g_save_attempts && !g_save_log_count);
+}
+
 static void test_row_after_preparation(void) {
     reset_env();
     prores.recording = prores.recordings = 1u;
@@ -660,6 +810,9 @@ static void test_row_after_preparation(void) {
 }
 
 int main(void) {
+    test_config_is_one_record();
+    test_save_failures_and_unavailable_card();
+    test_deferred_io_and_stop();
     test_row_after_preparation();
     test_rollback_after_lost_confirmation();
     test_busy_with_missing_peer();
@@ -713,6 +866,21 @@ class VidrateHostTests(unittest.TestCase):
                     fenestra_hdr.read_text(encoding="utf-8"),
                     f"header mismatch: {rel_local}",
                 )
+
+    def test_file_adapter_on_sdk(self) -> None:
+        if not (SDK_ROOT / "include/fenestra_sdk.h").is_file():
+            self.skipTest("Fenestra SDK not available")
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("no host C compiler available")
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "vidrate_files.exe"
+            subprocess.run([
+                cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'src/common'}",
+                f"-I{SDK_ROOT / 'include'}", str(PLUGIN_DIR / "tests/vidrate_files.c"), "-o", str(exe),
+            ], check=True, timeout=60)
+            subprocess.run([exe], check=True, timeout=10)
 
     def test_module_behavior_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
