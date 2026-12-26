@@ -1,0 +1,45 @@
+# 手持辅助（guide）
+
+手持拍摄像素位移连拍和长曝光时的辅助插件，用于 Nikon Z6III（C2.01）。只通过命名服务工作，不含固件地址，不写相机闪存。
+
+## 维护者
+
+- @Ran-ying
+
+## 支持环境与依赖
+
+- 机型 / 固件：Nikon Z6III C2.01
+- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
+- 依赖服务：`service:card.files`（写入）、`service:camera.stabilizer.guide` v1、`service:z63.menu`
+- 冲突插件：无（可与 `compose` 同时使用）
+- 闪存 / NVM：不写入；仅改防抖芯片运行内存参数，关闭或关机时恢复，修改前自动备份原始参数到 `A:\FENESTRA\VRPARn.DAT`
+
+## 功能与使用
+
+- 插件放置：`FENESTRA/PLUGINS/guide.wlm`
+- 菜单位置：设定 -> 扩展功能 -> 拍摄辅助 -> **手持辅助**（`FXH_PLACE_ASSIST`，旧版 Port 自动回退到「照片功能」`FXH_PLACE_PHOTO`）
+  - **开关**：开启 / 关闭（连拍或长曝光期间保持屏幕常亮并显示方框与圆点，指示相对第一张的偏移）
+  - **稳定像素位移**：开启 / 关闭（像素位移时保留机身防抖工作）
+  - **记录**：按 OK 保存最近一次连拍数据到 `A:\FENESTRA\GUIDEn.DAT`
+  - **状态**：显示当前开关状态、提示或上次连拍张数
+- 配置文件与日志：
+  - `A:\FENESTRA\GUIDE.CFG`：两个开关设置，开机约 5 秒后自动应用
+  - `A:\FENESTRA\GUIDE.LOG`：运行日志
+  - `A:\FENESTRA\VRPARn.DAT`：修改前备份的芯片参数
+  - `A:\FENESTRA\GUIDEn.DAT`：手动保存的连拍记录
+- 备注：点的移动量仅在 120 mm 焦距下完成标定，其他焦距比例可能存在偏差；合成工具参考 `z6iii-handheld-pixel-shift`。
+
+## 测试记录
+
+- 宿主机测试：`python -B -m unittest discover -s plugins/guide/tests -v`（通过，3/3：清单/README 与 `FXH_PLACE_ASSIST` 校验、`port_stabilizer_guide.h` ABI 一致性、`guide_motion.c`/`guide_draw.c`/`guide_record.c` 基础测试）
+- 构建校验：`python -B scripts/build_plugin.py guide --compile`（通过，`guide.wlm` 31,016 B，portable EL0，`required=0x370000`）
+- 待真机验证：Nikon Z6III C2.01 像素位移连拍/长曝光亮屏保持、防抖参数备份与恢复、以及 `VRPARn.DAT` / `GUIDEn.DAT` 读写。
+
+## 更新日志
+
+### v0.2.2 (2026-12-26)
+
+- 迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。
+- 同步最新 `fxhost` 公共文件（支持 `FXH_PLACE_ASSIST` 回退 `FXH_PLACE_PHOTO`）与 `include/port_stabilizer_guide.h`。
+- 菜单挂载调整为拍摄辅助（`FXH_PLACE_ASSIST`），旧版 Port 自动回退照片功能。
+- 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。

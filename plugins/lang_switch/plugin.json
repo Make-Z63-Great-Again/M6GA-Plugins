@@ -32,5 +32,9 @@
     "description": "仅在内存中切换菜单语言并解锁 36 种语言选项，不写闪存",
     "default": false,
     "group": "system"
-  }
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "z",
+  "period_ms": 100
 }

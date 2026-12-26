@@ -34,5 +34,8 @@
     "description": "录制开始时锁定机身姿态并在视频头写入带 tx/ty 平移的旋转矩阵，使竖拍视频自动正向显示",
     "default": false,
     "group": "video"
-  }
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "z"
 }

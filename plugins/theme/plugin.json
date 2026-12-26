@@ -1,0 +1,47 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "theme",
+  "version": "0.4.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S",
+    "src/theme_file.c",
+    "src/theme_send.c",
+    "src/zh_font_policy.c",
+    "src/zh_font_send.c"
+  ],
+  "includes": [
+    "include/common",
+    "include"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.theme",
+  "requires": [
+    "service:card.files",
+    "service:camera.ui.theme",
+    "service:camera.assets.font",
+    "service:camera.card.config",
+    "service:z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [
+    "zh_font"
+  ],
+  "switch": {
+    "id": "theme",
+    "name_zh": "显示风格与中文字体",
+    "description": "更换相机界面的图标、配色、字体、布局与背景，并独立开关 FONTS/ZH_CN.HIF 中文字体",
+    "default": false,
+    "group": "system"
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "z"
+}

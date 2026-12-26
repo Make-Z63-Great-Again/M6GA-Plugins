@@ -36,5 +36,8 @@
     "description": "在原厂声音类型菜单中列出 FENESTRA/SHUTTER_SOUND 下的 WAV 自定义快门声，并支持 3 种播放方式",
     "default": false,
     "group": "assist"
-  }
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "z"
 }

@@ -1,0 +1,41 @@
+# 电池防护（battery_guard）
+
+电量低于所选百分比时，阻止 Fenestra 与插件在照片/录像目录新建文件，降低合成写入途中低电断电风险；默认关闭，不影响相机自身拍摄。
+
+## 维护者
+
+- @Ran-ying
+
+## 支持环境与依赖
+
+- 机型 / 固件：Nikon Z6III C2.01
+- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
+- 依赖服务：`service:camera.power.status` v1、`service:camera.card.config` v1、`service:z63.menu`
+- 冲突插件：无
+- 闪存 / NVM：不写入；配置保存于 `A:\FENESTRA\P_BATTERY_GUARD.CFG`
+
+## 功能与使用
+
+- 插件放置：`FENESTRA/PLUGINS/battery_guard.wlm`
+- 菜单位置：设定 -> 扩展功能 -> 系统与调试 -> **电池防护**（`cat_system`，`order: 40`）
+  - **电池防护**：关闭 / `低于10%` / `低于20%` / `低于30%`
+  - **电池电量**：当前百分比、`外接供电` 或 `未知`；停写时追加 `已停写`，配置未写入卡时追加 `未保存`
+- 行为说明：
+  - 停写由 Port 的 `camera.power.status` 执行；插件停用或异常退出时 Port 立即取消阈值。
+  - 相机自身照片/录像、已经开始的文件写入、启动记录和关机流程均不受影响。
+  - 外接供电或无法读取电量时从不触发停写；不显示缺乏可靠依据的 USB 充电状态。
+- 恢复默认：删除 `A:\FENESTRA\P_BATTERY_GUARD.CFG` 即可恢复默认关闭。
+
+## 测试记录
+
+- 宿主机测试：`python -B -m unittest discover -s plugins/battery_guard/tests -v`（通过，3/3：清单/README 校验、`port_power_status.h` ABI 一致性、`battery_guard_policy.c` 阈值/编解码/文案测试）
+- 构建校验：`python -B scripts/build_plugin.py battery_guard --compile`（通过，`battery_guard.wlm` 10,574 B，portable EL0，`required=0x310000`）
+- 待真机验证：Nikon Z6III C2.01 低电量阈值触发停写、外接供电识别与耗尽态保存拦截。
+
+## 更新日志
+
+### v0.1.0 (2026-12-26)
+
+- 迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。
+- 内联自包含 `include/fenestra_z63_sdk.h` 与最新版 `include/port_power_status.h`，移除外部头路径依赖。
+- 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。

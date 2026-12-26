@@ -137,6 +137,39 @@ class RepoSpecTests(unittest.TestCase):
             self.assertEqual(payload["plugins"], [])
             self.assertTrue(out.is_file())
 
+    def test_wlm_v3_stack_and_schedule_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = write_demo_plugin(
+                Path(tmp),
+                pid="stack_ok",
+                native_stack_bytes=32768,
+                user_stack_bytes=16384,
+                period_ms=100,
+                budget_ms=50,
+                optimize="z",
+            )
+            m = bp.validate_manifest(pdir)
+            self.assertEqual(m["native_stack_bytes"], 32768)
+            self.assertEqual(m["user_stack_bytes"], 16384)
+            self.assertEqual(m["period_ms"], 100)
+            self.assertEqual(m["budget_ms"], 50)
+            self.assertEqual(m["optimize"], "z")
+
+            bad_cases = [
+                {"native_stack_bytes": 16384},
+                {"native_stack_bytes": 32769},
+                {"user_stack_bytes": 2048},
+                {"user_stack_bytes": 10000},
+                {"period_ms": 5},
+                {"period_ms": 6000},
+                {"budget_ms": 5},
+                {"optimize": "3"},
+            ]
+            for idx, bad in enumerate(bad_cases):
+                bpdir = write_demo_plugin(Path(tmp), pid=f"bad_{idx}", **bad)
+                with self.assertRaises(SystemExit, msg=f"case {bad} should fail"):
+                    bp.validate_manifest(bpdir)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,120 @@
+"""Host unit tests for the portable opengate plugin."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PLUGIN_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = PLUGIN_DIR.parents[1]
+
+POLICY_TEST_C = r"""
+#include "fenestra_opengate_service.h"
+#include "opengate_config.h"
+#include "opengate_policy.h"
+#include <assert.h>
+#include <stdio.h>
+
+_Static_assert(sizeof(og_policy_config_t) == sizeof(FxZ63OpenGatePolicy),
+               "config and wire policy sizes must match");
+_Static_assert(sizeof(og_policy_config_t) + sizeof(uint32_t) ==
+               sizeof(FxZ63OpenGatePolicySet),
+               "policy set layout must match");
+
+int main(void) {
+    og_policy_config_t cfg;
+    assert(!og_policy_config(NULL));
+    assert(og_policy_config(&cfg));
+    assert(cfg.file_nraw == 6u);
+    assert(cfg.file_h265_8 == 2u && cfg.file_h265_10 == 3u);
+    assert(cfg.frame_map_count == 14u);
+    assert((cfg.rate_praw_6k_mask & (1u << 6)) == 0u);
+    assert((cfg.rate_nraw_6k_mask & (1u << 6)) != 0u);
+    assert(cfg.prores_geom[2][0] == 6060u && cfg.prores_geom[2][2] == 4040u);
+
+    assert(fx_z63_opengate_running_movie(2u, 6u));
+    assert(!fx_z63_opengate_running_movie(1u, 6u));
+    assert(fx_z63_opengate_kind_rule(OG_KIND_6K, 0u, 1u, 0u, 0u) == OG_KIND_6K);
+    assert(fx_z63_opengate_kind_rule(OG_KIND_4K, 1u, 0u, 2u, 8u) == OG_KIND_4K);
+    assert(fx_z63_opengate_kind_rule(OG_KIND_4K, 0u, 0u, 0u, 0u) == OG_KIND_OFF);
+
+    assert(fx_z63_opengate_slots_allow(OG_KIND_6K, 6u, OG_KIND_6K, OG_NRAW_RATE_30));
+    assert(!fx_z63_opengate_slots_allow(OG_KIND_6K, 6u, OG_KIND_4K, OG_NRAW_RATE_30));
+    assert(fx_z63_opengate_slots_allow(OG_KIND_6K, 5u, 3u, 5u));
+    assert(!fx_z63_opengate_slots_allow(OG_KIND_6K, 5u, 3u, 6u));
+    assert(fx_z63_opengate_slots_allow(OG_KIND_4K, 4u, 1u, 3u));
+    assert(!fx_z63_opengate_slots_allow(OG_KIND_4K, 4u, 4u, 1u));
+
+    uint16_t vals[OG_SYNC_WORD_COUNT];
+    for (uint32_t i = 0u; i < OG_SYNC_WORD_COUNT; ++i)
+        vals[i] = og_sync_words[i].stock;
+    assert(fx_z63_opengate_sync(OG_KIND_6K, vals, OG_SYNC_WORD_COUNT));
+    assert(vals[0] == og_sync_words[0].open);
+    assert(vals[6] == og_sync_words[6].open);
+    assert(vals[8] == og_sync_words[8].stock);
+
+    vals[0] = 0xbeefu;
+    assert(!fx_z63_opengate_sync(OG_KIND_6K, vals, OG_SYNC_WORD_COUNT));
+    assert(vals[0] == 0xbeefu);
+    assert(vals[6] == og_sync_words[6].stock);
+
+    printf("OPENGATE HOST TESTS PASS\n");
+    return 0;
+}
+"""
+
+
+class OpengateHostTests(unittest.TestCase):
+    def test_manifest_and_readme_valid(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_plugin as bp
+
+        manifest = bp.validate_manifest(PLUGIN_DIR)
+        bp.validate_readme(PLUGIN_DIR, manifest)
+        self.assertEqual(manifest["id"], "opengate")
+        self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
+        self.assertFalse(manifest["switch"]["default"])
+        for req in manifest["requires"]:
+            self.assertTrue(req.startswith("service:"), req)
+        for inc in manifest.get("includes", []):
+            self.assertNotIn("..", Path(inc).parts)
+        self.assertIsNone(
+            bp.check_pr_paths([
+                "plugins/opengate/plugin.json",
+                "plugins/opengate/src/module.c",
+                "plugins/opengate/README.md",
+            ])
+        )
+
+    def test_policy_and_config_on_host(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("no host C compiler available")
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            driver = tdir / "driver.c"
+            driver.write_text(POLICY_TEST_C, encoding="utf-8")
+            exe = tdir / "opengate_test.exe"
+            comp = subprocess.run(
+                [
+                    cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
+                    f"-I{PLUGIN_DIR / 'include'}",
+                    str(PLUGIN_DIR / "src/opengate_config.c"),
+                    str(PLUGIN_DIR / "src/opengate_policy.c"),
+                    str(driver),
+                    "-o", str(exe),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
+            self.assertIn("OPENGATE HOST TESTS PASS", run.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

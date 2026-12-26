@@ -1,0 +1,266 @@
+#ifndef FENESTRA_Z63_SDK_H
+#define FENESTRA_Z63_SDK_H
+
+/* Self-contained Z6III plugin wire ABI subset aligned with M6GA-Fenestra
+ * v0.4.0-alpha.3 (src/platform/z63_c201/z63_ext_abi.h) and
+ * camera.photo.enhance v2 (dev-all-features-20261224). */
+
+#include <stdint.h>
+#include "fenestra_sdk.h"
+
+/* --- z63.menu v1/v2 --- */
+#define FX_Z63_MENU_BINDING "z63.menu"
+#define FX_Z63_MENU_VERSION 1u
+enum {
+    FX_Z63_MENU_REGISTER = 0u,
+    FX_Z63_MENU_SHOW = 1u,
+    FX_Z63_MENU_UNREGISTER = 2u,
+    FX_Z63_MENU_DISPATCH = 3u
+};
+
+#define FX_Z63_MENU2_VERSION 2u
+#define FX_Z63_MENU2_TEXT_UTF16 24u
+#define FX_Z63_MENU2_HELP_UTF16 48u
+#define FX_Z63_MENU2_OPTION_UTF16 16u
+#define FX_Z63_MENU2_OPTIONS 4u
+#define FX_Z63_MENU2_ID_BYTES 32u
+#define FX_Z63_MENU2_LIST_MAX 65u
+#define FX_Z63_MENU2_LIST_LABEL_UTF16 24u
+#define FX_Z63_MENU2_LIST_CHUNK 12u
+#define FX_Z63_MENU2_LIST_NO_SELECTION UINT32_MAX
+
+enum {
+    FX_Z63_MENU_PLACE_CAT_PHOTO = 1u,
+    FX_Z63_MENU_PLACE_CAT_VIDEO,
+    FX_Z63_MENU_PLACE_CAT_FOCUS,
+    FX_Z63_MENU_PLACE_CAT_SYSTEM,
+    FX_Z63_MENU_PLACE_OWN_PAGE,
+    FX_Z63_MENU_PLACE_NATIVE_SETUP,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_NRAW,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_EXTRA,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_FILE,
+    FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE,
+    FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST,
+    FX_Z63_MENU_PLACE_RETIRED_12,
+    FX_Z63_MENU_PLACE_NATIVE_SOUND_ROW,
+    FX_Z63_MENU_PLACE_NATIVE_PHOTO_IMAGE,
+    FX_Z63_MENU_PLACE_NATIVE_PHOTO_AREA,
+    FX_Z63_MENU_PLACE_NATIVE_PHOTO_TONE,
+    FX_Z63_MENU_PLACE_NATIVE_AF_ROW,
+    FX_Z63_MENU_PLACE_CAT_ASSIST,
+    FX_Z63_MENU_PLACE_CAT_DEBUG,
+    FX_Z63_MENU_PLACE_COUNT
+};
+enum {
+    FX_Z63_MENU2_CONTROL_TOGGLE = 1u,
+    FX_Z63_MENU2_CONTROL_CHOICE,
+    FX_Z63_MENU2_CONTROL_ACTION,
+    FX_Z63_MENU2_CONTROL_STATUS,
+    FX_Z63_MENU2_CONTROL_SUBPAGE,
+    FX_Z63_MENU2_CONTROL_RADIO,
+    FX_Z63_MENU2_CONTROL_LIST
+};
+enum {
+    FX_Z63_MENU2_REGISTER = 0u,
+    FX_Z63_MENU2_UPDATE = 1u,
+    FX_Z63_MENU2_UNREGISTER = 2u,
+    FX_Z63_MENU2_PLACE_INFO = 3u,
+    FX_Z63_MENU2_EVENT = 4u,
+    FX_Z63_MENU2_LIST_SET = 5u,
+    FX_Z63_MENU2_LIST_CLEAR = 6u
+};
+typedef struct {
+    uint32_t handle, total, offset, count, selected, reserved;
+    uint16_t labels[FX_Z63_MENU2_LIST_CHUNK][FX_Z63_MENU2_LIST_LABEL_UTF16];
+} FxZ63Menu2ListChunk;
+typedef struct {
+    uint32_t size, version;
+    char id[FX_Z63_MENU2_ID_BYTES];
+    uint32_t place, control;
+    int32_t order;
+    uint16_t title_zh[FX_Z63_MENU2_TEXT_UTF16], title_en[FX_Z63_MENU2_TEXT_UTF16];
+    uint16_t help_zh[FX_Z63_MENU2_HELP_UTF16], help_en[FX_Z63_MENU2_HELP_UTF16];
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
+    uint32_t option_count, value, visible, enabled, reserved;
+} FxZ63Menu2Row;
+typedef struct {
+    uint32_t handle, value, visible, enabled, reserved;
+    uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
+} FxZ63Menu2Update;
+typedef struct { uint32_t handle, event, value, reserved; } FxZ63Menu2Event;
+_Static_assert(sizeof(FxZ63Menu2Row) == 488u, "Z63 menu2 row ABI");
+_Static_assert(sizeof(FxZ63Menu2Update) == 148u, "Z63 menu2 update ABI");
+_Static_assert(sizeof(FxZ63Menu2Event) == 16u, "Z63 menu2 event ABI");
+_Static_assert(sizeof(FxZ63Menu2ListChunk) == 600u, "Z63 menu2 list chunk ABI");
+_Static_assert(sizeof(FxZ63Menu2Row) <= FX_SERVICE_BYTES, "Z63 menu2 row fits one exchange");
+_Static_assert(sizeof(FxZ63Menu2ListChunk) <= FX_SERVICE_BYTES, "Z63 menu2 list chunk fits one exchange");
+
+static inline FxResult fx_sdk_z63_menu2(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t op, const void *data, uint32_t bytes) {
+    if (op > FX_Z63_MENU2_LIST_CLEAR) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
+                           FX_Z63_MENU2_VERSION * 256u + op, 0u, data, bytes);
+}
+static inline FxResult fx_sdk_z63_menu2_register(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, const FxZ63Menu2Row *row) {
+    if (!row || row->size != (uint32_t)sizeof(*row) || row->version != FX_Z63_MENU2_VERSION)
+        return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c, a, binding, FX_Z63_MENU2_REGISTER, row, (uint32_t)sizeof(*row));
+}
+static inline FxResult fx_sdk_z63_menu2_unregister(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t handle) {
+    const uint32_t request[2] = {handle, 0u};
+    if (!handle) return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c, a, binding, FX_Z63_MENU2_UNREGISTER, request, sizeof(request));
+}
+static inline FxResult fx_sdk_z63_menu2_update(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, const FxZ63Menu2Update *change) {
+    if (!change || change->reserved) return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c, a, binding, FX_Z63_MENU2_UPDATE, change, (uint32_t)sizeof(*change));
+}
+static inline FxResult fx_sdk_z63_menu2_event(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t handle) {
+    const uint32_t request[2] = {handle, 0u};
+    if (!handle) return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c, a, binding, FX_Z63_MENU2_EVENT, request, sizeof(request));
+}
+static inline FxResult fx_sdk_z63_menu2_take_register(FxServiceReply *reply, uint32_t *handle) {
+    if (!reply || !handle) return FX_ARGUMENT;
+    *handle = 0u;
+    if (reply->result != FX_OK) return (FxResult)reply->result;
+    if (!reply->value[0]) return FX_INTEGRITY;
+    *handle = (uint32_t)reply->value[0];
+    return FX_OK;
+}
+static inline FxResult fx_sdk_z63_menu2_take_event(FxServiceReply *reply, FxZ63Menu2Event *out) {
+    if (!reply || !out) return FX_ARGUMENT;
+    if (reply->result != FX_OK) return (FxResult)reply->result;
+    if (reply->bytes != sizeof(*out)) return FX_INTEGRITY;
+    for (uint32_t i = 0u; i < sizeof(*out); ++i) ((uint8_t *)out)[i] = reply->data[i];
+    return FX_OK;
+}
+
+/* --- z63.gate v1 --- */
+#define FX_Z63_GATE_BINDING "z63.gate"
+#define FX_Z63_GATE_VERSION 1u
+enum {
+    FX_Z63_GATE_GET = 0u,
+    FX_Z63_GATE_SET = 1u,
+    FX_Z63_GATE_PERSIST = 2u,
+    FX_Z63_GATE_RESTORE_FACTORY = 3u,
+    FX_Z63_GATE_EVENT_POLL = 4u,
+    FX_Z63_GATE_LOOKUP = 16u
+};
+#define FX_Z63_GATE_EVENT_SETTING 1u
+typedef struct { uint32_t id_code, value; } FxZ63GateRequest;
+typedef struct { uint32_t sequence, kind, key, value; } FxZ63GateEvent;
+_Static_assert(sizeof(FxZ63GateRequest) == 8u, "Z63 gate request ABI");
+_Static_assert(sizeof(FxZ63GateEvent) == 16u, "Z63 gate event ABI");
+
+static inline FxResult fx_sdk_z63_gate_get(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t id_code) {
+    const FxZ63GateRequest request = {id_code, 0u};
+    if (!id_code) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GATE_GET, 0u,
+                           &request, sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gate_set(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t id_code, uint32_t on) {
+    const FxZ63GateRequest request = {id_code, on};
+    if (!id_code || on > 1u) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GATE_SET, 0u,
+                           &request, sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gate_lookup(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, const char *id) {
+    char request[FX_Z63_MENU2_ID_BYTES];
+    if (!id || !id[0]) return FX_ARGUMENT;
+    for (uint32_t i = 0u; i < sizeof(request); ++i) request[i] = 0;
+    for (uint32_t i = 0u; i < sizeof(request); ++i) {
+        request[i] = id[i];
+        if (!id[i]) break;
+        if (i == sizeof(request) - 1u) return FX_ARGUMENT;
+    }
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GATE_LOOKUP, 0u,
+                           request, sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gate_take_lookup(FxServiceReply *reply, uint32_t *id_code) {
+    if (!reply || !id_code) return FX_ARGUMENT;
+    *id_code = 0u;
+    if (reply->result != FX_OK) return (FxResult)reply->result;
+    *id_code = (uint32_t)reply->value[0];
+    return FX_OK;
+}
+static inline FxResult fx_sdk_z63_gate_persist(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding) {
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GATE_PERSIST, 0u, 0, 0u);
+}
+
+/* --- camera.photo.enhance v2 (dev-all-features-20261224) --- */
+#define FX_Z63_PHOTO_ENHANCE_BINDING "camera.photo.enhance"
+#define FX_Z63_PHOTO_ENHANCE_VERSION 2u
+#define FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES 16u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_ALLOWED 1u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_PREIMAGE 2u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_ORDINARY 4u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_BUSY 8u
+#define FX_Z63_PHOTO_ENHANCE_FLAG_READY 16u
+enum {
+    FX_Z63_PHOTO_ENHANCE_STATUS = 0u,
+    FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING = 1u,
+    FX_Z63_PHOTO_ENHANCE_REPORT = 2u,
+    FX_Z63_PHOTO_ENHANCE_CLEAR = 3u,
+    FX_Z63_PHOTO_ENHANCE_CONFIG_READ = 4u,
+    FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE = 5u
+};
+typedef struct { uint32_t level, reserved; } FxZ63PhotoEnhanceRequest;
+typedef struct {
+    uint32_t flags, smoothing_stock, lenr_stock, release_stock;
+} FxZ63PhotoEnhanceStatus;
+typedef struct {
+    uint32_t active, flicker_level, dark_level, flicker_limit_q8,
+             lenr_units_floor, reserved;
+} FxZ63PhotoEnhanceReport;
+_Static_assert(sizeof(FxZ63PhotoEnhanceRequest) == 8u, "Z63 photo enhance request ABI");
+_Static_assert(sizeof(FxZ63PhotoEnhanceStatus) == 16u, "Z63 photo enhance status ABI");
+_Static_assert(sizeof(FxZ63PhotoEnhanceReport) == 24u, "Z63 photo enhance report ABI");
+
+static inline FxResult fx_sdk_z63_photo_enhance_status(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding) {
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
+                           FX_Z63_PHOTO_ENHANCE_STATUS, 0u, 0, 0u);
+}
+static inline FxResult fx_sdk_z63_photo_enhance_write_smoothing(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding, uint32_t stock) {
+    const FxZ63PhotoEnhanceRequest request = {stock, 0u};
+    if (stock > 1u) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
+                           FX_Z63_PHOTO_ENHANCE_WRITE_SMOOTHING, 0u,
+                           &request, sizeof(request));
+}
+static inline FxResult fx_sdk_z63_photo_enhance_report(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding, const FxZ63PhotoEnhanceReport *report) {
+    if (!report) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
+                           FX_Z63_PHOTO_ENHANCE_REPORT, 0u,
+                           report, sizeof(*report));
+}
+static inline FxResult fx_sdk_z63_photo_enhance_clear(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding) {
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
+                           FX_Z63_PHOTO_ENHANCE_CLEAR, 0u, 0, 0u);
+}
+static inline FxResult fx_sdk_z63_photo_enhance_config_read(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding) {
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
+                           FX_Z63_PHOTO_ENHANCE_CONFIG_READ, 0u, 0, 0u);
+}
+static inline FxResult fx_sdk_z63_photo_enhance_config_write(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding, const uint8_t *raw, uint32_t bytes) {
+    if (!raw || bytes != FX_Z63_PHOTO_ENHANCE_CONFIG_BYTES) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding,
+                           FX_Z63_PHOTO_ENHANCE_CONFIG_WRITE, 0u,
+                           raw, bytes);
+}
+
+#endif

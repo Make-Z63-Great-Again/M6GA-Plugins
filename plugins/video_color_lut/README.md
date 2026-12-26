@@ -1,0 +1,51 @@
+# 视频色彩 LUT（video_color_lut）
+
+Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3D LUT 预览/录制与 tone×file 互锁便携 WLM 插件；默认关闭（`switch.default=false`）。不碰固件地址、cave、MMU、NOR 或直接卡 I/O。
+
+## 维护者
+
+- @Ran-ying
+
+## 支持环境与依赖
+
+- 机型 / 固件：Nikon Z6III C2.01
+- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）可完成便携 `.wlm` 编译；业务服务 `camera.video.color` v2、`camera.video.tone` v1、`camera.video.photo_log` v1、`camera.video.log_display` v2 **需配合含对应服务的扩展 Port（`dev-all-features-20261224` 或后续合入 `main`）**
+- 依赖服务：`service:camera.video.color` v2、`service:camera.video.tone` v1、`service:camera.video.photo_log` v1、`service:camera.video.log_display` v2、`service:camera.card.config` v1、`service:z63.file` v1、`service:z63.menu`、`service:z63.gate` v1
+- 冲突插件：无
+- 闪存 / NVM：不写入；配置为 `A:\FENESTRA\LUT.CFG`（FXLUT3 248 B，兼容迁移 FXLUT1/FXLUT2）
+
+## 功能与使用
+
+- 插件放置：`FENESTRA/PLUGINS/video_color_lut.wlm`
+- LUT 文件放置：`FENESTRA/LUTS/`（如 `LUTS\SLOG3\*.cube`、`LUTS\LOG3G10\*.cube`），支持 17/33/65 点 `.cube`（65 点原地降采样到 33 点）。
+- 菜单位置：
+  - 原厂视频色调页（`native_video_tone`，`order: 40`，`videocol.log`）：`N-Log` / `S-Log3` / `Log3G10`（默认 `N-Log`）
+  - 原厂监视器 View Assist 页（`native_monitor_assist`，`videocol.va`）：4 选 1 预览模式
+  - 插件自有子页（`own_page`）：LUT 文件列表、强度、类型、路线与照片联动
+- 注意事项：
+  - 机身菜单字体缺「监」字，菜单文案使用「预览」。
+  - 录制路线曲线按场景亮度排列（`out[i] = LUT(base[i])`）；“预览+录制”时 View Assist 记录仅补颜色。
+  - 自定义 Log 始终使用 tone 2 N-Log 载体，不发送 tone 3。
+  - N-Log 为相机原生设置，已保存的 N-Log LUT 开机自动恢复；S-Log3 / Log3G10 开机后回到 N-Log。
+- 模块划分：
+  - `src/lut3d.c` / `include/vcl_lut3d.h`：`.cube` 解析、tetrahedral 采样、229 点中性轴重采样。
+  - `src/lut_config.c` / `include/vcl_lut_config.h`：FXLUT3 严格编解码、旧版迁移与目录排序。
+  - `src/log_curves.c` / `include/vcl_log_curves.h`：Log3G10 / S-Log3 229 点 Q15 曲线与 View Assist 显示曲线推导。
+  - `src/log_interlock.c` / `include/vcl_log_interlock.h`：tone×file 互锁矩阵与标签选择。
+  - `src/view_assist_policy.c` / `include/vcl_view_assist.h`：View Assist 激活条件与 280 B 记录生成。
+  - `src/menu.c` / `include/vcl_menu.h`：自声明菜单 v2 行与列表构建。
+- 停用与回滚：切回 `N-Log`、禁用插件或 `FX_EVENT_STOP` 时关闭打开文件、恢复色彩事务、清理照片 Log 与 Log 显示缓存。
+
+## 测试记录
+
+- 宿主机测试：`python -B -m unittest discover -s plugins/video_color_lut/tests -v`（通过，5/5：清单/README 校验、`video_color_lut_fixture.c`、`video_color_lut_menu_v2_test.c`、`video_color_lut_module_contract_test.c`、`video_color_lut_startup_resilience_test.c`）
+- 构建校验：`python -B scripts/build_plugin.py video_color_lut --compile`（通过，`video_color_lut.wlm` 70,552 B，portable EL0，`required=0x350000`）
+- 待 Port / 真机验证：需在含 `camera.video.color/tone/photo_log/log_display` 服务的扩展 Port 与 Nikon Z6III C2.01 真机上验证 `DIAG.TXT` 菜单槽位、View Assist 管线顺序、`.cube` 预览与录制链路。
+
+## 更新日志
+
+### v0.1.3 (2026-12-26)
+
+- 迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。
+- 内联自包含 `include/fenestra_z63_sdk.h`，对齐最新版 `z63_ext_abi.h` 与 `origin/dev-all-features-20261224` 全部视频色彩服务 ABI。
+- 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。

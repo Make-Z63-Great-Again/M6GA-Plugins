@@ -1,0 +1,32 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "debug_bridge",
+  "version": "0.3.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/dbg_sha256.c"
+  ],
+  "includes": [
+    "include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.debug_bridge",
+  "requires": [
+    "service:camera.debug.control"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "debug_bridge",
+    "name_zh": "调试桥",
+    "description": "EL0 驻卡 FDBG v2 与卡 FS 业务插件（Port 仅提供精简特权接口，默认关闭，不写 Flash/NVM）",
+    "default": false,
+    "group": "debug"
+  }
+}

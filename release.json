@@ -3,6 +3,153 @@
   "generated_by": "scripts/build_plugin.py --gen-release",
   "plugins": [
     {
+      "id": "af_overlay",
+      "version": "0.2.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:camera.af.subject_overlay"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/af_overlay"
+    },
+    {
+      "id": "ai_model_switch",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.ai.model",
+        "service:camera.plugin.callback"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/ai_model_switch"
+    },
+    {
+      "id": "battery_guard",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.power.status",
+        "service:camera.card.config",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/battery_guard"
+    },
+    {
+      "id": "blacklevel",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.sensor.black_level",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/blacklevel"
+    },
+    {
+      "id": "burst_c40",
+      "version": "0.1.1",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/burst_c40"
+    },
+    {
+      "id": "cfgmenu",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/cfgmenu"
+    },
+    {
+      "id": "compose",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:z63.gate",
+        "service:camera.card.config",
+        "service:camera.display.scene"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/compose"
+    },
+    {
+      "id": "debug_bridge",
+      "version": "0.2.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.debug.control"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/debug_bridge"
+    },
+    {
+      "id": "desqueeze",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/desqueeze"
+    },
+    {
+      "id": "facereg",
+      "version": "0.4.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.af.subjects",
+        "service:camera.af.prefer",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/facereg"
+    },
+    {
+      "id": "fn3",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.plugin.callback",
+        "service:camera.controls.fn3"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/fn3"
+    },
+    {
       "id": "grid_unlock",
       "version": "0.1.0",
       "maintainers": [
@@ -15,6 +162,49 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/grid_unlock"
+    },
+    {
+      "id": "guide",
+      "version": "0.2.2",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.stabilizer.guide",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/guide"
+    },
+    {
+      "id": "gyro_sidecar",
+      "version": "0.2.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.motion.gyro",
+        "service:card.files",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/gyro_sidecar"
+    },
+    {
+      "id": "hlrange",
+      "version": "0.2.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.exposure.highlight",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/hlrange"
     },
     {
       "id": "lang_switch",
@@ -31,6 +221,160 @@
       "source_dir": "plugins/lang_switch"
     },
     {
+      "id": "nlog_nr",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.tone",
+        "service:z63.log_curve",
+        "service:z63.menu",
+        "service:z63.gate",
+        "service:z63.nlog_nr"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/nlog_nr"
+    },
+    {
+      "id": "nraw_tier",
+      "version": "0.3.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.video.codec_nraw",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/nraw_tier"
+    },
+    {
+      "id": "opengate",
+      "version": "0.2.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.opengate",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/opengate"
+    },
+    {
+      "id": "photo_enhance",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.photo.enhance",
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_enhance"
+    },
+    {
+      "id": "photo_look",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.photo.finish",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_look"
+    },
+    {
+      "id": "photo_tools",
+      "version": "0.1.2",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.photo.tools",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_tools"
+    },
+    {
+      "id": "pixel_shift",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.photo.pixel_shift",
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/pixel_shift"
+    },
+    {
+      "id": "r3d_ne",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.video.r3d_ne",
+        "service:camera.card.config",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/r3d_ne"
+    },
+    {
+      "id": "raw_precapture",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.raw.precapture",
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/raw_precapture"
+    },
+    {
+      "id": "recfx",
+      "version": "0.3.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.audio.record",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/recfx"
+    },
+    {
+      "id": "safe_format",
+      "version": "0.1.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/safe_format"
+    },
+    {
       "id": "shutter",
       "version": "0.3.0",
       "maintainers": [
@@ -43,6 +387,56 @@
       ],
       "default_state": "disabled",
       "source_dir": "plugins/shutter"
+    },
+    {
+      "id": "theme",
+      "version": "0.4.0",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.ui.theme",
+        "service:camera.assets.font",
+        "service:camera.card.config",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/theme"
+    },
+    {
+      "id": "video_color_lut",
+      "version": "0.1.3",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.video.color",
+        "service:camera.video.tone",
+        "service:camera.video.photo_log",
+        "service:camera.video.log_display",
+        "service:camera.card.config",
+        "service:z63.file",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/video_color_lut"
+    },
+    {
+      "id": "vidrate",
+      "version": "0.1.1",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.video.quality",
+        "service:camera.video.prores",
+        "service:z63.menu"
+      ],
+      "default_state": "disabled",
+      "source_dir": "plugins/vidrate"
     },
     {
       "id": "vorient",

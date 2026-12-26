@@ -32,5 +32,9 @@
     "description": "会话级覆盖拍照/视频参考线比例（含 2.35:1、1.85:1、4:3、1:1 等），不写闪存",
     "default": false,
     "group": "assist"
-  }
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "z",
+  "period_ms": 100
 }

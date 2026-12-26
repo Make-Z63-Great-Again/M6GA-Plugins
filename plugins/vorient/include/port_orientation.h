@@ -6,6 +6,12 @@
  * picture data is not touched. With OFF, and when the plugin stops, faults or closes the binding, movies get the
  * camera's own matrix again. A movie keeps the direction it had when its header was written.
  *
+ * Sharing model (ABI-compatible with v1): multiple clients may ATTACH concurrently.
+ * ORIENTATION_STATUS is read-only and lock-free for every attached client (never returns FX_BUSY).
+ * ORIENTATION_SET is exclusive to the first client that acquires the writer lease; other attached
+ * clients receive FX_BUSY until the writer calls DETACH, triggers PANIC, or the service stops,
+ * which releases the writer lease and restores ORIENTATION_OFF.
+ *
  * All messages are little endian, without pointers; reserved fields are zero. */
 #ifndef PORT_ORIENTATION_H
 #define PORT_ORIENTATION_H

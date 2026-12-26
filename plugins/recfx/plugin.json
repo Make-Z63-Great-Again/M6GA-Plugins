@@ -1,0 +1,41 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "recfx",
+  "version": "0.3.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S"
+  ],
+  "includes": [
+    "include/common",
+    "include"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.recfx",
+  "requires": [
+    "service:card.files",
+    "service:camera.audio.record",
+    "service:z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [
+    "noise_filter"
+  ],
+  "switch": {
+    "id": "recfx",
+    "name_zh": "录音处理",
+    "description": "录像时选择声道、切低频、加增益与可选底噪陷波",
+    "default": false,
+    "group": "video"
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "z"
+}

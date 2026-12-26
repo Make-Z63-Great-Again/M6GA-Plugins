@@ -1,0 +1,526 @@
+#include "fenestra_sdk.h"
+#include "fenestra_z63_sdk.h"
+#include "af_overlay_menu.h"
+#include "af_overlay_policy.h"
+#include "af_overlay_scene.h"
+#include "af_text.h"
+#include "port_subjects.h"
+#include "port_scene_view.h"
+
+#include <stdint.h>
+
+#define AF_FEATURE_ID 22u
+#define AF_POLL_MS 250u
+#define AF_RETRY_MS 1000u
+#define AF_VIEW_MS 200u
+#define AF_SUBJECTS_MS 100u
+
+enum {
+    OP_NONE = 0u,
+    OP_OPEN_MENU, OP_MENU_REGISTER, OP_MENU_SHOW,
+    OP_OPEN_SERVICE, OP_CONFIGURE, OP_TEXT_HANS, OP_TEXT_HANT,
+    OP_QUERY, OP_NEXT_EVENT, OP_SELECT,
+    /* Optional overlay pipeline: camera.af.subjects + camera.display.scene */
+    OP_OPEN_SUBJECTS, OP_OPEN_SCENE, OP_SCENE_CAPS, OP_SCENE_VIEW,
+    OP_SUBJECTS_LOOK, OP_SCENE_SUBMIT, OP_SCENE_HIDE
+};
+
+static FxSdkClient client;
+static AfOverlayPolicy policy;
+static AfOverlayMenuPlan plan;
+static uint32_t owner, generation, op, setup_step;
+static uint64_t service_binding, menu_binding;
+static uint64_t subjects_binding, scene_binding;
+static uint64_t retry_menu_at, retry_opt_at, next_poll_at, next_view_at, next_subjects_at;
+static uint32_t menu_handle, menu_visible, requested_on, selected_mirror;
+static uint32_t observation_generation, observed_once;
+static uint32_t subjects_tried, subjects_refused;
+static uint32_t scene_tried, scene_able, scene_refused, scene_max_cmds, scene_drawn, view_live;
+static uint32_t status_valid;
+static FxZ63AfStatus last_status;
+static uint16_t layer_w, layer_h;
+static AfOverlayViewArea view_area;
+static Subject subjects_buf[SUBJECTS_MAX];
+static SubjectsLook subjects_look;
+static FxSceneCommand scene_cmds[AF_OVERLAY_DS_COMMANDS];
+
+static void reset_runtime(void)
+{
+    client = (FxSdkClient){0u, 0u};
+    af_overlay_policy_init(&policy);
+    af_overlay_menu_plan(&plan);
+    op = setup_step = menu_handle = menu_visible = requested_on = 0u;
+    selected_mirror = observation_generation = observed_once = 0u;
+    service_binding = menu_binding = subjects_binding = scene_binding = 0u;
+    retry_menu_at = retry_opt_at = next_poll_at = next_view_at = next_subjects_at = 0u;
+    subjects_tried = subjects_refused = 0u;
+    scene_tried = scene_able = scene_refused = scene_max_cmds = scene_drawn = view_live = 0u;
+    status_valid = 0u;
+    layer_w = layer_h = 0u;
+    view_area = (AfOverlayViewArea){0u, 0u, 0u, 0u};
+    last_status = (FxZ63AfStatus){0};
+    subjects_look = (SubjectsLook){0};
+}
+
+static void copy_config(FxZ63AfConfig *out)
+{
+    out->setting_af_area_key = plan.setting_af_area_key;
+    out->setting_subject_key = plan.setting_subject_key;
+    out->stock_page_id = plan.stock_page_id;
+    out->option_page_id = plan.option_page_id;
+    out->row_text_base = plan.row_text_base;
+    out->menu_row_id = plan.menu_row_id;
+}
+
+static int pack_text(uint32_t language, FxZ63FeatureTextBatch *out)
+{
+    uint32_t count = 0u, pos = 0u, i;
+    const AfTextEntry *entries = af_text_entries(language, &count);
+    if (!entries || count != FX_Z63_AF_TEXT_COUNT)
+        return 0;
+    for (i = 0u; i < (uint32_t)sizeof(*out); ++i)
+        ((uint8_t *)out)[i] = 0u;
+    out->first_slot = 0u;
+    out->slot_count = count;
+    out->language = language;
+    for (i = 0u; i < count; ++i) {
+        uint32_t j = 0u;
+        if (entries[i].slot != i)
+            return 0;
+        while (entries[i].text[j]) {
+            if (pos >= FX_Z63_TEXT_WORDS)
+                return 0;
+            out->text[pos++] = entries[i].text[j++];
+        }
+        if (pos >= FX_Z63_TEXT_WORDS || j >= 63u)
+            return 0;
+        out->text[pos++] = 0u;
+    }
+    out->units = pos;
+    return 1;
+}
+
+static uint64_t later_ms(const FxServiceModule *api, uint32_t delta)
+{
+    return api->time_ms > UINT64_MAX - delta ? UINT64_MAX : api->time_ms + delta;
+}
+
+static void schedule_menu(const FxServiceModule *api)
+{
+    menu_binding = menu_handle = menu_visible = 0u;
+    retry_menu_at = later_ms(api, AF_RETRY_MS);
+}
+
+static void schedule_poll(const FxServiceModule *api)
+{
+    next_poll_at = later_ms(api, AF_POLL_MS);
+}
+
+static void schedule_retry(const FxServiceModule *api)
+{
+    next_poll_at = later_ms(api, AF_RETRY_MS);
+}
+
+static int draw_wanted(void)
+{
+    if (!status_valid || !last_status.allowed || !last_status.selected)
+        return 0;
+    if (!policy.gate.master_enabled)
+        return 0;
+    const afcg_reason reason = af_overlay_policy_reason(&policy);
+    if (reason != AFCG_OK && reason != AFCG_EVIDENCE_UNKNOWN)
+        return 0;
+    return subjects_binding && !subjects_refused &&
+           scene_binding && scene_able && !scene_refused;
+}
+
+static void handle_status(const FxServiceModule *api,
+                          const FxServiceReply *reply)
+{
+    if (reply->result != FX_OK ||
+        reply->bytes != (uint32_t)sizeof(FxZ63AfStatus)) {
+        op = OP_NONE;
+        schedule_retry(api);
+        return;
+    }
+    FxZ63AfStatus s;
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(s); ++i)
+        ((uint8_t *)&s)[i] = reply->data[i];
+    last_status = s;
+    status_valid = 1u;
+    if (!s.allowed || !s.selected) {
+        if (selected_mirror || policy.gate.custom_active)
+            af_overlay_policy_selected(&policy, 0, 0);
+        selected_mirror = 0u;
+    } else if (selected_mirror != 1u) {
+        selected_mirror = 1u;
+        af_overlay_policy_selected(&policy, 1, 1u);
+    }
+    if (!observed_once) {
+        observed_once = 1u;
+        observation_generation = s.observation_generation;
+    } else if (observation_generation != s.observation_generation) {
+        observation_generation = s.observation_generation;
+        af_overlay_policy_refresh(&policy, 0);
+    }
+    if (fx_sdk_z63_af_next_event(&client, api, service_binding) == FX_OK)
+        op = OP_NEXT_EVENT;
+    else {
+        op = OP_NONE;
+        schedule_poll(api);
+    }
+}
+
+static void submit_hide(const FxServiceModule *api)
+{
+    if (scene_binding && scene_drawn &&
+        fx_sdk_platform(&client, api, FX_BIND_CALL, scene_binding,
+                        FX_SCENE_HIDE, 0u, 0, 0u) == FX_OK)
+        op = OP_SCENE_HIDE;
+}
+
+static void handle_subjects_reply(const FxServiceModule *api, const FxServiceReply *r)
+{
+    next_subjects_at = later_ms(api, AF_SUBJECTS_MS);
+    if (r->result == FX_EMPTY) {
+        subjects_look.written = 0u;
+        op = OP_NONE;
+        if (scene_drawn) submit_hide(api);
+        return;
+    }
+    if (r->result != FX_OK || r->bytes < (uint32_t)sizeof(SubjectsLook)) {
+        op = OP_NONE;
+        return;
+    }
+    for (uint32_t i = 0u; i < (uint32_t)sizeof(subjects_look); ++i)
+        ((uint8_t *)&subjects_look)[i] = r->data[i];
+    if (subjects_look.written > SUBJECTS_MAX)
+        subjects_look.written = 0u;
+    if (!draw_wanted() || !view_live) {
+        op = OP_NONE;
+        if (scene_drawn) submit_hide(api);
+        return;
+    }
+    const uint32_t max_cmds = scene_max_cmds && scene_max_cmds <= AF_OVERLAY_DS_COMMANDS
+                              ? scene_max_cmds : AF_OVERLAY_DS_COMMANDS;
+    const uint32_t max_rects = max_cmds > 1u ? max_cmds - 1u : 0u;
+    AfOverlayRect rects[AF_OVERLAY_MAX_RECTS];
+    AfOverlayDrawStats stats;
+    const uint32_t n = af_overlay_build_scene(subjects_buf, subjects_look.written,
+                                              subjects_look.width, subjects_look.height,
+                                              subjects_look.af_id, &view_area,
+                                              max_rects, AF_OVERLAY_DS_PIXELS,
+                                              rects, &stats);
+    if (!n) {
+        op = OP_NONE;
+        if (scene_drawn) submit_hide(api);
+        return;
+    }
+    scene_cmds[0] = (FxSceneCommand){FX_SCENE_CLEAR, 0u, 0u, 0u, FX_SCENE_CLEAR_TRANSPARENT, 0u};
+    for (uint32_t i = 0u; i < n; ++i)
+        scene_cmds[i + 1u] = fx_scene_rectangle(rects[i].x, rects[i].y, rects[i].w, rects[i].h, rects[i].rgb);
+    if (fx_sdk_scene_submit_global(&client, api, scene_binding, layer_w, layer_h,
+                                   scene_cmds, n + 1u) == FX_OK)
+        op = OP_SCENE_SUBMIT;
+    else
+        op = OP_NONE;
+}
+
+static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
+{
+    switch (op) {
+    case OP_OPEN_MENU:
+        if (r->result == FX_OK && r->value[0]) {
+            menu_binding = r->value[0];
+            if (fx_sdk_z63_menu_register(&client, api, menu_binding,
+                                          AF_FEATURE_ID) == FX_OK)
+                op = OP_MENU_REGISTER;
+            else {
+                schedule_menu(api);
+                op = OP_NONE;
+            }
+        } else {
+            schedule_menu(api);
+            op = OP_NONE;
+        }
+        break;
+    case OP_MENU_REGISTER:
+        if (r->result == FX_OK && r->value[0]) {
+            menu_handle = (uint32_t)r->value[0];
+            if (fx_sdk_z63_menu_show(&client, api, menu_binding,
+                                     menu_handle, 1u) == FX_OK)
+                op = OP_MENU_SHOW;
+            else {
+                schedule_menu(api);
+                op = OP_NONE;
+            }
+        } else if (r->result == FX_STATE) {
+            retry_menu_at = UINT64_MAX;
+            op = OP_NONE;
+        } else {
+            schedule_menu(api);
+            op = OP_NONE;
+        }
+        break;
+    case OP_MENU_SHOW:
+        if (r->result == FX_OK) {
+            menu_visible = 1u;
+            retry_menu_at = UINT64_MAX;
+        } else {
+            schedule_menu(api);
+        }
+        op = OP_NONE;
+        break;
+    case OP_OPEN_SERVICE:
+        if (r->result == FX_OK && r->value[0]) {
+            service_binding = r->value[0];
+            setup_step = 1u;
+            op = OP_NONE;
+        } else {
+            op = OP_NONE;
+            schedule_retry(api);
+        }
+        break;
+    case OP_CONFIGURE:
+        setup_step = r->result == FX_OK ? 2u : setup_step;
+        op = OP_NONE;
+        if (r->result != FX_OK) schedule_retry(api);
+        break;
+    case OP_TEXT_HANS:
+        setup_step = r->result == FX_OK ? 3u : setup_step;
+        op = OP_NONE;
+        if (r->result != FX_OK) schedule_retry(api);
+        break;
+    case OP_TEXT_HANT:
+        setup_step = r->result == FX_OK ? 4u : setup_step;
+        op = OP_NONE;
+        if (r->result != FX_OK) schedule_retry(api);
+        break;
+    case OP_QUERY:
+        handle_status(api, r);
+        break;
+    case OP_NEXT_EVENT:
+        if (r->result == FX_OK &&
+            r->bytes == (uint32_t)sizeof(FxZ63FeatureEvent)) {
+            FxZ63FeatureEvent event;
+            for (uint32_t i = 0u; i < (uint32_t)sizeof(event); ++i)
+                ((uint8_t *)&event)[i] = r->data[i];
+            if (event.kind == FX_Z63_AF_EVENT_SELECT) {
+                requested_on = event.value & 1u;
+                if (fx_sdk_z63_af_select(&client, api, service_binding,
+                                         requested_on) == FX_OK) {
+                    op = OP_SELECT;
+                    break;
+                }
+            } else if (event.kind == FX_Z63_AF_EVENT_RESET) {
+                af_overlay_policy_rollback(&policy);
+                selected_mirror = 0u;
+                last_status.selected = 0u;
+            }
+        }
+        op = OP_NONE;
+        schedule_poll(api);
+        break;
+    case OP_SELECT:
+        if (r->result == FX_OK && r->value[0]) {
+            selected_mirror = requested_on;
+            last_status.selected = requested_on;
+            af_overlay_policy_selected(&policy, 1, requested_on);
+        }
+        op = OP_NONE;
+        schedule_poll(api);
+        break;
+    case OP_OPEN_SUBJECTS:
+        subjects_tried = 1u;
+        if (r->result == FX_OK && r->value[0]) {
+            subjects_binding = r->value[0];
+        } else if (r->result == FX_CAPABILITY || r->result == FX_ARGUMENT) {
+            subjects_refused = 1u;   /* optional: degrade gracefully to gate/status mode */
+        } else {
+            subjects_tried = 0u;
+            retry_opt_at = later_ms(api, AF_RETRY_MS);
+        }
+        op = OP_NONE;
+        break;
+    case OP_OPEN_SCENE:
+        scene_tried = 1u;
+        if (r->result == FX_OK && r->value[0]) {
+            scene_binding = r->value[0];
+        } else if (r->result == FX_CAPABILITY || r->result == FX_ARGUMENT) {
+            scene_refused = 1u;      /* optional: degrade gracefully to gate/status mode */
+        } else {
+            scene_tried = 0u;
+            retry_opt_at = later_ms(api, AF_RETRY_MS);
+        }
+        op = OP_NONE;
+        break;
+    case OP_SCENE_CAPS: {
+        const uint32_t need = FX_SCENE_CAP_GLOBAL | FX_SCENE_CAP_ALPHA | FX_SCENE_CAP_VIEW;
+        FxSceneInfo info;
+        op = OP_NONE;
+        if (r->result != FX_OK || r->bytes != (uint32_t)sizeof(info)) {
+            scene_refused = 1u;
+            break;
+        }
+        for (uint32_t i = 0u; i < (uint32_t)sizeof(info); ++i)
+            ((uint8_t *)&info)[i] = r->data[i];
+        scene_able = (info.capabilities & need) == need && info.max_commands >= 5u;
+        if (scene_able) {
+            scene_max_cmds = info.max_commands < AF_OVERLAY_DS_COMMANDS
+                             ? info.max_commands : AF_OVERLAY_DS_COMMANDS;
+        } else {
+            scene_refused = 1u;
+        }
+        break;
+    }
+    case OP_SCENE_VIEW: {
+        FxSceneView v;
+        next_view_at = later_ms(api, AF_VIEW_MS);
+        op = OP_NONE;
+        if (fx_sdk_scene_take_view(r, &v) != FX_OK) {
+            view_live = 0u;
+            scene_drawn = 0u;
+            break;
+        }
+        view_live = (v.flags & FX_SCENE_VIEW_LIVE) != 0u;
+        if (view_live) {
+            layer_w = v.width;
+            layer_h = v.height;
+            view_area = (AfOverlayViewArea){v.x, v.y, v.w, v.h};
+        } else if (scene_drawn) {
+            submit_hide(api);
+        }
+        break;
+    }
+    case OP_SUBJECTS_LOOK:
+        handle_subjects_reply(api, r);
+        break;
+    case OP_SCENE_SUBMIT:
+        op = OP_NONE;
+        if (r->result == FX_OK) scene_drawn = 1u;
+        else { view_live = 0u; next_view_at = later_ms(api, AF_VIEW_MS); }
+        break;
+    case OP_SCENE_HIDE:
+        op = OP_NONE;
+        scene_drawn = 0u;
+        break;
+    default:
+        op = OP_NONE;
+        break;
+    }
+}
+
+static void submit_next(const FxServiceModule *api)
+{
+    if (!service_binding) {
+        if (fx_sdk_open(&client, api, FX_Z63_AF_OVERLAY_BINDING,
+                        FX_Z63_AF_OVERLAY_VERSION) == FX_OK)
+            op = OP_OPEN_SERVICE;
+        return;
+    }
+    if (setup_step == 1u) {
+        FxZ63AfConfig config;
+        copy_config(&config);
+        if (fx_sdk_z63_af_configure(&client, api, service_binding,
+                                    &config) == FX_OK)
+            op = OP_CONFIGURE;
+        return;
+    }
+    if (setup_step == 2u || setup_step == 3u) {
+        FxZ63FeatureTextBatch batch;
+        const uint32_t language = setup_step == 2u ? 0u : 1u;
+        if (pack_text(language, &batch) &&
+            fx_sdk_z63_af_text(&client, api, service_binding,
+                               &batch) == FX_OK)
+            op = setup_step == 2u ? OP_TEXT_HANS : OP_TEXT_HANT;
+        return;
+    }
+    if (op != OP_NONE)
+        return;
+
+    const uint64_t now = api->time_ms;
+    if (now >= next_poll_at) {
+        if (fx_sdk_z63_af_status(&client, api, service_binding) == FX_OK)
+            op = OP_QUERY;
+        return;
+    }
+    if (!menu_binding && retry_menu_at != UINT64_MAX && now >= retry_menu_at) {
+        if (fx_sdk_open(&client, api, FX_Z63_MENU_BINDING,
+                        FX_Z63_MENU_VERSION) == FX_OK)
+            op = OP_OPEN_MENU;
+        return;
+    }
+    /* Probe optional camera.af.subjects and camera.display.scene after core setup. */
+    if (!subjects_binding && !subjects_refused && !subjects_tried && now >= retry_opt_at) {
+        if (fx_sdk_open(&client, api, SUBJECTS_NAME, SUBJECTS_VERSION) == FX_OK)
+            op = OP_OPEN_SUBJECTS;
+        return;
+    }
+    if (!scene_binding && !scene_refused && !scene_tried && now >= retry_opt_at) {
+        if (fx_sdk_open(&client, api, "camera.display.scene", 1u) == FX_OK)
+            op = OP_OPEN_SCENE;
+        return;
+    }
+    if (scene_binding && !scene_able && !scene_refused) {
+        if (fx_sdk_platform(&client, api, FX_BIND_CALL, scene_binding,
+                            FX_SCENE_QUERY, 0u, 0, 0u) == FX_OK)
+            op = OP_SCENE_CAPS;
+        return;
+    }
+    const int wanted = draw_wanted();
+    if (!wanted) {
+        if (scene_drawn) submit_hide(api);
+        return;
+    }
+    if (now >= next_view_at) {
+        if (fx_sdk_scene_view(&client, api, scene_binding) == FX_OK)
+            op = OP_SCENE_VIEW;
+        return;
+    }
+    if (view_live && now >= next_subjects_at) {
+        const SubjectsBuffer q = {(uintptr_t)subjects_buf, (uint32_t)sizeof(subjects_buf), 0u};
+        if (fx_sdk_platform(&client, api, FX_BIND_CALL, subjects_binding,
+                            SUBJECTS_LOOK, 0u, &q, (uint32_t)sizeof(q)) == FX_OK)
+            op = OP_SUBJECTS_LOOK;
+    }
+}
+
+int fenestra_module_entry(const FxModuleServices *base)
+{
+    const FxServiceModule *api = (const FxServiceModule *)base;
+    if (!base || base->abi != FX_ABI ||
+        base->bytes < (uint32_t)sizeof(FxServiceModule) ||
+        api->service_abi != FX_SERVICE_ABI || !api->exchange)
+        return FX_ARGUMENT;
+    const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
+    if ((api->capabilities & required) != required)
+        return FX_CAPABILITY;
+    if (api->owner != owner || api->generation != generation) {
+        owner = api->owner;
+        generation = api->generation;
+        reset_runtime();
+    }
+    if (api->event == FX_EVENT_STOP) {
+        af_overlay_policy_rollback(&policy);
+        if (!client.pending && service_binding &&
+            fx_sdk_z63_af_rollback(&client, api, service_binding) == FX_OK)
+            op = OP_NONE;
+        return 0;
+    }
+    if (client.pending) {
+        FxServiceReply reply;
+        const FxResult taken = fx_sdk_take(&client, api, &reply);
+        if (taken == FX_BUSY)
+            return 0;
+        if (taken != FX_OK) {
+            client.pending = 0u;
+            op = OP_NONE;
+            schedule_retry(api);
+            return 0;
+        }
+        handle_reply(api, &reply);
+        return 0;
+    }
+    submit_next(api);
+    return 0;
+}

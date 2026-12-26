@@ -1,0 +1,165 @@
+/* r3d_ne against stand-ins for the camera, menu and card services: the choice
+ * is written to the plugin's own record and used again at the next start. */
+#include "menu2_fake_host.h"
+#include "r3d_ne_policy.h"
+
+#include <stdio.h>
+
+#define R3D_BINDING UINT64_C(0x2222)
+#define CONFIG_BINDING UINT64_C(0x3333)
+#define FILES_BINDING UINT64_C(0x4444)
+#define PROBE_BINDING UINT64_C(0x6666)
+#define ROW "r3d_ne.mode"
+
+int fenestra_module_entry(const FxModuleServices *base);
+
+static FxServiceModule api;
+static FxServiceExchange exchange;
+static FakeMenu menu;
+static r3d_ne_status_t camera = {1u, 1u, 0u, 3u, 0u, 0u};
+static uint8_t card[FX_Z63_CARD_CONFIG_RECORD_BYTES];
+static uint32_t app_ready, card_busy, saves, early_calls, sets;
+static unsigned checks, failures;
+
+#define CHECK(expr)                                                       \
+    do {                                                                  \
+        ++checks;                                                         \
+        if (!(expr)) {                                                    \
+            ++failures;                                                   \
+            printf("FAIL line %u: %s\n", (unsigned)__LINE__, #expr);      \
+        }                                                                 \
+    } while (0)
+
+static void config_call(const FxServiceRequest *q, FxServiceReply *a) {
+    FxZ63CardConfigRecord record;
+    if (!app_ready) ++early_calls;
+    if (card_busy) {
+        a->result = (uint32_t)FX_BUSY;
+        return;
+    }
+    if (q->bytes != sizeof(record)) return;
+    memcpy(&record, q->data, sizeof(record));
+    if (record.path != FX_Z63_CARD_CONFIG_PATH_PLUGIN) return;
+    if (q->arg[2] == FX_Z63_CARD_CONFIG_WRITE) {
+        if (record.bytes != sizeof(card)) return;
+        memcpy(card, record.record, sizeof(card));
+        ++saves;
+    }
+    memcpy(record.record, card, sizeof(card));
+    record.bytes = (uint32_t)sizeof(card);
+    memcpy(a->data, &record, sizeof(record));
+    a->bytes = (uint32_t)sizeof(record);
+    a->result = (uint32_t)FX_OK;
+}
+
+/* card.files as the Port offers it to plugins: files open for reading only. */
+static void files_call(const FxServiceRequest *q, FxServiceReply *a) {
+    FxFileRequest file;
+    memcpy(&file, q->data, sizeof(file));
+    a->result = q->arg[2] == FX_FILE_OPEN && file.mode == FX_FILE_READ_ONLY
+        ? (uint32_t)FX_EMPTY : (uint32_t)FX_ARGUMENT;
+}
+
+static void answer(void) {
+    const FxServiceRequest *q = &exchange.request;
+    FxServiceReply a;
+    if (q->sequence == exchange.reply.sequence) return;
+    memset(&a, 0, sizeof(a));
+    a.sequence = q->sequence;
+    a.result = (uint32_t)FX_ARGUMENT;
+    if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_OPEN) {
+        const char *name = (const char *)q->data;
+        a.result = (uint32_t)FX_OK;
+        a.value[1] = FX_BIND_DEVICE;
+        a.value[2] = FX_CALL_DEVICE;
+        if (strcmp(name, FX_Z63_MENU_BINDING) == 0) {
+            a.value[0] = FAKE_MENU_BINDING;
+        } else if (strcmp(name, R3D_NE_BINDING) == 0) {
+            a.value[0] = R3D_BINDING;
+        } else if (!app_ready) {
+            a.result = (uint32_t)FX_INTERRUPTED;
+        } else if (strcmp(name, FX_Z63_CARD_CONFIG_BINDING) == 0) {
+            a.value[0] = CONFIG_BINDING;
+        } else if (strcmp(name, "card.files") == 0) {
+            a.value[0] = FILES_BINDING;
+        } else if (strcmp(name, "z63.file") == 0) {
+            a.value[0] = PROBE_BINDING;
+        } else {
+            a.result = (uint32_t)FX_CAPABILITY;
+        }
+    } else if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_CLOSE) {
+        a.result = (uint32_t)FX_OK;
+    } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FAKE_MENU_BINDING) {
+        fake_menu_call(&menu, q, &a);
+    } else if (q->operation == FX_S_PLATFORM && q->arg[1] == CONFIG_BINDING) {
+        config_call(q, &a);
+    } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FILES_BINDING) {
+        files_call(q, &a);
+    } else if (q->operation == FX_S_PLATFORM && q->arg[1] == R3D_BINDING) {
+        a.result = (uint32_t)FX_OK;
+        if (q->arg[2] != R3D_NE_SERVICE_STATUS) {
+            camera.enabled = q->arg[2] == R3D_NE_SERVICE_SET ? 1u : 0u;
+            ++camera.revision;
+            ++sets;
+        }
+        memcpy(a.data, &camera, sizeof(camera));
+        a.bytes = (uint32_t)sizeof(camera);
+    }
+    exchange.reply = a;
+}
+
+static void run(uint32_t ms) {
+    for (uint32_t i = 0u; i < ms; i += 10u) {
+        CHECK(fenestra_module_entry(&api.base) == 0);
+        answer();
+        api.time_ms += 10u;
+    }
+}
+
+static int saved(uint32_t want) {
+    uint32_t value = 9u, unused = 0u;
+    return r3d_ne_config_decode(card, &value, &unused) && value == want;
+}
+
+int main(void) {
+    api.base.abi = FX_ABI;
+    api.base.bytes = (uint32_t)sizeof(api);
+    api.service_abi = FX_SERVICE_ABI;
+    api.exchange = &exchange;
+    api.time_ms = 1000u;
+    api.capabilities = FX_SDK_QUERY | FX_SDK_FILES | FX_SDK_MENU | FX_SDK_BINDING;
+
+    /* The last session left it on. Nothing touches the card before the camera
+     * is ready, and a busy card is read later. */
+    r3d_ne_config_encode(1u, 0u, card);
+    run(3000u);
+    CHECK(early_calls == 0u && camera.enabled == 0u);
+    app_ready = card_busy = 1u;
+    run(3000u);
+    CHECK(camera.enabled == 0u);
+    card_busy = 0u;
+    run(3000u);
+    CHECK(camera.enabled == 1u && saves == 0u);
+
+    /* A choice in the menu is applied and saved. */
+    CHECK(fake_menu_press(&menu, ROW, 0u));
+    run(2000u);
+    CHECK(camera.enabled == 0u && saves == 1u && saved(0u));
+
+    /* While the card is busy the save waits and keeps the last choice. */
+    card_busy = 1u;
+    CHECK(fake_menu_press(&menu, ROW, 1u));
+    run(3000u);
+    CHECK(camera.enabled == 1u && saves == 1u);
+    CHECK(fake_menu_press(&menu, ROW, 0u));
+    run(3000u);
+    CHECK(fake_menu_press(&menu, ROW, 1u));
+    run(3000u);
+    card_busy = 0u;
+    run(3000u);
+    CHECK(camera.enabled == 1u && saves == 2u && saved(1u));
+
+    printf("%s r3d_ne module: %u checks, %u failures\n",
+           failures ? "FAIL" : "PASS", checks, failures);
+    return failures ? 1 : 0;
+}

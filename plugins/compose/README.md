@@ -1,0 +1,58 @@
+# 构图辅助（compose）
+
+在实时显示上叠加画幅框线和中心准星的 portable WLM 插件，默认关闭。仅通过命名服务工作，不含固件地址，不写相机闪存。
+
+## 维护者
+
+- @Ran-ying
+
+## 支持环境与依赖
+
+- 机型 / 固件：Nikon Z6III C2.01
+- 底座：`M6GA-Fenestra` v0.4.0-alpha.3（ABI 3，`99d60bb3`）
+- 依赖服务：`service:z63.menu`、`service:z63.gate`、`service:camera.card.config`、`service:camera.display.scene` v1（需含 `FX_SCENE_CAP_VIEW`）
+- 可选服务：`camera.video.orientation` v1（只读查询 `ORIENTATION_STATUS` 获取机身姿态，未写入 `requires`；缺失或被其他插件占用时自动降级为手动框线）
+- 冲突插件：无
+- 闪存 / NVM：不写入，仅保存配置到存储卡 `A:\FENESTRA\P_COMPOSE.CFG`（16 字节记录，向后兼容旧版 v1 格式）
+
+## 功能与使用
+
+- 插件放置：`FENESTRA/PLUGINS/compose.wlm`
+- 菜单位置：设定 -> 扩展功能 -> 视频功能 -> **构图辅助**（`cat_video`，`order: 25`）
+  - **显示构图线**：开启 / 关闭（对应 `z63.gate` 开关 `compose`，保存于 `GATE.CFG`）
+  - **框线**：关闭 / `2.39:1` / `1.85:1` / `4:3` / `1:1` / `9:16`，默认 `2.39:1`
+  - **中心准星**：开启 / 关闭，默认开启
+  - **自动竖屏**：开启 / 关闭，默认关闭
+- 行为说明：
+  - Port 每 200 ms 上报当前画面在 OSD 层的位置（`FX_SCENE_VIEW`）；照片 3:2 为 1024×682，视频 16:9 为第 54～630 行，区域变化时自动重算。
+  - 手动模式下，线画在居中画幅框外侧（白 2 px + 外侧黑 2 px），仅在实时显示时提交。
+  - 开启**自动竖屏**后，每 500 ms 只读查询 `camera.video.orientation` 的实时姿态（`ORIENTATION_STATUS`，从不调用 `ORIENTATION_SET`）：
+    - 当姿态为 `CCW90` / `CW90` 时，自动切换为竖屏安全框（`9:16` 主框 + 居中内嵌 `4:5` 参考线），并在画面对应旋转边沿绘制简洁的方向锁定细色条（`CCW90` 左边 / `CW90` 右边，橙色 4 px + 黑边 2 px）。
+    - 机身回正（`LEVEL`）或姿态未知/倒置时自动恢复用户所选横屏框线并隐藏锁定色条。
+    - 全部绘制矩形严格控制在 `display_scene` 的 `DS_COMMANDS=32` / `DS_PIXELS=32768` 预算内（竖屏安全框 + 内框 + 锁定色条 + 中心准星共 14 个矩形 / 15 条命令；照片 1024×682 约 12,440 像素，视频 1024×576 约 10,596 像素）。
+    - 若旧版 Port 缺少 `camera.video.orientation` 或服务正被 `vorient` 占用，插件不报错、不阻塞，自动降级为手动框线。
+    - 关闭**自动竖屏**或关闭**显示构图线**时会释放可选服务句柄并恢复手动框线。
+  - 配置记录维持 16 字节（`CMPS` 头 + 版本 + FNV-1a 校验）：新版写入 v2（含 `auto_vertical`），读取时向后兼容旧版 v1 记录（保留 `frame` / `cross`，`auto_vertical` 默认关闭）。
+  - 仅作为监看辅助，不写入或裁切照片/视频文件；录像中写卡被拒绝时会自动重试。
+- 停用与回滚：关闭开关，或将 `compose.wlm` 改名为 `compose.wlm.disabled`。
+
+## 测试记录
+
+- 宿主机测试：`python -B -m unittest discover -s plugins/compose/tests -v`（待统一验证运行；覆盖清单/README、`port_scene_view.h` 与 `port_orientation.h` ABI 一致性、自动竖屏 9:16+4:5 切换/锁定边条/回正恢复、`DS_COMMANDS`/`DS_PIXELS` 预算、v1/v2 配置兼容与中文字库缺字校验）
+- 构建校验：`python -B scripts/build_plugin.py compose --compile`（待统一验证运行）
+- 待真机验证：Nikon Z6III C2.01 电子取景器（EVF）、视频模式及录像过程中构图线显示、区域切换与竖拍姿态联动。
+
+## 更新日志
+
+### 未发布（竖屏 9:16 与姿态联动升级）
+
+- 内联同步最新版 `include/port_orientation.h`，以可选只读服务方式接入 `camera.video.orientation` v1（不加入 `requires`，缺失或被占用时自动降级）。
+- `compose_policy.{h,c}` 与 `src/module.c` 新增「自动竖屏」开关（默认关闭）：`CCW90` / `CW90` 竖拍时自动切换 `9:16` 主框 + `4:5` 内框参考线并绘制边沿方向锁定细色条，回正后恢复用户所选横屏框线；严格受 `DS_COMMANDS=32` / `DS_PIXELS=32768` 预算约束。
+- 升级 `P_COMPOSE.CFG` 为 v2（仍为 16 字节），完全向后兼容旧版 v1 配置记录。
+- 扩充 `tests/test_compose_host.py`，补充自动竖屏切换、回正恢复、预算检查、旧配置兼容与字库校验。
+
+### v0.1.0 (2026-12-26)
+
+- 迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。
+- 内联自包含 `include/fenestra_z63_sdk.h` 与最新版 `include/port_scene_view.h`，移除外部头路径依赖。
+- 服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。

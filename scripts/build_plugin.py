@@ -94,6 +94,20 @@ def validate_manifest(plugin_dir: Path) -> dict:
         inc = resolve_plugin_relpath(plugin_dir, rel, "include")
         if not inc.is_dir():
             raise SystemExit(f"build: include dir {rel} not found under {plugin_dir}")
+    if "optimize" in manifest and str(manifest["optimize"]) not in ("2", "s", "z"):
+        raise SystemExit(f"build: {pid} invalid optimize={manifest['optimize']!r} (expected '2', 's', or 'z')")
+    for field, lo, hi, align in (
+        ("native_stack_bytes", 32768, 8388608, 4096),
+        ("user_stack_bytes", 4096, 8388608, 4096),
+        ("period_ms", 8, 5000, 1),
+        ("budget_ms", 10, 2000, 1),
+    ):
+        if field in manifest and manifest[field] is not None:
+            val = manifest[field]
+            if isinstance(val, bool) or not isinstance(val, int) or not (lo <= val <= hi) or (val % align):
+                raise SystemExit(
+                    f"build: {pid} invalid {field}={val!r} (expected int in {lo}..{hi}, align={align})"
+                )
     return manifest
 
 
@@ -237,6 +251,14 @@ def compile_plugin(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
         cmd += ["--simd"]
     if manifest.get("optimize"):
         cmd += ["--optimize", str(manifest["optimize"])]
+    for field, flag in (
+        ("native_stack_bytes", "--native-stack-bytes"),
+        ("user_stack_bytes", "--user-stack-bytes"),
+        ("period_ms", "--period-ms"),
+        ("budget_ms", "--budget-ms"),
+    ):
+        if manifest.get(field) is not None:
+            cmd += [flag, str(manifest[field])]
     print("build: " + " ".join(cmd))
     status = subprocess.run(cmd).returncode
     if status == 0:
