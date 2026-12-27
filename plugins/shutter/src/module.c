@@ -19,7 +19,6 @@
 #define SOUND_DIR "SHUTTER_SOUND"
 #define CAP_BYTES 288000u                 /* 1.5 s of 48 kHz 16 bit stereo */
 
-static struct host host;
 static char files[FILES][FXD_NAME_MAX];
 static uint32_t nfiles;
 static uint8_t pcm[CAP_BYTES] __attribute__((aligned(64)));
@@ -160,7 +159,9 @@ static int64_t apply(void)
     port_said = FX_OK;
     if (!port) return 0;
     if (pick) {
-        static char path[sizeof(SOUND_DIR) + 2u + FXD_NAME_MAX];
+        struct host host;
+        char path[sizeof(SOUND_DIR) + 2u + FXD_NAME_MAX];
+        fxh_fill_host(&host);
         (void)fxh_put(fxh_put(path, SOUND_DIR "/"), files[pick - 1u]);
         n = wav_load(&host, path, pcm, CAP_BYTES);
     }
@@ -263,7 +264,6 @@ static void clear_off(void)
 
 static void body(void)
 {
-    fxh_fill_host(&host);
     if (!fxh_wait_ui(180000u)) return;
     const int listed = list_sounds();
     load_choice();

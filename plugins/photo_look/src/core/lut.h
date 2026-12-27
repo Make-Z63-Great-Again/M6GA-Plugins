@@ -23,7 +23,8 @@ uint32_t lut_end(LutFile *f);
 /* The table for the pictures: 33 steps of 8 codes in luma, Cb and Cr, so that every 8 bit value falls on an
  * eighth of a step. Entries are Y Cb Cr in 1/64. */
 #define LUT_GRID 33u
-typedef struct { int16_t at[LUT_GRID][LUT_GRID][LUT_GRID][4]; } LutTable;     /* [cb][cr][y] */
+/* [cb][cr][y] triples. Only the final SIMD load needs a spare fourth lane. */
+typedef struct { int16_t at[3u * LUT_NODES(LUT_GRID) + 1u]; } LutTable;
 
 /* one colour, 0..1 in and out, tetrahedral; values a little outside 0..1 follow the edge of the table */
 int lut_color(const LutFile *f, const float in[3], float out[3]); /* 0 outside the buffered blue planes */

@@ -27,13 +27,14 @@ enum { PFX_TOP = 0, PFX_RIGHT = 1, PFX_LEFT = 2, PFX_BOTTOM = 3 };
 #define PFX_MIN 256u
 #define PFX_MAX 8256u
 #define PFX_LEVELS 5u                        /* three blurs for the miniature, two glows for the mist */
-#define PFX_CELLS (2272u + 760u + 288u + 568u + 144u)
+#define PFX_WIDEST 2272u
+#define PFX_CELLS (PFX_WIDEST + 760u + 288u + 568u + 144u)
 
 /* a blurred copy of the picture, one value per u x u pixels, made row by row just ahead of the output */
 typedef struct {
     uint32_t u, cw, ch, next, glow, cap;     /* next: first cell row not read yet */
     int32_t have[2];                         /* which cell rows are in line[] */
-    int16_t *ring[8][3], *line[2][3], *mid[3];
+    int16_t *ring[8][3], *line[2][3];
 } PfxLevel;
 
 typedef struct {
@@ -42,11 +43,14 @@ typedef struct {
     PfxLevel level[PFX_LEVELS];
     uint32_t used, row;                      /* bit per level; next row to make */
     uint32_t across;                         /* the band runs along the columns */
-    int16_t cells[PFX_CELLS * 3u * 11u];
-    /* pfx_rows finishes all read_ahead calls before expanding and mixing this row. */
-    union { int32_t sum[3][2304u]; int16_t out[3][PFX_MAX]; };
+    int16_t cells[PFX_CELLS * 3u * 10u];
+    int16_t mid[PFX_WIDEST];                 /* one channel of one level at a time */
+    /* All fetches and cell sums finish before the three blurs and output row are needed. */
+    union {
+        struct { uint8_t ahead[16u * 6048u * 2u]; int32_t sum[3][PFX_WIDEST]; };
+        struct { int16_t e[3][3][PFX_MAX], out[3][PFX_MAX]; };
+    };
     uint16_t blur[PFX_MAX];                 /* step in high bits, low 9 bits retain 0..256 inclusive */
-    union { int16_t e[4][3][PFX_MAX]; uint8_t ahead[4u * 3u * PFX_MAX * sizeof(int16_t)]; };
     uint8_t shine[256];                      /* how much a luma counts as a light source */
     uint8_t keep[256u * 256u];               /* [cr][cb]: how much of the colour stays */
     uint32_t keep_made, keep_for, keep_next;

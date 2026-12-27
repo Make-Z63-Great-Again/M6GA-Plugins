@@ -5,6 +5,7 @@
 #include "module.c"
 
 static uint32_t tick, native, clears, saves, previews, selected, scan_error;
+static uint32_t restore, fills, publishes;
 static int64_t decoded;
 static FxResult publish;
 static char status[128];
@@ -18,7 +19,7 @@ int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], ui
 }
 int64_t wav_load(const struct host *h, const char *path, uint8_t *out, uint32_t cap)
 {
-    (void)h; (void)out; (void)cap;
+    assert(h->autorun && out == pcm && cap == 288000u);
     assert(!strcmp(path, "SHUTTER_SOUND/CLICK.WAV"));
     return decoded;
 }
@@ -44,20 +45,27 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data, uint32_t byte
         r.value[0] = 1u;
     } else if (op == FX_Z63_WAV_OP_PREVIEW) ++previews;
     else if (op == FX_Z63_WAV_OP_CLEAR) ++clears;
-    else if (op == FX_Z63_WAV_OP_PUBLISH) return publish;
+    else if (op == FX_Z63_WAV_OP_PUBLISH) {
+        const FxZ63WavPublish *p = data;
+        assert(bytes == sizeof *p && p->module_address == (uintptr_t)pcm);
+        assert(p->pcm_bytes == decoded && p->frame_count * 4u == p->pcm_bytes);
+        if (restore) assert(!tick && p->duration_ms_floor == 1500u && p->reserved == WAVS_AT_ONCE);
+        ++publishes;
+        return publish;
+    }
     else if (op == FX_Z63_WAV_OP_QUERY) r.bytes = sizeof(WavsStatus);
     else assert(0);
     return FX_OK;
 }
 int fxh_entry(const FxModuleServices *b, const FxhConfig *c) { (void)b; c->body(); return 0; }
-void fxh_fill_host(struct host *h) { (void)h; }
+void fxh_fill_host(struct host *h) { h->autorun = 1; ++fills; }
 int fxh_wait_ui(uint32_t ms) { (void)ms; return 1; }
 int fxh_stopping(void) { return tick >= 14u; }
 void fxh_sleep(uint32_t ms) { if (ms) ++tick; }
 uint32_t fxh_ms(void) { return tick * 100u; }
-uint32_t fxh_presses(uint32_t row) { return !native && !row && tick; }
+uint32_t fxh_presses(uint32_t row) { return !restore && !native && !row && tick; }
 int fxh_gate_enabled(void) { return 1; }
-int fxh_rows_show(void) { return 1; }
+int fxh_rows_show(void) { assert(fills == restore && publishes == restore); return 1; }
 void fxh_row(uint32_t row, const char *s) { if (row == 2u) strcpy(status, s); }
 void fxh_rows2(uint32_t row, const char *a, const char *b) { (void)row; (void)a; (void)b; }
 void fxh_log_clear(void) {}
@@ -66,7 +74,14 @@ void fxh_log_num(const char *s, uint64_t v) { (void)s; (void)v; }
 void fxh_log_save(void) {}
 char *fxh_put(char *o, const char *s) { return strcpy(o, s) + strlen(s); }
 char *fxh_num(char *o, uint64_t v) { return o + sprintf(o, "%llu", (unsigned long long)v); }
-int fxh_load(const char *path, void *buf, uint32_t cap) { (void)path; (void)buf; (void)cap; return -1; }
+int fxh_load(const char *path, void *buf, uint32_t cap)
+{
+    if (!restore) return -1;
+    const char cfg[] = "3s\r\nCLICK.WAV\r\n";
+    assert(!strcmp(path, "SHUTSND.CFG") && cap >= sizeof cfg - 1u);
+    memcpy(buf, cfg, sizeof cfg - 1u);
+    return sizeof cfg - 1u;
+}
 int fxh_save(const char *path, const void *buf, uint32_t len)
 {
     assert(!strcmp(path, "SHUTSND.CFG"));
@@ -78,8 +93,16 @@ int fxh_save(const char *path, const void *buf, uint32_t len)
 
 int main(void)
 {
+    restore = 1u;
+    decoded = 288000;
+    publish = FX_OK;
+    body();
+    assert(selected == 1u && publishes == 1u && !clears && !saves && !previews);
+    restore = 0u;
+    mode = 4;
     for (native = 0u; native <= 1u; ++native) {
         for (int scenario = 0; scenario < 3; ++scenario) {
+            fills = publishes = 0u;
             tick = clears = saves = previews = pick = last_native_seq = 0u;
             decoded = scenario == 0 ? -3 : 1920;
             publish = scenario == 1 ? FX_BUDGET : FX_OK;
@@ -93,7 +116,7 @@ int main(void)
             }
         }
     }
-    native = tick = pick = saves = clears = 0u;
+    native = tick = pick = saves = clears = fills = publishes = 0u;
     scan_error = 1u;
     body();
     assert(!saves && clears == 1u && nfiles == 1u);

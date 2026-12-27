@@ -148,10 +148,12 @@ int lut_color(const LutFile *f, const float in[3], float out[3])
     return 1;
 }
 
+enum { SY = 3, SR = SY * LUT_GRID, SB = SR * LUT_GRID };
 static int16_t q6(float v) { v = v * 64.0f; v = v < -32000.0f ? -32000.0f : v > 32000.0f ? 32000.0f : v; return (int16_t)(v < 0.0f ? v - 0.5f : v + 0.5f); }
 uint32_t lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
 {
     if (!valid_domain(f)) return 0; /* partial windows can arrive before lut_end validates the final domain */
+    t->at[SB * LUT_GRID] = 0;
     uint32_t baked = 0;
     const float mix = (float)percent / 100.0f, b0 = (float)cb * 8.0f - 128.0f;
     for (uint32_t cr = 0; cr < LUT_GRID; ++cr)
@@ -163,11 +165,10 @@ uint32_t lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
             if (!lut_color(f, in, o)) continue;
             const float y = (0.299f * o[0] + 0.587f * o[1] + 0.114f * o[2]) * 255.0f;
             const float b = (o[2] * 255.0f - y) / 1.772f, r = (o[0] * 255.0f - y) / 1.402f;
-            int16_t *e = t->at[cb][cr][i];
+            int16_t *e = t->at + cb * SB + cr * SR + i * SY;
             e[0] = q6(y0 + mix * (y - y0));
             e[1] = q6(128.0f + b0 + mix * (b - b0));
             e[2] = q6(128.0f + r0 + mix * (r - r0));
-            e[3] = 0;
             ++baked;
         }
     return baked;
@@ -175,8 +176,12 @@ uint32_t lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
 
 typedef int16_t V16 __attribute__((vector_size(8)));
 typedef int32_t V32 __attribute__((vector_size(16)));
-#define WIDE(p) __builtin_convertvector(*(const V16 *)(p), V32)
-enum { SY = 4, SR = 4 * (int)LUT_GRID, SB = 4 * (int)LUT_GRID * (int)LUT_GRID };
+static inline V32 wide(const int16_t *p)
+{
+    V16 v;
+    __builtin_memcpy(&v, p, sizeof v); /* triples need only int16_t alignment */
+    return __builtin_convertvector(v, V32);
+}
 /* 512 times the colour */
 static inline V32 look(const int16_t *cell, int32_t fb, int32_t fr, uint32_t y)
 {
@@ -192,7 +197,7 @@ static inline V32 look(const int16_t *cell, int32_t fb, int32_t fr, uint32_t y)
         else if (fb >= fr) { f1 = fb; f2 = fr; f3 = fy; s1 = SB; s2 = SB + SR; }
         else               { f1 = fr; f2 = fb; f3 = fy; s1 = SR; s2 = SB + SR; }
     }
-    return WIDE(p) * (8 - f1) + WIDE(p + s1) * (f1 - f2) + WIDE(p + s2) * (f2 - f3) + WIDE(p + SY + SB + SR) * f3;
+    return wide(p) * (8 - f1) + wide(p + s1) * (f1 - f2) + wide(p + s2) * (f2 - f3) + wide(p + SY + SB + SR) * f3;
 }
 static inline uint8_t clip(int32_t v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
@@ -203,7 +208,7 @@ void lut_rows(const LutTable *t, uint8_t *y, uint8_t *c, uint32_t y_stride, uint
     for (uint32_t r = 0; r < rows; ++r, y += y_stride, c += c_stride)
         for (uint32_t x = 0; x + 1u < width; x += 2u) {
             const uint32_t cb = c[x + ib], cr = c[x + ir];
-            const int16_t *cell = t->at[cb >> 3][cr >> 3][0];
+            const int16_t *cell = t->at + (cb >> 3) * SB + (cr >> 3) * SR;
             const V32 a = look(cell, (int32_t)(cb & 7u), (int32_t)(cr & 7u), y[x]);
             const V32 b = y[x + 1u] == y[x] ? a : look(cell, (int32_t)(cb & 7u), (int32_t)(cr & 7u), y[x + 1u]);
             y[x] = clip((a[0] + 256) >> 9);
