@@ -1,7 +1,185 @@
 #include <assert.h>
+#include <string.h>
 #include "../src/module.c"
 
-int main(void) {
+typedef struct {
+    char name[64];
+    uint8_t data[2048];
+    uint32_t size;
+    int used, is_dir;
+} MockFile;
+
+static MockFile g_files[16];
+static int g_fd_file[FX_Z63_DEBUG_FS_HANDLES + 1u];
+static int g_fd_pos[FX_Z63_DEBUG_FS_HANDLES + 1u];
+static int g_fail_bak_write;
+static int g_unlink_calls;
+static uint8_t g_last_commit[DBG_RESPONSE_MAX];
+static uint32_t g_last_commit_bytes;
+
+static int mf_find(const char *name) {
+    for (int i = 0; i < 16; ++i)
+        if (g_files[i].used && ci_eq_str(g_files[i].name, name)) return i;
+    return -1;
+}
+static int mf_alloc(const char *name, int is_dir) {
+    int i = mf_find(name);
+    if (i >= 0) return i;
+    for (i = 0; i < 16; ++i) {
+        if (!g_files[i].used) {
+            memset(&g_files[i], 0, sizeof(g_files[i]));
+            g_files[i].used = 1; g_files[i].is_dir = is_dir;
+            tcopy(g_files[i].name, sizeof(g_files[i].name), name);
+            return i;
+        }
+    }
+    return -1;
+}
+static void mf_reset(void) {
+    memset(g_files, 0, sizeof(g_files));
+    for (uint32_t i = 0u; i <= FX_Z63_DEBUG_FS_HANDLES; ++i) { g_fd_file[i] = -1; g_fd_pos[i] = 0; }
+    g_fail_bak_write = 0; g_unlink_calls = 0; g_last_commit_bytes = 0u;
+    memset(g_last_commit, 0, sizeof(g_last_commit));
+}
+static void assert_no_open_fds(void) {
+    for (uint32_t i = 1u; i <= FX_Z63_DEBUG_FS_HANDLES; ++i) assert(g_fd_file[i] < 0);
+}
+static void make_fdbg(uint8_t *out, uint16_t op, uint32_t req_id, uint32_t arg0,
+                      uint32_t arg1, const void *pl, uint32_t plen) {
+    memset(out, 0, DBG_HEADER);
+    put32(out + 0u, 0x47424446u);
+    put16(out + 4u, (uint16_t)FX_Z63_DEBUG_PROTOCOL_VERSION);
+    put16(out + 6u, op);
+    put32(out + 8u, req_id);
+    put32(out + 12u, arg0);
+    put32(out + 24u, arg1);
+    if (plen && pl) memcpy(out + DBG_HEADER, pl, plen);
+}
+static void mock_exec_io(const FxZ63DebugControlCall *c, FxServiceReply *rep) {
+    rep->result = FX_OK; rep->bytes = 0u; rep->value[0] = FX_Z63_DEBUG_OK;
+    char rel[FX_Z63_DEBUG_FS_PATH_MAX];
+    memset(rel, 0, sizeof(rel));
+    if (c->bytes < sizeof(rel)) memcpy(rel, c->payload, c->bytes);
+    if (c->command == FX_Z63_DBG_IO_FS_STAT) {
+        int i = mf_find(rel);
+        put64(rep->data + 0u, (i >= 0 && !g_files[i].is_dir) ? g_files[i].size : 0u);
+        put32(rep->data + 8u, (i >= 0 && !g_files[i].is_dir) ? 1u : 0u);
+        rep->bytes = 16u;
+    } else if (c->command == FX_Z63_DBG_IO_FS_DIR) {
+        int dir = mf_find(rel);
+        if (dir < 0 || !g_files[dir].is_dir) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
+        uint32_t total = 0u, count = 0u, prefix = slen(rel);
+        for (int i = 0; i < 16; ++i) {
+            if (!g_files[i].used || g_files[i].is_dir) continue;
+            if (prefix && !(ci_eq(g_files[i].name, rel, prefix) && g_files[i].name[prefix] == '/')) continue;
+            if (total >= c->arg0 && count < DBG_RAW_DIR_PAGE) {
+                FxZ63DebugFsListEntry e; memset(&e, 0, sizeof(e));
+                tcopy(e.name, sizeof(e.name), prefix ? g_files[i].name + prefix + 1u : g_files[i].name);
+                e.size = g_files[i].size;
+                memcpy(rep->data + 8u + count * 64u, &e, sizeof(e));
+                ++count;
+            }
+            ++total;
+        }
+        put32(rep->data + 0u, total); put32(rep->data + 4u, count);
+        rep->bytes = 8u + count * 64u;
+    } else if (c->command == FX_Z63_DBG_IO_FS_MKDIR) {
+        (void)mf_alloc(rel, 1);
+    } else if (c->command == FX_Z63_DBG_IO_FS_OPEN) {
+        int i = (c->arg0 == FX_Z63_FS_MODE_CREATE || c->arg0 == FX_Z63_FS_MODE_APPEND)
+            ? mf_alloc(rel, 0) : mf_find(rel);
+        if (i < 0 || g_files[i].is_dir) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
+        if (c->arg0 == FX_Z63_FS_MODE_CREATE) g_files[i].size = 0u;
+        uint32_t h = 0u;
+        for (uint32_t s = 1u; s <= FX_Z63_DEBUG_FS_HANDLES; ++s)
+            if (g_fd_file[s] < 0) { h = s; break; }
+        assert(h != 0u);
+        g_fd_file[h] = i;
+        g_fd_pos[h] = (c->arg0 == FX_Z63_FS_MODE_APPEND) ? (int)g_files[i].size : 0;
+        put32(rep->data, h); rep->bytes = 4u;
+    } else if (c->command == FX_Z63_DBG_IO_FS_READ) {
+        uint32_t h = c->arg0; assert(h >= 1u && h <= FX_Z63_DEBUG_FS_HANDLES && g_fd_file[h] >= 0);
+        MockFile *f = &g_files[g_fd_file[h]];
+        uint32_t rem = (uint32_t)g_fd_pos[h] < f->size ? f->size - (uint32_t)g_fd_pos[h] : 0u;
+        uint32_t n = c->arg1 < rem ? c->arg1 : rem;
+        if (n) memcpy(rep->data, f->data + g_fd_pos[h], n);
+        g_fd_pos[h] += (int)n; rep->bytes = n;
+    } else if (c->command == FX_Z63_DBG_IO_FS_WRITE) {
+        uint32_t h = c->arg0; assert(h >= 1u && h <= FX_Z63_DEBUG_FS_HANDLES && g_fd_file[h] >= 0);
+        MockFile *f = &g_files[g_fd_file[h]];
+        if (g_fail_bak_write && ci_eq(f->name, "BACKUP/", 7u) && slen(f->name) == 19u &&
+            ci_eq(f->name + 15u, ".BAK", 4u)) {
+            rep->value[0] = FX_Z63_DEBUG_NO_SPACE; return;
+        }
+        assert((uint32_t)g_fd_pos[h] + c->bytes <= sizeof(f->data));
+        if (c->bytes) memcpy(f->data + g_fd_pos[h], c->payload, c->bytes);
+        g_fd_pos[h] += (int)c->bytes;
+        if ((uint32_t)g_fd_pos[h] > f->size) f->size = (uint32_t)g_fd_pos[h];
+    } else if (c->command == FX_Z63_DBG_IO_FS_CLOSE) {
+        uint32_t h = c->arg0; assert(h >= 1u && h <= FX_Z63_DEBUG_FS_HANDLES && g_fd_file[h] >= 0);
+        g_fd_file[h] = -1; g_fd_pos[h] = 0;
+    } else if (c->command == FX_Z63_DBG_IO_FS_UNLINK) {
+        ++g_unlink_calls;
+        int i = mf_find(rel);
+        if (i < 0) rep->value[0] = FX_Z63_DEBUG_NOT_FOUND;
+        else g_files[i].used = 0;
+    } else {
+        assert(0 && "unexpected mock IO cmd");
+    }
+}
+static void drive_job(const uint8_t *frame, uint32_t frame_bytes, uint32_t req_id) {
+    FxServiceExchange ex;
+    FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
+        .service_abi = FX_SERVICE_ABI, .exchange = &ex, .event = FX_EVENT_TICK,
+        .time_ms = 5000u, .capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING};
+    memset(&ex, 0, sizeof(ex));
+    memset(&client, 0, sizeof(client));
+    pending = PENDING_NONE; binding = 1u; m2_ext_done = 1u; ui_ready = 0u;
+    job_active = job_need_commit = 0u; g_last_commit_bytes = 0u;
+    FxZ63DebugControlPtpRequest pr; memset(&pr, 0, sizeof(pr));
+    pr.session = 1u; pr.generation = 1u; pr.request_id = req_id; pr.frame_bytes = frame_bytes;
+    memcpy(pr.frame, frame, frame_bytes);
+    dispatch_job(&api, &pr);
+    for (unsigned step = 0u; step < 64u; ++step) {
+        if (job_need_commit && !client.pending) {
+            assert(fenestra_module_entry(&api.base) == 0);
+        }
+        if (!client.pending) break;
+        FxServiceReply rep; memset(&rep, 0, sizeof(rep));
+        rep.sequence = ex.request.sequence;
+        uint32_t cmd = (uint32_t)ex.request.arg[2];
+        if (cmd == FX_Z63_DBG_IO_PTP_COMMIT) {
+            FxZ63DebugControlPtpCommit cm; memcpy(&cm, ex.request.data, sizeof(cm));
+            assert(cm.payload_bytes <= sizeof(g_last_commit));
+            memcpy(g_last_commit, cm.payload, cm.payload_bytes);
+            g_last_commit_bytes = cm.payload_bytes;
+            rep.result = FX_OK; rep.value[0] = DBG_PTP_OK;
+        } else if (cmd == FX_Z63_DBG_IO_PTP_NEXT) {
+            rep.result = FX_OK; rep.value[0] = DBG_PTP_EMPTY;
+        } else {
+            FxZ63DebugControlCall c; memcpy(&c, ex.request.data, sizeof(c));
+            mock_exec_io(&c, &rep);
+        }
+        ex.reply = rep;
+        assert(fenestra_module_entry(&api.base) == 0);
+        if (!job_active && g_last_commit_bytes >= DBG_HEADER && pending == PENDING_NEXT) {
+            pending = PENDING_NONE; client.pending = 0u;
+        }
+        if (!job_active && !client.pending) break;
+    }
+    assert(!job_active && !client.pending && g_last_commit_bytes >= DBG_HEADER);
+}
+static void reset_module_state(void) {
+    no_service = enabled = ui_action = ui_dirty = m2_ext_dirty = 0u;
+    memset(logs, 0, sizeof(logs));
+    log_head = log_count = log_dropped = log_seq = 0u;
+    trig_seq = trig_completed = trig_result = 0u;
+    reset_transfer();
+}
+static void test_rejects_incompatible_service(void) {
+    reset_module_state();
+    binding = 0u; no_service = 0u; enabled = 0u; next_open_at = 0u;
+    memset(&client, 0, sizeof(client));
     FxServiceExchange ex = {0};
     FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
         .service_abi = FX_SERVICE_ABI, .exchange = &ex, .event = FX_EVENT_TICK,
@@ -31,5 +209,81 @@ int main(void) {
     ex.reply.value[0] = FX_EVENT_STOP;
     assert(fenestra_module_entry(&api.base) == 0 && ex.request.operation == FX_S_EVENT);
     assert(ex.reply.sequence + 1 == ex.request.sequence);
+}
+static void test_logs_qii_header(void) {
+    reset_module_state(); mf_reset();
+    log_push(1u, 123u, "hello log");
+    uint8_t frame[DBG_HEADER];
+    make_fdbg(frame, FX_Z63_DEBUG_LOGS, 1u, 0u, 8u, 0, 0u);
+    drive_job(frame, DBG_HEADER, 1u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(get32(g_last_commit + 16u) == 16u + 64u);
+    const uint8_t *p = g_last_commit + DBG_HEADER;
+    assert(get64(p + 0u) == 1u && get32(p + 8u) == 0u && get32(p + 12u) == 1u);
+    assert(get32(p + 16u) == 1u && get32(p + 20u) == 123u);
+    make_fdbg(frame, FX_Z63_DEBUG_LOGS, 2u, 1u, 8u, 0, 0u);
+    drive_job(frame, DBG_HEADER, 2u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(get32(g_last_commit + 16u) == 16u);
+    p = g_last_commit + DBG_HEADER;
+    assert(get64(p + 0u) == 1u && get32(p + 8u) == 0u && get32(p + 12u) == 0u);
+}
+static void test_delete_missing_file(void) {
+    reset_module_state(); mf_reset();
+    uint8_t frame[DBG_HEADER + 16];
+    make_fdbg(frame, FX_Z63_DEBUG_FS_DELETE, 1u, 0u, 8u, "NONE.TXT", 8u);
+    drive_job(frame, DBG_HEADER + 8u, 1u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(get32(g_last_commit + 16u) == 16u);
+    const uint8_t *p = g_last_commit + DBG_HEADER;
+    assert(get32(p) == 0u && get32(p + 4u) == 0u && get32(p + 8u) == 0u && get32(p + 12u) == 0u);
+    assert(g_unlink_calls == 0 && mf_find("BACKUP") < 0);
+    assert_no_open_fds();
+}
+static void test_delete_existing_backs_up_and_audits(void) {
+    reset_module_state(); mf_reset();
+    (void)mf_alloc("BACKUP", 1);
+    int b1 = mf_alloc("BACKUP/00000001.BAK", 0); g_files[b1].size = 4u;
+    int ti = mf_alloc("DT_TEST.TXT", 0);
+    uint8_t expected[700];
+    for (uint32_t i = 0u; i < sizeof(expected); ++i) expected[i] = (uint8_t)((i * 29u + 7u) & 0xffu);
+    memcpy(g_files[ti].data, expected, sizeof(expected)); g_files[ti].size = sizeof(expected);
+    uint8_t frame[DBG_HEADER + 16];
+    make_fdbg(frame, FX_Z63_DEBUG_FS_DELETE, 1u, 0u, 11u, "DT_TEST.TXT", 11u);
+    drive_job(frame, DBG_HEADER + 11u, 1u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(get32(g_last_commit + 16u) == 16u);
+    const uint8_t *p = g_last_commit + DBG_HEADER;
+    assert(get32(p) == 1u && get32(p + 4u) == 1u && get32(p + 8u) == 1u && get32(p + 12u) == 0u);
+    int b2 = mf_find("BACKUP/00000002.BAK"); assert(b2 >= 0);
+    assert(g_files[b2].size == sizeof(expected) && memcmp(g_files[b2].data, expected, sizeof(expected)) == 0);
+    int t2 = mf_find("BACKUP/00000002.TXT"); assert(t2 >= 0);
+    assert(g_files[t2].size == 11u && memcmp(g_files[t2].data, "DT_TEST.TXT", 11u) == 0);
+    assert(mf_find("DT_TEST.TXT") < 0);
+    int ai = mf_find("AUDIT.LOG"); assert(ai >= 0);
+    char audit[128]; memcpy(audit, g_files[ai].data, g_files[ai].size); audit[g_files[ai].size] = '\0';
+    assert(strstr(audit, "op=delete path=DT_TEST.TXT result=0\n") != 0);
+    assert_no_open_fds();
+}
+static void test_delete_backup_failure_keeps_target(void) {
+    reset_module_state(); mf_reset();
+    (void)mf_alloc("BACKUP", 1);
+    int ti = mf_alloc("KEEP.TXT", 0);
+    memcpy(g_files[ti].data, "keep-me", 7u); g_files[ti].size = 7u;
+    g_fail_bak_write = 1;
+    uint8_t frame[DBG_HEADER + 16];
+    make_fdbg(frame, FX_Z63_DEBUG_FS_DELETE, 1u, 0u, 8u, "KEEP.TXT", 8u);
+    drive_job(frame, DBG_HEADER + 8u, 1u);
+    assert(get32(g_last_commit + 12u) != FX_Z63_DEBUG_OK);
+    assert(mf_find("KEEP.TXT") >= 0 && g_files[mf_find("KEEP.TXT")].size == 7u);
+    assert(mf_find("BACKUP/00000001.BAK") < 0 && mf_find("BACKUP/00000001.TXT") < 0);
+    assert_no_open_fds();
+}
+int main(void) {
+    test_rejects_incompatible_service();
+    test_logs_qii_header();
+    test_delete_missing_file();
+    test_delete_existing_backs_up_and_audits();
+    test_delete_backup_failure_keeps_target();
     return 0;
 }
