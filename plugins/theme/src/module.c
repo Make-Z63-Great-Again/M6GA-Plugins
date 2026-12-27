@@ -247,6 +247,7 @@ static int32_t apply_zh_font(uint32_t want)
     zh_note = want ? "加载中..." : "还原中...";
     show_font();
     fxh_sleep(1u);
+    if (fxh_stopping()) return ZHF_ERR_INVALID;
 
     int32_t q = want ? zh_font_apply(ZH_FONT_REL_PATH) : zh_font_restore();
     if (q == ZHF_OK || q == ZHF_ALREADY_ACTIVE || q == ZHF_REUSED_CACHE) {
@@ -273,6 +274,7 @@ static int32_t apply(uint32_t i)
     if (++changes % 8u == 0u) { fxh_log_clear(); fxh_log("theme 0.4.0 (log restarted)\r\n"); }     /* it must not fill up */
     show(i, "应用中...");
     fxh_sleep(1u); fxh_sleep(1u);                             /* so that rows are on their way */
+    if (fxh_stopping()) return TH_STOPPED;
     fxh_log(i < count ? themes[i].path : "the camera's own look"); fxh_log("\r\n");
     int32_t q = theme_query(&camera);
     if (!q && i == count) q = theme_revert();
@@ -284,13 +286,13 @@ static int32_t apply(uint32_t i)
         if (new_overrides_zh && zh_on) fxh_log("note: theme fonts override ZH_CN.HIF slot\r\n");
         q = theme_send(&file, themes[i].path, themes[i].name, &camera, &left);
     }
-    if (q == TH_STOPPED || fxh_stopping()) return TH_STOPPED;
     if (!q) {
         applied_key = i < count ? themes[i].key : 0u;
         applied_has_fonts = new_has_fonts && !(left & (PORT_THEME_LEFT_FONTS_FULL | PORT_THEME_LEFT_FONT_BAD));
         applied_overrides_zh = new_overrides_zh && !(left & (PORT_THEME_LEFT_FONTS_FULL | PORT_THEME_LEFT_FONT_BAD));
-        if (i == count) refresh_font_status();
+        if (i == count && !fxh_stopping()) refresh_font_status();
     }
+    if (q == TH_STOPPED || fxh_stopping()) return TH_STOPPED;
     log_code("result ", q);
     if (left) fxh_log_num("left out ", left);
     const int saved = !q && cfg_save(applied_key, zh_has_pref, zh_pref);
@@ -324,6 +326,7 @@ static void toggle_zh_font(uint32_t sel, uint32_t want)
     }
 
     int32_t fq = apply_zh_font(want);
+    if (fxh_stopping()) return;
     const int changed = fq == ZHF_OK || fq == ZHF_ALREADY_ACTIVE || fq == ZHF_REUSED_CACHE;
     if (changed) {
         zh_has_pref = 1u;
@@ -394,6 +397,7 @@ static void body(void)
     uint32_t quiet = 0, pending = 0;
     while (!fxh_stopping()) {
         fxh_sleep(100u);
+        if (fxh_stopping()) break;
         const uint32_t p0 = fxh_presses(ROW_THEME), p1 = fxh_presses(ROW_ZH_FONT), p2 = fxh_presses(ROW_READ);
         if (p2 != seen2) {
             char t[40];
@@ -429,8 +433,7 @@ static void body(void)
 
     if (zh_published_by_us) {
         /* A theme-owned font table hides the HIF handle until REVERT. */
-        if (applied_has_fonts) (void)theme_revert();
-        (void)zh_font_restore();
+        if (!applied_has_fonts || !theme_revert()) (void)zh_font_restore();
         zh_published_by_us = 0u;
     }
 }
