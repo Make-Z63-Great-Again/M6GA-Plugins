@@ -15,7 +15,7 @@ static const AfTextEntry hant[] = {
     {2u, u"單點 AF 主體疊加"},
     {3u, u"✓ 關閉"}, {4u, u"關閉"}, {5u, u"✓ 開啟"}, {6u, u"開啟"},
     {7u, u"返回"}, {8u, u"單點 AF 主體疊加"},
-    {9u, u"單點AF時疊加主體識別框"},
+    {9u, u"單點 AF 疊加主體框"},
 };
 
 const AfTextEntry *af_text_entries(uint32_t language, uint32_t *count)
