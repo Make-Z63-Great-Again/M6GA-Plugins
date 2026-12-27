@@ -22,8 +22,11 @@ typedef struct {
     uint32_t action_variant, action_want_apply, action_drive_try, action_legacy_try;
     int32_t action_ack_result;
     char status[FX_UI_TEXT];
-    FxZ63AiSpec specs[FX_Z63_AI_SLOT_COUNT];
-    FxZ63AiApply apply;
+    /* Restore finishes before the first apply, including fallback attempts. */
+    union {
+        FxZ63AiSpec specs[FX_Z63_AI_SLOT_COUNT];
+        FxZ63AiApply apply;
+    };
 } AiState;
 
 static AiState g;
