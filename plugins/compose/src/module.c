@@ -27,7 +27,7 @@ typedef struct {
     ComposeSettings set;
     ComposeArea area, drawn_area;
     uint16_t layer_w, layer_h;
-    uint32_t live, drawn, redraw;
+    uint32_t live, drawn, redraw, stock_grid;
     FxSceneCommand command[COMPOSE_RECTS + 1u];    /* the Port reads it from here */
 } Compose;
 static Compose s;
@@ -122,7 +122,9 @@ static void pressed(const FxZ63Menu2Event *e)
 static FxResult submit(const FxServiceModule *api)
 {
     static ComposeRect rect[COMPOSE_RECTS];
-    const uint32_t n = compose_rects_for_posture(&s.set, s.posture, &s.area, rect);
+    /* Keep the user's choice for when DISP hides the native grid again. */
+    const ComposeSettings cross_only = {COMPOSE_FRAME_OFF, s.set.cross, 0u};
+    const uint32_t n = compose_rects_for_posture(s.stock_grid ? &cross_only : &s.set, s.posture, &s.area, rect);
     s.command[0] = (FxSceneCommand){FX_SCENE_CLEAR, 0u, 0u, 0u, FX_SCENE_CLEAR_TRANSPARENT, 0u};
     for (uint32_t i = 0u; i < n; ++i)
         s.command[i + 1u] = fx_scene_rectangle((uint16_t)rect[i].at.x, (uint16_t)rect[i].at.y, (uint16_t)rect[i].at.w, rect[i].at.h, rect[i].rgb);
@@ -320,6 +322,10 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
                  v.w && v.h && v.width <= FX_SCENE_EXTENT && v.height <= FX_SCENE_EXTENT &&
                  v.x + v.w <= v.width && v.y + v.h <= v.height;
         if (!s.live) { s.redraw = 1u; break; }
+        /* C2.01 reports the visible grid in VIEW value[0]. Older Ports return zero. */
+        const uint32_t grid = r->value[0] == 1u;
+        if (grid != s.stock_grid) s.redraw = 1u;
+        s.stock_grid = grid;
         s.area = (ComposeArea){v.x, v.y, v.w, v.h};
         s.layer_w = v.width; s.layer_h = v.height;
         break;

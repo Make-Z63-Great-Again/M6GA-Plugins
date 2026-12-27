@@ -95,6 +95,37 @@ _Static_assert(sizeof(FxZ63Menu2Event) == 16u, "Z63 menu2 event ABI");
 _Static_assert(sizeof(FxZ63Menu2ListChunk) == 600u, "Z63 menu2 list chunk ABI");
 _Static_assert(sizeof(FxZ63Menu2Row) <= FX_SERVICE_BYTES, "Z63 menu2 row fits one exchange");
 
+/* --- camera.card.config v1 --- */
+#define FX_Z63_CARD_CONFIG_BINDING "camera.card.config"
+#define FX_Z63_CARD_CONFIG_VERSION 1u
+#define FX_Z63_CARD_CONFIG_RECORD_BYTES 248u
+#define FX_Z63_CARD_CONFIG_PATH_LUT_CFG 1u
+#define FX_Z63_CARD_CONFIG_PATH_PLUGIN 2u
+enum { FX_Z63_CARD_CONFIG_READ = 0u, FX_Z63_CARD_CONFIG_WRITE = 1u };
+typedef struct {
+    uint32_t path, bytes, step, rc;
+    uint8_t record[FX_Z63_CARD_CONFIG_RECORD_BYTES];
+} FxZ63CardConfigRecord;
+_Static_assert(sizeof(FxZ63CardConfigRecord) == 264u, "Z63 card config ABI");
+_Static_assert(sizeof(FxZ63CardConfigRecord) <= FX_SERVICE_BYTES, "Z63 card config fits");
+
+static inline FxResult fx_sdk_z63_plugin_config_read(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding, FxZ63CardConfigRecord *out) {
+    if (!out) return FX_ARGUMENT;
+    for (uint32_t i = 0u; i < sizeof(*out); ++i) ((uint8_t *)out)[i] = 0u;
+    out->path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_CARD_CONFIG_READ, 0u,
+                           out, (uint32_t)sizeof(*out));
+}
+static inline FxResult fx_sdk_z63_plugin_config_write(FxSdkClient *c,
+    const FxServiceModule *a, uint64_t binding, const FxZ63CardConfigRecord *record) {
+    if (!record || record->path != FX_Z63_CARD_CONFIG_PATH_PLUGIN ||
+        record->bytes != FX_Z63_CARD_CONFIG_RECORD_BYTES ||
+        record->step || record->rc) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_CARD_CONFIG_WRITE, 0u,
+                           record, (uint32_t)sizeof(*record));
+}
+
 static inline FxResult fx_sdk_z63_menu2(FxSdkClient *c, const FxServiceModule *a,
     uint64_t binding, uint32_t op, const void *data, uint32_t bytes) {
     if (op > FX_Z63_MENU2_LIST_CLEAR) return FX_ARGUMENT;

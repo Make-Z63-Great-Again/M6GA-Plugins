@@ -67,7 +67,7 @@ static uint32_t dir_open_calls;
 static uint32_t dir_next_calls;
 static uint32_t dir_close_calls;
 static uint32_t tone_set_calls;
-static uint32_t slog_handle, pending_slog, reject_attach;
+static uint32_t log_handles[2], pending_mutex, reject_attach;
 static FxZ63LogDisplayConfig display;
 static uint32_t last_tone_set;
 static uint32_t last_tone_key;
@@ -163,7 +163,8 @@ static void reset_module(void)
     dir_next_calls = 0u;
     dir_close_calls = 0u;
     tone_set_calls = 0u;
-    slog_handle = pending_slog = reject_attach = 0u;
+    memset(log_handles, 0, sizeof(log_handles));
+    pending_mutex = reject_attach = 0u;
     memset(&display, 0, sizeof(display));
     last_tone_set = UINT32_MAX;
     last_tone_key = UINT32_MAX;
@@ -317,17 +318,22 @@ static void respond(const FxServiceRequest *request)
         request->arg[1] == FAKE_MENU_BINDING) {
         fake_menu_call(&menu, request, &reply);
         uint32_t cmd = (uint32_t)request->arg[2];
-        if (cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION) && !slog_handle)
-            slog_handle = (uint32_t)reply.value[0];
+        if (cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION)) {
+            FxZ63Menu3Mutex mx;
+            memcpy(&mx, request->data, sizeof(mx));
+            log_handles[mx.option_id == FX_Z63_M3_TONE_HV_LOG3G10] = (uint32_t)reply.value[0];
+        }
         if (reject_attach && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_ATTACH_SUBPAGE))
             reply.result = FX_CAPABILITY;
-        if (pending_slog && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT)) {
-            FxZ63Menu3Event ev = {slog_handle, FX_Z63_M3_EV_MUTEX_SELECT, 2u,
-                FX_Z63_M3_PAGE_VIDEO_TONE, FX_Z63_M3_TONE_HV_SLOG3, 1u, 0u, 0u};
+        if (pending_mutex && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT)) {
+            int stock = pending_mutex == FX_Z63_M3_ROW_H265_NLOG;
+            FxZ63Menu3Event ev = {log_handles[pending_mutex != FX_Z63_M3_TONE_HV_SLOG3],
+                stock ? FX_Z63_M3_EV_STOCK_SELECT : FX_Z63_M3_EV_MUTEX_SELECT, 2u,
+                FX_Z63_M3_PAGE_VIDEO_TONE, pending_mutex, 1u, 0u, 0u};
             memcpy(reply.data, &ev, sizeof(ev));
             reply.bytes = sizeof(ev);
             reply.result = FX_OK;
-            pending_slog = 0u;
+            pending_mutex = 0u;
         }
         exchange.reply = reply;
         return;
@@ -813,12 +819,25 @@ int main(void)
     file_type = VCL_LOG_FILE_H265_10;
     native_va = VCL_VA_OFF;
     boot_ready();
-    pending_slog = 1u;
+    pending_mutex = FX_Z63_M3_TONE_HV_SLOG3;
     drive(100u);
-    check(slog_handle && !pending_slog && last_curve_is(vcl_slog3_curve) &&
+    check(log_handles[0] && !pending_mutex && last_curve_is(vcl_slog3_curve) &&
           last_va_record.log_type == VCL_LOG_SLOG3 && native_va == VCL_VA_OFF &&
           !published_view.va_active && display.selected == VCL_LOG_SLOG3,
           "native Log selection survives missing subpage and respects disabled View Assist");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
+    check(published_view.log_type == VCL_LOG_SLOG3, "parent retains S-Log3 after refresh");
+    pending_mutex = FX_Z63_M3_TONE_HV_LOG3G10;
+    drive(100u);
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
+    check(log_handles[1] && !pending_mutex && last_curve_is(vcl_log3g10_curve) &&
+          published_view.log_type == VCL_LOG_LOG3G10 && display.selected == VCL_LOG_LOG3G10,
+          "parent retains selected Log3G10 after refresh");
+    pending_mutex = FX_Z63_M3_ROW_H265_NLOG;
+    drive(100u);
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_REFRESH, 0u);
+    check(!pending_mutex && published_view.log_type == VCL_LOG_NLOG && gate_on,
+          "stock N-Log clears the custom selection and keeps the gate on");
 
     reset_module();
     gate_on = 1u;

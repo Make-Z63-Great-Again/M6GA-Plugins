@@ -300,6 +300,31 @@ int main(void) {
     r.bytes = sizeof pick; memcpy(r.data, &pick, sizeof pick);
     s.client.pending = 0u; answered(&api, &r);
     assert(s.set.frame == COMPOSE_FRAME_1_1 && s.redraw && s.save);
+
+    /* DISP can show the native grid without changing the picture area. */
+    compose_defaults(&s.set);
+    v.flags = FX_SCENE_VIEW_LIVE;
+    r.bytes = sizeof v; memcpy(r.data, &v, sizeof v);
+    const unsigned counts[] = {9, 5, 9, 1, 11};
+    for (unsigned i = 0; i < sizeof counts / sizeof counts[0]; ++i) {
+        if (i == 3) {
+            s.set.cross = 0; s.set.auto_vertical = 1;
+            s.posture = POSTURE_NEEDS_CW90;
+            s.orient = 10; s.orient_at = api.time_ms + ORIENT_MS;
+        }
+        r.value[0] = i & 1; /* stock grid off, visible, off, visible, off */
+        s.op = OP_VIEW; answered(&api, &r);
+        next(&api);
+        assert(s.op == OP_SUBMIT && x.request.arg[2] == FX_SCENE_SUBMIT);
+        FxSceneSubmission sub;
+        memcpy(&sub, x.request.data, sizeof sub);
+        const FxSceneCommand *cmd = (const FxSceneCommand *)(uintptr_t)sub.commands;
+        assert(cmd[0].kind == FX_SCENE_CLEAR && sub.count == counts[i]);
+        if (i < 3) assert(cmd[sub.count - 1].x == 512u); /* centre cross */
+        if (i == 4) assert(cmd[sub.count - 1].rgb == COMPOSE_LOCK_COLOR);
+        assert(s.set.frame == COMPOSE_FRAME_239 && s.set.auto_vertical == (i >= 3));
+        s.client.pending = 0u; answered(&api, &r);
+    }
     return 0;
 }
 """

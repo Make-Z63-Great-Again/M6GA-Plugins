@@ -99,8 +99,10 @@ static int recording(uint32_t kind)
 static int confirmed(uint32_t kind, uint32_t choice, uint32_t before)
 {
     const uint32_t after = h265.revision;
-    return (kind != H265 || (after && after != before)) && matches(kind, choice) &&
-           look(kind) && matches(kind, choice) && (kind != H265 || h265.revision == after);
+    if ((kind == H265 && (!after || after == before)) || !matches(kind, choice)) return 0;
+    /* The recorder shares its lock with the service tick. Retry STATUS once, never the accepted SET. */
+    if (!look(kind) && (failed[kind] != FX_BUSY || !look(kind))) return 0;
+    return matches(kind, choice) && (kind != H265 || h265.revision == after);
 }
 
 static void withdraw(uint32_t kind)
@@ -184,6 +186,13 @@ static int save(const uint32_t target[KINDS])
     return result;
 }
 
+static void show_rate(const char *label)
+{
+    char rate[16];
+    fxh_put(fxh_num(rate, observed_mbps), "Mb/s");
+    fxh_rows2(2, label, rate);
+}
+
 static void show(void)
 {
     static const char *const phase[] = {"等待录像", "准备录像", "正在录像", "正在结束"};
@@ -195,11 +204,8 @@ static void show(void)
     else if (!port[H265] || !port[PRORES]) fxh_row(2, "状态: 需要新版 Port");
     else if (!h265.available && h265.blocked_by == RWHQ_REASON_UNVERIFIED &&
              !prores.ready && prores.reason == FX_CAPABILITY && !used[H265] && !used[PRORES]) {
-        if (observed_mbps) {
-            char rate[16];
-            fxh_put(fxh_num(rate, observed_mbps), "Mb/s");
-            fxh_rows2(2, prores.recording ? "状态: 原厂目标" : "状态: 上次目标", rate);
-        } else fxh_row(2, "状态: 仅原厂码率");
+        if (observed_mbps) show_rate(prores.recording ? "状态: 原厂目标" : "状态: 上次目标");
+        else fxh_row(2, "状态: 仅原厂码率");
     }
     else if (failed[kind] == FX_BUSY) fxh_row(2, recording(kind) ? "状态: 停录后重试" : "状态: 等待确认");
     else if (failed[kind]) fxh_row(2, kind == H265 ? "状态: H.265 用不了" : "状态: ProRes 用不了");
@@ -207,6 +213,7 @@ static void show(void)
     else if (set[PRORES] && !prores.ready) fxh_row(2, "状态: ProRes 用不了");
     else if (!used[H265] && !used[PRORES]) fxh_row(2, "状态: 原厂码率");
     else if (used[H265] && h265.row_result == RWHQ_ROW_KEEPS_CLASS) fxh_row(2, "状态: 此格式仍为原厂");
+    else if (used[H265] && observed_mbps) show_rate(prores.recording ? "状态: 下限" : "状态: 上次下限");
     else if (prores.recording) fxh_rows2(2, "状态: ", phase[prores.recording & 3u]);
     else fxh_row(2, "状态: 等待录像");
 }
@@ -218,6 +225,13 @@ static void number(const char *name, uint32_t v) { end = fxh_num(fxh_put(end, na
 static void note(void)
 {
     if (prores.recording == line_phase && prores.recordings == line_take && h265.row_result == line_result) return;
+    /* Remember a class-limited encoder target through drain, until the next take or edit. */
+    if (used[H265] && (prores.recording == 1u || prores.recording == 2u)) {
+        const uint64_t requested = (uint64_t)h265.stock_bps * percent[used[H265]] / 100u;
+        observed_mbps = h265.applied && h265.row_result == RWHQ_ROW_SCALED &&
+                        h265.target_bps > requested && h265.target_bps < h265.stock_bps
+                        ? h265.target_bps / 1000000u : 0u;
+    }
     line_phase = prores.recording;
     line_take = prores.recordings;
     line_result = h265.row_result;

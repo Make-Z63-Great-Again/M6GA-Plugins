@@ -210,6 +210,12 @@ int main(int argc, char **argv) {
     card_busy = 0u;
     run(3000u);
     CHECK(camera.enabled == 1u && saves == 2u && saved(1u));
+    /* A stock format change can precede delivery of its menu event. */
+    camera.enabled = 0u;
+    ++camera.revision;
+    press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
+    run(1000u);
+    CHECK(camera.enabled && checked);
     CHECK(menu.m3_mutexes == 2u && menu.m3_last_mutex.page_id == FX_Z63_M3_PAGE_VIDEO_FILE &&
           menu.m3_last_mutex.option_id == FX_Z63_M3_FILE_SINGLE_ID &&
           (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_KEEP_GATE) != 0u);

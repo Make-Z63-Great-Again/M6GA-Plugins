@@ -36,6 +36,7 @@ enum {
     STATUS_JOB_BOOT = 0u,
     STATUS_JOB_REFRESH,
     STATUS_JOB_VERIFY,
+    STATUS_JOB_PICK,
 };
 
 enum {
@@ -443,6 +444,10 @@ static FxResult handle_status_reply(const FxServiceReply *reply)
         status_mode = status.mode_id;
         current_enabled = status.enabled ? 1u : 0u;
         have_status = 1u;
+        if (job == STATUS_JOB_PICK) {
+            FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 1u};
+            return handle_ui_event(&event);
+        }
         if (job == STATUS_JOB_VERIFY) {
             busy_attempts = 0u;
             if (r3d_ne_apply_verified(status.enabled, action_target)) {
@@ -545,6 +550,8 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
                 /* Menu3 has already changed the check mark, even if SET later fails. */
                 m3_synced_val = 1u;
                 ui_dirty = 1u;
+                if (r3d_binding)
+                    return (FxResult)submit_status(api, STATUS_JOB_PICK);
                 FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 1u};
                 return handle_ui_event(&event);
             }
