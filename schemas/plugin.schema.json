@@ -4,6 +4,24 @@
   "title": "M6GA Plugin Manifest (m6ga.plugin/v2)",
   "description": "Schema for plugins/<id>/plugin.json on main (stable releases only). Enforces AGENTS.md §0: extensions_switch allows only toggle/status controls; all choice/list/radio/subpage controls must reside in native_menus.",
   "type": "object",
+  "dependentSchemas": {
+    "lifecycle": {
+      "oneOf": [
+        {
+          "properties": {
+            "id": { "const": "pixel_shift" },
+            "lifecycle": { "const": { "mode": "on_demand", "triggers": ["native_menu"] } }
+          }
+        },
+        {
+          "properties": {
+            "id": { "const": "debug_bridge" },
+            "lifecycle": { "const": { "mode": "on_demand", "triggers": ["dev_usb"] } }
+          }
+        }
+      ]
+    }
+  },
   "required": [
     "schema",
     "id",

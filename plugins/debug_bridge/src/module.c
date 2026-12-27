@@ -780,7 +780,20 @@ static void dispatch_job_inner(const FxServiceModule *api, uint32_t req_reserved
     finish_err(FX_Z63_DEBUG_UNSUPPORTED);
 }
 
+static void reset_transfer(void) {
+    wr_active = wr_handle = job_active = job_need_commit = response_bytes = 0u;
+    rd_cache_clear();
+    memset(cache, 0, sizeof(cache));
+}
+
 static void dispatch_job(const FxServiceModule *api, const FxZ63DebugControlPtpRequest *req) {
+    if (job_session != req->session) {
+        reset_transfer();
+        if (job_session && enabled) {
+            enabled = ui_action = 0u;
+            m2_ext_dirty = ui_dirty = 1u;
+        }
+    }
     job_session = req->session; job_generation = req->generation; job_request_id = req->request_id;
     job_reserved = req->reserved;
     job_frame_bytes = req->frame_bytes <= DBG_FRAME_MAX ? req->frame_bytes : 0u;
@@ -815,8 +828,15 @@ static void handle_reply(const FxServiceModule *api) {
     }
     uint32_t was = pending; pending = PENDING_NONE;
     uint32_t st = rep.result == FX_OK ? (uint32_t)rep.value[0] : map_fx(rep.result);
+    if (rep.result == FX_STATE && (was == PENDING_NEXT || job_active)) {
+        reset_transfer();
+        if (enabled) m2_ext_dirty = ui_dirty = 1u;
+        enabled = ui_action = 0u;
+        next_poll_at = api->time_ms + 500u;
+        return;
+    }
     if (rep.result == FX_STALE && was != PENDING_OPEN) {
-        binding = 0u; enabled = 0u; wr_active = 0u; rd_cache_clear(); next_open_at = api->time_ms + 500u; return;
+        reset_transfer(); binding = enabled = ui_action = 0u; next_open_at = api->time_ms + 500u; return;
     }
     switch (was) {
     case PENDING_OPEN:
@@ -1269,7 +1289,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
     const FxServiceModule *api = (const FxServiceModule *)base;
     const uint32_t req = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange || (api->capabilities & req) != req) return 2;
-    if (api->event == FX_EVENT_STOP) { enabled = ui_action = 0u; return 0; }
+    if (api->event == FX_EVENT_STOP) { reset_transfer(); enabled = ui_action = 0u; return 0; }
     if (client.pending) { handle_reply(api); return 0; }
     if (no_service) {
         if (ui_dirty && api->time_ms >= next_ui_at) submit_ui(api);

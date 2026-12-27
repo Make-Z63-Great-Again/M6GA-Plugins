@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "pixel_shift",
+  "lifecycle": { "mode": "on_demand", "triggers": ["native_menu"] },
   "card_stem": "pixshift",
   "version": "0.1.0",
   "kind": "portable",

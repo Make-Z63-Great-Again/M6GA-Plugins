@@ -283,6 +283,10 @@ def validate_manifest(plugin_dir: Path) -> dict:
     pid = manifest["id"]
     if not isinstance(pid, str) or not PLUGIN_ID_RE.fullmatch(pid) or pid in RESERVED_NAMES:
         raise SystemExit(f"build: invalid plugin id {pid!r}")
+    if "lifecycle" in manifest:
+        trigger = {"pixel_shift": "native_menu", "debug_bridge": "dev_usb"}.get(pid)
+        if not trigger or manifest["lifecycle"] != {"mode": "on_demand", "triggers": [trigger]}:
+            raise SystemExit(f"build: invalid lifecycle for {pid}")
     if len(pid) > 8 and "card_stem" not in manifest:
         raise SystemExit(f"build: {pid} needs a FAT32 card_stem")
     if "card_stem" in manifest:
@@ -867,7 +871,7 @@ def validate_sdk_dir() -> Path:
 
 def add_menu_fields(path: Path, manifest: dict) -> None:
     built = load_json(path)
-    for field in ("switch", "menu", "menus", "always_keep", "min_port_version", "name_zh", "name_en", "category", "compat"):
+    for field in ("switch", "menu", "menus", "lifecycle", "always_keep", "min_port_version", "name_zh", "name_en", "category", "compat"):
         if manifest.get(field) is not None:
             built[field] = manifest[field]
     if "min_port_version" not in built and isinstance(manifest.get("compat"), dict):
@@ -940,7 +944,7 @@ def static_gate_manifest(src: Path, manifest: dict, stem: str) -> dict:
         raise SystemExit(f"pack: {path} does not match {pid} / {stem}.wlm")
     if built.get("target") != "portable" or built.get("portable") is not True or built.get("entry_abi") != 1:
         raise SystemExit(f"pack: {path} must describe portable EL0")
-    for field in ("version", "feature_id", "switch", "menu", "menus", "always_keep", "name_zh", "name_en"):
+    for field in ("version", "feature_id", "switch", "menu", "menus", "lifecycle", "always_keep", "name_zh", "name_en"):
         if built.get(field) != manifest.get(field):
             raise SystemExit(f"pack: {path} has stale {field}, rebuild {pid}")
     if (built.get("sha256"), built.get("bytes")) != sha256_and_size(src):

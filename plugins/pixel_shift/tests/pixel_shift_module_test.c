@@ -1,5 +1,5 @@
 /* pixel_shift against stand-ins for the gate, menu and pixel shift services:
- * it follows the switch, opens the service once and scans the card once. */
+ * it follows the switch, scans only on explicit menu input. */
 #include "menu2_fake_host.h"
 #include "pixel_shift_file.h"
 #include "pixel_shift_menu.h"
@@ -307,6 +307,7 @@ static void check_merge(void) {
     run(4000u);
     CHECK(menu.live_count == 2u && menu.list_sets);
     CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
+    press(2u); /* Explicit scan from the native list. */
     /* Keep the open list across a same-size scan, including an armed save. */
     uint32_t handle = menu.open_list, before = scans;
     select_four();
@@ -356,6 +357,8 @@ static void check_merge(void) {
         frames = 4u << preference;
         run(5500u);
         CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
+        press(2u);
+        run(3000u);
         for (unsigned i = 0; i < frames; ++i) {
             if (i && !(i % 4u)) press(9u);
             press(5u + i % 4u);
@@ -391,8 +394,11 @@ int main(void) {
     run(5000u);
     CHECK(menu.live_count == 1u && menu_opens == 1u && pixel_opens == 0u);
 
-    /* On: one binding, one scan, then only the status. */
+    /* Only an explicit scan action may enumerate files. */
     gate_on = 1u;
+    run(5000u);
+    CHECK(scans == 0u);
+    act(4u);
     run(5000u);
     CHECK(pixel_opens == 1u && scans == 1u && statuses > 2u && menu_opens == 1u);
     running = 1u;
@@ -410,7 +416,10 @@ int main(void) {
     run(5000u);
     CHECK(pixel_closes == 1u && pixel_opens == 1u && gate_sets == 0u);
     running = 0u;
-    scanning = gate_on = 1u;
+    gate_on = 1u;
+    run(3000u);
+    scanning = 1u;
+    act(4u);
     run(3000u);
     CHECK(scans == 2u);
     gate_on = 0u;
@@ -418,13 +427,16 @@ int main(void) {
     CHECK(pixel_closes == 2u);
     scanning = 0u;
 
-    /* A card that cannot be read is tried again about once a second. */
+    /* A failed scan waits for another explicit request. */
     no_card = 1u;
     scans = 0u;
     gate_on = 1u;
+    run(2000u);
+    act(4u);
     run(10000u);
-    CHECK(scans >= 5u && scans <= 12u && pixel_opens == 3u && gate_on == 1u);
+    CHECK(scans == 1u && pixel_opens == 3u && gate_on == 1u);
     no_card = 0u;
+    act(4u);
     run(3000u);
     CHECK(statuses > 2u);
 
@@ -512,19 +524,22 @@ int main(void) {
     duplicate = 0u;
     empty_file = 1u;
     before = scans;
+    act(4u);
     run(3500u);
-    CHECK(scans > before + 1u);
+    CHECK(scans == before + 1u);
     empty_file = 0u;
     wrong_type = 1u;
     before = scans;
+    act(4u);
     run(3500u);
-    CHECK(scans > before + 1u);
+    CHECK(scans == before + 1u);
     wrong_type = 0u;
     frames = 0u;
     bad_count = 1u;
     before = scans;
+    act(4u);
     run(3500u);
-    CHECK(scans > before + 1u);
+    CHECK(scans == before + 1u);
     bad_count = 0u;
     run(2000u);
 
@@ -545,6 +560,7 @@ int main(void) {
     gate_on = 1;
     run(2000u);
     CHECK(reads == before);
+    act(4u);
     for (uint32_t i = 0; i < 4; ++i) act(16u + i);
     api.event = FX_EVENT_ACTION;
     api.event_value = PXM_ACTION_MERGE;
