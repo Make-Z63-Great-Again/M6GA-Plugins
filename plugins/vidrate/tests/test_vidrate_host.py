@@ -1116,9 +1116,13 @@ class VidrateHostTests(unittest.TestCase):
             subprocess.run([
                 cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
                 f"-I{PLUGIN_DIR / 'include'}", f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'src/common'}",
-                f"-I{SDK_ROOT / 'include'}", str(PLUGIN_DIR / "tests/vidrate_files.c"), "-o", str(exe),
+                f"-I{SDK_ROOT / 'include'}", str(PLUGIN_DIR / "tests/vidrate_files.c"),
+                str(PLUGIN_DIR / "src/prores_policy_build.c"), "-o", str(exe),
             ], check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=10)
+            for fault in ("unregister", "hide", "locked", "percent", "poll-off", "poll-on"):
+                with self.subTest(fault=fault):
+                    subprocess.run([exe, fault], check=True, timeout=10)
 
     def test_module_behavior_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")

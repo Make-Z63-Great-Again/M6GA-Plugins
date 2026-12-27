@@ -431,7 +431,7 @@ typedef struct {
 static Row rows[3];
 static uint64_t menu;
 static uint32_t shown, gate_handle, gate_wanted, status_visible, own_slot;
-static uint32_t h265_parent, grades[3], picked_grade;
+static uint32_t h265_parent, grades[3], picked_grade, controls;
 
 void fxh_rows2(uint32_t row, const char *a, const char *b)
 {
@@ -537,16 +537,44 @@ static int update_row(uint32_t i, uint32_t visible)
     return 1;
 }
 
+static int remove_inactive(void)
+{
+    int done = 1;
+    if (!(controls & 1u)) {
+        done &= unbind(&h265_parent, 1);
+        done &= unbind(&rows[0].handle, 0);
+    }
+    if (!(controls & 2u)) {
+        picked_grade = 0u;
+        for (uint32_t i = 0; i < 3u; ++i) done &= unbind(&grades[i], 1);
+    }
+    return done;
+}
+
 int fxh_gate_enabled(void)
 {
     if (!shown || stop) return 0;
+    /* A failed hide must not make the next ON look like an already enabled gate. */
+    if (!gate_wanted && status_visible) {
+        if (!update_row(2u, 0u)) return 0;
+        status_visible = 0u;
+    }
+    if (!controls && !remove_inactive()) return 0;
     uint32_t value;
-    FxResult e = menu2_event(gate_handle, &value);
+    /* A pending OFF takes precedence over a choice already read by menu_step. */
+    FxResult e = FX_BUSY;
+    for (uint32_t n = 0; n < MENU_TRIES && !stop; ++n) {
+        e = menu2_event(gate_handle, &value);
+        if (e != FX_BUSY) break;
+        if (!status_visible) return 0;
+        idle(100u);
+    }
+    if (stop || e == FX_BUSY) return 0;
     if (e == FX_OK) {
         gate_wanted = value;
         /* Drain a rapid ON/OFF before restoring any preferences. */
         if (value && !status_visible) return 0;
-    } else if (e != FX_EMPTY && e != FX_BUSY) gate_wanted = 0u;
+    } else if (e != FX_EMPTY) gate_wanted = 0u;
     if (gate_wanted != status_visible) {
         if (gate_wanted && e != FX_EMPTY) return 0;
         if (!update_row(2u, gate_wanted)) return 0;
@@ -591,21 +619,13 @@ static int bind_grades(void)
     return 1;
 }
 
-/* No standalone rate page. An incomplete registration cannot authorize a saved setting. */
-static uint32_t controls;
+/* Re-registering a live mutex would reuse its handle and accept old queued picks. */
 uint32_t fxh_rate_controls(uint32_t mask)
 {
-    if ((mask & 1u) && !(controls & 1u) && own_slot && bind_h265()) controls |= 1u;
-    if ((mask & 2u) && !(controls & 2u) && bind_grades()) controls |= 2u;
+    if ((mask & 1u) && !(controls & 1u) && own_slot && !h265_parent && !rows[0].handle && bind_h265()) controls |= 1u;
+    if ((mask & 2u) && !(controls & 2u) && !grades[0] && !grades[1] && !grades[2] && bind_grades()) controls |= 2u;
     controls &= mask;
-    if (!(controls & 1u)) {
-        (void)unbind(&h265_parent, 1);
-        (void)unbind(&rows[0].handle, 0);
-    }
-    if (!(controls & 2u)) {
-        picked_grade = 0u;
-        for (uint32_t i = 0; i < 3u; ++i) (void)unbind(&grades[i], 1);
-    }
+    (void)remove_inactive();
     return controls;
 }
 
