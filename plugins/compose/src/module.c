@@ -130,6 +130,7 @@ static int same(const ComposeArea *a, const ComposeArea *b) { return a->x == b->
 static void ask(uint32_t op, FxResult sent) { s.op = sent == FX_OK ? op : OP_NONE; }
 static void next(const FxServiceModule *api)
 {
+    static FxZ63CardConfigRecord record; /* One pending read or write per client. */
     const uint64_t now = api->time_ms;
     if (now < s.retry_at) return;
     if (!s.menu) ask(OP_OPEN_MENU, fx_sdk_open(&s.client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION));
@@ -138,7 +139,6 @@ static void next(const FxServiceModule *api)
     else if (!s.feature) ask(OP_LOOKUP, fx_sdk_z63_gate_lookup(&s.client, api, s.gate, FEATURE_ID));
     else if (!s.gate_known) ask(OP_GATE_GET, fx_sdk_z63_gate_get(&s.client, api, s.gate, s.feature));
     else if (!s.loaded) {
-        static FxZ63CardConfigRecord record;
         ask(OP_LOAD, fx_sdk_z63_plugin_config_read(&s.client, api, s.config, &record));
     } else if (s.rows < ROWS) ask(OP_REGISTER, register_row(api, s.rows));
     else if (!s.listed) ask(OP_LIST, set_list(api));
@@ -166,7 +166,6 @@ static void next(const FxServiceModule *api)
     else if (s.on && s.able && s.live && (s.redraw || !s.drawn || !same(&s.area, &s.drawn_area))) ask(OP_SUBMIT, submit(api));
     else if (s.on && s.able && now >= s.view_at) ask(OP_VIEW, fx_sdk_scene_view(&s.client, api, s.scene));
     else if (s.save && now >= s.save_at) {
-        static FxZ63CardConfigRecord record;
         for (uint32_t i = 0u; i < sizeof record; ++i) ((uint8_t *)&record)[i] = 0u;
         record.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
         record.bytes = FX_Z63_CARD_CONFIG_RECORD_BYTES;
