@@ -5,6 +5,7 @@
 #include "module.c"
 
 static uint32_t tick, native, clears, saves, previews, selected, scan_error;
+static uint32_t seq, cancel_during_read, publishes, empty_dir;
 static int64_t decoded;
 static FxResult publish;
 static char status[128];
@@ -13,6 +14,7 @@ int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], ui
 {
     (void)dir; (void)want; (void)sizes; (void)cap;
     if (tick && scan_error) return -1;
+    if (empty_dir) return 0;
     strcpy(names[0], "CLICK.WAV");
     return 1;
 }
@@ -20,6 +22,7 @@ int64_t wav_load(const struct host *h, const char *path, uint8_t *out, uint32_t 
 {
     (void)h; (void)out; (void)cap;
     assert(!strcmp(path, "SHUTTER_SOUND/CLICK.WAV"));
+    if (cancel_during_read) { selected = 0u; ++seq; }
     return decoded;
 }
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
@@ -35,16 +38,18 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data, uint32_t byte
     r = (FxServiceReply){0};
     if (reply) *reply = &r;
     if (op == FX_Z63_WAV_OP_NATIVE_POLL) {
-        WavsNativeEvent event = {native && tick, 1u, 1u, 0u};
+        WavsNativeEvent event = {seq, selected, 1u, 0u};
         memcpy(r.data, &event, sizeof event);
         r.bytes = sizeof event;
     } else if (op == FX_Z63_WAV_OP_NATIVE_SET_LIST) {
         assert(bytes == sizeof(WavsNativeList));
         selected = ((const WavsNativeList *)data)->selected;
+        /* Select the first WAV as soon as the list appears, before the next poll. */
+        if (native && !seq) { selected = 1u; ++seq; }
         r.value[0] = 1u;
     } else if (op == FX_Z63_WAV_OP_PREVIEW) ++previews;
     else if (op == FX_Z63_WAV_OP_CLEAR) ++clears;
-    else if (op == FX_Z63_WAV_OP_PUBLISH) return publish;
+    else if (op == FX_Z63_WAV_OP_PUBLISH) { ++publishes; return publish; }
     else if (op == FX_Z63_WAV_OP_QUERY) r.bytes = sizeof(WavsStatus);
     else assert(0);
     return FX_OK;
@@ -80,12 +85,12 @@ int main(void)
 {
     for (native = 0u; native <= 1u; ++native) {
         for (int scenario = 0; scenario < 3; ++scenario) {
-            tick = clears = saves = previews = pick = last_native_seq = 0u;
+            tick = clears = saves = previews = pick = last_native_seq = seq = publishes = 0u;
             decoded = scenario == 0 ? -3 : 1920;
             publish = scenario == 1 ? FX_BUDGET : FX_OK;
             body();
             if (scenario == 2) {
-                assert(saves == 1u && previews == native && clears == 1u);
+                assert(publishes == 1u && saves == 1u && previews == native && clears == 1u);
                 assert(!strcmp(status, "状态: 已加载 1 KB"));
             } else {
                 assert(!saves && !previews && !selected && clears == 2u);
@@ -93,11 +98,23 @@ int main(void)
             }
         }
     }
-    native = tick = pick = saves = clears = 0u;
+    /* A stock selection during WAV I/O cancels the outstanding custom choice. */
+    native = cancel_during_read = 1u;
+    tick = pick = saves = previews = seq = publishes = 0u;
+    mode = 3;
+    body();
+    assert(!publishes && !previews && saves == 1u && !pick && !selected);
+
+    native = tick = pick = saves = clears = cancel_during_read = 0u;
     scan_error = 1u;
     body();
     assert(!saves && clears == 1u && nfiles == 1u);
     assert(!strcmp(status, "状态: 目录读取失败"));
+    tick = scan_error = publishes = 0u;
+    empty_dir = 1u;
+    body();
+    assert(!nfiles && !saves && !publishes);
+    assert(!strcmp(status, "状态: 未找到 WAV 文件"));
     mode = 3;
     assert(save_choice());
     return 0;

@@ -4,7 +4,7 @@
  * WAV files (16 bit PCM, 8-48 kHz, mono or stereo, up to 1.5 s) go in <boot>:\FENESTRA\SHUTTER_SOUND\.
  * On Ports supporting camera.photo.wav_shutter v2 native menu ops (0x2f1/0x2ef), discovered WAV files are
  * appended directly after stock Type A-E inside Nikon's native Shutter Sound Type menu with live preview.
- * Playback mode and status remain accessible under Fenestra > 拍摄辅助 > 快门声:
+ * Playback mode and status are under 相机声音 > 快门声:
  *   0  "声音: <file>"     OK cycles stock / custom WAV files
  *   1  "播放方式: ..."    OK cycles playback mode (4=after gap, 3=at once, 1=stock length)
  *   2  "状态: ..."
@@ -152,18 +152,12 @@ static int poll_native(WavsNativeEvent *ev)
     return 1;
 }
 
-/* Gives the chosen file to the Port: bytes on success, 0 for stock sound, or negative error (wav.h). */
-static int64_t apply(void)
+/* Positive PCM size publishes a clip. Stock or a failed decode clears it. */
+static void apply(int64_t n)
 {
     const FxServiceReply *r;
-    int64_t n = 0;
     port_said = FX_OK;
-    if (!port) return 0;
-    if (pick) {
-        static char path[sizeof(SOUND_DIR) + 2u + FXD_NAME_MAX];
-        (void)fxh_put(fxh_put(path, SOUND_DIR "/"), files[pick - 1u]);
-        n = wav_load(&host, path, pcm, CAP_BYTES);
-    }
+    if (!port) return;
     if (n > 0) {
         const FxZ63WavPublish q = {
             .module_address = (uintptr_t)pcm,
@@ -195,7 +189,6 @@ static int64_t apply(void)
     fxh_log_num("left ", now.left);
     fxh_log_num("native_ok ", (uint64_t)native_ok);
     fxh_log_save();
-    return n;
 }
 
 static void show_choice(void)
@@ -218,7 +211,7 @@ static void show_state(int64_t loaded)
         (void)fxh_num(o, (uint64_t)port_said);
         fxh_row(2, line);
     }
-    else if (!loaded) fxh_row(2, "状态: 使用机身声音");
+    else if (!loaded) fxh_row(2, nfiles ? "状态: 使用机身声音" : "状态: 未找到 WAV 文件");
     else if (loaded > 0) {
         o = fxh_put(o, "状态: 已加载 ");
         o = fxh_num(o, (uint64_t)loaded / 1024u);
@@ -236,10 +229,22 @@ static void show_state(int64_t loaded)
 /* Only a successfully applied choice replaces the last saved setting. */
 static void apply_choice(int save, int native)
 {
-    const int64_t n = apply();
+    /* Snapshot old events before SET_LIST makes new selections possible. */
+    WavsNativeEvent ev;
+    if (!save && poll_native(&ev)) last_native_seq = ev.seq;
+    int64_t n = 0;
+    if (port && pick) {
+        static char path[sizeof(SOUND_DIR) + 2u + FXD_NAME_MAX];
+        (void)fxh_put(fxh_put(path, SOUND_DIR "/"), files[pick - 1u]);
+        n = wav_load(&host, path, pcm, CAP_BYTES);
+        /* Card reads yield to the UI. Leave a newer choice for the main loop. */
+        if (save && poll_native(&ev) && ev.seq != last_native_seq) return;
+    }
+    apply(n);
+    if (save && poll_native(&ev) && ev.seq != last_native_seq) return;
     const int ok = port && port_said == FX_OK && (pick ? n > 0 : n == 0);
     if (ok && native && pick) (void)fxh_call(port, FX_Z63_WAV_OP_PREVIEW, 0, 0u, 0);
-    /* Keep the extension row's cursor so the next press can skip a bad file. */
+    /* Keep the sound page cursor so the next press can skip a bad file. */
     if (!ok && (!save || native)) pick = 0u;
     if (!native || !ok) sync_native_list(ok ? pick : 0u);
     show_choice();
@@ -273,7 +278,6 @@ static void body(void)
     else { clear_off(); show_choice(); fxh_row(2, "状态: 已关闭"); }
     if (port && !listed) fxh_row(2, "状态: 目录读取失败");
     WavsNativeEvent ev;
-    if (was_on && poll_native(&ev)) last_native_seq = ev.seq;
     (void)fxh_rows_show();
 
     uint32_t seen[2] = {fxh_presses(0), fxh_presses(1)}, pressed_at = 0, pending = 0;
@@ -289,7 +293,6 @@ static void body(void)
                 fxh_row(2, "状态: 已关闭");
             } else {
                 apply_choice(0, 0);
-                if (poll_native(&ev)) last_native_seq = ev.seq;
             }
         }
         if (was_on && port && native_ok && poll_native(&ev) && ev.seq != last_native_seq) {
@@ -305,6 +308,14 @@ static void body(void)
                 if (!pending && !list_sounds()) {
                     seen[0] = p0;
                     if (port) fxh_row(2, "状态: 目录读取失败");
+                    continue;
+                }
+                /* An empty scan is not an explicit choice of stock sound. */
+                if (!nfiles) {
+                    seen[0] = p0;
+                    pick = 0u;
+                    if (was_on) apply_choice(0, 0);
+                    else show_choice();
                     continue;
                 }
                 pick = (pick + (p0 - seen[0])) % (nfiles + 1u);
