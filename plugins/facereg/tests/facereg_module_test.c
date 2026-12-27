@@ -6,7 +6,9 @@
 static unsigned tick, taps, removals, saves;
 static int fail_remove, fail_load, fail_save, ignore_remove;
 static unsigned char pgm[100];
-static int faces;
+static int faces, read_only;
+static char labels[ROWS][128];
+static unsigned variant;
 
 static unsigned index_of(const char *path)
 {
@@ -41,6 +43,7 @@ int fxh_save(const char *path, const void *buf, uint32_t len)
     return fail_save ? -1 : 0;
 }
 int fxh_wait_ui(uint32_t ms) { return !!ms; }
+int fxh_can_write(void) { return !read_only; }
 int fxh_stopping(void) { return tick >= 2; }
 uint32_t fxh_ms(void) { return tick == 2 ? 4000 : 100; }
 void fxh_sleep(uint32_t ms) { (void)ms; ++tick; }
@@ -49,16 +52,67 @@ int fxh_gate_enabled(void) { return 1; }
 int fxh_entry(const FxModuleServices *b, const FxhConfig *c) { (void)b; (void)c; return 0; }
 FxResult fxh_open_service(const char *n, uint32_t v, uint64_t *b) { (void)n; *b = v; return FX_OK; }
 FxResult fxh_call(uint64_t b, uint32_t op, const void *d, uint32_t n, const FxServiceReply **r)
-{ (void)b; (void)op; (void)d; (void)n; (void)r; return FX_EMPTY; }
+{
+    if (b != eyes_of || op != SUBJECTS_AREA || n != sizeof(SubjectsArea)) return FX_EMPTY;
+    const SubjectsArea *q = d;
+    assert(q->step == 1 && q->w * q->h <= (int)q->bytes);
+    unsigned seed = 1234 + variant;
+    uint8_t *pixels = (void *)(uintptr_t)q->address;
+    for (int y = 0; y < q->h; ++y) for (int x = 0; x < q->w; ++x) {
+        unsigned i = (y + q->y) * 160 + x + q->x;
+        seed = 1664525u * seed + 1013904223u;
+        *pixels++ = 20 + (i * 29u + i / 83u) % 158 + (seed >> 27);
+    }
+    static FxServiceReply reply;
+    SubjectsImage image = {.frame=q->frame, .bytes=q->w*q->h};
+    memcpy(reply.data, &image, sizeof image);
+    reply.bytes = sizeof image;
+    *r = &reply;
+    return FX_OK;
+}
 FxSdkClient *fxh_client(void) { return 0; }
 const FxServiceModule *fxh_api(void) { return 0; }
 FxResult fxh_wait_reply(const FxServiceReply **r) { (void)r; return FX_EMPTY; }
 char *fxh_put(char *p, const char *s) { return strcpy(p, s) + strlen(s); }
 char *fxh_num(char *p, uint64_t v) { (void)v; *p = 0; return p; }
 char *fxh_hex(char *p, uint64_t v, uint32_t n) { (void)n; return fxh_num(p, v); }
-void fxh_row(uint32_t row, const char *s) { (void)row; (void)s; }
+void fxh_row(uint32_t row, const char *s) { assert(strlen(s) < sizeof labels[row]); strcpy(labels[row], s); }
 void fxh_rows2(uint32_t row, const char *a, const char *b) { (void)row; (void)a; (void)b; }
 int fxh_rows_show(void) { return 1; }
+
+static void registration(void)
+{
+    eyes_of = 1; read_only = 1;
+    pressed(ROW_REGISTER, 100);
+    assert(!work && !saves && message && strstr(message, "存储卡"));
+    read_only = 0; eyes_of = 0;
+    pressed(ROW_REGISTER, 200); show();
+    assert(work == REGISTERING && eyes_of && strstr(labels[ROW_REGISTER], "取景"));
+    live = 1; look.written = 1; look.af_id = -1;
+    subjects[0] = (Subject){.birth=9, .id=2, .parts=1, .part={{80,80,64,80,1}}};
+    register_step(6200); show();
+    assert(strstr(labels[ROW_STATE], "双眼"));
+    register_step(47000); show();
+    assert(!work && !saves && !people_count(&people) && strstr(labels[ROW_STATE], "双眼"));
+    pressed(ROW_REGISTER, 48000);
+    pressed(ROW_REGISTER, 48500);
+    assert(!work && !saves && !strcmp(message, "已取消"));
+    pressed(ROW_REGISTER, 49000);
+    live = 1; look.width = look.height = 160;
+    subjects[0].parts |= (1u << CLASS_EYE_A) | (1u << CLASS_EYE_B);
+    subjects[0].part[CLASS_EYE_A] = (SubjectPart){68,68,6,5,1};
+    subjects[0].part[CLASS_EYE_B] = (SubjectPart){92,68,6,5,1};
+    for (unsigned i = 0; i < 4; ++i) {
+        look.frame = i + 1;
+        variant = i ? i - 1 : 0;  /* A duplicate cannot complete registration. */
+        register_step(50000 + i * 800);
+        if (i < 3) assert(work == REGISTERING && !saves);
+    }
+    assert(!work && saves == 1 && people.person[0].prints == PRINTS_MIN && people_valid(&people, sizeof people));
+    pressed(ROW_PRIORITY, 54000); show();  /* PREFER_STATUS replies FX_EMPTY */
+    assert(!priority && saves == 1 && strstr(labels[ROW_STATE], "对焦"));
+    people = (People){0}; message = 0; live = saves = 0;
+}
 
 static void confirm_samples(void)
 {
@@ -70,6 +124,7 @@ static void confirm_samples(void)
 
 int main(void)
 {
+    registration();
     memset(pgm, 1, sizeof pgm);
     samples = SAMPLES_MAX;
     taps = 1;
