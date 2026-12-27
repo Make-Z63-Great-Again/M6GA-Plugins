@@ -24,7 +24,7 @@ static inline uint32_t place(const PfxImage *im, uint32_t y) { return im->ring ?
 /* ---- blurred copies ---- */
 static const uint32_t unit[PFX_LEVELS] = {1, 3, 8, 4, 16};                   /* times the picture's scale */
 /* At most 2268 cells at unit scale. Round each level up to eight int16_t values. */
-static const uint32_t room[PFX_LEVELS] = {2272, 760, 288, 568, 144};
+static const uint32_t room[PFX_LEVELS] = {PFX_WIDEST, 760, 288, 568, 144};
 
 /* mean of every cell of cell row r, then a 7 tap smoothing along the row, into the ring */
 static void read_cells(PfxWork *k, PfxLevel *l, uint32_t r)
@@ -68,7 +68,7 @@ static void read_cells(PfxWork *k, PfxLevel *l, uint32_t r)
         }
     }
     for (uint32_t p = 0; p < 3; ++p) {
-        int16_t *t = l->mid[p], *o = l->ring[r & 7u][p];
+        int16_t *t = k->mid, *o = l->ring[r & 7u][p];
         for (uint32_t i = 0; i < cw; ++i) t[i] = (int16_t)(k->sum[p][i] / (int32_t)rows);
         for (uint32_t i = 0; i < cw; ++i) {
             if (i >= 3u && i + 3u < cw)
@@ -125,7 +125,7 @@ static void expand(PfxWork *k, PfxLevel *l, uint32_t y, int16_t (*out)[PFX_MAX])
     const int16_t *const *a = smooth_row(l, r), *const *b = fy ? smooth_row(l, r + 1u) : a;
     int32_t gy = (int32_t)(fy * 256u / (2u * u));
     for (uint32_t p = 0; p < 3; ++p) {
-        int16_t *restrict m = l->mid[p], *restrict o = out[p];
+        int16_t *restrict m = k->mid, *restrict o = out[p];
         const int16_t *ra = a[p], *rb = b[p];
         for (uint32_t i = 0; i < l->cw; ++i) m[i] = (int16_t)((ra[i] * (256 - gy) + rb[i] * gy + 128) >> 8);
         /* along the row: chroma samples are two pixels wide, their centre is between the two */
@@ -186,7 +186,6 @@ int pfx_begin(PfxWork *k, const PfxImage *im, const PfxSet *set, uint32_t top)
         for (uint32_t p = 0; p < 3; ++p) {
             for (uint32_t r = 0; r < 8; ++r, at += l->cap) l->ring[r][p] = at;
             for (uint32_t r = 0; r < 2; ++r, at += l->cap) l->line[r][p] = at;
-            l->mid[p] = at; at += l->cap;
         }
     }
     if (set->mist)
@@ -217,24 +216,24 @@ static inline int32_t blur_fraction(uint16_t v) { return v & 511; }
 static void miniature(PfxWork *k, uint32_t y)
 {
     uint32_t w = k->im.w, x = 0;
-    if (k->across) { for (uint32_t i = 0; i < 3; ++i) expand(k, &k->level[i], y, k->e[i + 1u]); }
+    if (k->across) { for (uint32_t i = 0; i < 3; ++i) expand(k, &k->level[i], y, k->e[i]); }
     else {
         uint32_t s = blur_step(k->blur[y]);
-        if (s) expand(k, &k->level[s - 1u], y, k->e[s]);
-        if (k->blur[y]) expand(k, &k->level[s], y, k->e[s + 1u]);
+        if (s) expand(k, &k->level[s - 1u], y, k->e[s - 1u]);
+        if (k->blur[y]) expand(k, &k->level[s], y, k->e[s]);
     }
     if (k->across || k->blur[y])
         while (x < w) {                                                     /* runs with the same two copies */
             uint32_t s = blur_step(k->blur[k->across ? x : y]), e = w;
             if (k->across) for (e = x + 1u; e < w && blur_step(k->blur[e]) == s; ++e) {}
-            const int16_t *a = s ? k->e[s][0] : k->out[0], *b = k->e[s + 1u][0];
+            const int16_t *a = s ? k->e[s - 1u][0] : k->out[0], *b = k->e[s][0];
             if (k->across) for (uint32_t i = x; i < e; ++i) k->out[0][i] = (int16_t)(a[i] + (((b[i] - a[i]) * blur_fraction(k->blur[i]) + 128) >> 8));
             else {
                 int32_t f = blur_fraction(k->blur[y]);
                 for (uint32_t i = x; i < e; ++i) k->out[0][i] = (int16_t)(a[i] + (((b[i] - a[i]) * f + 128) >> 8));
             }
             for (uint32_t p = 1; p < 3; ++p) {
-                const int16_t *ca = s ? k->e[s][p] : k->out[p], *cb = k->e[s + 1u][p];
+                const int16_t *ca = s ? k->e[s - 1u][p] : k->out[p], *cb = k->e[s][p];
                 for (uint32_t i = (x + 1u) / 2u; i < (e + 1u) / 2u; ++i) {
                     int32_t f = blur_fraction(k->blur[k->across ? 2u * i : y]);
                     k->out[p][i] = (int16_t)(ca[i] + (((cb[i] - ca[i]) * f + 128) >> 8));
