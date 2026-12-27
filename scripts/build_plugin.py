@@ -140,8 +140,12 @@ def resolve_plugin_relpath(plugin_dir: Path, rel: str, label: str) -> Path:
     return resolved
 
 
+# Temporarily exempted while paused C40 work is in progress.
+EXTENSIONS_SWITCH_EXEMPT = {"burst_c40"}
+
+
 def validate_menus(pid: str, menus: object) -> None:
-    """Enforce AGENTS.md §0: extensions_switch allows only toggle/status controls."""
+    """Enforce AGENTS.md §0: extensions_switch required and allows only toggle/status controls."""
     if not isinstance(menus, dict):
         raise SystemExit(f"build: {pid} menus must be an object")
     if "extensions_switch" not in menus or "native_menus" not in menus:
@@ -149,7 +153,12 @@ def validate_menus(pid: str, menus: object) -> None:
             f"build: {pid} menus must declare both 'extensions_switch' and 'native_menus'"
         )
     ext = menus["extensions_switch"]
-    if ext is not None:
+    if ext is None:
+        if pid not in EXTENSIONS_SWITCH_EXEMPT:
+            raise SystemExit(
+                f"build: {pid} menus.extensions_switch is required (cannot be null)"
+            )
+    else:
         if not isinstance(ext, dict):
             raise SystemExit(f"build: {pid} menus.extensions_switch must be an object or null")
         for req in ("path_zh", "path_en", "control"):

@@ -356,7 +356,12 @@ class ReleaseAndV2SpecTests(unittest.TestCase):
                     bp.validate_manifest(bad)
 
             bad_native = {
-                "extensions_switch": None,
+                "extensions_switch": {
+                    "place": "cat_video",
+                    "path_zh": "扩展",
+                    "path_en": "Ext",
+                    "control": "toggle",
+                },
                 "native_menus": [
                     {
                         "place": "cat_video",
