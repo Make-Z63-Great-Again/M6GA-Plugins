@@ -103,7 +103,7 @@ static FxResult show(const FxServiceModule *api, int status)
     FxZ63Menu2Update change;
     clear(&change, sizeof(change));
     change.handle = status ? g.row_status : g.row_choice;
-    change.visible = status ? 1u : (g.ext_on ? 1u : 0u);
+    change.visible = g.ext_on ? 1u : 0u;
     change.enabled = 1u;
     if (status) {
         bytes_copy(change.options[0], g.text, sizeof(g.text));
@@ -179,6 +179,7 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
             e.event == FX_Z63_MENU2_CONTROL_TOGGLE && e.value <= 1u) {
             g.ext_on = (uint8_t)e.value;
             g.choice_due = 1u;
+            g.shown[0] = 0u;
             if (!g.ext_on && g.choice != 0u) { g.wanted = 0u; g.floor_due = 1u; g.save_due = 1u; g.save_at = now; }
         } else if (r->result == FX_STALE) {
             g.row_ext = 0u; g.ext_done = 0u;
@@ -199,7 +200,7 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
     case PRESSED: {
         FxZ63Menu2Event event;
         g.event_at = now + EVENT_MS;
-        if (fx_sdk_z63_menu2_take_event(r, &event) == FX_OK && event.handle == g.row_choice &&
+        if (g.ext_on && fx_sdk_z63_menu2_take_event(r, &event) == FX_OK && event.handle == g.row_choice &&
             !event.reserved && (event.event == 1u || event.event == FX_Z63_MENU2_CONTROL_CHOICE) &&
             event.value < (uint32_t)BG_CHOICES) {
             g.wanted = event.value;
