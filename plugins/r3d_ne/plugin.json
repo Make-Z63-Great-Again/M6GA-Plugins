@@ -42,7 +42,7 @@
   },
   "always_keep": true,
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 12288,
+  "user_stack_bytes": 8192,
   "optimize": "z",
   "period_ms": 100,
   "min_port_version": "v0.4.0-alpha.4",
