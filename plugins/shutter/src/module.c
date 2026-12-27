@@ -247,6 +247,20 @@ static void apply_choice(int save, int native)
     else show_state(n);
 }
 
+static void clear_off(void)
+{
+    if (!port) return;
+    (void)fxh_call(port, FX_Z63_WAV_OP_CLEAR, 0, 0u, 0);
+    if (native_ok) {
+        WavsNativeList empty;
+        for (uint32_t i = 0u; i < (uint32_t)sizeof empty; ++i) ((uint8_t *)&empty)[i] = 0u;
+        const FxResult res = fxh_call(port, FX_Z63_WAV_OP_NATIVE_SET_LIST,
+                                      &empty, (uint32_t)sizeof empty, 0);
+        if (res == FX_ARGUMENT) native_ok = 0;
+    }
+    query();
+}
+
 static void body(void)
 {
     fxh_fill_host(&host);
@@ -254,16 +268,31 @@ static void body(void)
     const int listed = list_sounds();
     load_choice();
     (void)fxh_open_service(FX_Z63_WAV_SHUTTER_BINDING, WAVS_VERSION, &port);
-    apply_choice(0, 0);
+    int was_on = fxh_gate_enabled();
+    if (was_on) apply_choice(0, 0);
+    else { clear_off(); show_choice(); fxh_row(2, "状态: 已关闭"); }
     if (port && !listed) fxh_row(2, "状态: 目录读取失败");
     WavsNativeEvent ev;
-    if (poll_native(&ev)) last_native_seq = ev.seq;
+    if (was_on && poll_native(&ev)) last_native_seq = ev.seq;
     (void)fxh_rows_show();
 
     uint32_t seen[2] = {fxh_presses(0), fxh_presses(1)}, pressed_at = 0, pending = 0;
     while (!fxh_stopping()) {
         fxh_sleep(100u);
-        if (port && native_ok && poll_native(&ev) && ev.seq != last_native_seq) {
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            pending = 0u;
+            if (!now_on) {
+                clear_off();
+                show_choice();
+                fxh_row(2, "状态: 已关闭");
+            } else {
+                apply_choice(0, 0);
+                if (poll_native(&ev)) last_native_seq = ev.seq;
+            }
+        }
+        if (was_on && port && native_ok && poll_native(&ev) && ev.seq != last_native_seq) {
             last_native_seq = ev.seq;
             if (ev.selected > nfiles) continue;
             pending = 0u;
@@ -282,11 +311,17 @@ static void body(void)
             }
             for (uint32_t k = p1 - seen[1]; k; --k) mode = mode == 4 ? 3 : mode == 3 ? 1 : 4;
             seen[0] = p0; seen[1] = p1;
-            pending = 1u; pressed_at = fxh_ms();
+            pending = was_on ? 1u : 0u;
+            pressed_at = fxh_ms();
             show_choice();
-            if (port) fxh_row(2, "状态: 稍后自动应用");
+            if (!was_on) {
+                (void)save_choice();
+                fxh_row(2, "状态: 已关闭");
+            } else if (port) {
+                fxh_row(2, "状态: 稍后自动应用");
+            }
             fxh_sleep(0u);
-        } else if (pending && fxh_ms() - pressed_at >= 1200u) {
+        } else if (was_on && pending && fxh_ms() - pressed_at >= 1200u) {
             pending = 0u;
             apply_choice(1, 0);
         }

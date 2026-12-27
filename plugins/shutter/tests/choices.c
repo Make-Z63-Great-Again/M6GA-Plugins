@@ -56,6 +56,7 @@ int fxh_stopping(void) { return tick >= 14u; }
 void fxh_sleep(uint32_t ms) { if (ms) ++tick; }
 uint32_t fxh_ms(void) { return tick * 100u; }
 uint32_t fxh_presses(uint32_t row) { return !native && !row && tick; }
+int fxh_gate_enabled(void) { return 1; }
 int fxh_rows_show(void) { return 1; }
 void fxh_row(uint32_t row, const char *s) { if (row == 2u) strcpy(status, s); }
 void fxh_rows2(uint32_t row, const char *a, const char *b) { (void)row; (void)a; (void)b; }
