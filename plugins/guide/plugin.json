@@ -38,7 +38,7 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 4096,
-  "optimize": "z",
+  "optimize": "2",
   "menu": {
     "id": "guide.menu",
     "place": "native_monitor_assist",
