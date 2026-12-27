@@ -236,8 +236,9 @@ static pt_state policy_state(const PhotoStatus *status)
 {
     pt_state state = {0};
     state.feature_allowed = (status->flags & FX_Z63_PT_F_ADMITTED) ? 1 : 0;
-    state.sdr_wired = (status->flags & FX_Z63_PT_F_SDR_WIRED) &&
-                      (status->flags & FX_Z63_PT_F_SDR_PREIMAGE);
+    const uint32_t required = FX_Z63_PT_F_SDR_WIRED | FX_Z63_PT_F_SDR_PREIMAGE |
+                              FX_Z63_PT_F_SDR_COMPRESSED;
+    state.sdr_wired = (status->flags & required) == required;
     state.preimage_ok = (status->flags & FX_Z63_PT_F_PREIMAGE) ? 1 : 0;
     state.routeb_preimage_ok =
         (status->flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ? 1 : 0;
@@ -412,13 +413,12 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
                 (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
         *val = photo.raw_uncropped ? 1u : 0u;
         break;
-    case PT_NROW_SDR:
-        /* Without the encode chain the choice would show but never apply. */
-        *vis = ((photo.status.flags & FX_Z63_PT_F_SDR_WIRED) &&
-                (photo.status.flags & FX_Z63_PT_F_SDR_PREIMAGE) &&
-                (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
+    case PT_NROW_SDR: {
+        pt_state state = policy_state(&photo.status);
+        *vis = pt_sdr_menu_allowed(&state) ? 1u : 0u;
         *val = photo.sdr_heif ? 1u : 0u;
         break;
+    }
     case PT_NROW_239:
     case PT_NROW_XPAN:
         *vis = ((photo.status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) &&
@@ -464,8 +464,8 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
     static const uint16_t k_raw_he[] = u"Keep full-frame RAW file.";
     static const uint16_t k_sdr_zh[] = u"SDR";
     static const uint16_t k_sdr_en[] = u"SDR";
-    static const uint16_t k_sdr_hz[] = u"选择 SDR 或 HEIF 照片色调模式。";
-    static const uint16_t k_sdr_he[] = u"Pick SDR or HEIF tone.";
+    static const uint16_t k_sdr_hz[] = u"选择 SDR 照片的 JPEG 或 HEIF 格式。";
+    static const uint16_t k_sdr_he[] = u"Choose JPEG or HEIF for SDR.";
     static const uint16_t k_239_zh[] = u"2.39:1 宽幅";
     static const uint16_t k_239_en[] = u"2.39:1 Wide";
     static const uint16_t k_239_hz[] = u"启用 2.39:1 宽银幕裁剪比例。";
@@ -956,6 +956,20 @@ static int finish_status(const FxServiceModule *api,
         photo.status_valid = 1u;
         photo.next_gate_at = later(api, PT_POLL_MS);
         photo.next_status_at = later(api, PT_STATUS_MS);
+        if (photo.sdr_heif) {
+            pt_state state = policy_state(&decoded);
+            /* A stock HLG change or a lost route cancels the choice. Only
+             * temporary capture constraints may resume it without a click. */
+            if (!pt_sdr_menu_allowed(&state) || decoded.tone_mode != PT_TONE_MODE_SDR ||
+                (decoded.flags & FX_Z63_PT_F_SDR_FAILED)) {
+                photo.sdr_heif = 0u;
+                photo.report_dirty = 1u;
+                if (!state.feature_allowed || !state.preimage_ok ||
+                    !(decoded.flags & FX_Z63_PT_F_SDR_PREIMAGE) ||
+                    !(decoded.flags & FX_Z63_PT_F_SDR_WIRED))
+                    photo.need_restore = photo.dirty;
+            }
+        }
         if (!(decoded.flags & FX_Z63_PT_F_ADMITTED)) {
             photo.pending_action = 0u;
             return 0;
@@ -1089,6 +1103,11 @@ static int apply_failed(const FxServiceModule *api, FxResult result)
     if (result == FX_BUSY && photo.apply_attempts < PT_APPLY_RETRIES) {
         schedule_retry(api, PT_BUSY_RETRY_MS);
         return 0;
+    }
+    if (photo.apply_kind == PT_APPLY_WRITE_TONE && (photo.sdr_heif || result == FX_INTEGRITY)) {
+        photo.sdr_heif = 0u;
+        if (result == FX_INTEGRITY) photo.dirty = 1u;
+        photo.need_restore = photo.dirty;
     }
     photo.pending_action = 0u;
     photo.apply_attempts = 0u;

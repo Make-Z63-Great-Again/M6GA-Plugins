@@ -229,6 +229,8 @@ enum {
 #define FX_Z63_PT_F_BOOTED              128u
 #define FX_Z63_PT_F_SDR_WIRED           256u
 #define FX_Z63_PT_F_RAW_WIRED           512u
+#define FX_Z63_PT_F_SDR_COMPRESSED      1024u /* Both builders verified and a compressed output selected. */
+#define FX_Z63_PT_F_SDR_FAILED          2048u /* Synchronous encode or copy failed on our latest shot. */
 typedef struct {
     uint32_t flags, stock_area, tone_mode, release_mode, stock_sdr_heif, reserved;
 } FxZ63PhotoToolsStatus;
