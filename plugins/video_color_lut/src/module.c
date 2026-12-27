@@ -333,7 +333,6 @@ typedef struct {
     uint32_t m3_active;
     uint32_t m3_disabled;
     uint32_t m3_handles[5];
-    uint32_t m3_poll_turn;
     uint32_t m3_synced_log;
     uint32_t m3_sync_step;
     uint32_t m3_sync_valid;
@@ -434,11 +433,19 @@ static uint32_t ui_selected_file(void)
 
 static int cfg_name_for_type(char name[VCL_CFG_NAME_MAX]);
 
+#define VCL_DEFAULT_KIND_MASK (1u << VCL_LOG_LOG3G10)
+
+static uint32_t lut_kind_mask(void)
+{
+    return vcl.cfg_valid ? (vcl.cfg_state.flags & 7u) : VCL_DEFAULT_KIND_MASK;
+}
+
 static void ui_ensure_cfg(void)
 {
     if (vcl.cfg_valid)
         return;
     zero_bytes(&vcl.cfg_state, (uint32_t)sizeof(vcl.cfg_state));
+    vcl.cfg_state.flags = VCL_DEFAULT_KIND_MASK;
     vcl.cfg_state.strength = VCL_LUT3D_STRENGTH_DEFAULT;
     vcl.cfg_state.route = VCL_LUT3D_ROUTE_DEFAULT;
     vcl.cfg_valid = 1u;
@@ -607,7 +614,7 @@ static void ui_fill_view(FxZ63VideoColorView *view)
         view->lut_file_idx_by_log[i] = i < VCL_LOG_COUNT ?
             vcl.ui_file_idx[i] : VCL_LUT3D_FILE_OFF;
     }
-    view->lut_kind_mask = vcl.cfg_valid ? (vcl.cfg_state.flags & 7u) : 0u;
+    view->lut_kind_mask = lut_kind_mask();
     view->lut_strength = vcl.cfg_valid ?
         vcl.cfg_state.strength : VCL_LUT3D_STRENGTH_DEFAULT;
     view->lut_route = vcl.cfg_valid && vcl.cfg_state.route < VCL_VA_MODE_COUNT ?
@@ -814,8 +821,7 @@ static vcl_va_state va_snapshot(void)
         vcl.cfg_state.route : VCL_LUT3D_ROUTE_DEFAULT;
     state.lut3d_strength = vcl.cfg_valid ?
         vcl.cfg_state.strength : VCL_LUT3D_STRENGTH_DEFAULT;
-    state.lut3d_kind_mask = vcl.cfg_valid ?
-        (vcl.cfg_state.flags & 7u) : 0u;
+    state.lut3d_kind_mask = lut_kind_mask();
     state.native_va = vcl.va_mode;
     state.native_va_ok = vcl.va_read_ok ? 1 : 0;
     state.va_index = 0u;
@@ -966,13 +972,6 @@ static int compile_curve_plan(void)
             vcl.log_error = VCL_LOG_ERR_CURVE;
             return 0;
         }
-        uint16_t decoded[33];
-        if (!vcl_log_decode_curve33(curve_type, decoded)) {
-            vcl.ui_lut_error = VCL_LUT3D_ERR_INSTALL;
-            vcl.plan_failed = 1u;
-            vcl.log_error = VCL_LOG_ERR_CURVE;
-            return 0;
-        }
         vcl.curve = choice.curve;
         vcl.has_curve = 1u;
         vcl.curve_type = curve_type;
@@ -991,16 +990,17 @@ static int compile_curve_plan(void)
 
     vcl.va = va_snapshot();
     vcl.va_active = monitor && lut_ok ? 1u : 0u;
-    if (monitor && lut_ok) {
+    /* Port gates built-in preview on native View Assist. Only an external
+     * monitor LUT may temporarily enable it on the user's behalf. */
+    if (vcl.va_active || (need_custom && !derived)) {
         /* Never take over View Assist without a known value to restore. */
-        if (!vcl.va_read_ok) {
+        if (vcl.va_active && !vcl.va_read_ok) {
             vcl.log_error = VCL_LOG_ERR_TONE;
             return 0;
         }
-        uint32_t kind = vcl.cfg_valid
-            ? ((vcl.cfg_state.flags >> vcl.requested_type) & 1u)
-            : (vcl.requested_type == VCL_LOG_LOG3G10 ? 1u : 0u);
-        if (!vcl_va_build_record(&vcl.lut, strength, vcl.requested_type,
+        uint32_t kind = vcl_va_effective_kind(&vcl.va, vcl.requested_type);
+        if (!vcl_va_build_record(vcl.va_active ? &vcl.lut : NULL, strength,
+                                 vcl.requested_type,
                                  kind, derived, vcl.va_record)) {
             vcl.ui_lut_error = VCL_LUT3D_ERR_INSTALL;
             vcl.plan_failed = 1u;
@@ -1330,8 +1330,8 @@ static uint32_t menu_sub_current_value(uint32_t which)
         return vcl_menu_strength_to_idx(
             vcl.cfg_valid ? vcl.cfg_state.strength : VCL_LUT3D_STRENGTH_DEFAULT);
     case VCL_SUB_KIND:
-        return (vcl.cfg_valid && vcl.requested_type < VCL_LOG_COUNT &&
-                (vcl.cfg_state.flags & (1u << vcl.requested_type))) ? 1u : 0u;
+        return vcl.requested_type < VCL_LOG_COUNT ?
+            (lut_kind_mask() >> vcl.requested_type) & 1u : 0u;
     case VCL_SUB_ROUTE:
         return (vcl.cfg_valid && vcl.cfg_state.route < VCL_VA_MODE_COUNT)
             ? vcl.cfg_state.route : VCL_LUT3D_ROUTE_DEFAULT;
@@ -2836,8 +2836,8 @@ static void run_menu_tail(const FxServiceModule *api)
             }
         }
     }
-    if (!vcl.m3_disabled && (vcl.m3_handles[0] || vcl.m3_handles[1]) &&
-        !(++vcl.m3_poll_turn & 3u)) {
+    /* The native Log options remain live even if attaching their LUT page failed. */
+    if (vcl.m3_handles[0] || vcl.m3_handles[1]) {
         if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL, vcl.menu_binding,
                             FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
                             0, 0u) == FX_OK) {
@@ -3453,12 +3453,13 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 break;
             }
             vcl.color_generation = (uint32_t)reply->value[0];
-            if (vcl.has_va && vcl.va_read_ok && vcl.va_mode == VCL_VA_ON) {
+            if (vcl.has_va && vcl.va_read_ok && vcl.va_mode == VCL_VA_ON &&
+                (vcl.va_active || !vcl.va_saved_valid)) {
                 vcl.va_owned = 1u;
                 vcl.step = VCL_STEP_STATUS_AFTER;
-            } else if (vcl.has_va) {
+            } else if (vcl.va_active) {
                 if (!vcl.va_saved_valid) {
-                vcl.va_saved = vcl.va_mode;
+                    vcl.va_saved = vcl.va_mode;
                     vcl.va_saved_valid = 1u;
                 }
                 vcl.va_target = VCL_VA_ON;

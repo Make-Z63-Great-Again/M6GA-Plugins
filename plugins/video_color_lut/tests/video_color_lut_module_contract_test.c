@@ -7,6 +7,7 @@
 #include "vcl_lut_config.h"
 #include "vcl_view_assist.h"
 #include "menu2_fake_host.h"
+#include "fenestra_z63_menu3.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -66,6 +67,8 @@ static uint32_t dir_open_calls;
 static uint32_t dir_next_calls;
 static uint32_t dir_close_calls;
 static uint32_t tone_set_calls;
+static uint32_t slog_handle, pending_slog, reject_attach;
+static FxZ63LogDisplayConfig display;
 static uint32_t last_tone_set;
 static uint32_t last_tone_key;
 static uint32_t curve_stage_calls;
@@ -160,6 +163,8 @@ static void reset_module(void)
     dir_next_calls = 0u;
     dir_close_calls = 0u;
     tone_set_calls = 0u;
+    slog_handle = pending_slog = reject_attach = 0u;
+    memset(&display, 0, sizeof(display));
     last_tone_set = UINT32_MAX;
     last_tone_key = UINT32_MAX;
     curve_stage_calls = 0u;
@@ -311,6 +316,19 @@ static void respond(const FxServiceRequest *request)
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == FAKE_MENU_BINDING) {
         fake_menu_call(&menu, request, &reply);
+        uint32_t cmd = (uint32_t)request->arg[2];
+        if (cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION) && !slog_handle)
+            slog_handle = (uint32_t)reply.value[0];
+        if (reject_attach && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_ATTACH_SUBPAGE))
+            reply.result = FX_CAPABILITY;
+        if (pending_slog && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT)) {
+            FxZ63Menu3Event ev = {slog_handle, FX_Z63_M3_EV_MUTEX_SELECT, 2u,
+                FX_Z63_M3_PAGE_VIDEO_TONE, FX_Z63_M3_TONE_HV_SLOG3, 1u, 0u, 0u};
+            memcpy(reply.data, &ev, sizeof(ev));
+            reply.bytes = sizeof(ev);
+            reply.result = FX_OK;
+            pending_slog = 0u;
+        }
         exchange.reply = reply;
         return;
     }
@@ -424,6 +442,8 @@ static void respond(const FxServiceRequest *request)
     if (request->operation == FX_S_PLATFORM &&
         request->arg[0] == FX_BIND_CALL &&
         request->arg[1] == DISPLAY_TOKEN) {
+        if (request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_CONFIG && request->bytes == sizeof(display))
+            memcpy(&display, request->data, sizeof(display));
         if (request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_CONFIG ||
             request->arg[2] == FX_Z63_VIDEO_LOG_DISPLAY_COMMIT) {
             reply.result = FX_OK;
@@ -766,11 +786,15 @@ int main(void)
           published_view.lut_file_idx == VCL_LUT3D_FILE_OFF &&
           published_view.lut_active == 0u,
           "empty S-Log3 LUT folder is normal while built-in Log stays active");
-    check(va_stage_calls == 0u && tone_set_calls == 0u &&
+    check(va_stage_calls == 1u && tone_set_calls == 0u &&
+          last_va_record.log_type == VCL_LOG_SLOG3 &&
+          published_view.va_active == 1u &&
           published_view.curve_active == 1u &&
           published_view.curve_type == VCL_LOG_SLOG3,
-          "S-Log3 without LUT stages no View Assist or extra tone write");
+          "S-Log3 uses built-in preview without changing native settings");
 
+    check(display.selected == VCL_LOG_SLOG3 && text_eq((const char *)display.label[0], "S-Log3"),
+          "display service receives S-Log3");
     uint32_t curves_before = curve_stage_calls;
     uint32_t commits_before = commit_calls;
     file_type = VCL_LOG_FILE_PRORES;
@@ -783,6 +807,18 @@ int main(void)
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
     check(curve_stage_calls == curves_before && commit_calls == commits_before,
           "unsupported ProRes Log selection is refused without recording SDR");
+
+    reset_module();
+    gate_on = app_ready = reject_attach = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    native_va = VCL_VA_OFF;
+    boot_ready();
+    pending_slog = 1u;
+    drive(100u);
+    check(slog_handle && !pending_slog && last_curve_is(vcl_slog3_curve) &&
+          last_va_record.log_type == VCL_LOG_SLOG3 && native_va == VCL_VA_OFF &&
+          !published_view.va_active && display.selected == VCL_LOG_SLOG3,
+          "native Log selection survives missing subpage and respects disabled View Assist");
 
     reset_module();
     gate_on = 1u;
@@ -814,6 +850,8 @@ int main(void)
           published_view.lut_size == 17u &&
           text_eq(published_view.file_name, "red.cube"),
           "Log3G10 applies the LUT-derived curve and single View Assist record");
+    check(display.selected == VCL_LOG_LOG3G10 && text_eq((const char *)display.label[1], "Log3G10"),
+          "display service receives Log3G10 with custom LUT");
     check(published_view.lut_route == VCL_VA_MODE_BOTH &&
           published_view.lut_strength == VCL_LUT3D_STRENGTH_100 &&
           published_view.va_active == 1u,
@@ -843,10 +881,11 @@ int main(void)
     va_before = va_stage_calls;
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_ROUTE, VCL_VA_MODE_OFF);
     check(published_view.lut_route == VCL_VA_MODE_OFF &&
-          va_stage_calls == va_before &&
+          va_stage_calls == va_before + 1u &&
+          last_va_record.log_type == VCL_LOG_LOG3G10 &&
           curve_stage_calls == curves_before + 1u &&
           last_curve_is(vcl_log3g10_curve),
-          "LUT off leaves the pure Log3G10 curve and no View Assist");
+          "LUT off restores pure Log3G10 and its built-in preview");
 
     uint32_t writes_before = config_write_calls;
     deliver_ui(FX_Z63_VIDEO_COLOR_UI_STRENGTH, VCL_LUT3D_STRENGTH_50);
