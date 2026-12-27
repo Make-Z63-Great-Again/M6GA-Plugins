@@ -91,6 +91,11 @@ static int more(const PxnView *v)
 static void labels(FxZ63Menu2ListChunk *chunk, const PxnView *v)
 {
     uint16_t (*s)[FX_Z63_MENU2_LIST_LABEL_UTF16] = chunk->labels;
+    if (v->scanning) {
+        for (unsigned i = 0; i < ROWS; ++i)
+            append(s[i], 0u, i == SCAN ? u"正在扫描照片" : u"-");
+        return;
+    }
     unsigned pos = number(s[GROUP], append(s[GROUP], 0u, u"每组 "), v->group);
     pos = append(s[GROUP], pos, u" 张  已选 ");
     number(s[GROUP], pos, pxs_selected_count(v->mask));
@@ -128,7 +133,9 @@ static void labels(FxZ63Menu2ListChunk *chunk, const PxnView *v)
 
 static int valid(const PxnView *v)
 {
-    if (!v->active || v->state > PXS_MERGE_CANCELLED || v->count > PXS_MAX_FRAMES ||
+    if (!v->active) return 0;
+    if (v->scanning) return 1;
+    if (v->state > PXS_MERGE_CANCELLED || v->count > PXS_MAX_FRAMES ||
         (v->count && !v->frames)) return 0;
     for (uint32_t i = 0u; i < v->count; ++i)
         if (!pxs_frame_path_valid(v->frames[i].path)) return 0;
@@ -138,7 +145,7 @@ static int valid(const PxnView *v)
 static int changed(const PxnView *v)
 {
     const PxnView *s = &ui.shown;
-    return !s->active || s->revision != v->revision || s->count != v->count ||
+    return !s->active || s->scanning != v->scanning || s->revision != v->revision || s->count != v->count ||
            s->can_continue != v->can_continue || s->read_only != v->read_only ||
            s->group != v->group || s->mask != v->mask || s->busy != v->busy ||
            s->result != v->result || s->state != v->state;
@@ -251,7 +258,7 @@ static FxResult finish(const FxServiceModule *api, const PxnView *v, uint32_t *a
     case POLL: {
         FxZ63Menu2Event ev;
         ui.next_poll = api->time_ms + 150u;
-        if (!changed(v) && fx_sdk_z63_menu2_take_event(&reply, &ev) == FX_OK &&
+        if (!v->scanning && !changed(v) && fx_sdk_z63_menu2_take_event(&reply, &ev) == FX_OK &&
             ev.handle == ui.handle && ev.event == 1u && !ev.reserved && ev.value < ROWS) {
             *action = click(v, ev.value, api->time_ms);
             if (*action) {
@@ -309,7 +316,15 @@ int pxn_step(FxSdkClient *client, const FxServiceModule *api, uint64_t menu_bind
         ui.phase = REMOVE;
     } else {
         if (api->time_ms < ui.retry) return 0;
-        if (ui.phase == SHOW && changed(v)) ui.phase = PUT;
+        /* Unregistering drops the Port's list_parent. Keep the same disabled
+         * slot while the main client scans, then drain before repainting. */
+        if (v->scanning && !ui.handle) return 0;
+        if (ui.phase == SHOW) {
+            if (ui.shown.scanning) {
+                if (v->scanning) return 0;
+                ui.phase = DRAIN;
+            } else if (changed(v)) ui.phase = PUT;
+        }
         if (ui.phase == POLL || ui.phase == PROGRESS) {
             if (changed(v)) ui.phase = PAUSE;
             else if (api->time_ms >= ui.next_poll) ui.phase = POLL;

@@ -17,6 +17,7 @@ typedef struct {
     FxZ63Menu2Row row[FAKE_MENU_ROWS];
     uint8_t live[FAKE_MENU_ROWS];
     uint32_t count, live_count, updates, list_sets, bad_requests;
+    uint32_t open_list;
     const char *refuse_id;      /* this row is never accepted */
     uint32_t refused;
     uint32_t press_handle, press_kind, press_value, press_ready;
@@ -35,14 +36,25 @@ static inline uint32_t fake_menu_handle(const FakeMenu *menu, const char *id) {
     return 0u;
 }
 
+/* Only dispatch from the parent page opens a LIST. Re-registering cannot
+ * restore the parent of a previously opened list, even for the same id. */
+static inline int fake_menu_enter_list(FakeMenu *menu, const char *id) {
+    uint32_t handle = fake_menu_handle(menu, id);
+    FxZ63Menu2Row *row = fake_menu_row(menu, handle);
+    if (!row || row->control != FX_Z63_MENU2_CONTROL_LIST || !row->visible || !row->enabled) return 0;
+    menu->open_list = handle;
+    return 1;
+}
+
 /* Queue a press. The Port changes the row value itself before it reports. */
 static inline int fake_menu_press(FakeMenu *menu, const char *id, uint32_t value) {
     uint32_t handle = fake_menu_handle(menu, id);
     FxZ63Menu2Row *row = fake_menu_row(menu, handle);
-    if (!row) return 0;
+    if (!row || !row->visible || !row->enabled) return 0;
+    if (row->control == FX_Z63_MENU2_CONTROL_LIST && handle != menu->open_list) return 0;
     row->value = value;
     menu->press_handle = handle;
-    menu->press_kind = row->control;
+    menu->press_kind = 1u;
     menu->press_value = value;
     menu->press_ready = 1u;
     return 1;
@@ -116,6 +128,8 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
         }
     } else if (op == FX_Z63_MENU2_UNREGISTER) {
         if (fake_menu_row(menu, handle)) {
+            if (handle == menu->open_list) menu->open_list = 0u;
+            if (handle == menu->press_handle) menu->press_ready = 0u;
             menu->live[handle - FAKE_MENU_HANDLE] = 0u;
             --menu->live_count;
             reply->result = (uint32_t)FX_OK;
