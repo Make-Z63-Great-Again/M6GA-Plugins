@@ -229,7 +229,8 @@ enum {
 #define FX_Z63_PT_F_BOOTED              128u
 #define FX_Z63_PT_F_SDR_WIRED           256u
 #define FX_Z63_PT_F_RAW_WIRED           512u
-#define FX_Z63_PT_F_SDR_COMPRESSED      1024u /* Both builders verified and a compressed output selected. */
+/* Retire bit 1024 so a legacy selector cannot use the new menu protocol. */
+#define FX_Z63_PT_F_SDR_CONFIRMED       4096u /* Compressed output and cancellable menu events. */
 #define FX_Z63_PT_F_SDR_FAILED          2048u /* Synchronous encode or copy failed on our latest shot. */
 typedef struct {
     uint32_t flags, stock_area, tone_mode, release_mode, stock_sdr_heif, reserved;
@@ -253,7 +254,7 @@ typedef struct {
 #define FX_Z63_PT_ACT_WIDE_6524         10u
 #define FX_Z63_PT_ACT_AREA_ENTER        11u
 typedef struct {
-    uint32_t flags, image_area, selected_custom, wide_stage, wide_failed_stage, reserved;
+    uint32_t flags, image_area, selected_custom, wide_stage, wide_failed_stage, sdr_ack;
 } FxZ63PhotoToolsReport;
 typedef struct {
     uint32_t selector;
