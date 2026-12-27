@@ -418,12 +418,12 @@ int main(void) {
     running = 0u;
     gate_on = 1u;
     run(3000u);
+    CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
     scanning = 1u;
     act(4u);
     run(3000u);
     CHECK(scans == 2u);
-    CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
-    CHECK(fake_menu_press(&menu, "pxshift.retouch", 5u));
+    CHECK(!fake_menu_press(&menu, "pxshift.retouch", 5u));
     CHECK(!selections && !reads && !runs);
     gate_on = 0u;
     run(3000u);
