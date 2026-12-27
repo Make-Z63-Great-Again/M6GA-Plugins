@@ -247,7 +247,7 @@ static int parse_line(vcl_lut3d_parser *parser)
             goto bad;
         }
         parser->total = parser->size * parser->size * parser->size;
-        parser->target_grid = VCL_LUT3D_MAX_SIZE;
+        parser->target_grid = parser->size == 17u ? 17u : VCL_LUT3D_MAX_SIZE;
         parser->seen_size = 1;
         return 0;
     }
@@ -289,7 +289,7 @@ static int parse_line(vcl_lut3d_parser *parser)
     uint32_t red = entry % parser->size;
     uint32_t green = (entry / parser->size) % parser->size;
     uint32_t blue = entry / (parser->size * parser->size);
-    uint32_t step = parser->size == 65u ? 4u : parser->size == 33u ? 2u : 1u;
+    uint32_t step = parser->size == 65u ? 2u : 1u;
     int keep = ((red % step) == 0u && (green % step) == 0u &&
                 (blue % step) == 0u);
     uint16_t rgb[3] = {0u, 0u, 0u};
@@ -300,12 +300,12 @@ static int parse_line(vcl_lut3d_parser *parser)
             goto bad;
         }
         /* Still validate every discarded entry, but avoid 64-bit division
-         * on the 7/8 (33^3) or 63/64 (65^3) rows that are downsampled away. */
+         * on discarded rows of a 65-point cube. */
         if (keep)
             to_q16(num, den, &rgb[ch]);
     }
     if (keep) {
-        uint32_t grid = VCL_LUT3D_MAX_SIZE;
+        uint32_t grid = parser->target_grid;
         uint32_t index = ((blue / step) * grid + (green / step)) * grid + (red / step);
         parser->table[index * 3u + 0u] = rgb[0];
         parser->table[index * 3u + 1u] = rgb[1];
@@ -336,7 +336,6 @@ void vcl_lut3d_parse_begin(vcl_lut3d_parser *parser, vcl_lut3d_state *st)
     /* The only table is about to be overwritten. Publish on finish only. */
     st->active = VCL_LUT3D_INACTIVE;
     parser->table = st->table[0];
-    clear_bytes(parser->table, sizeof(st->table[0]));
 }
 
 int vcl_lut3d_parse_feed(vcl_lut3d_parser *parser, const uint8_t *data,
@@ -506,7 +505,7 @@ int vcl_lut3d_sample_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
     if (st->active != 0u)
         return 0;
     uint32_t n = st->size;
-    if (n != VCL_LUT3D_MAX_SIZE)
+    if (n != 17u && n != VCL_LUT3D_MAX_SIZE)
         return 0;
     const uint16_t *t = st->table[st->active];
     uint32_t maxv = n - 1u;

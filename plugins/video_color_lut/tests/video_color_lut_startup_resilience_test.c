@@ -668,8 +668,7 @@ static void run_bulk_lut_tests(uint32_t gen) {
     uint8_t *cube = build_33_cube(&cube_len);
     assert(cube_len > 900000u);
 
-    /* Case A: MONITOR route (1) + bulk 16 KB read -> commits curve FIRST,
-     * loads 33^3 cube in ~60 IPCs, then stages View Assist record! */
+    /* Monitor commits the curve before loading the preview in 32 KiB blocks. */
     memset(&g_sim, 0, sizeof(g_sim));
     g_sim.gate_on = 1u;
     g_sim.lut_sim_enabled = 1;
@@ -690,12 +689,12 @@ static void run_bulk_lut_tests(uint32_t gen) {
     g_sim.pending_ui_arg0 = 2u; /* Log3G10 */
     step_sim(&mod, 200);
     assert(g_sim.curve_committed_before_lut_done == 1);
-    assert(g_sim.lut_bulk_reads > 0u && g_sim.lut_bulk_reads <= 70u);
+    assert(g_sim.lut_bulk_reads == (cube_len + 32767u) / 32768u + 1u);
     assert(g_sim.lut_chunk_reads == 0u);
     assert(g_sim.last_view.log_type == 2u);
     assert(g_sim.last_view.curve_active == 1u);
     assert(g_sim.last_view.lut_active == 1u);
-    assert(g_sim.last_view.lut_size == 17u);
+    assert(g_sim.last_view.lut_size == 33u);
     assert(g_sim.last_view.lut_error == 0u);
     assert(g_sim.va_staged_count >= 1u);
     assert(g_sim.sim_va_mode == 1u);
@@ -741,7 +740,7 @@ static void run_bulk_lut_tests(uint32_t gen) {
     assert(g_sim.lut_bulk_reads == 0u);
     assert(g_sim.lut_chunk_reads > 1000u);
     assert(g_sim.last_view.lut_active == 1u);
-    assert(g_sim.last_view.lut_size == 17u);
+    assert(g_sim.last_view.lut_size == 33u);
     assert(g_sim.last_view.lut_error == 0u);
     assert(g_sim.va_staged_count >= 1u);
     printf("PASS bulk_lut_fallback_chunk (bytes=%u chunk_reads=%u)\n",

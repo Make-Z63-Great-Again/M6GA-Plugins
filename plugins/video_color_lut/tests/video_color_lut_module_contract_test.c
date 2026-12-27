@@ -67,7 +67,8 @@ static uint32_t dir_open_calls;
 static uint32_t dir_next_calls;
 static uint32_t dir_close_calls;
 static uint32_t tone_set_calls;
-static uint32_t slog_handle, pending_slog, reject_attach;
+static uint32_t slog_handle, pending_slog, reject_attach, m3_polls;
+static uint32_t switch_while_reading;
 static FxZ63LogDisplayConfig display;
 static uint32_t last_tone_set;
 static uint32_t last_tone_key;
@@ -163,7 +164,8 @@ static void reset_module(void)
     dir_next_calls = 0u;
     dir_close_calls = 0u;
     tone_set_calls = 0u;
-    slog_handle = pending_slog = reject_attach = 0u;
+    slog_handle = pending_slog = reject_attach = m3_polls = 0u;
+    switch_while_reading = 0u;
     memset(&display, 0, sizeof(display));
     last_tone_set = UINT32_MAX;
     last_tone_key = UINT32_MAX;
@@ -321,9 +323,15 @@ static void respond(const FxServiceRequest *request)
             slog_handle = (uint32_t)reply.value[0];
         if (reject_attach && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_ATTACH_SUBPAGE))
             reply.result = FX_CAPABILITY;
+        if (cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT))
+            ++m3_polls;
         if (pending_slog && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT)) {
             FxZ63Menu3Event ev = {slog_handle, FX_Z63_M3_EV_MUTEX_SELECT, 2u,
                 FX_Z63_M3_PAGE_VIDEO_TONE, FX_Z63_M3_TONE_HV_SLOG3, 1u, 0u, 0u};
+            if (pending_slog == 2u) {
+                ev.kind = FX_Z63_M3_EV_STOCK_SELECT;
+                ev.row_or_option = 0u;
+            }
             memcpy(reply.data, &ev, sizeof(ev));
             reply.bytes = sizeof(ev);
             reply.result = FX_OK;
@@ -617,7 +625,8 @@ static void respond(const FxServiceRequest *request)
                 if (text_eq(file.name, "LUT.CFG")) {
                 reply.result = cfg_present ? FX_OK : FX_EMPTY;
                     reply.value[0] = cfg_present ? CFG_HANDLE : 0u;
-                } else if (text_eq(file.name, "LUTS\\LOG3G10\\red.cube")) {
+                } else if (text_eq(file.name, "LUTS\\LOG3G10\\red.cube") ||
+                           text_eq(file.name, "LUTS\\SLOG3\\red.cube")) {
                     reply.result = lut_present && lut_data_len ? FX_OK : FX_IO;
                     reply.value[0] = reply.result == FX_OK ? LUT_HANDLE : 0u;
                     if (reply.result == FX_OK)
@@ -640,6 +649,10 @@ static void respond(const FxServiceRequest *request)
                         take = LUT_READ_CHUNK;
                     if (take) {
                         memcpy(reply.data, lut_data + lut_pos, take);
+                        if (text_eq(opened_file, "LUTS\\SLOG3\\red.cube")) {
+                            for (uint32_t i = 0; i < take; ++i)
+                                if (reply.data[i] == '0') reply.data[i] = '1';
+                        }
                         lut_pos += take;
                     }
                     reply.bytes = take;
@@ -669,6 +682,11 @@ static int take_request(FxServiceRequest *out)
         api.time_ms += 33u;
         api.event = FX_EVENT_TICK;
         api.event_value = 0u;
+        if (switch_while_reading && lut_pos && lut_pos < lut_data_len) {
+            api.event = FX_EVENT_ACTION;
+            api.event_value = VCL_LOG_SLOG3;
+            switch_while_reading = 0u;
+        }
         if (fenestra_module_entry(&api.base) != FX_OK) {
             check(0, "module entry returns zero");
             return 0;
@@ -813,12 +831,21 @@ int main(void)
     file_type = VCL_LOG_FILE_H265_10;
     native_va = VCL_VA_OFF;
     boot_ready();
+    uint32_t previous_poll = m3_polls;
+    for (unsigned i = 0; i < 50 && m3_polls == previous_poll; ++i)
+        drive(1u);
     pending_slog = 1u;
-    drive(100u);
+    drive(6u);
+    check(!pending_slog, "native Log selection is polled within six idle exchanges");
+    drive(94u);
     check(slog_handle && !pending_slog && last_curve_is(vcl_slog3_curve) &&
           last_va_record.log_type == VCL_LOG_SLOG3 && native_va == VCL_VA_OFF &&
           !published_view.va_active && display.selected == VCL_LOG_SLOG3,
           "native Log selection survives missing subpage and respects disabled View Assist");
+    pending_slog = 2u;
+    drive(50u);
+    check(!pending_slog && display.selected == VCL_LOG_SLOG3,
+          "a non-Log stock event must not trigger a spurious N-Log selection");
 
     reset_module();
     gate_on = 1u;
@@ -1006,6 +1033,48 @@ int main(void)
               !published_view.curve_active && !photo_publish_calls,
               "missing commit flag or stale generation restores stock before publication");
     }
+
+    /* Two distinct files can share a basename across Log folders. */
+    reset_module();
+    gate_on = app_ready = cfg_present = lut_present = dir_has_red = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    make_zero_cube();
+    memcpy(disk_cfg.names[VCL_LOG_LOG3G10], "red.cube", 9u);
+    memcpy(disk_cfg.names[VCL_LOG_SLOG3], "red.cube", 9u);
+    disk_cfg.route = VCL_VA_MODE_BOTH;
+    boot_ready();
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    check(published_view.lut_active && last_va_record.log_type == VCL_LOG_LOG3G10,
+          "first Log loads its cube");
+    uint32_t warm = file_open_calls;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+    check(published_view.lut_active && last_va_record.log_type == VCL_LOG_SLOG3 &&
+          last_curve.curve[100] == 32767u && file_open_calls == warm + 1u, "same filename in other folder loads separately without rereading config");
+    warm = file_open_calls;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    check(published_view.lut_active && last_va_record.log_type == VCL_LOG_LOG3G10 &&
+          last_curve.curve[100] == 0u && file_open_calls == warm,
+          "warm switch reuses the correct LUT and configuration");
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_STRENGTH, VCL_LUT3D_STRENGTH_50);
+    check(last_curve.curve[100] == (vcl_log3g10_curve[100] + 1u) / 2u,
+          "strength invalidates cached curve even after grid reuse");
+    warm = file_open_calls;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_BOOT, 0u);
+    check(file_open_calls >= warm + 2u && published_view.lut_active,
+          "new boot reloads both configuration and same-name LUT");
+
+    reset_module();
+    gate_on = app_ready = cfg_present = lut_present = dir_has_red = 1u;
+    make_zero_cube();
+    memcpy(disk_cfg.names[VCL_LOG_LOG3G10], "red.cube", 9u);
+    memcpy(disk_cfg.names[VCL_LOG_SLOG3], "red.cube", 9u);
+    boot_ready();
+    switch_while_reading = 1u;
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_LOG3G10);
+    drive(160u);
+    check(!switch_while_reading && published_view.lut_active &&
+          last_va_record.log_type == VCL_LOG_SLOG3 && last_curve.curve[100] == 32767u,
+          "action mid-read cannot bind the previous folder's cube to S-Log3");
 
     /* Still-photo Log: the row must reach the Port's camera.video.photo_log
      * cache, survive a LUT.CFG already on the card, and switch off again. */
