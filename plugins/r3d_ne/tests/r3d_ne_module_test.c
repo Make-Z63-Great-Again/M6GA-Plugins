@@ -126,6 +126,14 @@ static int saved(uint32_t want) {
     return r3d_ne_config_decode(card, &value, &unused) && value == want;
 }
 
+static void press_m3(uint32_t kind, uint32_t opt_id) {
+    uint32_t h = menu.m3_count ? FAKE_M3_HANDLE + menu.m3_count - 1u : FAKE_M3_HANDLE;
+    menu.m3_ev = (FxZ63Menu3Event){
+        h, kind, 2u, FX_Z63_M3_PAGE_VIDEO_FILE, opt_id, 1u, 0u, 0u
+    };
+    menu.m3_ev_ready = 1u;
+}
+
 int main(int argc, char **argv) {
     (void)argv;
     api.base.abi = FX_ABI;
@@ -142,7 +150,7 @@ int main(int argc, char **argv) {
     CHECK(early_calls == 0u && camera.enabled == 0u);
     if (argc > 1) {
         r3d_ne_config_encode(0u, 0u, card);
-        CHECK(fake_menu_press(&menu, ROW, 1u));
+        press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
         run(1500u);
         CHECK(early_calls == 0u && sets == 0u);
         app_ready = 1u;
@@ -164,24 +172,30 @@ int main(int argc, char **argv) {
     recording = 1u;
     CHECK(fake_menu_press(&menu, ROW, 0u));
     run(3000u);
-    CHECK(camera.enabled == 1u && saves == 0u);
+    CHECK(camera.enabled == 1u && saves == 0u && menu.m3_live == 0u && menu.m3_unregs == 1u);
     recording = 0u;
     run(2000u);
     CHECK(camera.enabled == 0u && saves == 1u && saved(0u));
 
-    /* While the card is busy the save waits and keeps the last choice. */
-    card_busy = 1u;
+    /* Turning the extensions toggle back on only restores the 0x0116 entry. */
     CHECK(fake_menu_press(&menu, ROW, 1u));
+    run(1000u);
+    CHECK(camera.enabled == 0u && menu.m3_live == 1u);
+
+    /* Native selection on 0x0116 turns R3D NE on; stock selection keeps gate on. */
+    card_busy = 1u;
+    press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
     run(3000u);
     CHECK(camera.enabled == 1u && saves == 1u);
-    CHECK(fake_menu_press(&menu, ROW, 0u));
+    press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0u);
     run(3000u);
-    CHECK(fake_menu_press(&menu, ROW, 1u));
+    CHECK(camera.enabled == 0u && menu.m3_live == 1u);
+    press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
     run(3000u);
     card_busy = 0u;
     run(3000u);
     CHECK(camera.enabled == 1u && saves == 2u && saved(1u));
-    CHECK(menu.m3_mutexes == 1u && menu.m3_last_mutex.page_id == FX_Z63_M3_PAGE_VIDEO_FILE &&
+    CHECK(menu.m3_mutexes == 2u && menu.m3_last_mutex.page_id == FX_Z63_M3_PAGE_VIDEO_FILE &&
           menu.m3_last_mutex.option_id == FX_Z63_M3_FILE_SINGLE_ID &&
           (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_KEEP_GATE) != 0u);
     CHECK(fake_menu_handle(&menu, "r3d_ne.mode") == 0u);

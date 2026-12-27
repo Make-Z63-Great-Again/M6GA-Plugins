@@ -23,10 +23,12 @@ typedef struct {
     const char *refuse_id;      /* this row is never accepted */
     uint32_t refused;
     uint32_t press_handle, press_kind, press_value, press_ready;
-    uint32_t m3_count, m3_live, m3_bad, m3_inserts, m3_badges, m3_mutexes, m3_subpages;
+    uint32_t m3_count, m3_live, m3_bad, m3_inserts, m3_badges, m3_mutexes, m3_subpages, m3_unregs;
     uint8_t m3_used[FAKE_M3_MAX];
     uint32_t m3_op[FAKE_M3_MAX];
     uint32_t m3_key[FAKE_M3_MAX];
+    uint32_t m3_ev_ready;
+    FxZ63Menu3Event m3_ev;
     FxZ63Menu3Insert m3_last_insert;
     FxZ63Menu3Badge m3_last_badge;
     FxZ63Menu3Mutex m3_last_mutex;
@@ -91,12 +93,20 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
                 menu->m3_used[h - FAKE_M3_HANDLE]) {
                 menu->m3_used[h - FAKE_M3_HANDLE] = 0u;
                 --menu->m3_live;
+                ++menu->m3_unregs;
                 reply->result = (uint32_t)FX_OK;
             }
             return;
         }
         if (mop == FX_Z63_MENU3_POLL_EVENT) {
-            reply->result = (uint32_t)FX_EMPTY;
+            if (menu->m3_ev_ready) {
+                memcpy(reply->data, &menu->m3_ev, sizeof(menu->m3_ev));
+                reply->bytes = (uint32_t)sizeof(menu->m3_ev);
+                menu->m3_ev_ready = 0u;
+                reply->result = (uint32_t)FX_OK;
+            } else {
+                reply->result = (uint32_t)FX_EMPTY;
+            }
             return;
         }
         if (mop == FX_Z63_MENU3_SET_VALUE && request->bytes == sizeof(FxZ63Menu3SetValue)) {

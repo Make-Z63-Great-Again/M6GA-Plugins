@@ -18,7 +18,7 @@ Nikon Z6III C2.01 的 R3D NE 格式与命名策略便携 WLM 插件；默认关�
 
 - 插件放置：`FENESTRA/PLUGINS/r3d_ne.wlm`
 - 菜单位置：
-  - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › R3D NE`（`cat_video`，`r3d_ne.gate`，ON/OFF 总开关）。
+  - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › R3D NE`（`cat_video`，`r3d_ne.gate`，ON/OFF 总开关；开启仅注册 `0x116` 互斥入口而不强切当前录制格式，关闭则注销入口并在已启用时发送 `CLEAR` 恢复原厂）。
   - 原厂菜单选择内容：通过 `z63.menu` v3 `MUTEX_OPTION` 直接接入 **`视频拍摄菜单 › 视频文件类型 (0x116)`** 的预留互斥行 `0x31E1`（`R3D NE`），与原厂格式互斥；选择其他原厂格式自动恢复默认且保留总开关（`KEEP_GATE`）。
 - 启动时等待底座状态的 `READY` 标志。真实菜单操作优先于旧配置，不以文件服务绑定成功推断就绪。
 - 策略模块（`include/r3d_ne_policy.h` / `src/r3d_ne_policy.c`，纯 C11）：

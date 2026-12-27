@@ -27,6 +27,7 @@ enum {
     WAIT_CFG_LOAD,
     WAIT_CFG_SAVE,
     WAIT_STOP_CLEAR,
+    WAIT_STOP_M3_UNREG,
     WAIT_STOP_CLOSE,
     WAIT_STOP_EVENT,
 };
@@ -161,7 +162,15 @@ static int submit_ui_put(const FxServiceModule *api)
             fx_sdk_open(&client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION),
             WAIT_UI_PUT);
     }
-    if (!m3_mutex_handle && !m3_unsupported) {
+    if (!gate_enabled && m3_mutex_handle) {
+        ui_stage = 5u;
+        return submit_result(
+            fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
+                            &m3_mutex_handle, (uint32_t)sizeof(m3_mutex_handle)),
+            WAIT_UI_PUT);
+    }
+    if (gate_enabled && !m3_mutex_handle && !m3_unsupported) {
         ui_stage = 1u;
         FxZ63Menu3Mutex mx = {0};
         mx.size = (uint32_t)sizeof(mx);
@@ -483,6 +492,16 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             ui_dirty = 1u;
             return FX_OK;
         }
+        if (ui_stage == 5u) {
+            if (reply->result == FX_OK || reply->result == FX_STALE ||
+                reply->result == FX_ARGUMENT || reply->result == FX_CAPABILITY) {
+                m3_mutex_handle = 0u;
+                m3_synced_val = 2u;
+                ui_stage = 3u;
+                ui_dirty = 1u;
+            }
+            return FX_OK;
+        }
         if (reply->result != FX_OK) {
             ui_stage = 3u; /* do not wedge the worker on menu failure */
             ui_dirty = 0u;
@@ -541,8 +560,18 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
                 ev.value <= 1u && !ev.reserved) {
                 gate_enabled = ev.value;
                 ui_dirty = 1u;
-                FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = ev.value};
-                return handle_ui_event(&event);
+                if (ev.value == 0u) {
+                    if (current_enabled || action_pending) {
+                        FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 0u};
+                        return handle_ui_event(&event);
+                    }
+                    return FX_OK;
+                }
+                if (m3_unsupported) {
+                    FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 1u};
+                    return handle_ui_event(&event);
+                }
+                return FX_OK;
             }
         }
         return FX_OK;
@@ -640,7 +669,7 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             set_text("配置无效");
             return FX_OK;
         }
-        if (action_pending) return FX_OK;
+        if (action_pending || !gate_enabled) return FX_OK;
         switch (r3d_ne_restore_action(1, value0, current_enabled,
                                       status_mode)) {
         case R3D_NE_RESTORE_APPLY:
@@ -683,6 +712,11 @@ static FxResult handle_stop_reply(const FxServiceModule *api, uint32_t kind,
             reply->result != FX_OK && reply->result != FX_BUSY);
         busy_attempts = 0u;
         stop_clear_done = 1u;
+        return FX_OK;
+    }
+    if (kind == WAIT_STOP_M3_UNREG) {
+        m3_mutex_handle = 0u;
+        m3_synced_val = 2u;
         return FX_OK;
     }
     if (kind == WAIT_STOP_CLOSE) {
@@ -736,6 +770,13 @@ static FxResult drive_stop(const FxServiceModule *api)
             busy_attempts = 0u;
             return (FxResult)submit_stop_clear(api);
         }
+    }
+    if (menu_binding && m3_mutex_handle) {
+        return (FxResult)submit_result(
+            fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
+                            &m3_mutex_handle, (uint32_t)sizeof(m3_mutex_handle)),
+            WAIT_STOP_M3_UNREG);
     }
     if (card_binding) {
         return (FxResult)submit_stop_binding_close(
@@ -809,8 +850,8 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (taken != FX_OK) return (int)taken;
         kind = waiting;
         waiting = WAIT_NONE;
-        if (kind == WAIT_STOP_CLEAR || kind == WAIT_STOP_CLOSE ||
-            kind == WAIT_STOP_EVENT) {
+        if (kind == WAIT_STOP_CLEAR || kind == WAIT_STOP_M3_UNREG ||
+            kind == WAIT_STOP_CLOSE || kind == WAIT_STOP_EVENT) {
             FxResult handled = handle_stop_reply(api, kind, &reply);
             if (handled != FX_OK) return (int)handled;
         } else if (stop_requested) {
