@@ -7,6 +7,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
+  "optimize": "2",
   "entry": "src/module.c",
   "sources": [
     "src/people.c",

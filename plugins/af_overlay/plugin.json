@@ -38,7 +38,7 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z",
+  "optimize": "2",
   "menu": {
     "id": "af_subject_overlay",
     "place": "cat_focus",
