@@ -13,9 +13,11 @@ static FxZ63AfStatus af = {.configured = 1, .allowed = 1,
                             .focus_mode = 1, .af_area = 2, .subject = 1, .observation_generation = 7};
 static uint32_t status_result, last_seen, looks, submits, hides, rollbacks;
 static uint32_t live_flags = FX_SCENE_VIEW_LIVE, look_result, rollback_busy, hide_busy;
-static uint32_t select_event, observations, stalled, frozen_frame, frame, bad_context, closed[5];
+static uint32_t select_event, observations, stalled, frozen_frame, frame, bad_context, closed[6];
 static uint32_t draw_us = 100u, missed, refused, no_progress, not_shown, no_rect;
 static uint32_t m2_gate_reg, m2_gate_val, m2_gate_ev_pending, m2_gate_ev_val, m2_gate_set_calls;
+static uint32_t row_value, row_handle, fail_op;
+static FxResult failure;
 static FxResult observation_result;
 
 static void dispatch(void)
@@ -27,31 +29,50 @@ static void dispatch(void)
                  q->arg[2] == FX_Z63_AF_OP_STATUS ? (int)status_result : 0;
     ex.reply = (FxServiceReply){.sequence = q->sequence, .result = (FxResult)result};
     if (result) return;
-    uint32_t op = (uint32_t)q->arg[2];
+    if (fail_op && op == fail_op) {
+        ex.reply.result = failure;
+        fail_op = OP_NONE;
+        return;
+    }
+    uint32_t subop = (uint32_t)q->arg[2];
+    const uint32_t id = (uint32_t)(q->arg[1] % 10);
+    if (q->arg[0] != FX_BIND_OPEN && (id == 2 || id == 5))
+        assert(q->arg[1] == id + 10 * closed[id]);
     if (q->arg[0] == FX_BIND_OPEN) {
         static const char *const names[5] = {"camera.af.subject_overlay", "z63.menu",
             "camera.af.subjects", "camera.display.scene", "z63.gate"};
         ex.reply.value[0] = 0;
         for (unsigned i = 0; i < 5; ++i)
-            if (!strcmp((const char *)q->data, names[i])) ex.reply.value[0] = i + 1;
+            if (!strcmp((const char *)q->data, names[i])) {
+                assert(q->arg[1] == 1u);
+                ex.reply.value[0] = i + 1 + (i == 1 || i == 4 ? 10 * closed[i + 1] : 0);
+            }
     } else if (q->arg[0] == FX_BIND_CLOSE) {
-        assert(q->arg[1] && q->arg[1] < 5);
-        ++closed[q->arg[1]];
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 2) {
-        uint32_t m2op = op & 0xffu;
-        assert((op >> 8) == FX_Z63_MENU2_VERSION);
+        assert(id && id < 6);
+        if (id == 2) row_handle = m2_gate_ev_pending = 0;
+        ++closed[id];
+    } else if (q->arg[0] == FX_BIND_CALL && id == 2) {
+        uint32_t m2op = subop & 0xffu;
+        assert((subop >> 8) == FX_Z63_MENU2_VERSION);
         if (m2op == FX_Z63_MENU2_REGISTER) {
             FxZ63Menu2Row row;
             assert(q->bytes == sizeof(row));
             memcpy(&row, q->data, sizeof(row));
-            assert(!strcmp(row.id, "af_overlay.gate"));
+            assert(!strcmp(row.id, "af_subject_overlay"));
             assert(row.place == FX_Z63_MENU_PLACE_CAT_FOCUS);
             assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
-            m2_gate_reg = 1u;
-            ex.reply.value[0] = 10u;
+            assert(row.visible && row.enabled && row.value == m2_gate_val);
+            row_value = row.value;
+            row_handle = 10u + ++m2_gate_reg;
+            ex.reply.value[0] = row_handle;
         } else if (m2op == FX_Z63_MENU2_EVENT) {
+            FxZ63MenuHandle req;
+            assert(q->bytes == sizeof req);
+            memcpy(&req, q->data, sizeof req);
+            assert(row_handle && req.handle == row_handle && !req.reserved);
             if (m2_gate_ev_pending) {
-                FxZ63Menu2Event ev = {10u, 1u, m2_gate_ev_val, 0u};
+                FxZ63Menu2Event ev = {row_handle, 1u, m2_gate_ev_val, 0u};
+                row_value = ev.value;
                 memcpy(ex.reply.data, &ev, sizeof(ev));
                 ex.reply.bytes = sizeof(ev);
                 m2_gate_ev_pending = 0u;
@@ -62,29 +83,31 @@ static void dispatch(void)
             FxZ63Menu2Update upd;
             assert(q->bytes == sizeof(upd));
             memcpy(&upd, q->data, sizeof(upd));
-            assert(upd.handle == 10u);
+            assert(row_handle && upd.handle == row_handle && upd.visible && upd.enabled);
+            assert(upd.value == m2_gate_val);
+            row_value = upd.value;
         } else {
-            assert(0 && "unexpected menu2 op");
+            assert(0 && "unexpected menu2 subop");
         }
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 5) {
+    } else if (q->arg[0] == FX_BIND_CALL && id == 5) {
         FxZ63GateRequest req;
         assert(q->bytes == sizeof(req));
         memcpy(&req, q->data, sizeof(req));
-        assert(req.id_code == AF_FEATURE_ID);
-        if (op == FX_Z63_GATE_GET) {
+        assert(req.id_code == 22u);
+        if (subop == FX_Z63_GATE_GET) {
             ex.reply.value[0] = m2_gate_val;
-        } else if (op == FX_Z63_GATE_SET) {
+        } else if (subop == FX_Z63_GATE_SET) {
             assert(req.value <= 1u);
             m2_gate_val = req.value;
             ++m2_gate_set_calls;
         } else {
-            assert(0 && "unexpected gate op");
+            assert(0 && "unexpected gate subop");
         }
     } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 1) {
-        if (op == FX_Z63_AF_OP_STATUS) {
+        if (subop == FX_Z63_AF_OP_STATUS) {
             memcpy(ex.reply.data, &af, sizeof(af));
             ex.reply.bytes = sizeof(af);
-        } else if (op == FX_Z63_AF_OP_NEXT_EVENT) {
+        } else if (subop == FX_Z63_AF_OP_NEXT_EVENT) {
             if (!select_event) ex.reply.result = FX_EMPTY;
             else {
                 FxZ63FeatureEvent e = {FX_Z63_AF_EVENT_SELECT, 1};
@@ -92,7 +115,7 @@ static void dispatch(void)
                 memcpy(ex.reply.data, &e, sizeof e);
                 ex.reply.bytes = sizeof e;
             }
-        } else if (op == FX_Z63_AF_OP_OBSERVE) {
+        } else if (subop == FX_Z63_AF_OP_OBSERVE) {
             ++observations;
             assert(!q->bytes && af.selected && af.allowed);
             if (observation_result) { ex.reply.result = observation_result; return; }
@@ -102,18 +125,18 @@ static void dispatch(void)
             if (stalled) observation.cursor[3] = policy.cursor[3];
             memcpy(ex.reply.data, &observation, sizeof(observation));
             ex.reply.bytes = sizeof(observation);
-        } else if (op == FX_Z63_AF_OP_SELECT) {
+        } else if (subop == FX_Z63_AF_OP_SELECT) {
             FxZ63AfRequest req;
             assert(q->bytes == sizeof req);
             memcpy(&req, q->data, sizeof req);
             af.selected = req.on;
             ex.reply.value[0] = 1;
-        } else if (op == FX_Z63_AF_OP_ROLLBACK) {
+        } else if (subop == FX_Z63_AF_OP_ROLLBACK) {
             rollbacks++;
             if (rollback_busy) { --rollback_busy; ex.reply.result = FX_BUSY; }
             else af.selected = 0;
         }
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 3 && op == SUBJECTS_LOOK) {
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 3 && subop == SUBJECTS_LOOK) {
         if (look_result) { ex.reply.result = look_result; return; }
         ++looks;
         if (!frozen_frame) ++frame;
@@ -121,20 +144,20 @@ static void dispatch(void)
             .af_id = 1, .width = 320, .height = 240};
         memcpy(ex.reply.data, &look, sizeof(look));
         ex.reply.bytes = sizeof(look);
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && op == FX_SCENE_QUERY) {
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && subop == FX_SCENE_QUERY) {
         FxSceneInfo info = {FX_SCENE_ABI, sizeof(info), 32, 8192,
             (1u << FX_SCENE_CLEAR) | (no_rect ? 0u : 1u << FX_SCENE_RECT), 1u, 4u,
             FX_SCENE_CAP_GLOBAL | FX_SCENE_CAP_ALPHA | FX_SCENE_CAP_VIEW};
         memcpy(ex.reply.data, &info, sizeof(info));
         ex.reply.bytes = sizeof(info);
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && op == FX_SCENE_VIEW) {
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && subop == FX_SCENE_VIEW) {
         FxSceneView view = {.abi = FX_SCENE_ABI, .bytes = sizeof(view),
             .flags = live_flags, .width = 1024, .height = 682, .w = 1024, .h = 682,
             .draws = no_progress ? view_draws : submits, .refused = refused, .missed = missed,
             .last_us = submits ? draw_us : 0, .max_us = submits ? draw_us : 0};
         memcpy(ex.reply.data, &view, sizeof(view));
         ex.reply.bytes = sizeof(view);
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && op == FX_SCENE_SUBMIT) {
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && subop == FX_SCENE_SUBMIT) {
         FxSceneSubmission s;
         assert(q->bytes == sizeof s);
         memcpy(&s, q->data, sizeof s);
@@ -149,11 +172,11 @@ static void dispatch(void)
         }
         assert(area && area <= AF_OBSERVE_PIXELS);
         ex.reply.value[0] = ++submits;
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && op == FX_SCENE_STATUS) {
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && subop == FX_SCENE_STATUS) {
         ex.reply.value[0] = submits;
         ex.reply.value[1] = !not_shown;
         ex.reply.value[2] = 1;
-    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && op == FX_SCENE_HIDE) {
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 4 && subop == FX_SCENE_HIDE) {
         hides++;
         if (hide_busy) { --hide_busy; ex.reply.result = FX_BUSY; }
     } else assert(q->arg[1] == 2); /* Menu registration is outside this fixture. */
@@ -202,6 +225,64 @@ static void expire_reply(uint64_t *now, uint32_t wanted)
     assert(submits == before && !af.selected && !observation_valid);
     expect_off(now);
     wait_for_box(now);
+}
+
+static void fail_once(uint32_t operation, FxResult result)
+{
+    assert(!fail_op);
+    fail_op = operation;
+    failure = result;
+}
+
+static void test_menu_recovery(uint64_t *now)
+{
+    const uint32_t af_closes = closed[1];
+    assert(menu_handle && row_value && m2_gate_val);
+    m2_gate_ev_val = 0;
+    m2_gate_ev_pending = 1;
+    fail_once(OP_GATE_SET, FX_CAPABILITY);
+    wait_pending(now, OP_GATE_SET);
+    assert(!row_value && m2_gate_val);
+    tick(now, 4);
+    assert(row_value && m2_gate_val && !fail_op);
+
+    /* A change made outside menu2 must also survive a busy UPDATE. */
+    af.selected = af.allowed = m2_gate_val = 0;
+    fail_once(OP_MENU_UPDATE, FX_BUSY);
+    tick(now, 1000);
+    assert(!row_value && !fail_op);
+    const uint32_t faults[] = {OP_MENU_EVENT, OP_MENU_UPDATE, OP_GATE_SET, OP_GATE_GET,
+                               OP_MENU_UPDATE, OP_GATE_SET};
+    for (unsigned i = 0; i < sizeof faults / sizeof faults[0]; ++i) {
+        const uint32_t old = row_handle, menus = closed[2], gates = closed[5];
+        const uint32_t writes = m2_gate_set_calls;
+        if (faults[i] == OP_MENU_UPDATE || faults[i] == OP_GATE_SET) {
+            m2_gate_ev_val = !m2_gate_val;
+            m2_gate_ev_pending = 1;
+        }
+        fail_once(faults[i], i % 2 ? FX_INTERRUPTED : FX_STALE);
+        tick(now, 1600);
+        assert(!fail_op && closed[2] == menus + 1 && closed[5] == gates + 1);
+        assert(m2_gate_set_calls == writes + (faults[i] == OP_MENU_UPDATE));
+        assert(menu_handle == row_handle && row_handle > old && row_value == m2_gate_val);
+        assert(closed[1] == af_closes && !rebind);
+    }
+    /* A partial OPEN or duplicate row must not park registration forever. */
+    fail_once(OP_MENU_EVENT, FX_INTERRUPTED);
+    wait_pending(now, OP_MENU_EVENT);
+    fail_once(OP_CLOSE_MENU, FX_BUSY);
+    tick(now, 1200);
+    fail_once(OP_OPEN_GATE, FX_INTERRUPTED);
+    tick(now, 1100);
+    fail_once(OP_MENU_REGISTER, FX_STATE);
+    tick(now, 2200);
+    assert(!fail_op && menu_handle && row_value == m2_gate_val);
+    for (unsigned i = 0; i < 2; ++i) {
+        m2_gate_ev_val = i;
+        m2_gate_ev_pending = 1;
+        tick(now, 350);
+        assert(row_value == i && m2_gate_val == i);
+    }
 }
 
 int main(void)
@@ -334,9 +415,11 @@ int main(void)
     tick(&now, 2600);
     assert(scene_refused && !scene_binding && !subjects_binding && submits == old);
     /* Verify v2 Extensions switch registers in CAT_FOCUS and writes fixed gate code 22. */
-    assert(m2_gate_reg == 1u);
+    assert(m2_gate_reg == 2u);
     m2_gate_ev_pending = 1u; m2_gate_ev_val = 1u;
     for (unsigned i = 0; i < 3000 && !m2_gate_set_calls; ++i) tick(&now, 1);
     assert(m2_gate_set_calls == 1u && m2_gate_val == 1u);
+    tick(&now, 4);
+    test_menu_recovery(&now);
     return 0;
 }

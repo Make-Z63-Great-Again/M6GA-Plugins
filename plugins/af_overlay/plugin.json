@@ -40,7 +40,7 @@
   "user_stack_bytes": 12288,
   "optimize": "z",
   "menu": {
-    "id": "af_overlay.gate",
+    "id": "af_subject_overlay",
     "place": "cat_focus",
     "order": 20,
     "title_zh": "单点 AF 主体叠加",
@@ -57,15 +57,15 @@
   "menus": {
     "extensions_switch": {
       "place": "cat_focus",
-      "path_zh": "设定 › 扩展功能 › 对焦与模型 › 单点 AF 主体叠加",
+      "path_zh": "设定 › 扩展功能 › 对焦与识别 › 单点 AF 主体叠加",
       "path_en": "Setup > Extensions > Focus > AF Subject Box",
       "control": "toggle"
     },
     "native_menus": [
       {
         "place": "native_af_row",
-        "path_zh": "照片/视频拍摄菜单 › AF 主体侦测",
-        "path_en": "Shooting Menu > AF Subject Detection",
+        "path_zh": "照片拍摄菜单 › AF 主体侦测 › 单点 AF 主体叠加",
+        "path_en": "Photo Shooting Menu > AF Subject Detection > AF Subject Box",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "toggle",

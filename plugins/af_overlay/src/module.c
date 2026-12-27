@@ -19,7 +19,7 @@
 enum {
     OP_NONE = 0u,
     OP_OPEN_MENU, OP_OPEN_GATE, OP_GATE_GET, OP_MENU_REGISTER,
-    OP_MENU_EVENT, OP_GATE_SET, OP_MENU_UPDATE,
+    OP_MENU_EVENT, OP_GATE_SET, OP_MENU_UPDATE, OP_CLOSE_MENU, OP_CLOSE_GATE,
     OP_OPEN_SERVICE, OP_CONFIGURE, OP_TEXT_HANS, OP_TEXT_HANT,
     OP_QUERY, OP_NEXT_EVENT, OP_SELECT,
     /* Optional overlay pipeline: camera.af.subjects + camera.display.scene */
@@ -34,9 +34,8 @@ static AfOverlayMenuPlan plan;
 static uint32_t owner, generation, op, setup_step;
 static uint64_t service_binding, menu_binding, gate_binding;
 static uint64_t subjects_binding, scene_binding;
-static uint64_t retry_menu_at, retry_opt_at, next_poll_at, next_observe_at, status_at, observed_at, menu_next_poll_at;
-static uint32_t menu_handle, menu_visible, requested_on, selected_mirror, stopping, rollback_pending;
-static uint32_t gate_val, gate_val_ready, gate_pending_val;
+static uint64_t menu_at, retry_opt_at, next_poll_at, next_observe_at, status_at, observed_at;
+static uint32_t menu_handle, gate_val, requested_on, selected_mirror, stopping, rollback_pending;
 static uint64_t rollback_at;
 static uint32_t subjects_tried, subjects_refused;
 static uint32_t scene_tried, scene_able, scene_refused, scene_max_cmds, scene_drawn, view_live;
@@ -64,13 +63,12 @@ static void reset_runtime(void)
     client = (FxSdkClient){0u, 0u};
     af_overlay_policy_init(&policy);
     af_overlay_menu_plan(&plan);
-    op = setup_step = menu_handle = menu_visible = requested_on = 0u;
+    op = setup_step = menu_handle = gate_val = requested_on = 0u;
     stopping = rollback_pending = 0u;
     rollback_at = 0u;
     selected_mirror = 0u;
     service_binding = menu_binding = gate_binding = subjects_binding = scene_binding = 0u;
-    retry_menu_at = retry_opt_at = next_poll_at = next_observe_at = status_at = observed_at = menu_next_poll_at = 0u;
-    gate_val = gate_val_ready = gate_pending_val = 0u;
+    menu_at = retry_opt_at = next_poll_at = next_observe_at = status_at = observed_at = 0u;
     subjects_tried = subjects_refused = 0u;
     scene_tried = scene_able = scene_refused = scene_max_cmds = scene_drawn = 0u;
     status_valid = rebind = 0u;
@@ -126,9 +124,9 @@ static uint64_t later_ms(const FxServiceModule *api, uint32_t delta)
 
 static void schedule_menu(const FxServiceModule *api)
 {
-    menu_binding = gate_binding = menu_handle = menu_visible = 0u;
-    gate_val_ready = 0u;
-    retry_menu_at = later_ms(api, AF_RETRY_MS);
+    /* OPEN returns the existing lease until CLOSE has been acknowledged. */
+    menu_handle = 0u;
+    menu_at = menu_binding || gate_binding ? api->time_ms : later_ms(api, AF_RETRY_MS);
 }
 
 static void af_m2_copy_id(char *dst, const char *src)
@@ -151,7 +149,7 @@ static void af_m2_build_gate(FxZ63Menu2Row *row)
         ((uint8_t *)row)[i] = 0u;
     row->size = (uint32_t)sizeof(*row);
     row->version = FX_Z63_MENU2_VERSION;
-    af_m2_copy_id(row->id, "af_overlay.gate");
+    af_m2_copy_id(row->id, FX_Z63_AF_OVERLAY_FEATURE_ID);
     row->place = FX_Z63_MENU_PLACE_CAT_FOCUS;
     row->control = FX_Z63_MENU2_CONTROL_TOGGLE;
     row->order = 20;
@@ -319,8 +317,94 @@ static void handle_subjects_reply(const FxServiceModule *api, const FxServiceRep
     }
 }
 
+static void handle_menu_reply(const FxServiceModule *api, const FxServiceReply *r)
+{
+    const uint32_t pending = op;
+    op = OP_NONE;
+    if (pending == OP_CLOSE_MENU || pending == OP_CLOSE_GATE) {
+        if (r->result == FX_OK || r->result == FX_STALE) {
+            if (pending == OP_CLOSE_MENU) menu_binding = 0u;
+            else gate_binding = 0u;
+            schedule_menu(api);
+        } else menu_at = later_ms(api, AF_RETRY_MS);
+        return;
+    }
+    if (r->result == FX_STALE || r->result == FX_INTERRUPTED) {
+        schedule_menu(api);
+        return;
+    }
+    menu_at = later_ms(api, AF_POLL_MS);
+    switch (pending) {
+    case OP_OPEN_MENU:
+        if (r->result != FX_OK || !r->value[0]) break;
+        menu_binding = r->value[0];
+        if (fx_sdk_open(&client, api, FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION) == FX_OK)
+            op = OP_OPEN_GATE;
+        break;
+    case OP_OPEN_GATE:
+        if (r->result != FX_OK || !r->value[0]) break;
+        gate_binding = r->value[0];
+        if (fx_sdk_z63_gate_get(&client, api, gate_binding, AF_FEATURE_ID) == FX_OK)
+            op = OP_GATE_GET;
+        break;
+    case OP_GATE_GET:
+        if (r->result != FX_OK || r->bytes || r->value[0] > 1u) break;
+        if (menu_handle && gate_val == r->value[0]) return;
+        gate_val = (uint32_t)r->value[0];
+        if (!menu_handle) {
+            FxZ63Menu2Row row;
+            af_m2_build_gate(&row);
+            if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) == FX_OK)
+                op = OP_MENU_REGISTER;
+        } else {
+            const FxZ63Menu2Update upd = {.handle = menu_handle, .value = gate_val,
+                                          .visible = 1u, .enabled = 1u};
+            if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) == FX_OK)
+                op = OP_MENU_UPDATE;
+        }
+        break;
+    case OP_MENU_REGISTER:
+        if (r->result != FX_OK || !r->value[0] || r->value[0] > UINT32_MAX) break;
+        menu_handle = (uint32_t)r->value[0];
+        return;
+    case OP_MENU_EVENT:
+        if (r->result == FX_BUSY) return;
+        if (r->result == FX_OK && r->bytes == sizeof(FxZ63Menu2Event)) {
+            FxZ63Menu2Event ev;
+            for (uint32_t i = 0u; i < sizeof(ev); ++i)
+                ((uint8_t *)&ev)[i] = r->data[i];
+            if (ev.handle != menu_handle || ev.event != 1u || ev.value > 1u || ev.reserved) break;
+            /* Menu2 already flipped the row. Read back even a refused SET. */
+            gate_val = UINT32_MAX;
+            if (fx_sdk_z63_gate_set(&client, api, gate_binding, AF_FEATURE_ID, ev.value) == FX_OK)
+                op = OP_GATE_SET;
+            break;
+        }
+        if (r->result != FX_EMPTY || r->bytes) break;
+        /* An allowed observation already proves that gate 22 is on. */
+        if (gate_val == 1u && status_valid && last_status.selected && last_status.allowed) return;
+        /* fall through: refresh changes made outside this menu */
+    case OP_GATE_SET:
+        if (fx_sdk_z63_gate_get(&client, api, gate_binding, AF_FEATURE_ID) == FX_OK)
+            op = OP_GATE_GET;
+        break;
+    case OP_MENU_UPDATE:
+        if (r->result == FX_OK) return;
+        if (r->result == FX_BUSY) {
+            gate_val = UINT32_MAX;
+            return;
+        }
+        break;
+    }
+    if (op == OP_NONE) schedule_menu(api);
+}
+
 static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
 {
+    if (op >= OP_OPEN_MENU && op <= OP_CLOSE_GATE) {
+        handle_menu_reply(api, r);
+        return;
+    }
     /* Master-off revokes service leases. Reopening an unclosed stale handle
      * would just return that same handle from the Core's binding store. */
     if ((r->result == FX_INTERRUPTED || r->result == FX_STALE) &&
@@ -333,104 +417,6 @@ static void handle_reply(const FxServiceModule *api, const FxServiceReply *r)
         return;
     }
     switch (op) {
-    case OP_OPEN_MENU:
-        if (r->result == FX_OK && r->value[0]) {
-            menu_binding = r->value[0];
-            if (fx_sdk_open(&client, api, FX_Z63_GATE_BINDING,
-                            FX_Z63_GATE_VERSION) == FX_OK)
-                op = OP_OPEN_GATE;
-            else {
-                schedule_menu(api);
-                op = OP_NONE;
-            }
-        } else {
-            schedule_menu(api);
-            op = OP_NONE;
-        }
-        break;
-    case OP_OPEN_GATE:
-        if (r->result == FX_OK && r->value[0]) {
-            gate_binding = r->value[0];
-            if (fx_sdk_z63_gate_get(&client, api, gate_binding,
-                                    AF_FEATURE_ID) == FX_OK)
-                op = OP_GATE_GET;
-            else {
-                schedule_menu(api);
-                op = OP_NONE;
-            }
-        } else {
-            schedule_menu(api);
-            op = OP_NONE;
-        }
-        break;
-    case OP_GATE_GET:
-        if (r->result == FX_OK) {
-            FxZ63Menu2Row row;
-            gate_val = r->value[0] ? 1u : 0u;
-            gate_val_ready = 1u;
-            af_m2_build_gate(&row);
-            if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) == FX_OK)
-                op = OP_MENU_REGISTER;
-            else {
-                schedule_menu(api);
-                op = OP_NONE;
-            }
-        } else {
-            schedule_menu(api);
-            op = OP_NONE;
-        }
-        break;
-    case OP_MENU_REGISTER:
-        if (r->result == FX_OK && r->value[0]) {
-            menu_handle = (uint32_t)r->value[0];
-            menu_visible = 1u;
-            retry_menu_at = UINT64_MAX;
-            menu_next_poll_at = later_ms(api, AF_POLL_MS);
-        } else if (r->result == FX_STATE) {
-            retry_menu_at = UINT64_MAX;
-        } else {
-            schedule_menu(api);
-        }
-        op = OP_NONE;
-        break;
-    case OP_MENU_EVENT:
-        op = OP_NONE;
-        menu_next_poll_at = later_ms(api, AF_POLL_MS);
-        if (r->result == FX_STALE) {
-            schedule_menu(api);
-        } else if (r->result == FX_OK && r->bytes == (uint32_t)sizeof(FxZ63Menu2Event)) {
-            FxZ63Menu2Event ev;
-            for (uint32_t i = 0u; i < (uint32_t)sizeof(ev); ++i)
-                ((uint8_t *)&ev)[i] = r->data[i];
-            if (ev.handle == menu_handle && ev.event == 1u && ev.value <= 1u) {
-                gate_pending_val = ev.value;
-                if (fx_sdk_z63_gate_set(&client, api, gate_binding,
-                                        AF_FEATURE_ID, gate_pending_val) == FX_OK)
-                    op = OP_GATE_SET;
-            }
-        }
-        break;
-    case OP_GATE_SET: {
-        FxZ63Menu2Update upd;
-        if (r->result == FX_OK)
-            gate_val = gate_pending_val;
-        for (uint32_t i = 0u; i < (uint32_t)sizeof(upd); ++i)
-            ((uint8_t *)&upd)[i] = 0u;
-        upd.handle = menu_handle;
-        upd.value = gate_val ? 1u : 0u;
-        upd.visible = 1u;
-        upd.enabled = 1u;
-        if (menu_handle && fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) == FX_OK)
-            op = OP_MENU_UPDATE;
-        else
-            op = OP_NONE;
-        break;
-    }
-    case OP_MENU_UPDATE:
-        if (r->result == FX_STALE)
-            schedule_menu(api);
-        op = OP_NONE;
-        break;
     case OP_OPEN_SERVICE:
         if (r->result == FX_OK && r->value[0]) {
             service_binding = r->value[0];
@@ -736,6 +722,20 @@ static void submit_next(const FxServiceModule *api)
         return;
 
     const uint64_t now = api->time_ms;
+    /* Prefer due observations, but leave a turn for the menu on saturated workers. */
+    if (now >= menu_at && !need_view && !need_look &&
+        (now < next_poll_at || !selected_mirror || now - menu_at >= AF_POLL_MS)) {
+        if (menu_handle) {
+            if (fx_sdk_z63_menu2_event(&client, api, menu_binding, menu_handle) == FX_OK)
+                op = OP_MENU_EVENT;
+        } else if (menu_binding || gate_binding) {
+            const uint64_t binding = menu_binding ? menu_binding : gate_binding;
+            if (fx_sdk_platform(&client, api, FX_BIND_CLOSE, binding, 0u, 0u, 0, 0u) == FX_OK)
+                op = menu_binding ? OP_CLOSE_MENU : OP_CLOSE_GATE;
+        } else if (fx_sdk_open(&client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION) == FX_OK)
+            op = OP_OPEN_MENU;
+        return;
+    }
     if (now >= next_poll_at) {
         status_at = now;
         need_view = need_look = 0u;
@@ -743,22 +743,7 @@ static void submit_next(const FxServiceModule *api)
             op = OP_QUERY;
         return;
     }
-    /* Finish the time-limited VIEW / LOOK chain before unrelated retries. */
-    if (need_view || need_look) {
-        submit_observation(api);
-        return;
-    }
-    if (!menu_binding && retry_menu_at != UINT64_MAX && now >= retry_menu_at) {
-        if (fx_sdk_open(&client, api, FX_Z63_MENU_BINDING,
-                        FX_Z63_MENU_VERSION) == FX_OK)
-            op = OP_OPEN_MENU;
-        return;
-    }
-    if (menu_handle && gate_binding && now >= menu_next_poll_at) {
-        if (fx_sdk_z63_menu2_event(&client, api, menu_binding, menu_handle) == FX_OK)
-            op = OP_MENU_EVENT;
-        return;
-    }
+    if (need_view || need_look) submit_observation(api);
 }
 
 static void submit_observation(const FxServiceModule *api)
@@ -828,6 +813,11 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (taken != FX_OK) {
             if (op == OP_SCENE_SUBMIT) scene_drawn = 1u;
             client.pending = 0u;
+            if (op >= OP_OPEN_MENU && op <= OP_CLOSE_GATE) {
+                schedule_menu(api);
+                op = OP_NONE;
+                return 0;
+            }
             op = OP_NONE;
             clear_status();
             schedule_retry(api);
