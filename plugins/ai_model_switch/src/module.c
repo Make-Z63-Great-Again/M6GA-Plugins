@@ -14,7 +14,7 @@ typedef struct {
     uint32_t main_line, ui_line, action_line;
     uint64_t callback_binding, ai_binding, menu_binding;
     uint32_t m2_ext_handle, m2_ext_on, m2_ext_poll_turn, m2_ext_dirty;
-    uint32_t m3_handles[4], m3_idx, m3_poll_turn;
+    uint32_t m3_handles[4], m3_idx, m3_poll_turn, m3_synced_val, m3_unreg_idx, m3_sync_idx;
     uint32_t ui_ready, ui_dirty;
     uint32_t subject, variants[FX_Z63_AI_SLOT_COUNT], active_mask, last_result;
     uint32_t request_sequence, request_kind;
@@ -322,6 +322,14 @@ static void build_m2_gate(FxZ63Menu2Row *row)
     row->enabled = 1u;
 }
 
+static uint32_t ai_cur_variant(void)
+{
+    int slot = ai_subject_slot(g.subject);
+    if (slot < 0 || (uint32_t)slot >= FX_Z63_AI_SLOT_COUNT) return 0u;
+    uint32_t v = g.variants[(uint32_t)slot];
+    return v < 4u ? v : 0u;
+}
+
 static void build_m3_ai_row(FxZ63Menu3Insert *ins, uint32_t page_id, const char *id)
 {
     zero_bytes(ins, (uint32_t)sizeof(*ins));
@@ -333,7 +341,7 @@ static void build_m3_ai_row(FxZ63Menu3Insert *ins, uint32_t page_id, const char 
     ins->control = FX_Z63_MENU2_CONTROL_CHOICE;
     ins->order = 50;
     ins->option_count = 4u;
-    ins->value = g.subject < 4u ? g.subject : 0u;
+    ins->value = ai_cur_variant();
     copy_text(ins->id, FX_Z63_MENU3_ID_BYTES, id);
     copy_u16_ai(ins->title_zh, FX_Z63_MENU3_TITLE_UTF16, u"AI 识别模型");
     copy_u16_ai(ins->title_en, FX_Z63_MENU3_TITLE_UTF16, u"AI AF model");
@@ -348,10 +356,11 @@ static void build_m3_ai_row(FxZ63Menu3Insert *ins, uint32_t page_id, const char 
 static int main_step(const FxServiceModule *api)
 {
     /* AI_CALL completes the gate registration before any native insert. */
-    static union { FxZ63Menu2Row m2_row; FxZ63Menu3Insert m3_ins; } request;
+    static union { FxZ63Menu2Row m2_row; FxZ63Menu3Insert m3_ins; FxZ63Menu3SetValue m3_sv; FxZ63Menu3PageHook m3_hk; } request;
     AI_TAKE();
     AI_START(g.main_line)
     g.m2_ext_on = 1u;
+    g.m3_synced_val = UINT32_MAX;
     AI_CALL(g.main_line,
             fx_sdk_open(&g.client, api, FX_Z63_CALLBACK_BINDING,
                         FX_Z63_CALLBACK_VERSION));
@@ -424,6 +433,61 @@ static int main_step(const FxServiceModule *api)
             AI_CALL(g.main_line,
                     fx_sdk_z63_menu2_update(&g.client, api, g.menu_binding,
                                             &upd));
+        }
+
+        if (g.menu_binding && !g.m2_ext_on) {
+            for (g.m3_unreg_idx = 0u; g.m3_unreg_idx < 4u; ++g.m3_unreg_idx) {
+                if (!g.m3_handles[g.m3_unreg_idx]) continue;
+                AI_CALL(g.main_line,
+                        fx_sdk_platform(&g.client, api, FX_BIND_CALL, g.menu_binding,
+                                        FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
+                                        &g.m3_handles[g.m3_unreg_idx], 4u));
+                g.m3_handles[g.m3_unreg_idx] = 0u;
+            }
+            g.m3_synced_val = UINT32_MAX;
+        }
+
+        if (g.menu_binding && g.m2_ext_on && !g.m3_handles[0]) {
+            static const uint32_t k_ai_pages_r[3] = {0x0092u, 0x016Au, 0x0266u};
+            static const char *const k_ai_ids_r[3] = {"ai_model.p92", "ai_model.p16a", "ai_model.p266"};
+            for (g.m3_idx = 0u; g.m3_idx < 3u; ++g.m3_idx) {
+                build_m3_ai_row(&request.m3_ins, k_ai_pages_r[g.m3_idx], k_ai_ids_r[g.m3_idx]);
+                AI_CALL(g.main_line,
+                        fx_sdk_platform(&g.client, api, FX_BIND_CALL, g.menu_binding,
+                                        FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW), 0u,
+                                        &request.m3_ins, (uint32_t)sizeof(request.m3_ins)));
+                if (g.reply.result == FX_OK && g.reply.value[0])
+                    g.m3_handles[g.m3_idx] = (uint32_t)g.reply.value[0];
+            }
+            if (!g.m3_handles[3]) {
+                zero_bytes(&request.m3_hk, (uint32_t)sizeof(request.m3_hk));
+                request.m3_hk.size = (uint32_t)sizeof(request.m3_hk);
+                request.m3_hk.version = FX_Z63_MENU3_VERSION;
+                request.m3_hk.group = 2u;
+                request.m3_hk.page_id = 0x0092u;
+                request.m3_hk.event_mask = FX_Z63_M3_HOOK_ENTER;
+                AI_CALL(g.main_line,
+                        fx_sdk_platform(&g.client, api, FX_BIND_CALL, g.menu_binding,
+                                        FX_Z63_M3_CMD(FX_Z63_MENU3_PAGE_HOOK), 0u,
+                                        &request.m3_hk, (uint32_t)sizeof(request.m3_hk)));
+                if (g.reply.result == FX_OK && g.reply.value[0])
+                    g.m3_handles[3] = (uint32_t)g.reply.value[0];
+            }
+            g.m3_synced_val = UINT32_MAX;
+        }
+
+        if (g.menu_binding && g.m2_ext_on && g.m3_handles[0] &&
+            g.m3_synced_val != ai_cur_variant()) {
+            for (g.m3_sync_idx = 0u; g.m3_sync_idx < 3u; ++g.m3_sync_idx) {
+                if (!g.m3_handles[g.m3_sync_idx]) continue;
+                request.m3_sv.handle = g.m3_handles[g.m3_sync_idx];
+                request.m3_sv.value = (int32_t)ai_cur_variant();
+                AI_CALL(g.main_line,
+                        fx_sdk_platform(&g.client, api, FX_BIND_CALL, g.menu_binding,
+                                        FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
+                                        &request.m3_sv, (uint32_t)sizeof(request.m3_sv)));
+            }
+            g.m3_synced_val = ai_cur_variant();
         }
 
         if (g.m2_ext_handle && ((++g.m2_ext_poll_turn & 3u) == 0u)) {
