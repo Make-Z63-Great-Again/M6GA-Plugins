@@ -90,7 +90,11 @@ void motion_event(struct motion *m, const SgEvent *e)
     if (!m->hz) return;
     if (e->kind == SG_EV_EXPOSURE) shot(m, e);
     else if (e->kind == SG_EV_REPORT) report(m, e);
-    else if (e->kind == SG_EV_BLANK) { m->blank = 1u; if (e->flags & SG_F_KEPT) m->kept = 1u; }
+    else if (e->kind == SG_EV_BLANK) {
+        /* Standby and menu blanking also arrive here, without an exposure being kept on screen. */
+        m->blank = (e->flags & SG_F_KEPT) != 0u;
+        if (m->blank) m->kept = 1u;
+    }
     else if (e->kind == SG_EV_SHOW) m->blank = 0u;
 }
 
