@@ -9,6 +9,7 @@
 #include "fenestra_sdk.h"
 #include "fenestra_services.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 #include "photo_enhance_policy.h"
 #include "m6ga_menu2_toggle.h"
 
@@ -89,35 +90,39 @@ static void pe_m2_options(uint16_t out[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION
 
 static FxResult pe_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b,
                                uint32_t which, uint32_t value, uint32_t enabled) {
-    FxZ63Menu2Row row = {0};
-    row.size = (uint32_t)sizeof(row);
-    row.version = FX_Z63_MENU2_VERSION;
-    pe_m2_copy_id(row.id, k_rows[which].id);
-    row.place = k_rows[which].place;
-    row.control = FX_Z63_MENU2_CONTROL_CHOICE;
-    row.order = k_rows[which].order;
-    pe_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_rows[which].title_zh);
-    pe_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_rows[which].title_en);
-    pe_m2_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, k_rows[which].help_zh);
-    pe_m2_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, k_rows[which].help_en);
-    pe_m2_options(row.options, which);
-    row.option_count = k_rows[which].options;
-    row.value = value;
-    row.visible = 1u;
-    row.enabled = enabled;
-    return fx_sdk_z63_menu2_register(c, api, b, &row);
+    (void)enabled;
+    FxZ63Menu3Insert ins = {0};
+    ins.size = (uint32_t)sizeof(ins);
+    ins.version = FX_Z63_MENU3_VERSION;
+    ins.group = 2u;
+    ins.page_id = which == PE_ROW_DARK ? 0x009Fu : 0x00B0u;
+    ins.position = FX_Z63_M3_POS_APPEND;
+    ins.control = FX_Z63_MENU2_CONTROL_CHOICE;
+    ins.order = k_rows[which].order;
+    ins.option_count = k_rows[which].options;
+    ins.value = value;
+    pe_m2_copy_id(ins.id, k_rows[which].id);
+    pe_m2_copy_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, k_rows[which].title_zh);
+    pe_m2_copy_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, k_rows[which].title_en);
+    pe_m2_copy_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, k_rows[which].help_zh);
+    pe_m2_copy_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, k_rows[which].help_en);
+    pe_m2_options(ins.options, which);
+    ins.cond[0].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
+    ins.cond[0].target = PE_FEATURE_ID;
+    ins.cond[1].kind = FX_Z63_M3_COND_RECORDING_IDLE;
+    return fx_sdk_platform(c, api, FX_BIND_CALL, b,
+                           FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW), 0u,
+                           &ins, (uint32_t)sizeof(ins));
 }
 
 static FxResult pe_m2_update(FxSdkClient *c, const FxServiceModule *api, uint64_t b,
                              uint32_t handle, uint32_t which, uint32_t value,
                              uint32_t visible, uint32_t enabled) {
-    FxZ63Menu2Update upd = {0};
-    upd.handle = handle;
-    upd.value = value;
-    upd.visible = visible;
-    upd.enabled = enabled;
-    pe_m2_options(upd.options, which);
-    return fx_sdk_z63_menu2_update(c, api, b, &upd);
+    (void)which; (void)visible; (void)enabled;
+    FxZ63Menu3SetValue sv = {handle, (int32_t)value};
+    return fx_sdk_platform(c, api, FX_BIND_CALL, b,
+                           FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
+                           &sv, (uint32_t)sizeof(sv));
 }
 
 typedef enum {
@@ -533,14 +538,19 @@ static int start_restore(const FxServiceModule *api)
 
 static void handle_row_event(const FxServiceReply *reply)
 {
-    FxServiceReply copy = *reply;
-    FxZ63Menu2Event ev;
-    uint32_t row = rt.row_op;
-    FxResult taken = fx_sdk_z63_menu2_take_event(&copy, &ev);
-    if (taken == FX_STALE)
-        rt.row_handle[row] = 0u;
-    if (taken != FX_OK || ev.handle != rt.row_handle[row] ||
-        ev.reserved || (ev.event != 1u && ev.event != FX_Z63_MENU2_CONTROL_CHOICE) ||
+    if (reply->result == (uint32_t)FX_STALE) {
+        rt.row_handle[rt.row_op] = 0u;
+        return;
+    }
+    if (reply->result != (uint32_t)FX_OK || reply->bytes != sizeof(FxZ63Menu3Event))
+        return;
+    FxZ63Menu3Event ev;
+    memcpy(&ev, reply->data, sizeof(ev));
+    uint32_t row = PE_ROW_COUNT;
+    for (uint32_t i = 0u; i < PE_ROW_COUNT; ++i)
+        if (rt.row_handle[i] && rt.row_handle[i] == ev.handle) row = i;
+    if (row >= PE_ROW_COUNT ||
+        (ev.kind != FX_Z63_M3_EV_CHOICE && ev.kind != FX_Z63_M3_EV_ROW_CLICK) ||
         ev.value >= k_rows[row].options)
         return;
     /* The Port already shows the pressed level. Send the row again once the
@@ -919,8 +929,9 @@ static int rows_step(const FxServiceModule *api)
     if (!rt.row_handle[rt.row_op])
         return 0;
     return queue(PE_OP_MENU_EVENT,
-                 fx_sdk_z63_menu2_event(&rt.client, api, rt.menu_binding,
-                                        rt.row_handle[rt.row_op]));
+                 fx_sdk_platform(&rt.client, api, FX_BIND_CALL, rt.menu_binding,
+                                 FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
+                                 0, 0u));
 }
 
 static int step_normal(const FxServiceModule *api)

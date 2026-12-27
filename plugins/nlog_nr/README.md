@@ -18,9 +18,9 @@ Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与�
 
 - 插件放置：`FENESTRA/PLUGINS/nlog_nr.wlm`
 - 默认状态：关闭（`switch.default=false`），关闭时保持原厂降噪路径。
-- 菜单位置：原厂视频色调菜单 `2/0x117`（`FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE`）：
-  - `nlog_nr.gate`（`order: 20`，`toggle`）：N-Log 降噪开关，对接功能码 `40`/`bit39`（默认关，写 `FXGT5`，降级前请先关闭保存回 `FXGT4`）。
-  - `nlog_nr.level`（`order: 21`，`choice`，4 档：`关闭` / `低` / `标准` / `高`）：仅在开关开启且处于 N-Log 激活态时可用，对接 Port `0f138134` 四档读写与停用恢复。
+- 菜单位置：
+  - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › N-Log 降噪`（`cat_video`，`nlog_nr.gate`，ON/OFF 总开关，对接功能码 `40`/`bit39`，写 `FXGT5`）。
+  - 原厂菜单选择内容：通过 `z63.menu` v3 `INSERT_ROW` + `COND_PARENT_ROW_EQ(0x30FC | 0x30FF)` 挂载在 **`视频拍摄菜单 › 色调模式 (0x117) › N-Log › N-Log 降噪档位`**（4 档：`关闭` / `低` / `标准` / `高`），按右键进入 `N-Log` 子页后与 `LUT 设置` 共存，不再在 `0x117` 根目录另起漂浮行。
 - 核心策略（`include/nlog_nr_policy.h` + `src/nlog_nr_policy.c`）：
   - 档位：关(0) / 低(1) / 标准(2) / 高(3)，越界档位一律拒绝。
   - Log 互锁：仅在曲线、H.265 10-bit 或 ProRes 格式及对应色调均确认为 N-Log 时激活；读取失败、非 N-Log（如 S-Log3 / Log3G10）或不支持的视频格式均不激活，保持原厂路径。

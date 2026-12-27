@@ -1,4 +1,5 @@
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 #include <assert.h>
 #include <string.h>
 
@@ -63,76 +64,82 @@ static void scenario(unsigned test) {
                 assert(test < 12 && op == FX_Z63_GATE_GET && g.id_code == 40u);
                 if (test == 11) {
                     if (gate_step == 0 && level_reg) gate_step = 1;
+                    else if (gate_step == 1 && active) { ++level_en_on; gate_step = 2; }
+                    else if (gate_step == 2 && !active) { ++level_en_off; gate_step = 3; }
+                    else if (gate_step == 3 && active) { ++level_en_on; gate_step = 4; api.event = FX_EVENT_STOP; }
                     r.value[0] = (gate_step == 1 || gate_step == 3) ? 1u : 0u;
                 } else {
                     r.value[0] = !(test == 6 && changed);
                 }
             }
         } else if (q->arg[1] == 2u) {
-            if (op == 512u + FX_Z63_MENU2_REGISTER) {
-                FxZ63Menu2Row row;
-                assert(q->bytes == sizeof(row));
-                memcpy(&row, q->data, sizeof(row));
-                if (!strcmp(row.id, "nlog_nr.level")) {
-                    assert(test != 12);
-                    assert(row.place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
-                    assert(row.control == FX_Z63_MENU2_CONTROL_CHOICE);
-                    assert(row.option_count == 4u && row.value < 4u);
-                    assert(row.visible == 1u);
-                    if (test == 11) assert(gate_step == 0 && row.enabled == 0u);
-                    ++level_reg;
-                    r.value[0] = 8u;
-                } else {
-                    assert(!strcmp(row.id, "nlog_nr.gate"));
-                    assert(row.place == FX_Z63_MENU_PLACE_CAT_VIDEO);
-                    assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
-                    r.value[0] = 7u;
-                }
-            } else if (op == 512u + FX_Z63_MENU2_UNREGISTER) {
+            if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW)) {
+                FxZ63Menu3Insert ins;
+                assert(q->bytes == sizeof(ins));
+                memcpy(&ins, q->data, sizeof(ins));
+                assert(test != 12);
+                assert(!strcmp(ins.id, "nlog_nr.level"));
+                assert(ins.group == 2u && ins.page_id == FX_Z63_M3_PAGE_VIDEO_TONE);
+                assert(ins.anchor_row_id == FX_Z63_M3_ROW_H265_NLOG);
+                assert(ins.position == FX_Z63_M3_POS_AFTER);
+                assert(ins.control == FX_Z63_MENU2_CONTROL_CHOICE);
+                assert(ins.option_count == 4u && ins.value < 4u);
+                assert(ins.cond[0].kind == FX_Z63_M3_COND_PARENT_ROW_EQ &&
+                       ins.cond[0].value == FX_Z63_M3_ROW_PRORES_NLOG);
+                assert(ins.cond[1].kind == FX_Z63_M3_COND_PARENT_ROW_EQ &&
+                       (ins.cond[1].flags & FX_Z63_M3_COND_OR) &&
+                       ins.cond[1].value == FX_Z63_M3_ROW_H265_NLOG);
+                assert(ins.cond[2].kind == FX_Z63_M3_COND_FEATURE_GATE_ON &&
+                       ins.cond[2].target == 40u);
+                if (test == 11) assert(gate_step == 0);
+                ++level_reg;
+                r.value[0] = 8u;
+            } else if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER)) {
                 uint32_t h = 0u;
+                assert(q->bytes == 4u);
                 memcpy(&h, q->data, 4u);
                 assert(h == 8u);
                 ++level_unreg;
-            } else {
-                assert(op == 512u + FX_Z63_MENU2_EVENT || op == 512u + FX_Z63_MENU2_UPDATE);
-                if (op == 512u + FX_Z63_MENU2_UPDATE) {
-                    FxZ63Menu2Update upd;
-                    assert(q->bytes == sizeof(upd));
-                    memcpy(&upd, q->data, sizeof(upd));
-                    if (upd.handle == 8u) {
-                        assert(upd.value < 4u && upd.visible == 1u);
-                        if (test == 11) {
-                            if (gate_step == 1 && upd.enabled == 1u) {
-                                ++level_en_on;
-                                gate_step = 2;
-                            } else if (gate_step == 2 && upd.enabled == 0u) {
-                                ++level_en_off;
-                                gate_step = 3;
-                            } else if (gate_step == 3 && upd.enabled == 1u) {
-                                ++level_en_on;
-                                gate_step = 4;
-                                api.event = FX_EVENT_STOP;
-                            }
-                        }
-                    }
-                }
+            } else if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE)) {
+                FxZ63Menu3SetValue sv;
+                assert(q->bytes == sizeof(sv));
+                memcpy(&sv, q->data, sizeof(sv));
+                assert(sv.handle == 8u && sv.value >= 0 && sv.value < 4);
                 if (changed && test == 0) {
                     api.event = FX_EVENT_STOP;
                     assert(fenestra_module_entry(&api.base) == 0);
                     assert(q->sequence == r.sequence);
                 }
-                if (op == 512u + FX_Z63_MENU2_EVENT) {
-                    uint32_t h = 0u;
-                    memcpy(&h, q->data, 4u);
-                    if (test == 10 && h == 8u && active && !level_ev_sent) {
-                        FxZ63Menu2Event ev = {.handle = 8u, .event = FX_Z63_MENU2_CONTROL_CHOICE, .value = 3u};
-                        memcpy(r.data, &ev, sizeof(ev));
-                        r.bytes = sizeof(ev);
-                        ++level_ev_sent;
-                    } else {
-                        r.result = FX_EMPTY;
-                    }
+            } else if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT)) {
+                if (changed && test == 0) {
+                    api.event = FX_EVENT_STOP;
+                    assert(fenestra_module_entry(&api.base) == 0);
+                    assert(q->sequence == r.sequence);
                 }
+                if (test == 10 && active && !level_ev_sent) {
+                    FxZ63Menu3Event ev = {.handle = 8u, .kind = FX_Z63_M3_EV_CHOICE, .value = 3u};
+                    memcpy(r.data, &ev, sizeof(ev));
+                    r.bytes = sizeof(ev);
+                    ++level_ev_sent;
+                } else {
+                    r.result = FX_EMPTY;
+                }
+            } else if (op == 512u + FX_Z63_MENU2_REGISTER) {
+                FxZ63Menu2Row row;
+                assert(q->bytes == sizeof(row));
+                memcpy(&row, q->data, sizeof(row));
+                assert(!strcmp(row.id, "nlog_nr.gate"));
+                assert(row.place == FX_Z63_MENU_PLACE_CAT_VIDEO);
+                assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
+                r.value[0] = 7u;
+            } else {
+                assert(op == 512u + FX_Z63_MENU2_EVENT || op == 512u + FX_Z63_MENU2_UPDATE);
+                if (changed && test == 0) {
+                    api.event = FX_EVENT_STOP;
+                    assert(fenestra_module_entry(&api.base) == 0);
+                    assert(q->sequence == r.sequence);
+                }
+                if (op == 512u + FX_Z63_MENU2_EVENT) r.result = FX_EMPTY;
             }
         } else if (q->arg[1] == 3u) {
             uint32_t kv[2];

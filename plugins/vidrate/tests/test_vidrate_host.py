@@ -37,6 +37,7 @@ typedef int32_t FxResult;
 typedef struct {
     uint32_t result;
     uint32_t bytes;
+    uint64_t value[4];
     uint8_t data[1024];
 } FxServiceReply;
 
@@ -78,6 +79,7 @@ typedef struct {
     const char *const *row_titles;
     uint32_t gate_place;
     const char *gate_help_zh, *gate_help_en;
+    uint32_t no_menu2_page;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);
@@ -164,6 +166,9 @@ static void reset_env(void) {
     memset(port, 0, sizeof(port));
     memset(&h265, 0, sizeof(h265));
     memset(&prores, 0, sizeof(prores));
+    m3_port = 0u;
+    memset(m3_h, 0, sizeof(m3_h));
+    m3_tried = 0;
     memset(text, 0, sizeof(text));
     end = text;
     line_phase = UINT32_MAX;
@@ -264,6 +269,11 @@ FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
         assert(version == PRORES_GRADE_VERSION);
         if (!g_open_prores_ok) { *binding = 0u; return FX_CAPABILITY; }
         *binding = 22u;
+        return FX_OK;
+    }
+    if (strcmp(name, "z63.menu") == 0) {
+        assert(version == 1u);
+        *binding = 33u;
         return FX_OK;
     }
     assert(0 && "unexpected service");
@@ -372,6 +382,30 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             return FX_OK;
         }
     }
+    if (binding == 33u) {
+        if (operation == FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW)) {
+            assert(bytes == sizeof(FxZ63Menu3Insert));
+            g_reply.value[0] = 0x50u;
+            if (reply) *reply = &g_reply;
+            return FX_OK;
+        }
+        if (operation == FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION)) {
+            assert(bytes == sizeof(FxZ63Menu3Mutex));
+            static uint32_t next_h = 0x60u;
+            g_reply.value[0] = next_h++;
+            if (reply) *reply = &g_reply;
+            return FX_OK;
+        }
+        if (operation == FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER)) {
+            if (reply) *reply = &g_reply;
+            return FX_OK;
+        }
+        if (operation == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT)) {
+            g_reply.result = FX_EMPTY;
+            if (reply) *reply = &g_reply;
+            return FX_EMPTY;
+        }
+    }
     return FX_ARGUMENT;
 }
 
@@ -426,7 +460,9 @@ static void test_default_stock_boot(void) {
     reset_env();
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_VIDEO_FILE);
+    assert(g_cfg_seen.place == 0u);
+    assert(g_cfg_seen.no_menu2_page == 1u);
+    assert(g_cfg_seen.gate_place == FXH_PLACE_VIDEO);
     assert(g_cfg_seen.rows == 3u);
     assert(g_cfg_seen.status_rows == (1u << 2));
     assert(g_rows_shown == 1);

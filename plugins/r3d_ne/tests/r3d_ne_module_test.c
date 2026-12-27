@@ -9,7 +9,7 @@
 #define CONFIG_BINDING UINT64_C(0x3333)
 #define FILES_BINDING UINT64_C(0x4444)
 #define PROBE_BINDING UINT64_C(0x6666)
-#define ROW "r3d_ne.mode"
+#define ROW "r3d_ne.gate"
 
 int fenestra_module_entry(const FxModuleServices *base);
 
@@ -181,6 +181,10 @@ int main(int argc, char **argv) {
     card_busy = 0u;
     run(3000u);
     CHECK(camera.enabled == 1u && saves == 2u && saved(1u));
+    CHECK(menu.m3_mutexes == 1u && menu.m3_last_mutex.page_id == FX_Z63_M3_PAGE_VIDEO_FILE &&
+          menu.m3_last_mutex.option_id == FX_Z63_M3_FILE_SINGLE_ID &&
+          (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_KEEP_GATE) != 0u);
+    CHECK(fake_menu_handle(&menu, "r3d_ne.mode") == 0u);
 
     printf("%s r3d_ne module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);

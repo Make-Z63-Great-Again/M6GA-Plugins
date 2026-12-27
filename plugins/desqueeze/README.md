@@ -19,7 +19,7 @@ Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：选择内容（变形反挤压倍率）已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；需配合包含 `fix/native-menu-projection` 的 Port 做真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：选择内容（变形反挤压倍率）已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；`cat_*` 仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件无变形镜头反挤压菜单，挂于监看辅助页 `0x193` 为最接近原生操作习惯的位置。需配合包含 `fix/native-menu-projection` 的 Port 做真机回归验收。
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/desq.wlm`。独立构建仍生成 `desqueeze.wlm`。
 - 默认状态：关闭（`switch.default=false`，`always_keep=true`）。

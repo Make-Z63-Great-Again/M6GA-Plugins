@@ -33,8 +33,8 @@
     "group": "video"
   },
   "menu": {
-    "id": "opengate.mode",
-    "place": "native_video_file",
+    "id": "opengate.frame",
+    "place": "native_page:2:0x0118",
     "order": 60,
     "title_zh": "Open Gate 3:2",
     "title_en": "Open Gate 3:2",
@@ -59,12 +59,13 @@
     },
     "native_menus": [
       {
-        "place": "native_video_file",
-        "path_zh": "视频拍摄菜单 › 视频文件类型 › Open Gate 3:2",
-        "path_en": "Video Recording Menu > Video File Type > Open Gate 3:2",
-        "i_menu_path_zh": null,
-        "i_menu_path_en": null,
-        "control": "toggle"
+        "place": "native_page:2:0x0118",
+        "path_zh": "视频拍摄菜单 › 画面尺寸/帧频 › Open Gate 3:2",
+        "path_en": "Video Recording Menu > Frame Size/Frame Rate > Open Gate 3:2",
+        "i_menu_path_zh": "视频 i 菜单 › 画面尺寸/帧频 › Open Gate 3:2",
+        "i_menu_path_en": "Video i Menu > Frame Size/Frame Rate > Open Gate 3:2",
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 IMENU_BIND + PAGE_HOOK + BADGE_BIND 与 Port imenu_strip.c 对齐，不再在 0x116 视频文件类型另起独立开关行"
       }
     ]
   }

@@ -21,13 +21,13 @@
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：H.265 与 ProRes 码率选择已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_VIDEO_FILE`（原厂视频文件类型菜单 `0x116`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：扩展功能菜单（`cat_video`）仅放置 `vidrate.gate` 总开关。通过 `z63.menu` v3 移除 `0x116` 上的独立「录像码率」行：ProRes 422 / LT / Proxy 通过 `MUTEX_OPTION` 与原厂 `ProRes 422 HQ` 并列（`prores.ready == 0` 时不注册，保持 HQ 锁定）；H.265 码率子页通过 `INSERT_ROW` + `COND_PARENT_ROW_EQ(0x31BA)` 仅在 H.265 10-bit 的色调模式页下显示。待配合新 Port 真机回归验收。
 
 - 插件放置：`<启动盘>:\FENESTRA\PLUGINS\vidrate.wlm`
-- 菜单位置：原厂视频文件类型菜单 `0x116`（`FXH_PLACE_NATIVE_VIDEO_FILE`）› **录像码率**（三行）：
-  - **H.265 码率**：`100%, 原厂` / `60%` / `45%` / `30%` / `20%`
-  - **ProRes 422**：`HQ, 原厂` / `422` / `LT` / `Proxy`
-  - **状态**：显示等待录像 / 准备录像 / 正在录像 / 正在收尾、录完再生效，或不可用原因
+- 菜单位置（`z63.menu` v3）：
+  - `设定 › 扩展功能 › 视频功能 › 录像码率`：仅 ON/OFF 总开关（`vidrate.gate`）
+  - `视频拍摄菜单 › 视频文件类型 (2:0x0116)`：当 `prores.ready == 1` 时并列显示 `ProRes 422` / `ProRes 422 LT` / `ProRes 422 Proxy`（`group_key=1`, `11821..11823`）
+  - `视频拍摄菜单 › 视频文件类型 (H.265 10-bit) › 色调模式 (2:0x0117) › H.265 码率`：进入插件子页（`H.265 码率` / `ProRes 422` / `状态`）
 - 使用注意事项：
   - 码率越低，细节与暗部损失越大。
   - 少数 H.265 格式降低后会触发原厂切换编码类，Port 将保持原厂码率，状态行显示「此格式仍为原厂」。

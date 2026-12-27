@@ -45,7 +45,7 @@
   "period_ms": 100,
   "menu": {
     "id": "vidrate.menu",
-    "place": "native_video_file",
+    "place": "native_page:2:0x0116",
     "order": 100,
     "title_zh": "录像码率",
     "title_en": "Movie data rate",
@@ -67,12 +67,22 @@
     },
     "native_menus": [
       {
-        "place": "native_video_file",
-        "path_zh": "视频拍摄菜单 › 视频文件类型 › 录像码率",
-        "path_en": "Video Recording Menu > Video File Type > Movie Data Rate",
+        "place": "native_page:2:0x0116",
+        "path_zh": "视频拍摄菜单 › 视频文件类型 › ProRes 422 / LT / Proxy",
+        "path_en": "Video Recording Menu > Video File Type > ProRes 422 / LT / Proxy",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage"
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 与原厂 ProRes HQ 并列；prores.ready==0 时自动隐藏并锁定原厂 HQ"
+      },
+      {
+        "place": "native_page:2:0x0117",
+        "path_zh": "视频拍摄菜单 › 视频文件类型(H.265 10-bit) › 色调模式 › H.265 码率",
+        "path_en": "Video Recording Menu > Video File Type (H.265 10-bit) > Tone Mode > H.265 Rate",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage",
+        "note_zh": "通过 z63.menu v3 INSERT_ROW + COND_PARENT_ROW_EQ(0x31BA) 挂载"
       }
     ]
   }

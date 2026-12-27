@@ -65,7 +65,8 @@
         "path_en": "Video Recording Menu > Video File Type > R3D NE",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "toggle"
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 直接接入 0x116 预留行 0x31E1，与原厂格式互斥且切回原厂时保留总开关 (KEEP_GATE)"
       }
     ]
   }

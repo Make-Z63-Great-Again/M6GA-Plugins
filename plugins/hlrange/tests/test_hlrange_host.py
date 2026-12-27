@@ -22,6 +22,7 @@ typedef int32_t FxResult;
 #define FX_OK 0
 #define FX_ARGUMENT 1
 #define FX_STATE 2
+#define FX_EMPTY 12
 #define FX_CAPABILITY 12
 
 typedef struct {
@@ -71,6 +72,7 @@ typedef struct {
     const char *const *row_titles;
     uint32_t gate_place;
     const char *gate_help_zh, *gate_help_en;
+    uint32_t no_menu2_page;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);
@@ -137,6 +139,7 @@ void fxh_sleep(uint32_t ms) {
 uint32_t fxh_ms(void) { return g_now_ms; }
 int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return 1; }
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding) {
+    if (strcmp(name, "z63.menu") == 0 && version == 1u) { *binding = 13u; return FX_OK; }
     assert(strcmp(name, HIGHLIGHT_NAME) == 0 && version == HIGHLIGHT_VERSION);
     if (!g_open_ok) { *binding = 0u; return FX_CAPABILITY; }
     *binding = 7u;
@@ -144,6 +147,25 @@ FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
 }
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply) {
+    if (binding == 13u) {
+        memset(&g_reply, 0, sizeof(g_reply));
+        if (operation == FX_Z63_M3_CMD(FX_Z63_MENU3_VALUE_SLIDER)) {
+            static uint32_t next_h = 0x50u;
+            uint32_t h = next_h++;
+            memcpy(g_reply.data, &h, 4u);
+            g_reply.bytes = 4u;
+            if (reply) *reply = &g_reply;
+            return FX_OK;
+        }
+        if (operation == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE) ||
+            operation == FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER)) {
+            if (reply) *reply = &g_reply;
+            return FX_OK;
+        }
+        g_reply.result = FX_EMPTY;
+        if (reply) *reply = &g_reply;
+        return FX_EMPTY;
+    }
     assert(binding == 7u);
     memset(&g_reply, 0, sizeof(g_reply));
     if (operation == HIGHLIGHT_SET) {
@@ -203,7 +225,9 @@ int main(void) {
 
     reset_env();
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_PAGE(2u, 0x07Du));
+    assert(g_cfg_seen.place == 0u);
+    assert(g_cfg_seen.no_menu2_page == 1u);
+    assert(g_cfg_seen.gate_place == FXH_PLACE_PHOTO);
     assert(g_last_extra == 0);
     assert(strcmp(g_rows[ROW_EXTRA], "状态: 额外 0 (原厂)") == 0);
 

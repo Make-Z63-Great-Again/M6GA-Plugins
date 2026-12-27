@@ -15,6 +15,7 @@
  *   FACE00.PGM ..         only after "采集样张": small pictures to judge the comparison with, at most 24 and an overview
  * Deleting empties the file; the card may still hold old copies elsewhere. */
 #include "fxhost.h"
+#include "fenestra_z63_menu3.h"
 #include "people.h"
 #include "port_subjects.h"
 #include "port_subject_prefer.h"
@@ -588,6 +589,55 @@ static void pressed(uint32_t row, uint32_t now)
     }
 }
 
+static uint64_t m3_port;
+static uint32_t m3_h[2];
+
+static void m3_zero(void *p, uint32_t n) { for (uint32_t i = 0u; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
+static void m3_cstr(char *dst, uint32_t cap, const char *src) {
+    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0;
+}
+static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0u;
+}
+static void m3_open_rows(void) {
+    if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
+    static const uint32_t k_pages[2] = {0x0092u, 0x016Au};
+    static const char *const k_ids[2] = {"facereg.p92", "facereg.p16a"};
+    const FxServiceReply *r = 0;
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        FxZ63Menu3Insert ins;
+        m3_zero(&ins, (uint32_t)sizeof ins);
+        ins.size = (uint32_t)sizeof ins;
+        ins.version = FX_Z63_MENU3_VERSION;
+        ins.group = 2u;
+        ins.page_id = k_pages[i];
+        ins.position = FX_Z63_M3_POS_APPEND;
+        ins.control = 5u; /* SUBPAGE -> facereg OWN_PAGE */
+        ins.order = 60;
+        m3_cstr(ins.id, FX_Z63_MENU3_ID_BYTES, k_ids[i]);
+        m3_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"人脸登记");
+        m3_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, u"Face registration");
+        m3_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"登记常拍人脸并优先对焦跟踪。");
+        m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Register & prioritize faces.");
+        if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW),
+                     &ins, (uint32_t)sizeof ins, &r) == FX_OK && r) {
+            uint32_t h = 0u;
+            for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
+            m3_h[i] = h;
+        }
+    }
+}
+static void m3_close_rows(void) {
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        if (m3_port && m3_h[i]) {
+            uint32_t h = m3_h[i];
+            (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), &h, 4u, 0);
+            m3_h[i] = 0u;
+        }
+    }
+    m3_port = 0u;
+}
+
 static void body(void)
 {
     if (!fxh_wait_ui(180000u)) return;
@@ -598,6 +648,7 @@ static void body(void)
     if (debug_mode & FACEREG_DBG_BOX) scene_prepare();
     show();
     (void)fxh_rows_show();
+    m3_open_rows();
     uint32_t presses[ROWS], last = fxh_ms(), said_ms = 0;
     const char *said = 0;
     for (uint32_t i = 0; i < ROWS; ++i) presses[i] = fxh_presses(i);
@@ -624,6 +675,7 @@ static void body(void)
         if (message && message != save_failed && priority && now - said_ms > 8000u) { message = 0; changed = 1; }
         if (changed) show();
     }
+    m3_close_rows();
     scene_hide();
     release();
 }
@@ -648,11 +700,12 @@ int fenestra_module_entry(const FxModuleServices *base)
         "Show face debug overlay.",
         "Face registry status."
     };
-    static const FxhConfig c = {.id = "facereg", .body = body, .rows = ROWS, .status_rows = 1u << ROW_STATE, .place = FXH_PLACE_NATIVE_AF_ROW,
+    static const FxhConfig c = {.id = "facereg", .body = body, .rows = ROWS, .status_rows = 1u << ROW_STATE, .place = 0u,
                                 .title = "人脸登记", .title_en = "Face registration",
         .help_zh = "登记常拍人脸并优先对焦跟踪。", .help_en = "Register & prioritize faces.",
         .gate_place = FXH_PLACE_FOCUS,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+        .no_menu2_page = 1u,
     };
     return fxh_entry(base, &c);
 }

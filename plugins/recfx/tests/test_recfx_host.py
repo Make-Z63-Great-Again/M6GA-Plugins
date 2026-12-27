@@ -76,6 +76,7 @@ typedef struct {
     const char *const *row_titles;
     uint32_t gate_place;
     const char *gate_help_zh, *gate_help_en;
+    uint32_t no_menu2_page;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);
@@ -279,6 +280,11 @@ FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
         *binding = (g_closed & 2u) ? 20u : 19u;
         return FX_OK;
     }
+    if (strcmp(name, "z63.menu") == 0) {
+        assert(version == 1u);
+        *binding = 33u;
+        return FX_OK;
+    }
     assert(0 && "unexpected service open");
     *binding = 0u;
     return FX_CAPABILITY;
@@ -333,6 +339,18 @@ static FxResult handle_filter_call(uint32_t operation, const void *data,
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply) {
     memset(&g_reply, 0, sizeof(g_reply));
+    if (binding == 33u) {
+        if (operation == FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW)) {
+            static uint32_t next_h = 0x50u;
+            uint32_t h = next_h++;
+            memcpy(g_reply.data, &h, 4u);
+            g_reply.bytes = 4u;
+            if (reply) *reply = &g_reply;
+            return FX_OK;
+        }
+        if (reply) *reply = &g_reply;
+        return operation == FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER) ? FX_OK : FX_EMPTY;
+    }
     if (g_revoke_at && g_sleep_count >= g_revoke_at) {
         if (g_sleep_count == g_revoke_at) return FX_INTERRUPTED;
         if (binding == 7u || binding == 19u) return FX_STALE;
@@ -442,7 +460,9 @@ static void test_default_off_boot_missing_filter_port(void) {
     reset_env();
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_PAGE(2u, 0x10Au));
+    assert(g_cfg_seen.place == 0u);
+    assert(g_cfg_seen.no_menu2_page == 1u);
+    assert(g_cfg_seen.gate_place == FXH_PLACE_VIDEO);
     assert(g_cfg_seen.rows == 5u);
     assert(g_cfg_seen.status_rows == (1u << 4));
     assert(g_rows_shown == 1);

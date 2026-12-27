@@ -54,6 +54,12 @@ static void tick(void)
         return;
     }
     if (q->arg[1] == 3) {
+        if ((q->arg[2] >> 8) == 3u) {
+            uint32_t op3 = (uint32_t)(q->arg[2] & 0xffu);
+            if (op3 == 8u) { a->value[0] = 0x91u; a->result = FX_OK; }
+            else a->result = FX_EMPTY;
+            return;
+        }
         uint32_t op = (uint32_t)(q->arg[2] & 0xffu);
         assert((q->arg[2] >> 8) == FX_Z63_MENU2_VERSION);
         if (op == FX_Z63_MENU2_REGISTER) {

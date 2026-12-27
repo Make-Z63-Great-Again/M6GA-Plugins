@@ -17,6 +17,8 @@ Fenestra 扩展配置开关与旧格式策略的便携式 WLM 插件，默认关
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：扩展功能菜单仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：配置导入/导出为 Fenestra 插件框架自有功能，Z6III 原厂固件无对应控件，挂于 Setup 菜单下。
+
 - 插件放置：`FENESTRA/PLUGINS/cfgmenu.wlm`
 - 菜单 v2 自声明行（`src/menu.c`）：
   - 行 ID：`cfgmenu.gate`

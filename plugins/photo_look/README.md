@@ -27,10 +27,10 @@ RAW 不受影响，取景画面不变，不写相机闪存，不含固件地址�
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：照片风格选择与 LUT/参数入口已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_PHOTO_TONE`（原厂照片色调菜单 `45`/`0x2D`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：扩展功能菜单（`cat_photo`）仅放置总开关。已通过 `z63.menu` v3 `INSERT_ROW` 将「照片风格」子页挂载至 `2/0x02D`，并通过 `LIST_EXTEND (PICTURE_CTRL)` 注册 8 项风格预设；待配合新 Port 真机回归验收。
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/photlook.wlm`。独立构建仍生成 `photo_look.wlm`。
-菜单位置：原厂照片色调菜单 `45`/`0x2D`（`FXH_PLACE_NATIVE_PHOTO_TONE`）› **照片风格**（共 6 行，字库已避开缺字 `靠 / 胶 / 颗 / 粒 / 雾`）：
+菜单位置：`照片拍摄菜单 › 设定优化校准 / 色调 (2/0x02D)` › **照片风格**（共 6 行，字库已避开缺字 `靠 / 胶 / 颗 / 粒 / 雾`）：
 
 | 行 | 标题 | 选项 |
 | --- | --- | --- |

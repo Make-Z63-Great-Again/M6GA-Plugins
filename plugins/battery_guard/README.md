@@ -16,7 +16,7 @@
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：低电量防护档位与状态已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_SETUP`（原厂 Setup 菜单 `FX_PORT_SETUP_ID`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：低电量防护档位与状态已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_SETUP`（原厂 Setup 菜单 `FX_PORT_SETUP_ID`）；`cat_*` 仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件无低电量写入阈值保护选项，挂于 Setup 菜单为最接近位置。待配合新 Port 真机回归验收。
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/batguard.wlm`。独立构建仍生成 `battery_guard.wlm`。
 - 菜单位置：原厂设定菜单（`FX_Z63_MENU_PLACE_NATIVE_SETUP`）› **电池防护**（`order: 40`）

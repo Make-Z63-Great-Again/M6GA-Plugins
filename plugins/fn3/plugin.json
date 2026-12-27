@@ -63,7 +63,8 @@
         "path_en": "Custom Settings > f2 > Fn3 combo key",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "list"
+        "control": "list",
+        "note_zh": "并注册 z63.menu v3 KEY_SHORTCUT（FX_Z63_M3_KEY_FN3），保留原厂受管键校验"
       },
       {
         "place": "native_page:2:0x01ee",

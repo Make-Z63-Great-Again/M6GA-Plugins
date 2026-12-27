@@ -70,7 +70,20 @@ static inline int fake_menu_texts_fit(const FxZ63Menu2Row *row) {
 /* Answer one FX_BIND_CALL on the menu binding. */
 static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *request,
                                   FxServiceReply *reply) {
-    uint32_t op = (uint32_t)request->arg[2] - FX_Z63_MENU2_VERSION * 256u;
+    uint32_t cmd = (uint32_t)request->arg[2];
+    if ((cmd >> 8) == 3u) {
+        uint32_t op3 = cmd & 0xffu;
+        static uint32_t m3_next = 0x80u;
+        if (op3 == 2u || op3 == 3u) {
+            reply->value[0] = m3_next++;
+            reply->result = (uint32_t)FX_OK;
+            return;
+        }
+        if (op3 == 15u) { reply->result = (uint32_t)FX_OK; return; }
+        reply->result = (uint32_t)FX_EMPTY;
+        return;
+    }
+    uint32_t op = cmd - FX_Z63_MENU2_VERSION * 256u;
     uint32_t handle = 0u;
     reply->result = (uint32_t)FX_ARGUMENT;
     if (request->bytes >= sizeof(handle))

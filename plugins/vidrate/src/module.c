@@ -9,6 +9,7 @@
  * A:\FENESTRA\VIDRATE.LOG describes the recordings since power-on, for checking on the camera.
  */
 #include "fxhost.h"
+#include "fenestra_z63_menu3.h"
 #include "port_video_rates.h"
 #include "h265_quality_record.h"
 #include "prores_policy_build.h"
@@ -208,6 +209,114 @@ static void note(void)
 }
 static void write_log(void) { (void)fxh_save("VIDRATE.LOG", text, (uint32_t)(end - text)); }
 
+static uint64_t m3_port;
+static uint32_t m3_h[4]; /* 0: H.265 subpage on 0x117; 1..3: ProRes 422/LT/Proxy mutex on 0x116 */
+static int m3_tried;
+
+static void m3_zero(void *p, uint32_t n) { for (uint32_t i = 0u; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
+static void m3_cstr(char *dst, uint32_t cap, const char *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    dst[i] = 0;
+}
+static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    dst[i] = 0u;
+}
+static void m3_unreg(uint32_t idx) {
+    if (!m3_port || !m3_h[idx]) return;
+    uint32_t h = m3_h[idx];
+    (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), &h, 4u, 0);
+    m3_h[idx] = 0u;
+}
+static void m3_sync(void) {
+    if (!m3_port && !m3_tried) {
+        m3_tried = 1;
+        if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) m3_port = 0u;
+    }
+    if (!m3_port || fxh_stopping()) return;
+    const FxServiceReply *r = 0;
+    if (!m3_h[0]) {
+        FxZ63Menu3Insert ins;
+        m3_zero(&ins, (uint32_t)sizeof ins);
+        ins.size = (uint32_t)sizeof ins;
+        ins.version = FX_Z63_MENU3_VERSION;
+        ins.group = 2u;
+        ins.page_id = FX_Z63_M3_PAGE_VIDEO_TONE;
+        ins.anchor_row_id = FX_Z63_M3_ROW_H265_NLOG;
+        ins.position = FX_Z63_M3_POS_AFTER;
+        ins.control = 5u; /* SUBPAGE -> vidrate OWN_PAGE */
+        ins.order = 30;
+        m3_cstr(ins.id, FX_Z63_MENU3_ID_BYTES, "vidrate.h265");
+        m3_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"H.265 码率");
+        m3_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, u"H.265 rate");
+        m3_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"调整 H.265 录像码率百分比。");
+        m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Scale H.265 video bitrate.");
+        ins.cond[0].kind = FX_Z63_M3_COND_PARENT_ROW_EQ;
+        ins.cond[0].value = FX_Z63_M3_ROW_H265_10;
+        if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW),
+                     &ins, (uint32_t)sizeof ins, &r) == FX_OK && r && r->value[0])
+            m3_h[0] = (uint32_t)r->value[0];
+    }
+    const int pr_ok = port[PRORES] && available(PRORES);
+    if (pr_ok) {
+        static const char *const ids[3] = {"vidrate.pr422", "vidrate.prlt", "vidrate.prproxy"};
+        static const char *const badges[3] = {"422", "LT", "PXY"};
+        static const uint16_t *const tzh[3] = {u"ProRes 422", u"ProRes 422 LT", u"ProRes 422 Proxy"};
+        for (uint32_t i = 0u; i < 3u; ++i) {
+            if (m3_h[1u + i]) continue;
+            FxZ63Menu3Mutex mx;
+            m3_zero(&mx, (uint32_t)sizeof mx);
+            mx.size = (uint32_t)sizeof mx;
+            mx.version = FX_Z63_MENU3_VERSION;
+            mx.group = 2u;
+            mx.page_id = FX_Z63_M3_PAGE_VIDEO_FILE;
+            mx.group_key = 1u;
+            mx.option_id = FX_Z63_M3_FILE_GRADE_BASE + i;
+            mx.flags = FX_Z63_M3_FLAG_KEEP_GATE;
+            mx.order = (int32_t)(10u + i);
+            m3_cstr(mx.id, FX_Z63_MENU3_ID_BYTES, ids[i]);
+            m3_cstr(mx.badge, FX_Z63_MENU3_BADGE_BYTES, badges[i]);
+            m3_u16(mx.title_zh, FX_Z63_MENU3_TITLE_UTF16, tzh[i]);
+            m3_u16(mx.title_en, FX_Z63_MENU3_TITLE_UTF16, tzh[i]);
+            m3_u16(mx.help_zh, FX_Z63_MENU3_HELP_UTF16, u"切换 ProRes 422 压缩档位。");
+            m3_u16(mx.help_en, FX_Z63_MENU3_HELP_UTF16, u"Pick ProRes 422 grade.");
+            if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION),
+                         &mx, (uint32_t)sizeof mx, &r) == FX_OK && r && r->value[0])
+                m3_h[1u + i] = (uint32_t)r->value[0];
+        }
+    } else {
+        for (uint32_t i = 1u; i < 4u; ++i) m3_unreg(i);
+    }
+}
+static uint32_t m3_poll_pick(void) {
+    if (!m3_port || (!m3_h[1] && !m3_h[2] && !m3_h[3])) return 0u;
+    const FxServiceReply *r = 0;
+    if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0, 0u, &r) != FX_OK ||
+        !r || r->bytes != sizeof(FxZ63Menu3Event)) return 0u;
+    FxZ63Menu3Event ev;
+    for (uint32_t i = 0u; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = r->data[i];
+    if (ev.kind == FX_Z63_M3_EV_MUTEX_SELECT &&
+        ev.row_or_option >= FX_Z63_M3_FILE_GRADE_BASE &&
+        ev.row_or_option < FX_Z63_M3_FILE_GRADE_BASE + 3u) {
+        set[PRORES] = 1u + (ev.row_or_option - FX_Z63_M3_FILE_GRADE_BASE);
+        apply(PRORES);
+        return 1u << PRORES;
+    }
+    if (ev.kind == FX_Z63_M3_EV_STOCK_SELECT && ev.row_or_option == FX_Z63_M3_ROW_PRORES_HQ) {
+        set[PRORES] = 0u;
+        apply(PRORES);
+        return 1u << PRORES;
+    }
+    return 0u;
+}
+static void m3_close(void) {
+    for (uint32_t i = 0u; i < 4u; ++i) m3_unreg(i);
+    m3_port = 0u;
+    m3_tried = 0;
+}
+
 static void body(void)
 {
     if (!fxh_wait_ui(180000u) || fxh_stopping()) return;
@@ -224,6 +333,7 @@ static void body(void)
     note();
     show();
     (void)fxh_rows_show();
+    m3_sync();
     uint32_t presses[KINDS], log_due = 0, save_tries = 0, turn = 0;
     for (uint32_t k = 0; k < KINDS; ++k) presses[k] = fxh_presses(k);
     while (!fxh_stopping()) {
@@ -232,7 +342,7 @@ static void body(void)
         fxh_sleep(200u);
         if (fxh_stopping()) break;
         const uint32_t was = prores.recording, result = h265.row_result, ready = prores.ready;
-        uint32_t changed = 0;
+        uint32_t changed = m3_poll_pick();
         for (uint32_t k = 0; k < KINDS; ++k) {
             const uint32_t p = fxh_presses(k), n = p - presses[k];
             if (!n) continue;
@@ -293,8 +403,12 @@ static void body(void)
             if (status && !save_tries) log_due = 0;
         }
         if (log_due && !save_tries && idle_for_write()) { log_due = 0; write_log(); }
-        if (changed || !sampled[H265] || !sampled[PRORES] || prores.recording != was || h265.row_result != result || prores.ready != ready) show();
+        if (changed || !sampled[H265] || !sampled[PRORES] || prores.recording != was || h265.row_result != result || prores.ready != ready) {
+            if (prores.ready != ready) m3_sync();
+            show();
+        }
     }
+    m3_close();
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
@@ -309,11 +423,12 @@ int fenestra_module_entry(const FxModuleServices *base)
         "Pick ProRes 422 grade.",
         "Video bitrate status."
     };
-    static const FxhConfig c = {.id = "vidrate", .body = body, .rows = 3u, .status_rows = 1u << 2, .place = FXH_PLACE_NATIVE_VIDEO_FILE,
+    static const FxhConfig c = {.id = "vidrate", .body = body, .rows = 3u, .status_rows = 1u << 2, .place = 0u,
                                 .title = "录像码率", .title_en = "Movie data rate",
         .help_zh = "调整 H.265 与 ProRes 录像码率。", .help_en = "Adjust video recording rate.",
         .gate_place = FXH_PLACE_VIDEO,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+        .no_menu2_page = 1u,
     };
     return fxh_entry(base, &c);
 }

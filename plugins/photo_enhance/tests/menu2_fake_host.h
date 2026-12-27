@@ -6,6 +6,7 @@
 
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 
 #include <string.h>
 
@@ -16,10 +17,12 @@
 typedef struct {
     FxZ63Menu2Row row[FAKE_MENU_ROWS];
     uint8_t live[FAKE_MENU_ROWS];
+    uint8_t is_m3[FAKE_MENU_ROWS];
     uint32_t count, live_count, updates, list_sets, bad_requests;
     const char *refuse_id;      /* this row is never accepted */
     uint32_t refused;
     uint32_t press_handle, press_kind, press_value, press_ready;
+    uint32_t m3_gate_on, m3_recording_busy;
 } FakeMenu;
 
 static inline FxZ63Menu2Row *fake_menu_row(FakeMenu *menu, uint32_t handle) {
@@ -70,7 +73,76 @@ static inline int fake_menu_texts_fit(const FxZ63Menu2Row *row) {
 /* Answer one FX_BIND_CALL on the menu binding. */
 static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *request,
                                   FxServiceReply *reply) {
-    uint32_t op = (uint32_t)request->arg[2] - FX_Z63_MENU2_VERSION * 256u;
+    uint32_t cmd = (uint32_t)request->arg[2];
+    if ((cmd >> 8) == 3u) {
+        uint32_t op3 = cmd & 0xffu;
+        reply->result = (uint32_t)FX_ARGUMENT;
+        if (op3 == FX_Z63_MENU3_INSERT_ROW && request->bytes == sizeof(FxZ63Menu3Insert) &&
+            menu->count < FAKE_MENU_ROWS) {
+            FxZ63Menu3Insert ins;
+            memcpy(&ins, request->data, sizeof(ins));
+            uint32_t existing = fake_menu_handle(menu, ins.id);
+            if (existing) {
+                reply->value[0] = existing;
+                reply->result = (uint32_t)FX_OK;
+                return;
+            }
+            FxZ63Menu2Row *dst = &menu->row[menu->count];
+            memset(dst, 0, sizeof(*dst));
+            memcpy(dst->id, ins.id, FX_Z63_MENU2_ID_BYTES);
+            dst->control = ins.control;
+            dst->value = ins.value;
+            dst->visible = 1u;
+            dst->enabled = 1u;
+            menu->live[menu->count] = 1u;
+            menu->is_m3[menu->count] = 1u;
+            reply->value[0] = FAKE_MENU_HANDLE + menu->count++;
+            ++menu->live_count;
+            reply->result = (uint32_t)FX_OK;
+            return;
+        }
+        if (op3 == FX_Z63_MENU3_SET_VALUE && request->bytes == sizeof(FxZ63Menu3SetValue)) {
+            FxZ63Menu3SetValue sv;
+            memcpy(&sv, request->data, sizeof(sv));
+            FxZ63Menu2Row *row = fake_menu_row(menu, sv.handle);
+            if (row) {
+                row->value = (uint32_t)sv.value;
+                ++menu->updates;
+                reply->result = (uint32_t)FX_OK;
+                return;
+            }
+        }
+        if (op3 == FX_Z63_MENU3_POLL_EVENT) {
+            if (menu->press_ready && menu->press_handle >= FAKE_MENU_HANDLE &&
+                menu->press_handle - FAKE_MENU_HANDLE < menu->count &&
+                menu->is_m3[menu->press_handle - FAKE_MENU_HANDLE]) {
+                FxZ63Menu3Event ev = {0};
+                ev.handle = menu->press_handle;
+                ev.kind = FX_Z63_M3_EV_CHOICE;
+                ev.value = menu->press_value;
+                memcpy(reply->data, &ev, sizeof(ev));
+                reply->bytes = (uint32_t)sizeof(ev);
+                menu->press_ready = 0u;
+                reply->result = (uint32_t)FX_OK;
+                return;
+            }
+            reply->result = (uint32_t)FX_EMPTY;
+            return;
+        }
+        if (op3 == FX_Z63_MENU3_UNREGISTER && request->bytes == 4u) {
+            uint32_t h = 0u;
+            memcpy(&h, request->data, 4u);
+            if (fake_menu_row(menu, h)) {
+                menu->live[h - FAKE_MENU_HANDLE] = 0u;
+                --menu->live_count;
+                reply->result = (uint32_t)FX_OK;
+                return;
+            }
+        }
+        ++menu->bad_requests;
+        return;
+    }
+    uint32_t op = cmd - FX_Z63_MENU2_VERSION * 256u;
     uint32_t handle = 0u;
     reply->result = (uint32_t)FX_ARGUMENT;
     if (request->bytes >= sizeof(handle))

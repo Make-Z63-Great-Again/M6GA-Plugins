@@ -54,6 +54,7 @@ typedef struct {
     const char *const *row_titles;   /* optional fixed titles for status rows */
     uint32_t gate_place;             /* optional FXH_PLACE_* toggle in Extensions */
     const char *gate_help_zh, *gate_help_en;
+    uint32_t no_menu2_page;          /* skip standalone menu2 subpage row; attach via z63.menu v3 */
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);   /* the whole of fenestra_module_entry */

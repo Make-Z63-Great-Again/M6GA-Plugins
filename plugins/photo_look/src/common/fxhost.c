@@ -688,7 +688,8 @@ int fxh_rows_show(void)
             /* a busy Port is asked again; ARGUMENT means version 1 and CAPABILITY no such service: the standard page */
             else if (o != FX_ARGUMENT && o != FX_CAPABILITY && t < MENU_TRIES) { idle(100u); continue; }
         }
-        const FxResult e = menu ? menu2_page() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
+        const FxResult e = menu ? (cfg->no_menu2_page ? FX_OK : menu2_page())
+                                : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
         if (e == FX_OK) {
             menu_kind = menu ? 1u : 2u;
             if (menu) menu2_gate_show();

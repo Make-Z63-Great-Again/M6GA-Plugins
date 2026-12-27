@@ -52,6 +52,13 @@ static void dispatch(void)
         if (id == 2) row_handle = m2_gate_ev_pending = 0;
         ++closed[id];
     } else if (q->arg[0] == FX_BIND_CALL && id == 2) {
+        if ((subop >> 8) == 3u) {
+            static uint32_t m3_next = 0x90u;
+            uint32_t op3 = subop & 0xffu;
+            if (op3 == 1u) { ex.reply.value[0] = m3_next++; ex.reply.result = FX_OK; }
+            else ex.reply.result = FX_EMPTY;
+            return;
+        }
         uint32_t m2op = subop & 0xffu;
         assert((subop >> 8) == FX_Z63_MENU2_VERSION);
         if (m2op == FX_Z63_MENU2_REGISTER) {
