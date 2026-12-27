@@ -59,7 +59,12 @@
   "description_en": "Adjust H.265 bitrate percentage and ProRes 422 tiers to balance quality and recording time.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频功能 › 录像码率",
+      "path_en": "Setup > Extensions > Video > Movie data rate",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_video_file",

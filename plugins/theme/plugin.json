@@ -60,7 +60,12 @@
   "description_en": "Switch custom UI color themes and load an optional Chinese menu font from the card.",
   "category": "display",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_system",
+      "path_zh": "设定 › 扩展功能 › 系统设置 › 显示风格与中文字体",
+      "path_en": "Setup > Extensions > System > Display theme & font",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_setup",

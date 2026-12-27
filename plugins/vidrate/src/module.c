@@ -312,6 +312,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     static const FxhConfig c = {.id = "vidrate", .body = body, .rows = 3u, .status_rows = 1u << 2, .place = FXH_PLACE_NATIVE_VIDEO_FILE,
                                 .title = "录像码率", .title_en = "Movie data rate",
         .help_zh = "调整 H.265 与 ProRes 录像码率。", .help_en = "Adjust video recording rate.",
+        .gate_place = FXH_PLACE_VIDEO,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);

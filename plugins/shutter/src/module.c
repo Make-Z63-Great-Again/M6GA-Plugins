@@ -314,6 +314,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .title = "快门声",
         .title_en = "Shutter sound",
         .help_zh = "更换自定义快门声与播放方式。", .help_en = "Custom shutter sound & mode.",
+        .gate_place = FXH_PLACE_ASSIST,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);

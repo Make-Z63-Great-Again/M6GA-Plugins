@@ -122,6 +122,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .title = "视频方向数据",
         .title_en = "Video direction",
         .help_zh = "给竖拍视频写入旋转方向标记。", .help_en = "Tag vertical video rotation.",
+        .gate_place = FXH_PLACE_VIDEO,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);
