@@ -406,8 +406,9 @@ static void send_commit(const FxServiceModule *api) {
         pending = PENDING_NONE;
 }
 static void fill_status_reply(uint8_t out[56]) {
-    uint32_t write_ok = (port_facts.attached && enabled && preimage_ok &&
-                         port_facts.master_on && port_facts.dev_mode) ? 1u : 0u;
+    uint32_t write_ok = (port_facts.attached && port_facts.master_on &&
+                         port_facts.ptp_enabled && port_facts.card_mounted &&
+                         port_facts.power_ok) ? 1u : 0u;
     put32(out + 0, FX_Z63_DEBUG_PROTOCOL_VERSION); put32(out + 4, 0u);
     put32(out + 8, write_ok); put32(out + 12, enabled);
     put32(out + 16, port_facts.attached); put32(out + 20, port_facts.module_count);
@@ -433,8 +434,8 @@ static void submit_m2_reg(const FxServiceModule *api) {
     row.order = 10;
     copy_u16_dbg(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"调试桥");
     copy_u16_dbg(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"Debug bridge");
-    copy_u16_dbg(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"连接电脑调试查看日志，平时拍摄保持关闭。");
-    copy_u16_dbg(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"PC debug link; keep off.");
+    copy_u16_dbg(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"通过 USB 连接电脑读写扩展文件与日志。");
+    copy_u16_dbg(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"USB debug & card file bridge.");
     row.value = enabled ? 1u : 0u;
     row.visible = 1u;
     row.enabled = 1u;
@@ -898,13 +899,8 @@ static void audit_start(const FxServiceModule *api, uint32_t kind) {
 }
 
 static void dispatch_job(const FxServiceModule *api, const FxZ63DebugControlPtpRequest *req) {
-    if (job_session != req->session) {
+    if (job_session != req->session)
         reset_transfer();
-        if (job_session && enabled) {
-            enabled = ui_action = 0u;
-            m2_ext_dirty = ui_dirty = 1u;
-        }
-    }
     job_session = req->session; job_generation = req->generation; job_request_id = req->request_id;
     job_reserved = req->reserved;
     job_frame_bytes = req->frame_bytes <= DBG_FRAME_MAX ? req->frame_bytes : 0u;
@@ -965,7 +961,9 @@ static void handle_reply(const FxServiceModule *api) {
         if (st == FX_Z63_DEBUG_OK && rep.bytes == sizeof(port_facts)) {
             memcpy(&port_facts, rep.data, sizeof(port_facts));
             preimage_ok = port_facts.preimage_ok; menu_ready = port_facts.menu_attached;
-            log_push(1u, (uint32_t)api->time_ms, "debug_bridge WLM ready; default OFF");
+            enabled = (port_facts.attached && port_facts.master_on && port_facts.ptp_enabled) ? 1u : 0u;
+            log_push(1u, (uint32_t)api->time_ms,
+                     enabled ? "debug_bridge WLM ready; USB active" : "debug_bridge WLM ready; standby");
             if (!ui_unsupported) { ui_ready = 1u; ui_row = UI_PAGE; ui_dirty = 1u; next_ui_at = api->time_ms; }
         }
         break;

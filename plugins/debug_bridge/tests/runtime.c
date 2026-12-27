@@ -340,6 +340,31 @@ static void test_audit_appends_and_trims_without_truncating(void) {
            memcmp(audit + g_files[ai].size - tail_len, tail, tail_len) == 0);
     assert_no_open_fds();
 }
+static void test_facts_default_active_and_write_enabled(void) {
+    reset_module_state();
+    FxServiceExchange ex = {0};
+    FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
+        .service_abi = FX_SERVICE_ABI, .exchange = &ex, .event = FX_EVENT_TICK,
+        .time_ms = 5000u, .capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING};
+    FxZ63DebugPortFacts f = {
+        .protocol = FX_Z63_DEBUG_PROTOCOL_VERSION,
+        .master_on = 1u, .dev_mode = 0u, .ptp_enabled = 1u,
+        .attached = 1u, .preimage_ok = 1u, .menu_attached = 1u,
+        .card_mounted = 1u, .power_ok = 1u
+    };
+    pending = PENDING_FACTS; client.pending = 1u;
+    ex.request.sequence = 1u; ex.reply.sequence = 1u;
+    ex.reply.result = FX_OK; ex.reply.value[0] = FX_Z63_DEBUG_OK;
+    ex.reply.bytes = (uint32_t)sizeof(f); memcpy(ex.reply.data, &f, sizeof(f));
+    handle_reply(&api);
+    assert(enabled == 1u);
+    uint8_t out[56]; fill_status_reply(out);
+    assert(get32(out + 8u) == 1u && get32(out + 12u) == 1u);
+
+    port_facts.ptp_enabled = 0u;
+    fill_status_reply(out);
+    assert(get32(out + 8u) == 0u);
+}
 int main(void) {
     test_rejects_incompatible_service();
     test_logs_qii_header();
@@ -347,5 +372,6 @@ int main(void) {
     test_delete_existing_backs_up_and_audits();
     test_delete_backup_failure_keeps_target();
     test_audit_appends_and_trims_without_truncating();
+    test_facts_default_active_and_write_enabled();
     return 0;
 }
