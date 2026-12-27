@@ -32,6 +32,7 @@ typedef int32_t FxResult;
 typedef struct {
     uint32_t result;
     uint32_t bytes;
+    uint64_t value[4];
     uint8_t data[1024];
 } FxServiceReply;
 
@@ -93,6 +94,7 @@ void fxh_row(uint32_t row, const char *utf8);
 void fxh_rows2(uint32_t row, const char *a, const char *b);
 int fxh_rows_show(void);
 uint32_t fxh_presses(uint32_t row);
+int fxh_gate_enabled(void);
 char *fxh_put(char *o, const char *s);
 char *fxh_num(char *o, uint64_t v);
 char *fxh_hex(char *o, uint64_t v, uint32_t digits);
@@ -455,6 +457,7 @@ void fxh_row(uint32_t row, const char *utf8) {
 
 int fxh_rows_show(void) { ++g_rows_shown; return 1; }
 uint32_t fxh_presses(uint32_t row) { assert(row < ITEMS); return g_press_now[row]; }
+int fxh_gate_enabled(void) { return 1; }
 
 static void test_default_off_boot_missing_filter_port(void) {
     reset_env();
