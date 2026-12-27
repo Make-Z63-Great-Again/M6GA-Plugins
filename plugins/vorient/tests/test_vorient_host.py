@@ -85,6 +85,7 @@ int fxh_save(const char *path, const void *buf, uint32_t len);
 void fxh_row(uint32_t row, const char *utf8);
 int fxh_rows_show(void);
 uint32_t fxh_presses(uint32_t row);
+int fxh_gate_enabled(void);
 void fxh_log_num(const char *text, uint64_t value);
 void fxh_log_save(void);
 #endif
@@ -244,6 +245,7 @@ void fxh_row(uint32_t row, const char *utf8) {
 
 int fxh_rows_show(void) { g_rows_shown = 1; return 1; }
 uint32_t fxh_presses(uint32_t row) { assert(row == 0u); return g_press_now; }
+int fxh_gate_enabled(void) { return 1; }
 void fxh_log_num(const char *text, uint64_t value) { (void)text; (void)value; }
 void fxh_log_save(void) { g_log_saved = 1; }
 

@@ -85,6 +85,7 @@ void fxh_row(uint32_t row, const char *utf8);
 void fxh_rows2(uint32_t row, const char *a, const char *b);
 int fxh_rows_show(void);
 uint32_t fxh_presses(uint32_t row);
+int fxh_gate_enabled(void);
 
 void fxh_log_clear(void);
 void fxh_log(const char *text);
