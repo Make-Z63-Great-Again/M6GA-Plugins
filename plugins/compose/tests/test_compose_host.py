@@ -260,6 +260,22 @@ int main(void) {
     s.client.pending = 0u;
     r.result = FX_OK; answered(&api, &r);
     assert(!s.drawn);
+
+    /* Re-register after sending a list. No list bytes may survive in the row. */
+    assert(register_row(&api, ROW_FRAME) == FX_OK);
+    FxZ63Menu2Row row;
+    assert(x.request.bytes == sizeof row);
+    memcpy(&row, x.request.data, sizeof row);
+    s.client.pending = 0u;
+    s.handle[ROW_FRAME] = 42u;
+    assert(set_list(&api) == FX_OK);
+    FxZ63Menu2ListChunk list;
+    assert(x.request.bytes == sizeof list);
+    memcpy(&list, x.request.data, sizeof list);
+    assert(list.handle == 42u && list.count == COMPOSE_FRAMES && !list.offset && !list.reserved);
+    s.client.pending = 0u;
+    assert(register_row(&api, ROW_FRAME) == FX_OK);
+    assert(!memcmp(&row, x.request.data, sizeof row));
     return 0;
 }
 """
