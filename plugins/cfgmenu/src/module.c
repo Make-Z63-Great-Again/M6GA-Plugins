@@ -26,7 +26,10 @@ enum cfgmenu_task {
     TASK_EVENT,
     TASK_SET,
     TASK_UPDATE,
-    TASK_PERSIST
+    TASK_PERSIST,
+    TASK_EXT_REGISTER,
+    TASK_EXT_EVENT,
+    TASK_EXT_UPDATE
 };
 
 static FxSdkClient client;
@@ -38,12 +41,16 @@ static int stopping;
 static uint64_t gate_binding;
 static uint64_t menu_binding;
 static uint32_t menu_handle;
+static uint32_t ext_handle;
 static uint32_t feature_code;
 static uint32_t gate_value;
 static int value_ready;
 static int gate_open;
 static int menu_open;
 static int row_registered;
+static int ext_registered;
+static int ext_update_pending;
+static uint32_t ext_poll_turn;
 static uint32_t pending_value;
 static int persist_after_update;
 static int update_pending;
@@ -69,12 +76,16 @@ static void reset_session(uint32_t owner, uint32_t generation)
     gate_binding = 0u;
     menu_binding = 0u;
     menu_handle = 0u;
+    ext_handle = 0u;
     feature_code = 0u;
     gate_value = 0u;
     value_ready = 0;
     gate_open = 0;
     menu_open = 0;
     row_registered = 0;
+    ext_registered = 0;
+    ext_update_pending = 0;
+    ext_poll_turn = 0u;
     pending_value = 0u;
     persist_after_update = 0;
     update_pending = 0;
@@ -123,6 +134,27 @@ static int submit_register(const FxServiceModule *api)
     if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) != FX_OK)
         return 0;
     task = TASK_REGISTER;
+    return 1;
+}
+
+static int submit_ext_register(const FxServiceModule *api)
+{
+    FxZ63Menu2Row row;
+    cfgmenu_ext_row(&row, gate_value);
+    if (fx_sdk_z63_menu2_register(&client, api, menu_binding, &row) != FX_OK)
+        return 0;
+    task = TASK_EXT_REGISTER;
+    return 1;
+}
+
+static int submit_ext_update(const FxServiceModule *api)
+{
+    FxZ63Menu2Update change;
+    cfgmenu_menu_update(&change, ext_handle, gate_value);
+    if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &change) != FX_OK)
+        return 0;
+    task = TASK_EXT_UPDATE;
+    ext_update_pending = 0;
     return 1;
 }
 
@@ -182,19 +214,33 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         }
         break;
     }
-    case TASK_EVENT: {
+    case TASK_EXT_REGISTER: {
+        uint32_t handle = 0u;
+        if (fx_sdk_z63_menu2_take_register(reply, &handle) == FX_OK) {
+            ext_handle = handle;
+            ext_registered = 1;
+        } else if (result == FX_STATE) {
+            ext_registered = 1;
+        } else {
+            ext_registered = -1;
+        }
+        break;
+    }
+    case TASK_EVENT:
+    case TASK_EXT_EVENT: {
         FxZ63Menu2Event event;
         FxResult taken = fx_sdk_z63_menu2_take_event(reply, &event);
+        uint32_t expect_h = (done == TASK_EXT_EVENT) ? ext_handle : menu_handle;
         if (taken == FX_EMPTY)
             break;
-        if (taken == FX_OK && event.handle == menu_handle &&
+        if (taken == FX_OK && event.handle == expect_h &&
             event.event == FX_Z63_MENU2_CONTROL_TOGGLE && event.value <= 1u) {
             pending_value = event.value;
             if (!submit_gate_set(api, pending_value))
                 retry_later(api, CFGMENU_RETRY_MS);
         } else if (taken == FX_STALE || taken == FX_CAPABILITY) {
-            row_registered = 0;
-            menu_handle = 0u;
+            if (done == TASK_EXT_EVENT) { ext_registered = 0; ext_handle = 0u; }
+            else { row_registered = 0; menu_handle = 0u; }
         }
         break;
     }
@@ -204,6 +250,7 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             persist_at = 0u;
             persist_after_update = 1;
             update_pending = 1;
+            if (ext_handle) ext_update_pending = 1;
         } else {
             if (!submit_gate_get(api, TASK_RESYNC_GET))
                 retry_later(api, CFGMENU_RETRY_MS);
@@ -225,6 +272,12 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
         } else {
             retry_later(api, 500u);
             update_pending = 1;
+        }
+        break;
+    case TASK_EXT_UPDATE:
+        if (result == FX_STALE || result == FX_CAPABILITY) {
+            ext_registered = 0;
+            ext_handle = 0u;
         }
         break;
     case TASK_PERSIST:
@@ -283,11 +336,29 @@ static void advance(const FxServiceModule *api)
             retry_later(api, 100u);
         return;
     }
+    if (!ext_registered) {
+        if (!submit_ext_register(api))
+            ext_registered = -1;
+        return;
+    }
+    if (ext_update_pending && ext_handle) {
+        if (!submit_ext_update(api))
+            retry_later(api, 100u);
+        return;
+    }
     if (persist_pending && api->time_ms >= persist_at) {
         if (fx_sdk_z63_gate_persist(&client, api, gate_binding) == FX_OK)
             task = TASK_PERSIST;
         else
             persist_at = api->time_ms + 3000u;
+        return;
+    }
+    if (ext_handle && (++ext_poll_turn & 1u)) {
+        if (fx_sdk_z63_menu2_event(&client, api, menu_binding,
+                                   ext_handle) == FX_OK)
+            task = TASK_EXT_EVENT;
+        else
+            retry_later(api, 100u);
         return;
     }
     if (fx_sdk_z63_menu2_event(&client, api, menu_binding,

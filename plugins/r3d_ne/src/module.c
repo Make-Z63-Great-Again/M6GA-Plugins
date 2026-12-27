@@ -52,6 +52,9 @@ static uint64_t r3d_binding;
 static uint64_t card_binding;
 static uint64_t menu_binding;
 static uint32_t m2_handle;
+static uint32_t m2_ext_handle;
+static uint32_t m2_ext_done;
+static uint32_t m2_ext_poll_turn;
 static uint64_t r3d_open_retry_at;
 static uint64_t ready_retry_at;
 static uint64_t clear_retry_at;
@@ -174,9 +177,29 @@ static int submit_ui_put(const FxServiceModule *api)
             fx_sdk_z63_menu2_register(&client, api, menu_binding, &row),
             WAIT_UI_PUT);
     }
-    ui_stage = 3u;
+    if (!m2_ext_handle && !m2_ext_done) {
+        ui_stage = 2u;
+        FxZ63Menu2Row row = {0};
+        row.size = (uint32_t)sizeof(row);
+        row.version = FX_Z63_MENU2_VERSION;
+        copy_text(row.id, sizeof(row.id), "r3d_ne.gate");
+        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        row.order = 50;
+        copy_u16_r3d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_r3d_title_zh);
+        copy_u16_r3d(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_r3d_title_en);
+        copy_u16_r3d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关 R3D NE 视频格式功能。");
+        copy_u16_r3d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle R3D NE recording.");
+        row.value = current_enabled ? 1u : 0u;
+        row.visible = 1u;
+        row.enabled = 1u;
+        return submit_result(
+            fx_sdk_z63_menu2_register(&client, api, menu_binding, &row),
+            WAIT_UI_PUT);
+    }
+    ui_stage = (m2_ext_handle && (m2_ext_poll_turn & 1u)) ? 4u : 3u;
     FxZ63Menu2Update upd = {0};
-    upd.handle = m2_handle;
+    upd.handle = (ui_stage == 4u) ? m2_ext_handle : m2_handle;
     upd.value = current_enabled ? 1u : 0u;
     upd.visible = 1u;
     upd.enabled = 1u;
@@ -365,10 +388,12 @@ static FxResult handle_ui_event(const FxUiEvent *event)
 
 static int submit_ui_poll(const FxServiceModule *api)
 {
-    if (menu_binding && m2_handle)
+    if (menu_binding && m2_handle) {
+        uint32_t h = (m2_ext_handle && (++m2_ext_poll_turn & 1u)) ? m2_ext_handle : m2_handle;
         return submit_result(
-            fx_sdk_z63_menu2_event(&client, api, menu_binding, m2_handle),
+            fx_sdk_z63_menu2_event(&client, api, menu_binding, h),
             WAIT_UI_POLL);
+    }
     return submit_result(fx_sdk_events(&client, api), WAIT_UI_POLL);
 }
 
@@ -432,7 +457,16 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             ui_dirty = 1u;
         } else if (ui_stage == 1u && reply->value[0]) {
             m2_handle = (uint32_t)reply->value[0];
+            ui_stage = 2u;
+            ui_dirty = 1u;
+        } else if (ui_stage == 2u) {
+            if (reply->value[0]) m2_ext_handle = (uint32_t)reply->value[0];
+            m2_ext_done = 1u;
             ui_stage = 3u;
+            ui_dirty = 1u;
+        } else if (ui_stage == 3u && m2_ext_handle) {
+            ui_stage = 4u;
+            m2_ext_poll_turn |= 1u;
             ui_dirty = 1u;
         } else {
             ui_stage = 3u;
@@ -444,13 +478,16 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         FxZ63Menu2Event ev;
         if (reply->result == FX_STALE) {
             m2_handle = 0u;
+            m2_ext_handle = 0u;
+            m2_ext_done = 0u;
             ui_stage = 1u;
             ui_dirty = 1u;
         } else if (m2_handle && reply->result == FX_OK && reply->bytes == sizeof(ev)) {
             const uint8_t *data = reply->data;
             ev = (FxZ63Menu2Event){read_u32_le(data), read_u32_le(data + 4u),
                                   read_u32_le(data + 8u), read_u32_le(data + 12u)};
-            if (ev.handle == m2_handle && ev.event == FX_Z63_MENU2_CONTROL_TOGGLE &&
+            if ((ev.handle == m2_handle || (m2_ext_handle && ev.handle == m2_ext_handle)) &&
+                ev.event == FX_Z63_MENU2_CONTROL_TOGGLE &&
                 ev.value <= 1u && !ev.reserved) {
                 ui_dirty = 1u;
                 FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = ev.value};

@@ -20,12 +20,12 @@ static uint32_t set_before_get;
 static uint32_t gate_set_calls;
 static uint32_t persist_calls, persist_failures;
 static uint32_t lookup_calls;
-static uint32_t menu_registered, stale_update;
+static uint32_t menu_registered, ext_menu_registered, stale_update;
 static uint32_t update_value = UINT32_MAX;
 static uint32_t event_polls;
 static uint32_t pending_event;
 static FxZ63Menu2Event injected_event;
-static FxZ63Menu2Row registered_row;
+static FxZ63Menu2Row registered_row, ext_registered_row;
 static uint32_t checks;
 static uint32_t failures;
 
@@ -135,14 +135,24 @@ static void respond(const FxServiceRequest *request)
         uint32_t op = (uint32_t)request->arg[2];
         if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER &&
             request->bytes == sizeof(FxZ63Menu2Row)) {
-            memcpy(&registered_row, request->data, sizeof(registered_row));
-            ++menu_registered;
+            FxZ63Menu2Row row;
+            memcpy(&row, request->data, sizeof(row));
             reply.result = FX_OK;
-            reply.value[0] = ROW_HANDLE;
+            if (text_eq(row.id, "cfgmenu.ext")) {
+                ext_registered_row = row;
+                ++ext_menu_registered;
+                reply.value[0] = ROW_HANDLE + 1u;
+            } else {
+                registered_row = row;
+                ++menu_registered;
+                reply.value[0] = ROW_HANDLE;
+            }
         } else if (op == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_EVENT &&
                    request->bytes == 8u) {
+            uint32_t h = 0u;
+            memcpy(&h, request->data, sizeof(h));
             ++event_polls;
-            if (pending_event) {
+            if (pending_event && h == ROW_HANDLE) {
                 pending_event = 0u;
                 reply.result = FX_OK;
                 reply.bytes = (uint32_t)sizeof(injected_event);
@@ -154,9 +164,15 @@ static void respond(const FxServiceRequest *request)
                    request->bytes == sizeof(FxZ63Menu2Update)) {
             FxZ63Menu2Update update;
             memcpy(&update, request->data, sizeof(update));
-            update_value = update.value;
-            reply.result = update.handle == ROW_HANDLE && !stale_update ? FX_OK : FX_STALE;
-            stale_update = 0u;
+            if (update.handle == ROW_HANDLE) {
+                update_value = update.value;
+                reply.result = !stale_update ? FX_OK : FX_STALE;
+                stale_update = 0u;
+            } else if (update.handle == ROW_HANDLE + 1u) {
+                reply.result = FX_OK;
+            } else {
+                reply.result = FX_STALE;
+            }
         } else {
             reply.result = FX_ARGUMENT;
         }
@@ -222,6 +238,10 @@ int main(void)
           "cfgmenu toggle-on keeps gate 2 and row state in sync");
     check(menu_registered == 2u && registered_row.value == 1u,
           "stale update re-registers with the current value");
+    check(ext_menu_registered >= 1u &&
+          ext_registered_row.place == FX_Z63_MENU_PLACE_CAT_SYSTEM &&
+          ext_registered_row.control == FX_Z63_MENU2_CONTROL_TOGGLE,
+          "cfgmenu registers cfgmenu.ext toggle in CAT_SYSTEM");
     check(event_polls >= 2u, "cfgmenu polls menu v2 events");
 
     uint32_t polls_before = event_polls;

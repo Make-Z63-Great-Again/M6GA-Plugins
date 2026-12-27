@@ -16,7 +16,7 @@ static M6gaMenu2Toggle m2;
 static const M6gaMenu2Spec k_m2_spec = {
     .row_id = "rawprec.gate",
     .gate_id = "raw_precapture",
-    .place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x02Eu),
+    .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
     .order = 5,
     .title_zh = u"RAW 预拍摄",
     .title_en = u"RAW Pre-Capture",

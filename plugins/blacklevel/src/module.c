@@ -48,14 +48,19 @@ static uint32_t applied_stills;
 static uint32_t applied_revision;
 static uint32_t stop_attempts;
 
-/* z63.menu v2 self-declared state: parent SUBPAGE on Monitor row + 2 RADIO rows. */
+/* z63.menu v2 self-declared state: parent SUBPAGE on Monitor row + 2 RADIO rows + CAT_VIDEO gate. */
+static uint32_t m2_parent_handle;
 static uint32_t m2_radio[2];
-static uint32_t m2_step;      /* 0=parent, 1=off, 2=on, 3=ready */
+static uint32_t m2_ext_handle;
+static uint32_t m2_ext_on = 1u;
+static uint32_t m2_ext_dirty;
+static uint32_t m2_step;      /* 0=parent, 1=off, 2=on, 3=cat_video toggle, 4=ready */
 static uint32_t m2_failed;
 static uint32_t m2_shown_valid;
 static uint32_t m2_shown_stills;
 static uint32_t m2_upd_idx;
 static uint32_t m2_poll_idx;
+static uint32_t m2_poll_turn;
 static uint32_t m2_want_stills;
 static uint32_t m2_stills_dirty;
 static uint32_t m2_stills_target;
@@ -108,9 +113,13 @@ static void reset_session(const FxServiceModule *api)
     revision = writable = stills = pending_stills = 0u;
     applied = applied_stills = applied_revision = 0u;
     stop_attempts = 0u;
+    m2_parent_handle = 0u;
     m2_radio[0] = m2_radio[1] = 0u;
+    m2_ext_handle = 0u;
+    m2_ext_on = 1u;
+    m2_ext_dirty = 0u;
     m2_step = m2_failed = m2_shown_valid = m2_shown_stills = 0u;
-    m2_upd_idx = m2_poll_idx = m2_want_stills = 0u;
+    m2_upd_idx = m2_poll_idx = m2_poll_turn = m2_want_stills = 0u;
     m2_stills_dirty = m2_stills_target = 0u;
 }
 
@@ -242,6 +251,16 @@ static int queue_menu_reg(const FxServiceModule *api)
         copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_zh);
         copy_u16(row.options[1], FX_Z63_MENU2_OPTION_UTF16, k_bl_opt0_en);
         row.value = stills ? 0u : 1u;
+    } else if (m2_step == 3u) {
+        copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.gate");
+        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        row.order = 10;
+        copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_bl_title_zh);
+        copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_bl_title_en);
+        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关静态照片黑电平校正功能。");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle stills black level feature.");
+        row.value = m2_ext_on ? 1u : 0u;
     } else {
         copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.on");
         row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
@@ -437,7 +456,9 @@ static int step_reply(const FxServiceModule *api)
         return 0;
     case BL_PH_MENU_REG:
         if (reply.result == FX_OK && reply.value[0]) {
-            if (m2_step > 0u) m2_radio[m2_step - 1u] = (uint32_t)reply.value[0];
+            if (m2_step == 0u) m2_parent_handle = (uint32_t)reply.value[0];
+            else if (m2_step == 3u) m2_ext_handle = (uint32_t)reply.value[0];
+            else m2_radio[m2_step - 1u] = (uint32_t)reply.value[0];
             ++m2_step;
             m2_shown_valid = 0u;
         } else {
@@ -447,19 +468,40 @@ static int step_reply(const FxServiceModule *api)
         return 0;
     case BL_PH_MENU_UPD:
         if (reply.result == FX_OK) {
-            if (m2_upd_idx == 1u) {
+            if (m2_upd_idx == 2u) {
+                m2_ext_dirty = 0u;
+            } else if (m2_upd_idx == 1u) {
                 m2_shown_valid = 1u;
                 m2_shown_stills = m2_want_stills;
             } else {
                 phase = BL_PH_IDLE;
                 return queue_menu_update(api, 1u, m2_want_stills ? 1u : 0u) ? 0 : 0;
             }
+        } else if (m2_upd_idx == 2u) {
+            m2_ext_dirty = 0u;
         }
         phase = BL_PH_IDLE;
         return 0;
     case BL_PH_MENU_POLL:
         phase = BL_PH_IDLE;
-        if (writable && reply.result == FX_OK && reply.bytes == sizeof(FxZ63Menu2Event) &&
+        if (m2_poll_idx == 2u) {
+            if (reply.result == FX_OK && reply.bytes == sizeof(FxZ63Menu2Event) &&
+                read_u32(reply.data) == m2_ext_handle && !read_u32(reply.data + 12u)) {
+                uint32_t ev = read_u32(reply.data + 4u);
+                uint32_t val = read_u32(reply.data + 8u);
+                if ((ev == 1u || ev == FX_Z63_MENU2_CONTROL_TOGGLE) && val <= 1u) {
+                    m2_ext_on = val;
+                    m2_ext_dirty = 1u;
+                    if (!m2_ext_on && writable && stills) {
+                        m2_stills_target = 0u;
+                        m2_stills_dirty = 1u;
+                    }
+                }
+            }
+            m2_poll_idx = 0u;
+            return 0;
+        }
+        if (m2_ext_on && writable && reply.result == FX_OK && reply.bytes == sizeof(FxZ63Menu2Event) &&
             read_u32(reply.data) == m2_radio[m2_poll_idx] && read_u32(reply.data + 8u) <= 1u &&
             !read_u32(reply.data + 12u)) {
             uint32_t ev = read_u32(reply.data + 4u);
@@ -516,14 +558,35 @@ int fenestra_module_entry(const FxModuleServices *base)
             (void)queue_menu_open(api);
             return 0;
         }
-        if (m2_step < 3u) {
+        if (m2_step < 4u) {
             (void)queue_menu_reg(api);
             return 0;
+        }
+        if (m2_ext_dirty && m2_parent_handle) {
+            FxZ63Menu2Update upd;
+            zero_bytes(&upd, (uint32_t)sizeof(upd));
+            upd.handle = m2_parent_handle;
+            upd.visible = m2_ext_on ? 1u : 0u;
+            upd.enabled = 1u;
+            m2_upd_idx = 2u;
+            if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) == FX_OK) {
+                phase = BL_PH_MENU_UPD;
+                return 0;
+            }
+            m2_ext_dirty = 0u;
         }
         if (binding && (!m2_shown_valid || m2_shown_stills != stills)) {
             uint32_t active_val = stills ? 0u : 1u;
             (void)queue_menu_update(api, 0u, active_val);
             return 0;
+        }
+        if (m2_ext_handle && ((++m2_poll_turn & 3u) == 0u)) {
+            if (fx_sdk_z63_menu2_event(&client, api, menu_binding,
+                                       m2_ext_handle) == FX_OK) {
+                m2_poll_idx = 2u;
+                phase = BL_PH_MENU_POLL;
+                return 0;
+            }
         }
         if (m2_radio[m2_poll_idx] &&
             fx_sdk_z63_menu2_event(&client, api, menu_binding,

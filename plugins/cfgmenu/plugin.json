@@ -52,7 +52,12 @@
   "description_en": "Toggle and remember the extended configuration menu state across reboots.",
   "category": "system",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_system",
+      "path_zh": "设定 › 扩展功能 › 系统 › 配置菜单开关",
+      "path_en": "Setup > Extensions > System > Config Menu",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_setup",

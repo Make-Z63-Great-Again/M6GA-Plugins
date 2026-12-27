@@ -58,6 +58,16 @@ void cfgmenu_menu_row(FxZ63Menu2Row *row, uint32_t value)
     row->reserved = 0u;
 }
 
+void cfgmenu_ext_row(FxZ63Menu2Row *row, uint32_t value)
+{
+    if (!row)
+        return;
+    cfgmenu_menu_row(row, value);
+    put_id(row->id, "cfgmenu.ext");
+    row->place = FX_Z63_MENU_PLACE_CAT_SYSTEM;
+    row->order = 10;
+}
+
 void cfgmenu_menu_update(FxZ63Menu2Update *change, uint32_t handle,
                          uint32_t value)
 {

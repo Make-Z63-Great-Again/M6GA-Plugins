@@ -31,7 +31,7 @@ static void test_status_cadence(void) {
         default: assert(0);
         }
     }
-    assert(m2_step == 3u && m2_shown_valid && polls > 1u && statuses > 1u);
+    assert(m2_step == 4u && m2_ext_handle && m2_shown_valid && polls > 1u && statuses > 1u);
 }
 
 int main(void) {

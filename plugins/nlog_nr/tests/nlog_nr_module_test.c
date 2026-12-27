@@ -83,6 +83,9 @@ static void scenario(unsigned test) {
                     ++level_reg;
                     r.value[0] = 8u;
                 } else {
+                    assert(!strcmp(row.id, "nlog_nr.gate"));
+                    assert(row.place == FX_Z63_MENU_PLACE_CAT_VIDEO);
+                    assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
                     r.value[0] = 7u;
                 }
             } else if (op == 512u + FX_Z63_MENU2_UNREGISTER) {

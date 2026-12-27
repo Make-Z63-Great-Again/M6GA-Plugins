@@ -53,7 +53,12 @@
   "description_en": "Restore anamorphic framing proportions on rear LCD live view only.",
   "category": "display",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › 变形反挤压",
+      "path_en": "Setup > Extensions > Video > Desqueeze",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_monitor_assist",
