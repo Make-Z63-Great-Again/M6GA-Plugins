@@ -71,6 +71,7 @@ static uint32_t status_mode;
 static uint32_t current_enabled;
 static uint32_t status_refresh;
 static uint32_t status_job;
+static uint32_t status_retries;
 
 static uint32_t app_ready;
 
@@ -629,6 +630,11 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
     }
 
     case WAIT_R3D_STATUS:
+        /* A contended read must not turn PICK or VERIFY into a fresh boot poll. */
+        if (reply->result == FX_BUSY && (status_job == STATUS_JOB_PICK || status_job == STATUS_JOB_VERIFY) &&
+            r3d_ne_retry_busy(&status_retries))
+            return (FxResult)submit_status(api, status_job);
+        status_retries = 0u;
         return handle_status_reply(reply);
 
     case WAIT_R3D_ACTION:

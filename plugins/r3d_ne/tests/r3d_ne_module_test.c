@@ -20,6 +20,7 @@ static r3d_ne_status_t camera = {1u, 1u, 0u, 0u, 0u, 0u};
 static uint8_t card[FX_Z63_CARD_CONFIG_RECORD_BYTES];
 static uint32_t app_ready, card_busy, saves, early_calls, sets;
 static uint32_t recording, reject_set, checked;
+static uint32_t busy_pick, busy_verify;
 static unsigned checks, failures;
 
 #define CHECK(expr)                                                       \
@@ -104,7 +105,10 @@ static void answer(void) {
         files_call(q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == R3D_BINDING) {
         a.result = (uint32_t)FX_OK;
-        if (reject_set && q->arg[2] == R3D_NE_SERVICE_SET) {
+        if (q->arg[2] == R3D_NE_SERVICE_STATUS && (busy_pick || (busy_verify && camera.enabled))) {
+            if (busy_pick) --busy_pick; else --busy_verify;
+            a.result = (uint32_t)FX_BUSY;
+        } else if (reject_set && q->arg[2] == R3D_NE_SERVICE_SET) {
             a.result = (uint32_t)FX_IO;
         } else if (recording && q->arg[2] == R3D_NE_SERVICE_CLEAR) {
             a.result = (uint32_t)FX_BUSY;
@@ -235,6 +239,17 @@ int main(int argc, char **argv) {
           menu.m3_last_mutex.option_id == FX_Z63_M3_FILE_SINGLE_ID &&
           (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_KEEP_GATE) != 0u);
     CHECK(fake_menu_handle(&menu, "r3d_ne.mode") == 0u);
+
+    /* A contended read before or after SET must not lose the pick or repeat SET. */
+    press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0u);
+    run(1000u);
+    CHECK(!camera.enabled && saved(0u));
+    unsigned before_sets = sets, before_saves = saves;
+    busy_pick = busy_verify = 1u;
+    press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
+    run(1000u);
+    CHECK(!busy_pick && !busy_verify && camera.enabled && checked);
+    CHECK(sets == before_sets + 1u && saves == before_saves + 1u && saved(1u));
 
     printf("%s r3d_ne module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);

@@ -186,13 +186,15 @@ int main(void)
                status.revision == 5u && status.state == 1u &&
                status.enabled == 1u && status.mode_id == 7u && status.flags == 0u);
     r3d_ne_fill_status(&status, 5u, R3D_NE_STATE_FOREIGN, R3D_NE_FILE_TYPE_NEV, 8u);
-    check_true("status foreign keeps enabled/mode, clears state/flags",
-               status.state == 0u && status.enabled == 1u &&
+    check_true("foreign writer is not ready",
+               status.state == 0u && status.enabled == 0u &&
                status.mode_id == 7u && status.last_result == 8u && status.flags == 0u);
     r3d_ne_fill_status(&status, 6u, R3D_NE_STATE_CAVE, R3D_NE_FILE_TYPE_NEV, 0u);
-    check_true("status cave forces stock flag 0",
-               status.state == 1u && status.enabled == 1u &&
+    check_true("partial writer is not ready",
+               status.state == 1u && status.enabled == 0u &&
                status.mode_id == 7u && status.flags == 0u);
+    r3d_ne_fill_status(&status, 6u, R3D_NE_STATE_ARMED, 4u, 0u);
+    check_true("armed writer preserves observed stock format", !status.enabled && status.mode_id == 4u);
 
     r3d_ne_fill_clear_status(&status, 7u, R3D_NE_STATE_STOCK, 1, 6u, 0u);
     check_true("clear status armed mode",

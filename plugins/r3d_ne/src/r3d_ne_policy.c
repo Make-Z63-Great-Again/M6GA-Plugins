@@ -124,8 +124,8 @@ void r3d_ne_fill_status(r3d_ne_status_t *out, uint32_t revision,
     if (!out) return;
     out->revision = revision;
     out->state = state == R3D_NE_STATE_FOREIGN ? 0u : 1u;
-    out->enabled = file_type == R3D_NE_FILE_TYPE_NEV ? 1u : 0u;
-    out->mode_id = state == R3D_NE_STATE_ARMED ? R3D_NE_FILE_TYPE_NEV : file_type;
+    out->enabled = state == R3D_NE_STATE_ARMED && file_type == R3D_NE_FILE_TYPE_NEV;
+    out->mode_id = file_type;
     out->last_result = last_result;
     out->flags = state == R3D_NE_STATE_STOCK ? 1u : 0u;
 }
