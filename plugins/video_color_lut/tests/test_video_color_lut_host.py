@@ -17,6 +17,7 @@ TESTS_DIR = PLUGIN_DIR / "tests"
 
 POLICY_SOURCES = [
     PLUGIN_DIR / "src/lut3d.c",
+    PLUGIN_DIR / "src/lut_frame.c",
     PLUGIN_DIR / "src/lut_config.c",
     PLUGIN_DIR / "src/log_curves.c",
     PLUGIN_DIR / "src/log_interlock.c",

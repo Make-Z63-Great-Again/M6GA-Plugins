@@ -12,6 +12,7 @@
   "entry": "src/module.c",
   "sources": [
     "src/lut3d.c",
+    "src/lut_frame.c",
     "src/lut_config.c",
     "src/log_curves.c",
     "src/log_interlock.c",
