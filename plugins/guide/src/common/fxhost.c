@@ -480,6 +480,7 @@ static void blank(void *p, uint32_t n) { for (uint32_t i = 0; i < n; ++i) ((uint
 
 /* fxh_call resumes this single coroutine only after the request completes. */
 static Menu2Row menu_req;
+static Menu2Update menu_update; /* Gate and row updates are serialized by menu_step. */
 
 static FxResult menu2_page(void)
 {
@@ -550,10 +551,9 @@ static void menu2_gate_poll(void)
         if (ev_h == gate_handle && ev_e == 1u && ev_v <= 1u) {
             gate_on = ev_v;
             if (page_handle) {
-                static Menu2Update u;
-                blank(&u, (uint32_t)sizeof u);
-                u.handle = page_handle; u.visible = gate_on; u.enabled = 1u;
-                (void)fxh_call(menu, MENU2_OP(MENU2_UPDATE), &u, (uint32_t)sizeof u, 0);
+                blank(&menu_update, (uint32_t)sizeof menu_update);
+                menu_update.handle = page_handle; menu_update.visible = gate_on; menu_update.enabled = 1u;
+                (void)fxh_call(menu, MENU2_OP(MENU2_UPDATE), &menu_update, (uint32_t)sizeof menu_update, 0);
             }
         }
     }
@@ -581,12 +581,11 @@ static FxResult menu2_row(uint32_t i)
     uint32_t same = w->handle != 0u && w->valued == valued;
     for (uint32_t k = 0; k < MENU2_TEXT; ++k) if (name[k] != w->name[k]) same = 0u;
     if (same) {
-        static Menu2Update u;
         if (!valued) return FX_OK;
-        blank(&u, (uint32_t)sizeof u);
-        u.handle = w->handle; u.visible = u.enabled = 1u;
-        menu2_options(u.options, w->text, at);
-        return fxh_call(menu, MENU2_OP(MENU2_UPDATE), &u, (uint32_t)sizeof u, 0);
+        blank(&menu_update, (uint32_t)sizeof menu_update);
+        menu_update.handle = w->handle; menu_update.visible = menu_update.enabled = 1u;
+        menu2_options(menu_update.options, w->text, at);
+        return fxh_call(menu, MENU2_OP(MENU2_UPDATE), &menu_update, (uint32_t)sizeof menu_update, 0);
     }
     if (w->handle) {                                          /* the name of a row cannot be changed */
         const uint32_t h[2] = {w->handle, 0u};
