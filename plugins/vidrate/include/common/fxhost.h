@@ -85,6 +85,8 @@ int fxh_can_write(void);
 void fxh_row(uint32_t row, const char *utf8);
 void fxh_rows2(uint32_t row, const char *a, const char *b);
 int fxh_rows_show(void);
+int fxh_gate_enabled(void);
+FxResult fxh_close_service(uint64_t binding);
 uint32_t fxh_presses(uint32_t row);
 
 void fxh_log_clear(void);

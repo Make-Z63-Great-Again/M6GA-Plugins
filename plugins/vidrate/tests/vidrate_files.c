@@ -1,4 +1,4 @@
-/* Drive the plugin's own file adapter through the SDK exchange, entirely in memory. */
+/* Drive the plugin's file and native menu adapters through the SDK exchange in memory. */
 #include <assert.h>
 #include <string.h>
 #include "fxhost.c"
@@ -9,15 +9,45 @@ static FxServiceModule service = {.base = {.abi = FX_ABI, .bytes = sizeof servic
 static FxResult open_error, close_error, transfer_error;
 static uint32_t opens, closes, transfers, stop_on, short_eof, io_limit, wrong_count;
 static char payload[8];
+static uint32_t places, registered, missing_handle, retry_row, removed;
 
 void fxh_switch(void **save, void *load)
 {
     (void)save; (void)load;
+    if (waiting && !client.pending) { now_ms = wake_ms; return; }
     const FxServiceRequest *q = &exchange.request;
     const uint32_t op = (uint32_t)q->arg[2];
-    assert(client.pending && q->arg[0] == FX_BIND_CALL && q->arg[1] == card);
+    assert(client.pending);
     FxServiceReply *r = &exchange.reply;
     *r = (FxServiceReply){.sequence = q->sequence};
+    if (q->arg[0] == FX_BIND_OPEN) {
+        assert(!strcmp((const char *)q->data, "z63.menu"));
+        r->value[0] = 2u;
+    } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 2u) {
+        if (op == MENU2_OP(MENU2_PLACES)) {
+            r->value[0] = places;
+        } else if (op == MENU2_OP(MENU2_UNREGISTER)) {
+            uint32_t h[2];
+            assert(q->bytes == sizeof h);
+            memcpy(h, q->data, sizeof h);
+            assert(h[0] && h[0] <= registered && !h[1]);
+            removed |= 1u << h[0];
+        } else {
+            Menu2Row row;
+            assert(op == MENU2_OP(MENU2_REGISTER) && q->bytes == sizeof row);
+            memcpy(&row, q->data, sizeof row);
+            assert(row.place == (registered ? MENU2_OWN_PAGE : FXH_PLACE_NATIVE_VIDEO_FILE));
+            assert(row.control == (registered ? MENU2_CHOICE : MENU2_SUBPAGE));
+            if (registered && retry_row) { r->result = FX_BUSY; retry_row = 0; }
+            else if (++registered != missing_handle) r->value[0] = registered;
+        }
+    } else {
+        assert(q->arg[0] == FX_BIND_CALL && q->arg[1] == card);
+    }
+    if (q->arg[0] == FX_BIND_OPEN || q->arg[1] == 2u) {
+        assert(fx_sdk_take(&client, api, &answer) == FX_OK);
+        return;
+    }
     if (op == FX_FILE_OPEN) {
         ++opens;
         r->result = open_error;
@@ -109,5 +139,23 @@ int main(void)
     assert(fxh_load("VIDRATE.CFG", buf, sizeof buf) == 4 && !memcmp(buf, "23\r\n", 4));
     wrong_count = 1u;
     assert(fxh_load("VIDRATE.CFG", buf, sizeof buf) == -1 && !files[0].used);
+    static const FxhConfig config = {.id="vidrate", .title="Rate", .rows=2u, .place=FXH_PLACE_NATIVE_VIDEO_FILE};
+    cfg = &config;
+    fxh_row(0, "H.265: 60%");
+    fxh_row(1, "ProRes 422: LT");
+    places = 1u << FXH_PLACE_VIDEO;
+    assert(!fxh_rows_show() && !registered);
+    places |= 1u << FXH_PLACE_NATIVE_VIDEO_FILE;
+    assert(!fxh_rows_show() && !registered);
+    places |= 1u << MENU2_OWN_PAGE;
+    missing_handle = 1u;
+    assert(!fxh_rows_show() && !shown && registered == 1u && !removed);
+    registered = 0;
+    missing_handle = 3u;
+    assert(!fxh_rows_show() && !shown && registered == 3u && removed == 6u);
+    assert(!rows[0].handle && !rows[1].handle);
+    registered = missing_handle = 0;
+    retry_row = 1u;
+    assert(fxh_rows_show() && !retry_row && registered == 3u && rows[0].handle && rows[1].handle);
     return 0;
 }

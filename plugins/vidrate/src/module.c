@@ -4,7 +4,7 @@
  * H.265 at a part of the camera's own rate, and the smaller grades of ProRes 422. The Port does the work
  * (include/port_video_rates.h); this module has the choices, the menu, the setting and the log.
  *
- * Rows:   "H.265 码率: ..."      "ProRes 422: ..."      "状态: ..."
+ * Rows:   "H.265 目标: ..."      "ProRes 目标: ..."      "状态: ..."
  * Saved in A:\FENESTRA\VIDRATE.CFG (two digits). Both are the camera's own at first.
  * A:\FENESTRA\VIDRATE.LOG describes the recordings since power-on, for checking on the camera.
  */
@@ -24,6 +24,7 @@ static uint32_t clearing[KINDS];                            /* unconfirmed setti
 static uint64_t port[KINDS];
 static RwhqStatus h265;
 static ProresGradeStatus prores;
+static uint32_t observed_mbps;
 
 static int ask(uint32_t kind, uint32_t op, const void *data, uint32_t bytes, void *out, uint32_t room)
 {
@@ -100,7 +101,7 @@ static void withdraw(uint32_t kind)
 {
     clearing[kind] = 1u;
     if (recording(kind)) { failed[kind] = FX_BUSY; return; }
-    if (kind == H265 && !h265.writable) { failed[kind] = FX_CAPABILITY; return; }
+    /* CLEAR discards a policy even when the Port no longer permits SET. */
     const uint32_t before = h265.revision;
     if (request(kind, 0u) && confirmed(kind, 0u, before)) {
         set[kind] = used[kind] = clearing[kind] = 0u;
@@ -113,11 +114,14 @@ static void apply(uint32_t kind)
 {
     const uint32_t choice = set[kind];
     for (uint32_t tries = 0; tries < 2u; ++tries) {
-        if (!look(kind)) break;
-        if (clearing[kind]) { withdraw(kind); return; }
+        if (!look(kind)) {
+            if (used[kind] && failed[kind] != FX_BUSY) clearing[kind] = 1u;
+            break;
+        }
+        if (clearing[kind] || (used[kind] && !matches(kind, used[kind]))) { withdraw(kind); return; }
         if (choice && !available(kind)) { failed[kind] = FX_CAPABILITY; break; }
         if (recording(kind)) { failed[kind] = FX_BUSY; break; }
-        if (kind == H265 && !h265.writable) { failed[kind] = FX_CAPABILITY; break; }
+        if (kind == H265 && choice && !h265.writable) { failed[kind] = FX_CAPABILITY; break; }
         const uint32_t before = h265.revision;
         if (!request(kind, choice)) {
             if (kind == H265 && failed[kind] == FX_STALE) continue;
@@ -150,14 +154,20 @@ static int load(void)
 
 /* ProRes reports the phase for every format. A missing peer must not consume
  * the other service's busy retry, or turn an unavailable H.265 status into idle. */
-static int idle_for_write(void)
+static int idle_for_write(const uint32_t *target)
 {
-    const uint32_t k = port[PRORES] ? PRORES : H265;
-    const uint32_t previous = failed[k];
-    const int idle = look(k) && !recording(H265) && !recording(PRORES) &&
-                     (k == PRORES || (h265.writable && h265.blocked_by == RWHQ_REASON_NONE));
-    failed[k] = previous;
-    return idle && !fxh_stopping();
+    const uint32_t phase = port[PRORES] ? PRORES : H265;
+    for (uint32_t k = 0; k < KINDS; ++k) {
+        const int edited = target && target[k] != saved[k];
+        if (!edited && k != phase) continue;
+        const uint32_t previous = failed[k];
+        const int sampled = look(k);
+        if (edited && (sampled ? !matches(k, target[k]) : failed[k] != FX_BUSY)) clearing[k] = 1u;
+        failed[k] = previous;
+        if (!sampled || recording(k) || (edited && clearing[k])) return 0;
+    }
+    return !fxh_stopping() && !recording(H265) &&
+           (phase == PRORES || (h265.writable && h265.blocked_by == RWHQ_REASON_NONE));
 }
 
 static int save(const uint32_t target[KINDS])
@@ -170,18 +180,27 @@ static int save(const uint32_t target[KINDS])
 
 static void show(void)
 {
-    static const char *const phase[] = {"等待录像", "准备录像", "正在录像", "正在收尾"};
-    fxh_rows2(0, "H.265 码率: ", h265_name[set[H265]]);
-    fxh_rows2(1, "ProRes 422: ", prores_name[set[PRORES]]);
+    static const char *const phase[] = {"等待录像", "准备录像", "正在录像", "正在结束"};
+    fxh_rows2(0, "H.265 目标: ", h265_name[set[H265]]);
+    fxh_rows2(1, "ProRes 目标: ", prores_name[set[PRORES]]);
     const uint32_t kind = failed[H265] || !port[H265] ? H265 : PRORES;
-    if (!port[H265] || !port[PRORES]) fxh_row(2, "状态: 需要新版 Port");
-    else if (failed[kind] == FX_BUSY) fxh_row(2, "状态: 录完再生效");
+    if (clearing[H265] || clearing[PRORES]) fxh_row(2, "状态: 等待恢复原厂");
+    else if (!port[H265] || !port[PRORES]) fxh_row(2, "状态: 需要新版 Port");
+    else if (!h265.available && h265.blocked_by == RWHQ_REASON_UNVERIFIED &&
+             !prores.ready && prores.reason == FX_CAPABILITY && !used[H265] && !used[PRORES]) {
+        if (observed_mbps) {
+            char rate[16];
+            fxh_put(fxh_num(rate, observed_mbps), "Mb/s");
+            fxh_rows2(2, prores.recording ? "状态: 原厂目标" : "状态: 上次目标", rate);
+        } else fxh_row(2, "状态: 仅原厂码率");
+    }
+    else if (failed[kind] == FX_BUSY) fxh_row(2, recording(kind) ? "状态: 停录后重试" : "状态: 等待确认");
     else if (failed[kind]) fxh_row(2, kind == H265 ? "状态: H.265 用不了" : "状态: ProRes 用不了");
     else if (set[H265] && !h265.available) fxh_row(2, "状态: H.265 用不了");   /* locked in this Port, or no route */
     else if (set[PRORES] && !prores.ready) fxh_row(2, "状态: ProRes 用不了");
     else if (!used[H265] && !used[PRORES]) fxh_row(2, "状态: 关闭, 原厂码率");
-    else if (prores.recording) fxh_rows2(2, "状态: ", phase[prores.recording & 3u]);
     else if (used[H265] && h265.row_result == RWHQ_ROW_KEEPS_CLASS) fxh_row(2, "状态: 此格式仍为原厂");
+    else if (prores.recording) fxh_rows2(2, "状态: ", phase[prores.recording & 3u]);
     else fxh_row(2, "状态: 等待录像");
 }
 
@@ -208,29 +227,48 @@ static void note(void)
 }
 static void write_log(void) { (void)fxh_save("VIDRATE.LOG", text, (uint32_t)(end - text)); }
 
-static void body(void)
+/* Two recorder snapshots bound the encoder read. A menu can also be opened
+ * after the clip, so keep the last confirmed target in RAM until the next take. */
+static void observe_stock(void)
 {
-    if (!fxh_wait_ui(180000u) || fxh_stopping()) return;
+    if (look(PRORES)) {
+        if (!prores.recording || prores.recording == 3u) return;
+        const uint32_t take = prores.recordings;
+        if (take && look(H265) && look(PRORES) && prores.recordings == take &&
+            (prores.recording == 1u || prores.recording == 2u) && !h265.applied &&
+            !h265.available && h265.blocked_by == RWHQ_REASON_UNVERIFIED &&
+            h265.row_result == RWHQ_ROW_FULL_RATE && h265.percent == 100u &&
+            h265.target_bps == h265.stock_bps && h265.stock_bps < 1000000000u &&
+            !(h265.stock_bps % 1000000u)) {
+            observed_mbps = h265.stock_bps / 1000000u;
+            note();
+            return;
+        }
+    }
+    observed_mbps = 0u;
+}
+
+static void run_enabled(void)
+{
+    (void)fxh_open_service(H265_RATE_NAME, H265_RATE_VERSION, &port[H265]);
+    (void)fxh_open_service(PRORES_GRADE_NAME, PRORES_GRADE_VERSION, &port[PRORES]);
     const int editable = load();
     if (fxh_stopping()) return;
     uint32_t target[KINDS] = {saved[H265], saved[PRORES]};
     int uncertain = 0;
-    (void)fxh_open_service(H265_RATE_NAME, H265_RATE_VERSION, &port[H265]);
-    (void)fxh_open_service(PRORES_GRADE_NAME, PRORES_GRADE_VERSION, &port[PRORES]);
     end = fxh_put(end, "VIDRATE 0.1.2\r\n"
                        "# ms=system counter timestamp (ms, low 32 bits), ready/reason=ProRes 422 non-HQ support\r\n"
                        "# used=encoder row target (bit/s), row_applied=copy scaled, file bitrate unknown\r\n");
     for (uint32_t k = 0; k < KINDS; ++k) if (set[k]) apply(k); else (void)look(k);
     note();
     show();
-    (void)fxh_rows_show();
     uint32_t presses[KINDS], log_due = 0, save_tries = 0, turn = 0;
     for (uint32_t k = 0; k < KINDS; ++k) presses[k] = fxh_presses(k);
     while (!fxh_stopping()) {
         const uint32_t on = set[H265] || set[PRORES] || used[H265] || used[PRORES] ||
                             clearing[H265] || clearing[PRORES] || save_tries || log_due;
         fxh_sleep(200u);
-        if (fxh_stopping()) break;
+        if (fxh_stopping() || !fxh_gate_enabled()) break;
         const uint32_t was = prores.recording, result = h265.row_result, ready = prores.ready;
         uint32_t changed = 0;
         for (uint32_t k = 0; k < KINDS; ++k) {
@@ -248,6 +286,15 @@ static void body(void)
             presses[k] = p;
             changed |= 1u << k;
         }
+        if (changed) observed_mbps = 0u;
+        if (!changed && !on && port[H265] && port[PRORES] &&
+            (h265.blocked_by == RWHQ_REASON_UNVERIFIED || !h265.size)) {
+            /* Stock observation is display-only. Never enter the save path. */
+            if (++turn % 5u) continue;
+            observe_stock();
+            show();
+            continue;
+        }
         if (!changed && (!on || ++turn % 2u)) continue;
         int sampled[KINDS] = {0};
         if (!changed) for (uint32_t k = 0; k < KINDS; ++k) {
@@ -255,7 +302,11 @@ static void body(void)
             const int pending = failed[k] == FX_BUSY && used[k] != set[k];
             sampled[k] = look(k);
             if (!sampled[k]) {
-                if (pending) failed[k] = FX_BUSY;
+                if (failed[k] != FX_BUSY && (used[k] || pending)) {
+                    if (used[k]) clearing[k] = 1u;
+                    set[k] = used[k];
+                    changed |= 1u << k;
+                }
                 continue;
             }
             if (clearing[k] || (used[k] && !matches(k, used[k]))) {
@@ -283,7 +334,7 @@ static void body(void)
             }
             if (!uncertain && target[H265] == saved[H265] && target[PRORES] == saved[PRORES]) save_tries = 0u;
         }
-        if (save_tries && idle_for_write()) {
+        if (save_tries && idle_for_write(target)) {
             const int status = save(target);
             if (status == FXH_BUSY) --save_tries; /* only a busy OPEN can be retried without another edit */
             else {
@@ -292,27 +343,56 @@ static void body(void)
             }
             if (status && !save_tries) log_due = 0;
         }
-        if (log_due && !save_tries && idle_for_write()) { log_due = 0; write_log(); }
+        if (log_due && !save_tries && idle_for_write(0)) { log_due = 0; write_log(); }
         if (changed || !sampled[H265] || !sampled[PRORES] || prores.recording != was || h265.row_result != result || prores.ready != ready) show();
+    }
+}
+
+static void body(void)
+{
+    if (!fxh_wait_ui(180000u) || fxh_stopping()) return;
+    show();
+    if (!fxh_rows_show()) return;
+    while (!fxh_stopping()) {
+        if (!fxh_gate_enabled()) { fxh_sleep(200u); continue; }
+        run_enabled();
+        if (fxh_stopping()) return; /* Core detaches every lease on STOP. */
+        /* Detach now, including during recording. The Port drains the current
+         * take and prevents the following take from inheriting either policy. */
+        while (!fxh_stopping() && (port[H265] || port[PRORES])) {
+            for (uint32_t k = 0; k < KINDS; ++k) {
+                if (!port[k]) continue;
+                const FxResult r = fxh_close_service(port[k]);
+                if (r == FX_OK || r == FX_STALE) port[k] = 0u;
+            }
+            if (port[H265] || port[PRORES]) fxh_sleep(200u);
+        }
+        for (uint32_t k = 0; k < KINDS; ++k) set[k] = used[k] = saved[k] = failed[k] = clearing[k] = 0u;
+        h265 = (RwhqStatus){0};
+        prores = (ProresGradeStatus){0};
+        line_phase = UINT32_MAX;
+        observed_mbps = 0u;
+        end = text;
+        show();
     }
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
     static const char *const k_help_zh[] = {
-        "按百分比调整 H.265 录像码率。",
-        "选择 ProRes 422 压缩质量档位。",
+        "查看 H.265 目标，当前仅原厂码率。",
+        "查看 ProRes 档位，当前仅支持 HQ。",
         "显示录像码率当前状态与限制。"
     };
     static const char *const k_help_en[] = {
-        "Scale H.265 video bitrate.",
-        "Pick ProRes 422 grade.",
+        "H.265 target. Stock only.",
+        "ProRes 422. HQ only.",
         "Video bitrate status."
     };
     static const FxhConfig c = {.id = "vidrate", .body = body, .rows = 3u, .status_rows = 1u << 2, .place = FXH_PLACE_NATIVE_VIDEO_FILE,
                                 .title = "录像码率", .title_en = "Movie data rate",
-        .help_zh = "调整 H.265 与 ProRes 录像码率。", .help_en = "Adjust video recording rate.",
         .gate_place = FXH_PLACE_VIDEO,
+        .help_zh = "查看录像目标值，当前仅使用原厂档位。", .help_en = "View stock video targets.",
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);
