@@ -79,8 +79,9 @@
       },
       {
         "place": "native_photo_tone",
-        "path_zh": "照片拍摄菜单 › 色调模式",
-        "path_en": "Photo Shooting Menu > Tone Mode",
+        "path_zh": "照片拍摄菜单 › 色调模式 › SDR › JPEG / HEIF",
+        "path_en": "Photo Shooting Menu > Tone Mode > SDR > JPEG / HEIF",
+        "note_zh": "配套 Alpha 5 在 SDR 上按右键选择格式。真机交互、成片与 i 菜单联动待验收。",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice"

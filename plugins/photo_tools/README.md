@@ -10,7 +10,7 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
 
 - 机型 / 固件：Nikon Z6III C2.01
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
-- SDR 格式选择要求配套 Alpha 5 Port 和 WLM 同时支持 `FX_Z63_PT_F_SDR_CONFIRMED`。仅凭 Alpha 5 版本号无法判断。新旧混配时隐藏 SDR 格式行，RAW 和宽幅仍按各自能力判断。
+- SDR 格式选择要求配套 Alpha 5 Port 和 WLM 同时支持原厂 SDR 子页确认值 `FX_Z63_PT_F_SDR_CONFIRMED`（8192）。仅凭 Alpha 5 版本号无法判断。与旧版（1024 或 4096）混配时保留原厂 SDR 和 HLG，不提供格式子页。RAW 和宽幅仍按各自能力判断。
 - 依赖服务：`service:camera.photo.tools` v2、`service:z63.menu` v2、`service:z63.gate` v1
 - 冲突插件：无
 - 闪存 / NVM：不直接写入；插件自身选择通过 `REPORT` 发布给 Port hook，原厂画幅/色调由 Port 写原语负责并带回读与失败恢复。
@@ -20,7 +20,8 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/phottool.wlm`。独立构建仍生成 `photo_tools.wlm`。
 - 菜单位置：总开关与只读状态位于设定 › 扩展功能 › 照片功能（`cat_photo`）；所有选项行挂载在原厂影像区域 / 图像品质 / 色调页：
   - **RAW 保留完整画幅**（开关）：拍摄 RAW 与压缩图时打开此项，选择宽幅后仅裁切压缩图。NEF 沿用原厂 FX 读出。只存 RAW、实际画幅变为 DX 或未打开此项的双格式拍摄均沿用原厂画幅。
-  - **SDR 格式（未完全原生对齐，阻塞验收）** 目前在照片拍摄菜单 › 色调模式的原厂 SDR、HLG 之后追加一行，点击切换 JPEG 或 HEIF。尚未融入原厂 SDR 控件，右键、返回及 `i` 菜单联动待验收，不能据此合入 `main`。扩展功能页仅提供总开关和状态。
+  - **SDR 格式（未完全原生对齐，阻塞验收）** 在照片拍摄菜单 › 色调模式，移到原厂 SDR 行，按右键进入 JPEG / HEIF 选择页。确认后返回色调模式。仅进入再返回不改格式或色调。原厂 SDR、HLG 两行仍可直接确认色调。扩展功能页仅提供总开关和状态。
+  - 配套 Port 的生产回调已用原厂事件表离线回放。仍须核实真机按键、触控、焦点、返回栈、实时刷新和 `i` 菜单一致性，不能据此合入 `main`。
   - 两种选择均请求 SDR。只有底座核实拍摄和编码路径、画质包含压缩图且已确认选择后才显示 HEIF。RAW 保留完整画幅、录像或高速释放期间暂停覆盖，菜单同步后显示暂停原因。
   - 改选 JPEG、切换到原厂 HLG、改为纯 RAW 或失去必要能力会撤销 HEIF 选择。恢复条件后需要重新选择。底座确认最近一张 SDR HEIF 的同步编码或复制失败时也会撤销选择，当前出错文件不会自动重拍或改写。
   - **2.39:1 宽幅 / 65:24 超宽幅**（互斥开关）：要求配套 Port 的四条宽幅路由均通过核验、设置和实际画幅都是 FX。仅对已核对的 6048×4032 双平面输入生效。输出区域为 6048×2528 或 6048×2232，取景和对焦框按相同比例调整。录像、高速释放、路由失配或输入不符时保留原厂处理。
@@ -35,12 +36,13 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
 - 构建校验：`python -B scripts/build_plugin.py photo_tools` / `--compile`（见本次适配验证结果）
 - 宿主机测试：`python -B -m unittest discover -s plugins/photo_tools/tests -v`（覆盖清单/README 校验、`photo_tools_policy_test.c`、`xmp_meta_core_test.c`、`photo_tools_module_contract_test.c`）
 - 配套 Port 的离线回放覆盖文件规划、原厂容器分派、同步编码与复制的返回值、封装参数交接。编码器由替身提供结果。仍需用真机验收 10 位 SDR 成片、机内回放、JPEG 与 HLG 往返和 RAW 配对。
-- 宿主回归覆盖连续菜单繁忙期间切换纯 RAW 或开关、拒绝旧版能力、快速反选和暂停时撤销。配套 Port 的 `docs/z63-item51-sdr-heif-bringup.md` 说明如何使用集成树产物复测。
+- 宿主回归覆盖连续菜单繁忙期间切换纯 RAW 或开关、拒绝旧版能力、快速反选和暂停时撤销。配套 Port 的 `tests/replay_photo_sdr_native.py` 使用实际 Port 和 WLM，从原厂 SDR 行验证格式选择、返回、勾选请求与失效处理。集成树复测步骤见 `docs/z63-item51-sdr-heif-bringup.md`。
 
 ## 更新日志
 
 ### 未发布
 
+- [changed] 配套 Alpha 5 将 JPEG / HEIF 选择接入原厂 SDR 行的右向事件，移除追加的格式行。使用新的确认值拒绝新旧混配。真机和 `i` 菜单待验收。
 - [fixed] 快速改选 JPEG 或关闭开关时立即撤销 HEIF。菜单繁忙时持续等待隐藏成功，恢复画质或开关后丢弃旧点击，需重新选择 HEIF。
 - [compat] 配套 Alpha 5 使用新的 SDR 能力位和报告确认字段，旧版只保留非 SDR 功能。
 - [fixed] 配套 Alpha 5 同时核验快照与单张拍摄路径。原厂设置写入未确认时请求恢复，失效或匹配的同步编码、复制失败时撤销 HEIF，保留原厂 HLG 与纯 RAW 行为。
