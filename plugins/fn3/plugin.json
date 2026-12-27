@@ -7,7 +7,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
-  "optimize": "z",
+  "optimize": "2",
   "entry": "src/module.c",
   "sources": [
     "src/fn3_policy.c"

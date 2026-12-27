@@ -44,7 +44,7 @@
   "always_keep": true,
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z",
+  "optimize": "2",
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "构图辅助框线",
   "name_en": "Composition Guides",

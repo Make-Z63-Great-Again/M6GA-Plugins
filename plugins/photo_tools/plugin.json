@@ -8,7 +8,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
-  "optimize": "z",
+  "optimize": "2",
   "entry": "src/module.c",
   "sources": [
     "src/photo_tools_policy.c",

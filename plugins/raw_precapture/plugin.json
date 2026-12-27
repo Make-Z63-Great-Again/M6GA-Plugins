@@ -45,7 +45,7 @@
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 8192,
-  "optimize": "z",
+  "optimize": "2",
   "period_ms": 100,
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "高速连拍 RAW 预拍",
