@@ -25,7 +25,16 @@ static void test_status_cadence(void) {
             ex.reply.bytes = sizeof(ok);
             break;
         case BL_PH_MENU_OPEN: ex.reply.value[0]=12u; break;
-        case BL_PH_MENU_REG: ex.reply.value[0]=m2_step+1u; break;
+        case BL_PH_MENU_REG: {
+            FxZ63Menu2Row row;
+            assert(ex.request.bytes == sizeof(row));
+            memcpy(&row, ex.request.data, sizeof(row));
+            assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
+            assert(row.place == (m2_step == 0u ? FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST
+                                               : FX_Z63_MENU_PLACE_CAT_PHOTO));
+            ex.reply.value[0] = m2_step + 1u;
+            break;
+        }
         case BL_PH_MENU_UPD: break;
         case BL_PH_MENU_POLL: ++polls; ex.reply.result=FX_EMPTY; break;
         default: assert(0);

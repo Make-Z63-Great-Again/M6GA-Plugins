@@ -85,6 +85,10 @@ class BlacklevelHostTests(unittest.TestCase):
         self.assertEqual(manifest["id"], "blacklevel")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertFalse(manifest["switch"]["default"])
+        self.assertEqual(manifest["switch"]["group"], "photo")
+        self.assertEqual(manifest["category"], "photo")
+        self.assertEqual(manifest["menus"]["extensions_switch"]["place"], "cat_photo")
+        self.assertEqual(manifest["menu"]["place"], "native_monitor_assist")
         for req in manifest["requires"]:
             self.assertTrue(req.startswith("service:"), req)
         for inc in manifest.get("includes", []):
