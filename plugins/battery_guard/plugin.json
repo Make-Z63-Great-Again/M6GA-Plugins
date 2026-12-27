@@ -8,6 +8,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
+  "optimize": "z",
   "entry": "src/module.c",
   "sources": [
     "src/battery_guard_policy.c"
@@ -43,7 +44,7 @@
     "help_en": "Pause files when battery low."
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 12288,
+  "user_stack_bytes": 8192,
   "period_ms": 100,
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "低电量防护",
