@@ -1,5 +1,6 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 #include "af_overlay_menu.h"
 #include "af_overlay_policy.h"
 #include "af_overlay_scene.h"
@@ -19,7 +20,7 @@
 enum {
     OP_NONE = 0u,
     OP_OPEN_MENU, OP_OPEN_GATE, OP_GATE_GET, OP_MENU_REGISTER,
-    OP_MENU_EVENT, OP_GATE_SET, OP_MENU_UPDATE, OP_CLOSE_MENU, OP_CLOSE_GATE,
+    OP_MENU_EVENT, OP_GATE_SET, OP_MENU_UPDATE, OP_M3_REG, OP_CLOSE_MENU, OP_CLOSE_GATE,
     OP_OPEN_SERVICE, OP_CONFIGURE, OP_TEXT_HANS, OP_TEXT_HANT,
     OP_QUERY, OP_NEXT_EVENT, OP_SELECT,
     /* Optional overlay pipeline: camera.af.subjects + camera.display.scene */
@@ -36,6 +37,7 @@ static uint64_t service_binding, menu_binding, gate_binding;
 static uint64_t subjects_binding, scene_binding;
 static uint64_t menu_at, retry_opt_at, next_poll_at, next_observe_at, status_at, observed_at;
 static uint32_t menu_handle, gate_val, requested_on, selected_mirror, stopping, rollback_pending;
+static uint32_t m3_reg_mask, m3_active, m3_handles[2];
 static uint64_t rollback_at;
 static uint32_t subjects_tried, subjects_refused;
 static uint32_t scene_tried, scene_able, scene_refused, scene_max_cmds, scene_drawn, view_live;
@@ -366,6 +368,17 @@ static void handle_menu_reply(const FxServiceModule *api, const FxServiceReply *
     case OP_MENU_REGISTER:
         if (r->result != FX_OK || !r->value[0] || r->value[0] > UINT32_MAX) break;
         menu_handle = (uint32_t)r->value[0];
+        m3_reg_mask = 0u;
+        menu_at = api->time_ms;
+        return;
+    case OP_M3_REG:
+        if (r->result == FX_OK && m3_active < 2u) {
+            m3_handles[m3_active] = (uint32_t)r->value[0];
+            m3_reg_mask |= 1u << m3_active;
+        } else {
+            m3_reg_mask = 3u;
+        }
+        menu_at = api->time_ms;
         return;
     case OP_MENU_EVENT:
         if (r->result == FX_BUSY) return;
@@ -726,7 +739,33 @@ static void submit_next(const FxServiceModule *api)
     if (now >= menu_at && !need_view && !need_look &&
         (now < next_poll_at || !selected_mirror || now - menu_at >= AF_POLL_MS)) {
         if (menu_handle) {
-            if (fx_sdk_z63_menu2_event(&client, api, menu_binding, menu_handle) == FX_OK)
+            if (m3_reg_mask != 3u) {
+                uint32_t idx = (m3_reg_mask & 1u) ? 1u : 0u;
+                FxZ63Menu3Insert ins;
+                for (uint32_t b = 0u; b < (uint32_t)sizeof(ins); ++b) ((uint8_t *)&ins)[b] = 0u;
+                ins.size = (uint32_t)sizeof(ins);
+                ins.version = FX_Z63_MENU3_VERSION;
+                ins.group = 2u;
+                ins.page_id = idx ? 0x016Au : 0x0092u;
+                ins.position = FX_Z63_M3_POS_APPEND;
+                ins.control = 1u; /* TOGGLE */
+                ins.order = 40;
+                ins.value = gate_val ? 1u : 0u;
+                af_m2_copy_id(ins.id, idx ? "af_ovl.p16a" : "af_ovl.p92");
+                af_m2_copy_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"单点主体叠加");
+                af_m2_copy_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, u"AF subject box");
+                af_m2_copy_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"单点对焦时显示主体识别框。");
+                af_m2_copy_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Show AF subject boxes.");
+                ins.cond[0].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
+                ins.cond[0].target = AF_FEATURE_ID;
+                m3_active = idx;
+                if (fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                    FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW), 0u,
+                                    &ins, (uint32_t)sizeof(ins)) == FX_OK)
+                    op = OP_M3_REG;
+                else
+                    m3_reg_mask = 3u;
+            } else if (fx_sdk_z63_menu2_event(&client, api, menu_binding, menu_handle) == FX_OK)
                 op = OP_MENU_EVENT;
         } else if (menu_binding || gate_binding) {
             const uint64_t binding = menu_binding ? menu_binding : gate_binding;

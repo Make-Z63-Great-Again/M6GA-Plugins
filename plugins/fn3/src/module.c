@@ -2,6 +2,7 @@
  * deliver the chord. The plugin owns configuration and assignment policy. */
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 #include "fn3_policy.h"
 
 enum { FN3_OFF = 0, FN3_ON = 1, FN3_ERR_WRITE = -3 };
@@ -19,6 +20,7 @@ typedef struct {
     uint32_t route_verified, request_sequence, request_kind;
     uint32_t menu_open, gate_open, gate_handle, gate_code, gate_on, gate_refresh;
     uint32_t native_handle[3], native_blocked[3], native_status_seen[3];
+    uint32_t m3_shortcut_h, m3_shortcut_done;
     uint32_t menu_idx, menu_want_status;
     uint64_t next_menu_ms, next_menu_retry_ms;
     uint32_t picker;
@@ -465,6 +467,23 @@ static int main_step(const FxServiceModule *api)
                 } else {
                     g.next_menu_retry_ms = api->time_ms + 5000u;
                 }
+            } else if (!g.m3_shortcut_done) {
+                static FxZ63Menu3Shortcut sc;
+                fn3_menu_zero(&sc, (uint32_t)sizeof(sc));
+                sc.size = (uint32_t)sizeof(sc);
+                sc.version = FX_Z63_MENU3_VERSION;
+                sc.context = FX_Z63_M3_CTX_ANY;
+                sc.key_role = FX_Z63_M3_KEY_FN3;
+                sc.target_kind = FX_Z63_M3_TARGET_EVENT_ONLY;
+                sc.cond[0].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
+                sc.cond[0].target = g.gate_code;
+                CO_CALL(g.main_line,
+                        fx_sdk_platform(&g.client, api, FX_BIND_CALL, g.menu_binding,
+                                        FX_Z63_M3_CMD(FX_Z63_MENU3_KEY_SHORTCUT), 0u,
+                                        &sc, (uint32_t)sizeof(sc)));
+                if (g.reply.result == FX_OK && g.reply.value[0])
+                    g.m3_shortcut_h = (uint32_t)g.reply.value[0];
+                g.m3_shortcut_done = 1u;
             } else {
                 for (g.menu_idx = 0u; g.menu_idx < 3u; ++g.menu_idx) {
                     if (g.native_blocked[g.menu_idx]) continue;

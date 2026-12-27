@@ -146,8 +146,15 @@ static void stop(void) {
 }
 
 static int shows(const char *id, uint32_t value, uint32_t visible, uint32_t enabled) {
-    FxZ63Menu2Row *row = fake_menu_row(&menu, fake_menu_handle(&menu, id));
-    return row && row->value == value && row->visible == visible && row->enabled == enabled;
+    uint32_t h = fake_menu_handle(&menu, id);
+    FxZ63Menu2Row *row = fake_menu_row(&menu, h);
+    if (!row) return 0;
+    if (menu.is_m3[h - FAKE_MENU_HANDLE]) {
+        uint32_t eff_vis = gate_on ? 1u : 0u;
+        uint32_t eff_en = (flags & FX_Z63_PHOTO_ENHANCE_FLAG_BUSY) ? 0u : 1u;
+        return row->value == value && eff_vis == visible && eff_en == enabled;
+    }
+    return row->value == value && row->visible == visible && row->enabled == enabled;
 }
 
 int main(void) {

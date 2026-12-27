@@ -65,7 +65,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "已迁至延时视频 2/0x0B0（0x800200B0）；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
+        "note_zh": "已通过 z63.menu v3 INSERT_ROW + COND_FEATURE_GATE_ON 挂载至延时视频 2/0x0B0；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
       },
       {
         "place": "native_page:2:0x009f",
@@ -74,7 +74,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "已迁至间隔拍摄 2/0x09F（0x8002009F）；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
+        "note_zh": "已通过 z63.menu v3 INSERT_ROW + COND_FEATURE_GATE_ON 挂载至间隔拍摄 2/0x09F；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
       }
     ]
   }

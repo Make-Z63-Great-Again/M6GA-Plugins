@@ -21,7 +21,7 @@
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：5 档视频方向选择已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_VIDEO_EXTRA`（原厂视频菜单 `0x10A`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：5 档视频方向选择已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_VIDEO_EXTRA`（原厂视频菜单 `0x10A`）；`cat_*` 仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件仅提供基础旋转记录，无独立 5 档视频方向强制覆盖菜单，挂于视频菜单扩展页 `0x10A` 为最接近位置。待配合新 Port 真机回归验收。
 
 1. 将 `vorient.wlm` 放入 `<启动盘>:\FENESTRA\PLUGINS\`（自动适配 CFexpress `A:` 与 SD `B:`）。
 2. 开机后进入原厂视频菜单 `0x10A`（`FXH_PLACE_NATIVE_VIDEO_EXTRA`）› **视频方向数据**：

@@ -16,7 +16,7 @@
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：手持辅助选项已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：手持辅助选项已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；`cat_*` 仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件无手持防抖/取景辅助叠加菜单，挂于监看辅助页 `0x193` 为最接近原生操作习惯的位置。待配合新 Port 真机回归验收。
 
 - 插件放置：`FENESTRA/PLUGINS/guide.wlm`
 - 菜单位置：原厂监看菜单 `0x193`（`FXH_PLACE_NATIVE_MONITOR_ASSIST`）› **手持辅助**

@@ -17,6 +17,8 @@ Nikon Z6III C2.01 黑电平快慢稳定序列与静态照片黑电平（Stills b
 
 ## 功能与使用
 
+> **菜单职责边界（`AGENTS.md` §0）**：扩展功能菜单（`cat_photo`）仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件不向用户暴露静态照片黑电平稳定包选项，挂于照片拍摄菜单相关原厂槽位（若 Port 提供）或仅通过总开关控制。
+
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/blklvl.wlm`。独立构建仍生成 `blacklevel.wlm`。
 - 默认状态：关闭（`switch.default=false`），关闭时不向传感器发送快/慢稳定包。
 - 菜单位置：槽位 12（`FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`，Port `0f138134` 中标为 `FX_Z63_MENU_PLACE_RETIRED_12` 并在原厂监看菜单 `2/0x193` 兼容投影 `静态照片黑电平`）；遵守 `AGENTS.md` §0，不再挂入扩展功能「视频」分类页。

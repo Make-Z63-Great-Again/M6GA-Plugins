@@ -6,12 +6,15 @@
 
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 
 #include <string.h>
 
 #define FAKE_MENU_BINDING UINT64_C(0x5678)
 #define FAKE_MENU_ROWS 16u
 #define FAKE_MENU_HANDLE 0x30u
+#define FAKE_M3_MAX 16u
+#define FAKE_M3_HANDLE 0x80u
 
 typedef struct {
     FxZ63Menu2Row row[FAKE_MENU_ROWS];
@@ -20,6 +23,13 @@ typedef struct {
     const char *refuse_id;      /* this row is never accepted */
     uint32_t refused;
     uint32_t press_handle, press_kind, press_value, press_ready;
+    uint32_t m3_count, m3_live, m3_bad, m3_inserts, m3_badges, m3_mutexes, m3_subpages;
+    uint8_t m3_used[FAKE_M3_MAX];
+    uint32_t m3_op[FAKE_M3_MAX];
+    uint32_t m3_key[FAKE_M3_MAX];
+    FxZ63Menu3Insert m3_last_insert;
+    FxZ63Menu3Badge m3_last_badge;
+    FxZ63Menu3Mutex m3_last_mutex;
 } FakeMenu;
 
 static inline FxZ63Menu2Row *fake_menu_row(FakeMenu *menu, uint32_t handle) {
@@ -70,7 +80,63 @@ static inline int fake_menu_texts_fit(const FxZ63Menu2Row *row) {
 /* Answer one FX_BIND_CALL on the menu binding. */
 static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *request,
                                   FxServiceReply *reply) {
-    uint32_t op = (uint32_t)request->arg[2] - FX_Z63_MENU2_VERSION * 256u;
+    uint32_t cmd = (uint32_t)request->arg[2];
+    if ((cmd >> 8) == FX_Z63_MENU3_VERSION) {
+        uint32_t mop = cmd & 0xffu;
+        reply->result = (uint32_t)FX_ARGUMENT;
+        if (mop == FX_Z63_MENU3_UNREGISTER && request->bytes == 4u) {
+            uint32_t h = 0u;
+            memcpy(&h, request->data, 4u);
+            if (h >= FAKE_M3_HANDLE && h - FAKE_M3_HANDLE < menu->m3_count &&
+                menu->m3_used[h - FAKE_M3_HANDLE]) {
+                menu->m3_used[h - FAKE_M3_HANDLE] = 0u;
+                --menu->m3_live;
+                reply->result = (uint32_t)FX_OK;
+            }
+            return;
+        }
+        if (mop == FX_Z63_MENU3_POLL_EVENT) {
+            reply->result = (uint32_t)FX_EMPTY;
+            return;
+        }
+        if (menu->m3_count < FAKE_M3_MAX) {
+            uint32_t dedup_key = 0u;
+            if (mop == FX_Z63_MENU3_INSERT_ROW && request->bytes == sizeof(FxZ63Menu3Insert)) {
+                memcpy(&menu->m3_last_insert, request->data, sizeof(FxZ63Menu3Insert));
+                ++menu->m3_inserts;
+            } else if (mop == FX_Z63_MENU3_BADGE_BIND && request->bytes == sizeof(FxZ63Menu3Badge)) {
+                memcpy(&menu->m3_last_badge, request->data, sizeof(FxZ63Menu3Badge));
+                dedup_key = (menu->m3_last_badge.page_id << 16) ^ menu->m3_last_badge.row_id;
+                ++menu->m3_badges;
+                for (uint32_t i = 0u; i < menu->m3_count; ++i) {
+                    if (menu->m3_used[i] && menu->m3_op[i] == mop && menu->m3_key[i] == dedup_key) {
+                        reply->value[0] = FAKE_M3_HANDLE + i;
+                        reply->result = (uint32_t)FX_OK;
+                        return;
+                    }
+                }
+            } else if (mop == FX_Z63_MENU3_MUTEX_OPTION && request->bytes == sizeof(FxZ63Menu3Mutex)) {
+                memcpy(&menu->m3_last_mutex, request->data, sizeof(FxZ63Menu3Mutex));
+                ++menu->m3_mutexes;
+            } else if (mop == FX_Z63_MENU3_ATTACH_SUBPAGE && request->bytes == sizeof(FxZ63Menu3Subpage)) {
+                ++menu->m3_subpages;
+            } else if (mop != FX_Z63_MENU3_ROW_STATE && mop != FX_Z63_MENU3_OVERRIDE_TEXT &&
+                       mop != FX_Z63_MENU3_KEY_SHORTCUT && mop != FX_Z63_MENU3_VALUE_SLIDER &&
+                       mop != FX_Z63_MENU3_PAGE_HOOK && mop != FX_Z63_MENU3_IMENU_BIND &&
+                       mop != FX_Z63_MENU3_LIST_EXTEND) {
+                ++menu->m3_bad;
+                return;
+            }
+            menu->m3_used[menu->m3_count] = 1u;
+            menu->m3_op[menu->m3_count] = mop;
+            menu->m3_key[menu->m3_count] = dedup_key;
+            reply->value[0] = FAKE_M3_HANDLE + menu->m3_count++;
+            ++menu->m3_live;
+            reply->result = (uint32_t)FX_OK;
+        }
+        return;
+    }
+    uint32_t op = cmd - FX_Z63_MENU2_VERSION * 256u;
     uint32_t handle = 0u;
     reply->result = (uint32_t)FX_ARGUMENT;
     if (request->bytes >= sizeof(handle))

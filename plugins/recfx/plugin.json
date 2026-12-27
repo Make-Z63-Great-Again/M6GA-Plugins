@@ -40,7 +40,7 @@
   "optimize": "z",
   "menu": {
     "id": "recfx.menu",
-    "place": "native_page:2:0x010a",
+    "place": "native_page:2:0x016d",
     "order": 100,
     "title_zh": "录音处理",
     "title_en": "Recorded sound",
@@ -62,13 +62,21 @@
     },
     "native_menus": [
       {
-        "place": "native_page:2:0x010a",
-        "path_zh": "视频拍摄菜单 › 录音处理",
-        "path_en": "Video Recording Menu > Recording FX",
+        "place": "native_page:2:0x016d",
+        "path_zh": "视频拍摄菜单 › 音频输入选择 › 录音处理",
+        "path_en": "Video Recording Menu > Audio Input > Recorded Sound",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "subpage",
-        "note_zh": "已从相机声音 2/0x2EF 迁至视频根页 2/0x10A（0x8002010A）；需 Port c0d4b873/08d0367a 支持"
+        "note_zh": "已通过 z63.menu v3 INSERT_ROW 从视频根页 2/0x10A 迁至音频输入 2/0x16D 与音频灵敏度 2/0x16E"
+      },
+      {
+        "place": "native_page:2:0x016e",
+        "path_zh": "视频拍摄菜单 › 音频灵敏度 › 录音处理",
+        "path_en": "Video Recording Menu > Audio Sensitivity > Recorded Sound",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage"
       }
     ]
   }

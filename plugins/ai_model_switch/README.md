@@ -16,6 +16,11 @@ Nikon Z6III（C2.01）IPU 主体识别模型切换插件，默认关闭。插件
 
 ## 功能与使用
 
+- 菜单位置（`z63.menu` v3）：
+  - `设定 › 扩展功能 › 对焦与模型 › AI 模型切换`：仅 ON/OFF 总开关（`ai_model.gate`）
+  - `照片拍摄菜单 › AF 主体侦测选项 (2:0x0092) › AI 识别模型`：`INSERT_ROW` + `PAGE_HOOK`（配合 Port `ai_model_bridge.c`）
+  - `视频拍摄菜单 › AF 主体侦测选项 (2:0x016A) › AI 识别模型`：`INSERT_ROW`
+  - `拍摄主体快速选择 (2:0x0266) › AI 识别模型`：`INSERT_ROW`
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/aimodels.wlm`。独立构建仍生成 `ai_model_switch.wlm`。
 - 功能说明：
   - 支持人物 / 动物 / 鸟类 / 车辆 / 飞机（槽位 `754`）的版本切换与恢复原厂（鸟类支持 `V2` / `V3` / `V3_CAL` / `V4` 循环）。

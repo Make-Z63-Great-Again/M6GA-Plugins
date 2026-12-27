@@ -11,6 +11,7 @@
  * file the amount is 0 and the camera meters as its own menu says.
  */
 #include "fxhost.h"
+#include "fenestra_z63_menu3.h"
 #include "port_highlight_metering.h"
 
 enum { STEP = 2, FURTHEST = 12 };             /* sixths of an EV */
@@ -82,6 +83,82 @@ static void show(int32_t extra, int ok, int saved)
     }
 }
 
+static uint64_t m3_port;
+static uint32_t m3_h[2]; /* 0: photo metering 2:0x007D, 1: video metering 2:0x0164 */
+static int m3_tried;
+
+static void m3_zero(void *p, uint32_t n) { for (uint32_t i = 0u; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
+static void m3_cstr(char *dst, uint32_t cap, const char *src) {
+    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0;
+}
+static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0u;
+}
+static void m3_sync(int32_t extra) {
+    if (!m3_port && !m3_tried) {
+        m3_tried = 1;
+        if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) m3_port = 0u;
+    }
+    if (!m3_port || fxh_stopping()) return;
+    static const uint32_t k_pages[2] = {0x007Du, 0x0164u};
+    static const char *const k_ids[2] = {"hlrange.ev", "hlrange.ev.vid"};
+    const FxServiceReply *r = 0;
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        if (!m3_h[i]) {
+            FxZ63Menu3Slider sl;
+            m3_zero(&sl, (uint32_t)sizeof sl);
+            sl.size = (uint32_t)sizeof sl;
+            sl.version = FX_Z63_MENU3_VERSION;
+            sl.group = 2u;
+            sl.page_id = k_pages[i];
+            sl.position = FX_Z63_M3_POS_APPEND;
+            sl.order = 40;
+            sl.min_val = -FURTHEST;
+            sl.max_val = FURTHEST;
+            sl.step = STEP;
+            sl.value = extra;
+            m3_cstr(sl.id, FX_Z63_MENU3_ID_BYTES, k_ids[i]);
+            m3_u16(sl.unit, FX_Z63_MENU3_UNIT_UTF16, u"1/6EV");
+            m3_u16(sl.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"高光测光扩展");
+            m3_u16(sl.title_en, FX_Z63_MENU3_TITLE_UTF16, u"Highlight EV");
+            if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_VALUE_SLIDER),
+                         &sl, (uint32_t)sizeof sl, &r) == FX_OK && r) {
+                uint32_t h = 0u;
+                for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
+                m3_h[i] = h ? h : 1u;
+            }
+        } else {
+            FxZ63Menu3SetValue sv = {m3_h[i], extra};
+            (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), &sv, (uint32_t)sizeof sv, 0);
+        }
+    }
+}
+static int m3_poll(int32_t *extra_out) {
+    if (!m3_port || (!m3_h[0] && !m3_h[1])) return 0;
+    const FxServiceReply *r = 0;
+    if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0, 0u, &r) != FX_OK ||
+        !r || r->bytes != sizeof(FxZ63Menu3Event)) return 0;
+    FxZ63Menu3Event ev;
+    for (uint32_t i = 0u; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = r->data[i];
+    if (ev.kind != FX_Z63_M3_EV_SLIDER_CHANGE) return 0;
+    int32_t v = (int32_t)ev.value;
+    if (v < -FURTHEST) v = -FURTHEST;
+    if (v > FURTHEST) v = FURTHEST;
+    v = (v / STEP) * STEP;
+    *extra_out = v;
+    return 1;
+}
+static void m3_close(void) {
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        if (m3_port && m3_h[i]) {
+            uint32_t h = m3_h[i];
+            (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), &h, 4u, 0);
+            m3_h[i] = 0u;
+        }
+    }
+    m3_port = 0u; m3_tried = 0;
+}
+
 static void body(void)
 {
     if (!fxh_wait_ui(180000u)) return;
@@ -97,11 +174,14 @@ static void body(void)
     fxh_log_save();
     show(extra, ok, saved);
     (void)fxh_rows_show();
+    m3_sync(extra);
     uint32_t seen[ROWS], looked = fxh_ms();
     for (uint32_t r = 0; r < ROWS; ++r) seen[r] = fxh_presses(r);
     while (!fxh_stopping()) {
         fxh_sleep(200u);
         const int32_t was = extra;
+        int32_t sl_v = extra;
+        if (m3_poll(&sl_v)) extra = sl_v;
         for (uint32_t r = ROW_LESS; r <= ROW_ZERO; ++r)
             for (const uint32_t p = fxh_presses(r); seen[r] != p; ++seen[r]) {
                 if (r == ROW_ZERO) extra = 0;
@@ -112,6 +192,7 @@ static void body(void)
             ok = port && set(extra);
             if (ok) saved = save(extra);
             else extra = was;
+            m3_sync(extra);
             show(extra, ok, saved);
         } else if (ok && fxh_ms() - looked >= 1000u) {
             const HighlightStatus old = now;
@@ -120,6 +201,7 @@ static void body(void)
                 old.photo != now.photo || old.video != now.video || !old.updates != !now.updates)) show(extra, ok, saved);
         }
     }
+    m3_close();
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
@@ -139,10 +221,11 @@ int fenestra_module_entry(const FxModuleServices *base)
         "Highlight metering status."
     };
     static const FxhConfig c = {.id = "hlrange", .body = body, .rows = ROWS, .status_rows = 1u << ROW_EXTRA | 1u << ROW_STATE,
-                                .place = FXH_PLACE_NATIVE_PAGE(2u, 0x07Du), .title = "高光测光扩展", .title_en = "Highlight metering",
+                                .place = 0u, .title = "高光测光扩展", .title_en = "Highlight metering",
         .help_zh = "微调高光重点测光的曝光保护范围。", .help_en = "Tune highlight metering EV.",
         .gate_place = FXH_PLACE_PHOTO,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+        .no_menu2_page = 1u,
     };
     return fxh_entry(base, &c);
 }

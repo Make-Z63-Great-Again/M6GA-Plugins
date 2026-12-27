@@ -11,6 +11,7 @@
  * A:\FENESTRA\RECFX.LOG describes the last recordings and optional capture-filter state.
  */
 #include "fxhost.h"
+#include "fenestra_z63_menu3.h"
 #include "port_record_sound.h"
 #include "port_audio_capture_filter.h"
 
@@ -213,6 +214,55 @@ static void write_log(void)
     (void)fxh_save("RECFX.LOG", b, (uint32_t)(o - b));
 }
 
+static uint64_t m3_port;
+static uint32_t m3_h[2]; /* 0: audio input 2:0x016D, 1: audio sensitivity 2:0x016E */
+
+static void m3_zero(void *p, uint32_t n) { for (uint32_t i = 0u; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
+static void m3_cstr(char *dst, uint32_t cap, const char *src) {
+    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0;
+}
+static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0u;
+}
+static void m3_open_rows(void) {
+    if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
+    static const uint32_t k_pages[2] = {0x016Du, 0x016Eu};
+    static const char *const k_ids[2] = {"recfx.in", "recfx.sens"};
+    const FxServiceReply *r = 0;
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        FxZ63Menu3Insert ins;
+        m3_zero(&ins, (uint32_t)sizeof ins);
+        ins.size = (uint32_t)sizeof ins;
+        ins.version = FX_Z63_MENU3_VERSION;
+        ins.group = 2u;
+        ins.page_id = k_pages[i];
+        ins.position = FX_Z63_M3_POS_APPEND;
+        ins.control = 5u; /* SUBPAGE -> recfx OWN_PAGE */
+        ins.order = 50;
+        m3_cstr(ins.id, FX_Z63_MENU3_ID_BYTES, k_ids[i]);
+        m3_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"录音处理");
+        m3_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, u"Recorded sound");
+        m3_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"调整录音通道、降噪滤波与增益。");
+        m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Audio channel, filter & gain.");
+        if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW),
+                     &ins, (uint32_t)sizeof ins, &r) == FX_OK && r) {
+            uint32_t h = 0u;
+            for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
+            m3_h[i] = h;
+        }
+    }
+}
+static void m3_close_rows(void) {
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        if (m3_port && m3_h[i]) {
+            uint32_t h = m3_h[i];
+            (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), &h, 4u, 0);
+            m3_h[i] = 0u;
+        }
+    }
+    m3_port = 0u;
+}
+
 static void body(void)
 {
     if (!fxh_wait_ui(180000u)) return;
@@ -222,6 +272,7 @@ static void body(void)
     write_log();
     show();
     (void)fxh_rows_show();
+    m3_open_rows();
     uint32_t presses[ITEMS], logged = now.takes;
     for (uint32_t i = 0; i < ITEMS; ++i) presses[i] = fxh_presses(i);
     while (!fxh_stopping()) {
@@ -272,6 +323,7 @@ static void body(void)
         }
         if (dirty) show();
     }
+    m3_close_rows();
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
@@ -290,11 +342,12 @@ int fenestra_module_entry(const FxModuleServices *base)
         "Notch out camera noise floor.",
         "Recording FX status."
     };
-    static const FxhConfig c = {.id = "recfx", .body = body, .rows = 5u, .status_rows = 1u << 4, .place = FXH_PLACE_NATIVE_PAGE(2u, 0x10Au),
+    static const FxhConfig c = {.id = "recfx", .body = body, .rows = 5u, .status_rows = 1u << 4, .place = 0u,
                                 .title = "录音处理", .title_en = "Recorded sound",
         .help_zh = "调整录音通道、降噪滤波与增益。", .help_en = "Audio channel, filter & gain.",
         .gate_place = FXH_PLACE_VIDEO,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
+        .no_menu2_page = 1u,
     };
     return fxh_entry(base, &c);
 }

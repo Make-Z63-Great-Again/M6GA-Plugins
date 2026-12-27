@@ -61,12 +61,12 @@
     "native_menus": [
       {
         "place": "native_video_tone",
-        "path_zh": "视频拍摄菜单 › 色调模式 › N-Log 降噪档位",
-        "path_en": "Video Recording Menu > Tone Mode > N-Log NR Level",
+        "path_zh": "视频拍摄菜单 › 色调模式 › N-Log › N-Log 降噪档位",
+        "path_en": "Video Recording Menu > Tone Mode > N-Log > N-Log NR Level",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "nlog_nr.level 四档（关闭/低/标准/高），仅 N-Log 激活时可用，对接 Port 0f138134"
+        "note_zh": "通过 z63.menu v3 INSERT_ROW + COND_PARENT_ROW_EQ(0x30FC|0x30FF) 挂载到 N-Log 右键子页内，与 LUT 设置并存，不再在 0x117 根目录漂浮独立行"
       }
     ]
   }

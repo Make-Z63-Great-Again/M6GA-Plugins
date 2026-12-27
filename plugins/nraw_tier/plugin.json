@@ -33,12 +33,12 @@
     "group": "video"
   },
   "menu": {
-    "id": "nraw.tier",
-    "place": "native_video_nraw",
+    "id": "nraw.tier.v3",
+    "place": "native_video_file",
     "order": 20,
-    "title_zh": "N-RAW 画质",
-    "title_en": "N-RAW quality",
-    "help_zh": "选择 N-RAW 压缩档位，平衡画质与容量。",
+    "title_zh": "N-RAW 档位",
+    "title_en": "N-RAW tier",
+    "help_zh": "在 N-RAW 下选择压缩档位。",
     "help_en": "Pick N-RAW quality tier."
   },
   "always_keep": true,
@@ -61,12 +61,13 @@
     },
     "native_menus": [
       {
-        "place": "native_video_nraw",
-        "path_zh": "视频拍摄菜单 › N-RAW 档位",
-        "path_en": "Video Recording Menu > N-RAW Quality Tier",
+        "place": "native_video_file",
+        "path_zh": "视频拍摄菜单 › 视频文件类型 › N-RAW › N-RAW 档位",
+        "path_en": "Video Recording Menu > Video File Type > N-RAW > N-RAW Quality Tier",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage"
+        "control": "subpage",
+        "note_zh": "使用 z63.menu v3 条件插入到 0x116 N-RAW 子页 (0x117) 并在 N-RAW 行显示档位徽章，不再于视频拍摄菜单根目录另起入口"
       }
     ]
   }

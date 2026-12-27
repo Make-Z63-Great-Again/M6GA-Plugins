@@ -17,7 +17,7 @@
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：构图辅助子页与选择项已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：构图辅助子页与选择项已迁出扩展功能菜单，声明于 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`（原厂监看菜单 `0x193`）；`cat_*` 仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件不存在构图辅助叠加菜单，挂于监看辅助页 `0x193` 为最接近原生操作习惯的位置。待配合新 Port 真机回归验收。
 
 - 插件放置：`FENESTRA/PLUGINS/compose.wlm`
 - 菜单位置：原厂监看菜单 `0x193`（`FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`）› **构图辅助**（`native_monitor_assist`，`order: 25`）

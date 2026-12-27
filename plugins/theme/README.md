@@ -24,7 +24,7 @@
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：显示风格与中文字体选择已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_SETUP`（原厂 Setup 菜单 `FX_PORT_SETUP_ID`）；待配合新 Port 真机回归验收。
+> **菜单职责边界（`AGENTS.md` §0）**：显示风格与中文字体选择已迁出扩展功能菜单，声明于 `FXH_PLACE_NATIVE_SETUP`（原厂 Setup 菜单 `FX_PORT_SETUP_ID`）；`cat_*` 仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件无界面主题与自定义字体选项，挂于 Setup 菜单为最接近位置。待配合新 Port 真机回归验收。
 
 - 插件放置：`FENESTRA/PLUGINS/theme.wlm`
 - 资源文件：

@@ -63,11 +63,20 @@
       {
         "place": "native_page:2:0x007d",
         "path_zh": "照片拍摄菜单 › 测光 › 高光测光扩展",
-        "path_en": "Photo Shooting Menu > Metering > Highlight Range",
+        "path_en": "Photo Shooting Menu > Metering > Highlight EV",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage",
-        "note_zh": "已从图像区域 2/0x02B 迁至照片测光 2/0x07D（0x8002007D）；视频测光为 2/0x164，0x1B1 为单行编辑器未验证可追加"
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 VALUE_SLIDER（-12..+12, step=2, 1/6EV）直接内嵌于照片测光 2/0x07D"
+      },
+      {
+        "place": "native_page:2:0x0164",
+        "path_zh": "视频拍摄菜单 › 测光 › 高光测光扩展",
+        "path_en": "Video Recording Menu > Metering > Highlight EV",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 VALUE_SLIDER 同步内嵌于视频测光 2/0x164"
       }
     ]
   }

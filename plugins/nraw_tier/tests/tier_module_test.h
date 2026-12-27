@@ -97,11 +97,18 @@ static void init_api(void) {
 }
 
 static void check_page(const char *parent, uint32_t place, const char *const ids[5]) {
-    FxZ63Menu2Row *row = fake_menu_row(&menu, fake_menu_handle(&menu, parent));
-    CHECK(menu.live_count == 7u);
-    CHECK(row && row->place == place && row->control == FX_Z63_MENU2_CONTROL_SUBPAGE);
+    (void)parent; (void)place;
+    CHECK(menu.live_count == 6u);
+    CHECK(fake_menu_handle(&menu, "nraw.tier") == 0u);
+    CHECK(fake_menu_handle(&menu, "nrawtier.gate") != 0u);
+    CHECK(menu.m3_inserts == 1u && menu.m3_badges >= 2u && menu.m3_bad == 0u);
+    CHECK(menu.m3_last_insert.group == 2u &&
+          menu.m3_last_insert.page_id == FX_Z63_M3_PAGE_VIDEO_TONE &&
+          menu.m3_last_insert.cond[0].kind == FX_Z63_M3_COND_PARENT_ROW_EQ &&
+          menu.m3_last_insert.cond[0].value == FX_Z63_M3_ROW_NRAW_A &&
+          menu.m3_last_insert.cond[1].value == FX_Z63_M3_ROW_NRAW_B);
     for (uint32_t i = 0u; i < 5u; ++i) {
-        row = fake_menu_row(&menu, fake_menu_handle(&menu, ids[i]));
+        FxZ63Menu2Row *row = fake_menu_row(&menu, fake_menu_handle(&menu, ids[i]));
         CHECK(row && row->place == FX_Z63_MENU_PLACE_OWN_PAGE &&
               row->control == FX_Z63_MENU2_CONTROL_RADIO && row->option_count == 3u &&
               row->visible == 1u && row->enabled == 1u);
@@ -115,7 +122,7 @@ static void check_stop(const char *service, uint32_t version) {
     run(service, version, 1u);
     api.event = 0u;
     run(service, version, 40u);
-    CHECK(menu.live_count == 0u);
+    CHECK(menu.live_count == 0u && menu.m3_live == 0u);
     CHECK(menu_closes == 1u && service_closes == 1u && clear_after_close == 0u);
     CHECK(menu.bad_requests == 0u);
     sequence = exchange.request.sequence;

@@ -1,5 +1,6 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 #include "vcl_log_curves.h"
 #include "vcl_log_interlock.h"
 #include "vcl_lut3d.h"
@@ -164,6 +165,7 @@ enum {
     VCL_MENU_LIST_UPLOAD,
     VCL_MENU_UPDATE_SUB,
     VCL_MENU_EVENT_SUB,
+    VCL_MENU_M3_OP,
 };
 
 typedef struct {
@@ -321,6 +323,11 @@ typedef struct {
     uint32_t menu_sub_poll_idx;
     uint32_t menu_file_list_dirty;
     uint32_t menu_file_list_offset;
+    uint32_t m3_reg_mask;
+    uint32_t m3_active;
+    uint32_t m3_disabled;
+    uint32_t m3_handles[5];
+    uint64_t m3_retry_at;
     uint32_t diag_step;
     int32_t diag_err;
     uint32_t diag_err_step;
@@ -2383,6 +2390,18 @@ static void handle_menu_reply(const FxServiceModule *api,
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
         break;
+    case VCL_MENU_M3_OP:
+        if (result == FX_OK && vcl.m3_active < 5u) {
+            vcl.m3_handles[vcl.m3_active] = (uint32_t)reply->value[0];
+            vcl.m3_reg_mask |= 1u << vcl.m3_active;
+        } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
+            vcl.m3_disabled = 1u;
+        } else {
+            vcl.m3_retry_at = api->time_ms + 2000u;
+        }
+        vcl.menu_phase = VCL_MENU_IDLE;
+        vcl.step = VCL_STEP_IDLE;
+        break;
     default:
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
@@ -2511,6 +2530,64 @@ static void run_menu_tail(const FxServiceModule *api)
         return;
     }
     vcl.menu_setup_done = 1u;
+    if (!vcl.m3_disabled && vcl.m3_reg_mask != 0x1fu && vcl.menu_sub_handles[0] &&
+        api->time_ms >= vcl.m3_retry_at) {
+        static const uint32_t k_opt[2] = {FX_Z63_M3_TONE_HV_SLOG3, FX_Z63_M3_TONE_HV_LOG3G10};
+        static const char *const k_id[2] = {"videocol.slog3", "videocol.log3g10"};
+        static const char *const k_bg[2] = {"SLG3", "3G10"};
+        static const uint16_t *const k_nm[2] = {u"S-Log3", u"Log3G10"};
+        static const uint32_t k_att[3] = {FX_Z63_M3_ROW_H265_NLOG, FX_Z63_M3_TONE_HV_SLOG3, FX_Z63_M3_TONE_HV_LOG3G10};
+        uint32_t i = 0u;
+        while (i < 5u && (vcl.m3_reg_mask & (1u << i))) ++i;
+        if (i < 2u) {
+            FxZ63Menu3Mutex mx;
+            uint8_t *p = (uint8_t *)&mx;
+            for (uint32_t b = 0u; b < sizeof(mx); ++b) p[b] = 0u;
+            mx.size = (uint32_t)sizeof(mx);
+            mx.version = FX_Z63_MENU3_VERSION;
+            mx.group = 2u;
+            mx.page_id = FX_Z63_M3_PAGE_VIDEO_TONE;
+            mx.group_key = 1u;
+            mx.option_id = k_opt[i];
+            mx.flags = FX_Z63_M3_FLAG_KEEP_GATE;
+            mx.order = (int32_t)(20u + i);
+            for (uint32_t k = 0u; k_id[i][k] && k + 1u < FX_Z63_MENU3_ID_BYTES; ++k) mx.id[k] = k_id[i][k];
+            for (uint32_t k = 0u; k_bg[i][k] && k + 1u < FX_Z63_MENU3_BADGE_BYTES; ++k) mx.badge[k] = k_bg[i][k];
+            for (uint32_t k = 0u; k_nm[i][k] && k + 1u < FX_Z63_MENU3_TITLE_UTF16; ++k)
+                mx.title_zh[k] = mx.title_en[k] = k_nm[i][k];
+            mx.cond[0].kind = FX_Z63_M3_COND_VIDEO_FILE_TYPE_EQ;
+            mx.cond[0].value = 3u; /* H.265 10-bit only per video_color_svc.c */
+            if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL, vcl.menu_binding,
+                                FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION), 0u,
+                                &mx, (uint32_t)sizeof(mx)) == FX_OK) {
+                vcl.m3_active = i;
+                vcl.menu_phase = VCL_MENU_M3_OP;
+                vcl.step = VCL_STEP_MENU_WAIT;
+                return;
+            }
+            vcl.m3_retry_at = api->time_ms + 2000u;
+        } else if (i < 5u) {
+            FxZ63Menu3Subpage sp;
+            uint8_t *p = (uint8_t *)&sp;
+            for (uint32_t b = 0u; b < sizeof(sp); ++b) p[b] = 0u;
+            sp.size = (uint32_t)sizeof(sp);
+            sp.version = FX_Z63_MENU3_VERSION;
+            sp.group = 2u;
+            sp.page_id = FX_Z63_M3_PAGE_VIDEO_TONE;
+            sp.stock_row_id = k_att[i - 2u];
+            sp.target_kind = FX_Z63_M3_TARGET_OWN_PAGE;
+            sp.target_handle = vcl.menu_sub_handles[0];
+            if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL, vcl.menu_binding,
+                                FX_Z63_M3_CMD(FX_Z63_MENU3_ATTACH_SUBPAGE), 0u,
+                                &sp, (uint32_t)sizeof(sp)) == FX_OK) {
+                vcl.m3_active = i;
+                vcl.menu_phase = VCL_MENU_M3_OP;
+                vcl.step = VCL_STEP_MENU_WAIT;
+                return;
+            }
+            vcl.m3_retry_at = api->time_ms + 2000u;
+        }
+    }
     /* A row that is not there gets its value when it is registered. */
     if (!vcl.menu_registered)
         vcl.menu_update_pending = 0u;
