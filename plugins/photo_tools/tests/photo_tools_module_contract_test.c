@@ -84,7 +84,7 @@ static void reset_module(uint32_t gate_on)
     api.exchange = &exchange;
     status_now.flags = FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
                       FX_Z63_PT_F_ORDINARY | FX_Z63_PT_F_SDR_WIRED |
-                      FX_Z63_PT_F_RAW_WIRED | FX_Z63_PT_F_SDR_COMPRESSED |
+                      FX_Z63_PT_F_RAW_WIRED | FX_Z63_PT_F_SDR_CONFIRMED |
                       FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_ROUTEB_PREIMAGE;
     status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
     status_now.tone_mode = PT_TONE_MODE_HLG;
@@ -149,7 +149,7 @@ static void respond_tools(const FxServiceRequest *request,
         memcpy(&report, request->data, sizeof(report));
         ++report_calls;
         /* Same trust boundary as the Port service. */
-        if (report.reserved ||
+        if (report.sdr_ack != ((report.flags & FX_Z63_PT_R_SDR_HEIF) ? FX_Z63_PT_F_SDR_CONFIRMED : 0u) ||
             (report.flags & ~(FX_Z63_PT_R_SDR_HEIF | FX_Z63_PT_R_RAW_UNCROPPED |
                               FX_Z63_PT_R_ROUTEB_ACTIVE | FX_Z63_PT_R_WIDE_DIRTY |
                               FX_Z63_PT_R_SDR_READY)) ||
@@ -330,6 +330,7 @@ static void respond_menu(const FxServiceRequest *request, FxServiceReply *reply)
             return;
         }
         memcpy(&item, request->data, sizeof(item));
+        if (!item.visible && !strcmp(row->id, "phototls.sdr")) row->event = 0u;
         row->value = item.value;
         row->visible = item.visible;
         if (item.options[1][0]) memcpy(row->options, item.options, sizeof(row->options));
@@ -524,6 +525,70 @@ static int option_is(const char *text)
     return !*o;
 }
 
+static void test_sdr_ack(void)
+{
+    reset_module(1u);
+    run_ms(4000u);
+    Row *row = row_of("phototls.sdr");
+    /* Simulate an event whose optimistic label has already been reset by an
+     * earlier UPDATE. The event itself does not acknowledge the row value. */
+    row->event = 1u;
+    row->event_value = 1u;
+    run_ms(3000u);
+    check(last_report_flags == (PT_REPORT_F_SDR_HEIF | PT_REPORT_F_SDR_READY) &&
+              row->value == 1u, "publish the confirmed HEIF value after the event");
+    row->event = 1u;
+    row->event_value = 0u;
+    run_ms(3000u);
+    check(!last_report_flags && !row->value, "publish the confirmed JPEG value too");
+
+    press("phototls.239", 1u);
+    report_result = FX_INTERRUPTED;
+    row->event = 1u;
+    row->event_value = 1u;
+    uint32_t before = report_calls;
+    for (unsigned i = 0u; i < 120u && report_calls == before; ++i)
+        turn(FX_EVENT_TICK, 0u);
+    report_result = FX_OK;
+    run_ms(3000u);
+    check(report_calls >= before + 2u && !(last_report_flags & PT_REPORT_F_SDR_HEIF) &&
+              !row->value && !restore_calls && last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239,
+          "a superseded HEIF report preserves the current crop");
+}
+
+static void test_sdr_busy_hide(void)
+{
+    for (unsigned gate = 0; gate < 2; ++gate) {
+        reset_module(1u);
+        status_now.tone_mode = PT_TONE_MODE_SDR;
+        run_ms(4000u);
+        Row *row = row_of("phototls.sdr");
+        sdr_update_busy = 32u;
+        if (gate) gate_state = 0u;
+        else status_now.flags &= ~FX_Z63_PT_F_SDR_CONFIRMED;
+        run_ms(1800u);
+        check(sdr_update_busy < 31u && row->visible, "SDR hide is repeatedly busy");
+        row->event = row->event_value = row->value = 1u;
+        gate_state = 1u;
+        status_now.flags |= FX_Z63_PT_F_SDR_CONFIRMED;
+        run_ms(1600u);
+        check(sdr_update_busy && row->event && !tone_calls, "no poll before hide acknowledgement");
+        sdr_update_busy = 0u;
+        run_ms(3500u);
+        check(row->visible && !row->event && !row->value && !tone_calls && !last_report_flags,
+              "restored gate or quality cannot replay a queued HEIF click");
+        press("phototls.sdr", 1u);
+        check(tone_calls == 1u && (last_report_flags & PT_REPORT_F_SDR_READY), "fresh HEIF after hide");
+    }
+    reset_module(1u);
+    status_now.flags = (status_now.flags & ~FX_Z63_PT_F_SDR_CONFIRMED) | 1024u;
+    run_ms(4000u);
+    turn(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
+    run_ms(2000u);
+    check(!shown("phototls.sdr") && shown("phototls.raw") && !tone_calls && !last_report_flags,
+          "legacy compressed bit cannot authorize the new selector");
+}
+
 static void test_sdr(void)
 {
     reset_module(1u);
@@ -550,13 +615,13 @@ static void test_sdr(void)
     run_ms(2500u);
     check(!last_report_flags && tone_calls == 3u, "a failed shot cannot rearm itself");
     press("phototls.sdr", 1u);
-    status_now.flags &= ~FX_Z63_PT_F_SDR_COMPRESSED;
+    status_now.flags &= ~FX_Z63_PT_F_SDR_CONFIRMED;
     run_ms(2500u);
     turn(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
     run_ms(2500u);
     check(!shown("phototls.sdr") && !last_report_flags && tone_calls == 4u,
           "RAW-only or an older Port withdraws HEIF and rejects direct selection");
-    status_now.flags |= FX_Z63_PT_F_SDR_COMPRESSED;
+    status_now.flags |= FX_Z63_PT_F_SDR_CONFIRMED;
     run_ms(2500u);
     check(shown("phototls.sdr") && !value_of("phototls.sdr"), "returning to compressed starts on JPEG");
     press("phototls.sdr", 1u);
@@ -594,6 +659,14 @@ static void test_sdr(void)
     const uint32_t reports = report_calls;
     run_ms(5000u);
     check(report_calls == reports, "nothing changed: no further REPORT");
+
+    status_now.flags |= FX_Z63_PT_F_RECORD_BUSY;
+    run_ms(2000u);
+    press("phototls.sdr", 0u);
+    status_now.flags &= ~FX_Z63_PT_F_RECORD_BUSY;
+    run_ms(2000u);
+    check(!last_report_flags && !value_of("phototls.sdr"),
+          "a JPEG click during recording cannot resume the previous HEIF selection");
 
     /* After a restart the row already shows JPEG while the camera is in HLG:
      * choosing JPEG again must still leave HLG. */
@@ -901,6 +974,8 @@ int main(void)
 {
     test_capability_and_default_off();
     test_rows_and_raw();
+    test_sdr_ack();
+    test_sdr_busy_hide();
     test_sdr();
     test_wide();
     test_wide_switch_with_raw();

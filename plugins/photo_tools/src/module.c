@@ -190,6 +190,7 @@ typedef struct {
     uint32_t nrow_handles[PT_NROW_COUNT];
     uint8_t nrow_vis[PT_NROW_COUNT];
     uint32_t nrow_val[PT_NROW_COUNT];
+    uint32_t sdr_hide_pending;
     uint32_t heif_note;                 /* the text HEIF has in its row now */
     uint32_t nrow_idx;
     uint32_t nrow_op_idx;
@@ -237,7 +238,7 @@ static pt_state policy_state(const PhotoStatus *status)
     pt_state state = {0};
     state.feature_allowed = (status->flags & FX_Z63_PT_F_ADMITTED) ? 1 : 0;
     const uint32_t required = FX_Z63_PT_F_SDR_WIRED | FX_Z63_PT_F_SDR_PREIMAGE |
-                              FX_Z63_PT_F_SDR_COMPRESSED;
+                              FX_Z63_PT_F_SDR_CONFIRMED;
     state.sdr_wired = (status->flags & required) == required;
     state.preimage_ok = (status->flags & FX_Z63_PT_F_PREIMAGE) ? 1 : 0;
     state.routeb_preimage_ok =
@@ -414,6 +415,7 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
         *val = photo.raw_uncropped ? 1u : 0u;
         break;
     case PT_NROW_SDR: {
+        if (photo.sdr_hide_pending) break;
         pt_state state = policy_state(&photo.status);
         *vis = pt_sdr_menu_allowed(&state) ? 1u : 0u;
         *val = photo.sdr_heif ? 1u : 0u;
@@ -547,11 +549,14 @@ static int submit_nrow_update(const FxServiceModule *api, uint32_t idx,
         sdr_options(upd.options, photo.heif_note);
     }
     photo.nrow_op_idx = idx;
-    photo.nrow_vis[idx] = (uint8_t)(vis ? 1u : 0u);
-    photo.nrow_val[idx] = val;
-    return stage_wait(api,
-        fx_sdk_z63_menu2_update(&photo.client, api, photo.menu_binding, &upd),
-        PT_PH_NROW_UPD_REPLY);
+    FxResult result = fx_sdk_z63_menu2_update(&photo.client, api, photo.menu_binding, &upd);
+    if (result == FX_OK) {
+        photo.nrow_vis[idx] = (uint8_t)upd.visible;
+        photo.nrow_val[idx] = val;
+    } else {
+        photo.nrow_val[idx] = UINT32_MAX;
+    }
+    return stage_wait(api, result, PT_PH_NROW_UPD_REPLY);
 }
 
 static int finish_nrow_reg(const FxServiceModule *api, FxServiceReply *reply)
@@ -567,10 +572,23 @@ static int finish_nrow_reg(const FxServiceModule *api, FxServiceReply *reply)
     return 0;
 }
 
+/* Only a successful hide flushes older clicks. Keep retrying it even if the
+ * gate or quality recovers before the next UPDATE. */
+static void invalidate_sdr_row(void)
+{
+    if (photo.nrow_handles[PT_NROW_SDR] &&
+        (photo.nrow_vis[PT_NROW_SDR] || photo.nrow_val[PT_NROW_SDR] == UINT32_MAX))
+        photo.sdr_hide_pending = 1u;
+    if (photo.pending_action == PT_ACTION_SDR_HEIF || photo.pending_action == PT_ACTION_SDR_JPEG)
+        photo.pending_action = 0u;
+}
+
 static int finish_nrow_upd(const FxServiceModule *api, const FxServiceReply *reply)
 {
     uint32_t idx = photo.nrow_op_idx;
     FxResult result = (FxResult)reply->result;
+    if (idx == PT_NROW_SDR && (result == FX_STALE || (result == FX_OK && !photo.nrow_vis[idx])))
+        photo.sdr_hide_pending = 0u;
     if (result == FX_STALE && idx < PT_NROW_COUNT) {
         photo.nrow_handles[idx] = 0u;
     } else if (result != FX_OK && idx < PT_NROW_COUNT) {
@@ -617,9 +635,14 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
         break;
     }
     if (act) {
-        /* The Port already shows the pressed value; remember it, so that a
-         * refused action puts the row back to what is really in force. */
-        photo.nrow_val[idx] = ev.value;
+        /* An activation is a request. Another click or an older UPDATE can
+         * have changed the row before we took it. Confirm SDR after settling. */
+        photo.nrow_val[idx] = idx == PT_NROW_SDR ? UINT32_MAX : ev.value;
+        if (idx == PT_NROW_SDR) {
+            /* Check for a replacement before resuming the normal rotation. */
+            photo.nrow_idx = idx;
+            photo.next_nrow_poll_at = api->time_ms;
+        }
         photo.pending_action = act;
         photo.apply_attempts = 0u;
         photo.status_valid = 0u;
@@ -658,6 +681,7 @@ static int nrow_poll_step(const FxServiceModule *api)
         return 0;
     for (uint32_t k = 0u; k < PT_NROW_COUNT; ++k) {
         uint32_t idx = (photo.nrow_idx + k) % PT_NROW_COUNT;
+        if (idx == PT_NROW_SDR && photo.sdr_hide_pending) continue;
         if (photo.nrow_handles[idx] && photo.nrow_vis[idx]) {
             photo.nrow_idx = (idx + 1u) % PT_NROW_COUNT;
             photo.nrow_op_idx = idx;
@@ -732,13 +756,21 @@ static int submit_report(const FxServiceModule *api)
     report.selected_custom = photo.selected_custom;
     report.wide_stage = 0u;
     report.wide_failed_stage = 0u;
-    report.reserved = 0u;
+    report.sdr_ack = (flags & PT_REPORT_F_SDR_HEIF) ? FX_Z63_PT_F_SDR_CONFIRMED : 0u;
     photo.reported_flags = flags;
     photo.reported_area = report.image_area;
     return stage_wait(api,
         fx_sdk_z63_photo_tools_report(&photo.client, api,
                                       photo.tools_binding, &report),
         PT_PH_REPORT_REPLY);
+}
+
+static void withdraw_sdr(void)
+{
+    photo.sdr_heif = 0u;
+    photo.status_valid = 0u;
+    photo.report_dirty = 1u;
+    photo.nrow_val[PT_NROW_SDR] = UINT32_MAX;
 }
 
 static int submit_pending_action(const FxServiceModule *api)
@@ -752,7 +784,8 @@ static int submit_pending_action(const FxServiceModule *api)
     if (action == PT_ACTION_SDR_JPEG || action == PT_ACTION_SDR_HEIF) {
         int heif = action == PT_ACTION_SDR_HEIF ? 1 : 0;
         policy_result = pt_select_sdr_result(&state, heif);
-        if (policy_result != PT_OK) {
+        if (photo.sdr_hide_pending || policy_result != PT_OK) {
+            if (photo.sdr_heif) withdraw_sdr();
             drop_pending(api);
             return 0;
         }
@@ -911,6 +944,7 @@ static int finish_gate_get(const FxServiceModule *api,
                 (photo.menu_synced && photo.seen_menu_value != 0u))
                 photo.stock_menu_pending = 1u;
             photo.gate_on = 0u;
+            invalidate_sdr_row();
             photo.pending_action = 0u;
             photo.status_valid = 0u;
             photo.report_published = 0u;
@@ -952,19 +986,22 @@ static int finish_status(const FxServiceModule *api,
             schedule_retry(api, PT_RETRY_MS);
             return 0;
         }
+        pt_state status_state = policy_state(&decoded);
+        if (!pt_sdr_menu_allowed(&status_state) ||
+            (photo.status.tone_mode == PT_TONE_MODE_SDR && decoded.tone_mode == PT_TONE_MODE_HLG))
+            invalidate_sdr_row();
         photo.status = decoded;
         photo.status_valid = 1u;
         photo.next_gate_at = later(api, PT_POLL_MS);
         photo.next_status_at = later(api, PT_STATUS_MS);
         if (photo.sdr_heif) {
-            pt_state state = policy_state(&decoded);
             /* A stock HLG change or a lost route cancels the choice. Only
              * temporary capture constraints may resume it without a click. */
-            if (!pt_sdr_menu_allowed(&state) || decoded.tone_mode != PT_TONE_MODE_SDR ||
+            if (!pt_sdr_menu_allowed(&status_state) || decoded.tone_mode != PT_TONE_MODE_SDR ||
                 (decoded.flags & FX_Z63_PT_F_SDR_FAILED)) {
                 photo.sdr_heif = 0u;
                 photo.report_dirty = 1u;
-                if (!state.feature_allowed || !state.preimage_ok ||
+                if (!status_state.feature_allowed || !status_state.preimage_ok ||
                     !(decoded.flags & FX_Z63_PT_F_SDR_PREIMAGE) ||
                     !(decoded.flags & FX_Z63_PT_F_SDR_WIRED))
                     photo.need_restore = photo.dirty;
@@ -1104,7 +1141,9 @@ static int apply_failed(const FxServiceModule *api, FxResult result)
         schedule_retry(api, PT_BUSY_RETRY_MS);
         return 0;
     }
-    if (photo.apply_kind == PT_APPLY_WRITE_TONE && (photo.sdr_heif || result == FX_INTEGRITY)) {
+    if (photo.apply_kind == PT_APPLY_WRITE_TONE && result == FX_INTERRUPTED) {
+        withdraw_sdr();
+    } else if (photo.apply_kind == PT_APPLY_WRITE_TONE && (photo.sdr_heif || result == FX_INTEGRITY)) {
         photo.sdr_heif = 0u;
         if (result == FX_INTEGRITY) photo.dirty = 1u;
         photo.need_restore = photo.dirty;
@@ -1234,6 +1273,12 @@ static int finish_report(const FxServiceModule *api,
             photo.xmp_phase = pt_wide_area(photo.selected_custom) ? PT_XMP_SEND : PT_XMP_IDLE;
         return 0;
     }
+    if (result == FX_INTERRUPTED && (photo.reported_flags & PT_REPORT_F_SDR_HEIF)) {
+        /* A newer selection superseded this report. Withdraw only SDR and
+         * re-publish the existing crop before taking the replacement. */
+        withdraw_sdr();
+        return 0;
+    }
     /* REPORT and ROUTEB_CONFIG are independent. Undo any accepted changes
      * before publishing stock again. A failed initial report needs no RESTORE. */
     photo.need_restore = photo.dirty;
@@ -1320,6 +1365,7 @@ static int finish_gate_off(const FxServiceModule *api,
     FxResult result = (FxResult)reply->result;
     if (result == FX_OK) {
         photo.gate_on = 0u;
+        invalidate_sdr_row();
         photo.turn_off = 0u;
         photo.disable_attempts = 0u;
         photo.pending_action = 0u;
