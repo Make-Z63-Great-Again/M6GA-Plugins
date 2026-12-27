@@ -167,11 +167,17 @@ static void boot(void) {
     CHECK(fake_menu_handle(&menu, "nrawtier.gate") != 0u);
     CHECK(fake_menu_handle(&menu, "nraw.off") == 0u);
     CHECK(menu.m3_inserts == 0u);
-    CHECK(menu.m3_mutexes == 2u && menu.m3_badges >= 2u && menu.m3_bad == 0u);
+    CHECK(menu.m3_mutexes == 2u && menu.m3_badges >= 1u && menu.m3_bad == 0u);
     CHECK(menu.m3_last_mutex.group == 2u &&
           menu.m3_last_mutex.page_id == FX_Z63_M3_PAGE_VIDEO_NRAW_QUALITY &&
           menu.m3_last_mutex.option_id == FX_Z63_M3_ROW_NRAW_BASIC &&
-          (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_KEEP_GATE) != 0u);
+          menu.m3_last_mutex.anchor_row_id == FX_Z63_M3_ROW_NRAW_NORMAL &&
+          (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_KEEP_GATE) != 0u &&
+          (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_POS_AFTER) != 0u);
+    CHECK(menu.m3_last_badge.group == 2u &&
+          menu.m3_last_badge.page_id == FX_Z63_M3_PAGE_VIDEO_ROOT &&
+          menu.m3_last_badge.row_id == FX_Z63_M3_ROW_NRAW_QUALITY &&
+          menu.m3_last_badge.handle == FAKE_M3_HANDLE);
     CHECK(sets == 0u && clears == 0u);
 }
 

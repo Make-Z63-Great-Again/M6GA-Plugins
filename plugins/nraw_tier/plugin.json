@@ -67,7 +67,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 直接接入原厂「视频品质（N-RAW）」页面 (2:0x0119)，在 High (0x31b6) 与 Normal (0x31b7) 并列增加 Fine (0x31e2) 与 Basic (0x31e3)，切回原厂项保留总开关 (KEEP_GATE)"
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 锚点插入原厂「视频品质（N-RAW）」页面 (2:0x0119)，保持 High → Fine → Normal → Basic 顺序，继承原厂单选行样式、黄框选中态与点击即返回，并在 2:0x010a 行 0x31b5 右侧联动显示 Fine / Basic（选回原厂恢复 HIGH / NORM 并保留总开关 KEEP_GATE）"
       }
     ]
   }
