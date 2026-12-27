@@ -63,9 +63,9 @@ typedef struct {
     uint32_t revision;
     uint32_t available;          /* 0: the camera records as stock, see blocked_by */
     uint32_t writable;           /* a SET would be accepted now */
-    uint32_t percent;            /* what the camera uses for the next row; 100 = stock */
+    uint32_t percent;            /* requested percentage before the class floor, 100 = stock */
     uint32_t formats;            /* 0 when nothing is set */
-    uint32_t applied;            /* the last row was recorded with this percentage */
+    uint32_t applied;            /* the encoder copy was lowered to target_bps */
     uint32_t restoring;          /* going back to stock once this recording ends */
     uint32_t blocked_by;         /* RWHQ_REASON_* that holds now */
     uint32_t last_failure;       /* RWHQ_REASON_* of the last refused request */

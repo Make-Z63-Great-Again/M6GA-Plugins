@@ -170,6 +170,7 @@ static void reset_env(void) {
     memset(clearing, 0, sizeof(clearing));
     memset(port, 0, sizeof(port));
     memset(&h265, 0, sizeof(h265));
+    observed_mbps = 0;
     memset(&prores, 0, sizeof(prores));
     memset(text, 0, sizeof(text));
     end = text;
@@ -310,6 +311,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (binding == 11u) {
         if (operation == RWHQ_OP_STATUS) {
             assert(bytes == 0u);
+            if (g_bad_readback == 10 && g_h265_set_calls) { g_bad_readback = 0; return FX_BUSY; }
             if (g_lose_status_at == g_sleep_count && g_lose_status_at) {
                 g_lose_status_at = 0u;
                 return FX_TIMEOUT;
@@ -862,9 +864,38 @@ static void test_row_after_preparation(void) {
     char *last = end;
     note();
     assert(end == last);
+
+    port[H265] = 11u;
+    port[PRORES] = 22u;
+    h265.available = 1u;
+    used[H265] = set[H265] = 1u;
+    prores.recording = 2u;
+    h265.stock_bps = 400000000u;
+    h265.target_bps = 288000000u;
+    note();
+    show();
+    assert(!strcmp(g_rows[2], "状态: 下限288Mb/s"));
+    prores.recording = prores.recordings = 0u;
+    h265.row_result = h265.applied = h265.target_bps = h265.stock_bps = 0u;
+    note();
+    show();
+    assert(!strcmp(g_rows[2], "状态: 上次下限288Mb/s"));
+    prores.recording = 1u;
+    prores.recordings = 2u;
+    note();
+    show();
+    assert(!strcmp(g_rows[2], "状态: 准备录像"));
 }
 
 static void test_busy_status_on_press(void) {
+    reset_env();
+    g_bad_readback = 10; /* Encoder accepted the setting but the first STATUS lost the shared lock. */
+    g_sleep_limit = 4u;
+    g_press_steps = g_press_step[0][H265] = 1u;
+    body();
+    assert(g_h265_set_calls == 1 && g_h265_st.percent == 60u && !failed[H265]);
+    assert(g_save_cfg_count == 1 && !strcmp(g_cfg_data, "10\r\n"));
+
     for (unsigned k = 0; k < KINDS; ++k) for (unsigned step = 1; step <= 3; ++step) {
         reset_env();
         g_prores_st.recording = 2u;
