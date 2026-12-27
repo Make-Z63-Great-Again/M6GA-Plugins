@@ -37,7 +37,7 @@
     "group": "af"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 12288,
+  "user_stack_bytes": 8192,
   "optimize": "z",
   "menu": {
     "id": "af_subject_overlay",

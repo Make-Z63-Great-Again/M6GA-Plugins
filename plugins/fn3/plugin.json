@@ -7,6 +7,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
+  "optimize": "z",
   "entry": "src/module.c",
   "sources": [
     "src/fn3_policy.c"
@@ -33,7 +34,7 @@
     "group": "controls"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 12288,
+  "user_stack_bytes": 8192,
   "menu": {
     "id": "fn3.gate",
     "place": "cat_assist",

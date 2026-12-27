@@ -34,7 +34,7 @@
     "group": "af"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 12288,
+  "user_stack_bytes": 8192,
   "period_ms": 100,
   "menu": {
     "id": "ai_model.gate",
