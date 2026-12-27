@@ -177,7 +177,7 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
         FxZ63Menu2Event e;
         if (fx_sdk_z63_menu2_take_event(r, &e) == FX_OK && e.handle == g.row_ext &&
             e.event == FX_Z63_MENU2_CONTROL_TOGGLE && e.value <= 1u) {
-            g.ext_on = e.value;
+            g.ext_on = (uint8_t)e.value;
             g.choice_due = 1u;
             if (!g.ext_on && g.choice != 0u) { g.wanted = 0u; g.floor_due = 1u; g.save_due = 1u; g.save_at = now; }
         } else if (r->result == FX_STALE) {
