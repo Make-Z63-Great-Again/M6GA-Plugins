@@ -12,6 +12,9 @@ enum {
     VCL_SUB_COUNT = 5u,
 };
 
+void vcl_menu_fill_gate(FxZ63Menu2Row *row, uint32_t on);
+void vcl_menu_update_gate(FxZ63Menu2Update *change, uint32_t handle,
+                          uint32_t on);
 void vcl_menu_fill_log(FxZ63Menu2Row *row, uint32_t value);
 void vcl_menu_update_log(FxZ63Menu2Update *change, uint32_t handle,
                          uint32_t value);

@@ -651,6 +651,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     static const FxhConfig c = {.id = "facereg", .body = body, .rows = ROWS, .status_rows = 1u << ROW_STATE, .place = FXH_PLACE_NATIVE_AF_ROW,
                                 .title = "人脸登记", .title_en = "Face registration",
         .help_zh = "登记常拍人脸并优先对焦跟踪。", .help_en = "Register & prioritize faces.",
+        .gate_place = FXH_PLACE_FOCUS,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);

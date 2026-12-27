@@ -8,8 +8,8 @@ int main(void)
     FxServiceExchange ex = {0};
     FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
         .service_abi = FX_SERVICE_ABI, .exchange = &ex, .capabilities = FX_SDK_CAPS};
-    unsigned polls = 0, events = 0, restores = 0, applies = 0, acks = 0, attempts = 0;
-    for (unsigned tick = 0; tick < 80; ++tick) {
+    unsigned polls = 0, events = 0, restores = 0, applies = 0, acks = 0, attempts = 0, m2_reg = 0;
+    for (unsigned tick = 0; tick < 120; ++tick) {
         assert(fenestra_module_entry(&api.base) == 0);
         FxServiceRequest *q = &ex.request;
         if (q->sequence == ex.reply.sequence) continue;
@@ -22,7 +22,22 @@ int main(void)
             memcpy(ex.reply.data, &ev, sizeof(ev));
             ex.reply.bytes = sizeof(ev);
         } else if (q->arg[0] == FX_BIND_OPEN) {
-            ex.reply.value[0] = !strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING) ? 1 : 2;
+            if (!strcmp((const char *)q->data, FX_Z63_CALLBACK_BINDING)) ex.reply.value[0] = 1;
+            else if (!strcmp((const char *)q->data, FX_Z63_MENU_BINDING)) ex.reply.value[0] = 3;
+            else ex.reply.value[0] = 2;
+        } else if (q->arg[1] == 3) {
+            if (q->arg[2] == FX_Z63_MENU2_VERSION * 256u + FX_Z63_MENU2_REGISTER) {
+                FxZ63Menu2Row row;
+                assert(q->bytes == sizeof(row));
+                memcpy(&row, q->data, sizeof(row));
+                assert(!strcmp(row.id, "ai_model.gate"));
+                assert(row.place == FX_Z63_MENU_PLACE_CAT_FOCUS);
+                assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
+                m2_reg = 1;
+                ex.reply.value[0] = 7;
+            } else {
+                ex.reply.result = FX_EMPTY;
+            }
         } else if (q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_POLL) {
             if (++polls <= 2) {
                 ex.reply.result = FX_EMPTY;
@@ -46,6 +61,7 @@ int main(void)
                 assert(ack.result == (applies ? FX_IO : FX_CAPABILITY));
                 assert(fenestra_module_entry(&api.base) == 0);
                 assert(strstr(g.status, applies ? "恢复原厂失败" : "未内置布局表"));
+                assert(m2_reg == 1);
                 assert(g.active_mask == (applies << FX_Z63_AI_SLOT_AIRPLANE));
                 return 0;
             }

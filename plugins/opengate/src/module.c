@@ -55,6 +55,115 @@ static uint32_t phase;
 static uint32_t revision;
 static uint64_t next_retry_ms;
 static uint32_t stop_requested;
+static uint32_t ext_handle;
+static uint32_t ext_val;
+static uint32_t ext_state; /* 0=need reg, 1=ready, 2=skip */
+static uint32_t ext_wait;  /* 0=none, 1=reg, 2=event, 3=gate_set, 4=update */
+static uint32_t ext_pending_val;
+static uint64_t ext_poll_at;
+
+static void og_ext_copy_id(char *dst, const char *src) {
+    uint32_t i = 0u;
+    while (i + 1u < FX_Z63_MENU2_ID_BYTES && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < FX_Z63_MENU2_ID_BYTES) dst[i++] = '\0';
+}
+static void og_ext_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+static int og_ext_step(const FxServiceModule *api) {
+    if (!m2.menu_open || !m2.gate_open || !m2.feature_code || !m2.value_ready ||
+        !m2.row_registered || ext_state == 2u)
+        return 0;
+    if (!ext_handle && ext_state == 0u) {
+        FxZ63Menu2Row row = {0};
+        row.size = (uint32_t)sizeof(row);
+        row.version = FX_Z63_MENU2_VERSION;
+        og_ext_copy_id(row.id, "opengate.gate");
+        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        row.order = 60;
+        og_ext_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"Open Gate 3:2");
+        og_ext_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"Open Gate 3:2");
+        og_ext_copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关完整 3:2 面积录像功能。");
+        og_ext_copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle 3:2 open gate video.");
+        row.value = m2.gate_value ? 1u : 0u;
+        row.visible = 1u;
+        row.enabled = 1u;
+        ext_val = row.value;
+        if (fx_sdk_z63_menu2_register(&client, api, m2.menu_binding, &row) == FX_OK) {
+            ext_wait = 1u;
+            return 1;
+        }
+        ext_state = 2u;
+        return 0;
+    }
+    if (ext_handle && ext_val != (m2.gate_value ? 1u : 0u)) {
+        FxZ63Menu2Update upd = {0};
+        upd.handle = ext_handle;
+        upd.value = m2.gate_value ? 1u : 0u;
+        upd.visible = 1u;
+        upd.enabled = 1u;
+        ext_pending_val = upd.value;
+        if (fx_sdk_z63_menu2_update(&client, api, m2.menu_binding, &upd) == FX_OK) {
+            ext_wait = 4u;
+            return 1;
+        }
+        return 0;
+    }
+    if (ext_handle && api->time_ms >= ext_poll_at) {
+        ext_poll_at = api->time_ms + 500u;
+        if (fx_sdk_z63_menu2_event(&client, api, m2.menu_binding, ext_handle) == FX_OK) {
+            ext_wait = 2u;
+            return 1;
+        }
+    }
+    return 0;
+}
+static int og_ext_reply(const FxServiceModule *api, FxServiceReply *reply) {
+    uint32_t w = ext_wait;
+    ext_wait = 0u;
+    if (w == 1u) {
+        uint32_t h = 0u;
+        if (fx_sdk_z63_menu2_take_register(reply, &h) == FX_OK && h) {
+            ext_handle = h;
+            ext_state = 1u;
+        } else {
+            ext_state = 2u;
+        }
+        return 1;
+    }
+    if (w == 2u) {
+        FxZ63Menu2Event ev;
+        FxResult r = fx_sdk_z63_menu2_take_event(reply, &ev);
+        if (r == FX_STALE) { ext_handle = 0u; ext_state = 0u; return 1; }
+        if (r == FX_OK && ev.handle == ext_handle &&
+            ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && ev.value <= 1u) {
+            ext_pending_val = ev.value;
+            if (fx_sdk_z63_gate_set(&client, api, m2.gate_binding,
+                                    m2.feature_code, ev.value) == FX_OK) {
+                ext_wait = 3u;
+                return 1;
+            }
+        }
+        return 1;
+    }
+    if (w == 3u) {
+        if (reply->result == FX_OK) {
+            ext_val = ext_pending_val;
+            m2.gate_value = ext_pending_val;
+            m2.update_pending = 1u;
+        }
+        return 1;
+    }
+    if (w == 4u) {
+        if (reply->result == FX_OK) ext_val = ext_pending_val;
+        else if (reply->result == FX_STALE) { ext_handle = 0u; ext_state = 0u; }
+        return 1;
+    }
+    return 0;
+}
 
 static void copy_bytes(uint8_t *dst, const uint8_t *src, uint32_t bytes) {
     for (uint32_t i = 0u; i < bytes; ++i)
@@ -257,6 +366,8 @@ int fenestra_module_entry(const FxModuleServices *base) {
         mm2_reset(&m2, api->owner, api->generation);
         client = (FxSdkClient){0};
         stop_requested = 0u;
+        ext_handle = ext_val = ext_state = ext_wait = ext_pending_val = 0u;
+        ext_poll_at = 0u;
         schedule_boot(api, 0u);
     }
     if (api->event == (uint32_t)FX_EVENT_STOP)
@@ -271,14 +382,18 @@ int fenestra_module_entry(const FxModuleServices *base) {
         if (taken != FX_OK)
             return (int)taken;
         if (stop_requested) {
+            ext_wait = 0u;
             (void)handle_stop_reply(api, &reply);
             return begin_stop(api);
         }
-        (void)handle_reply(api, &reply);
+        if (!ext_wait || !og_ext_reply(api, &reply))
+            (void)handle_reply(api, &reply);
     }
     if (stop_requested)
         return begin_stop(api);
     if (client.pending || mm2_step(&m2, &client, api, &k_m2_spec))
+        return 0;
+    if (og_ext_step(api))
         return 0;
     return drive(api);
 }

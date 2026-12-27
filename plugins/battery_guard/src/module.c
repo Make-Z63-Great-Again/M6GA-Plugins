@@ -8,17 +8,18 @@
 #include "battery_guard_policy.h"
 
 enum { RETRY_MS = 1000, EVENT_MS = 250, READ_MS = 2000, SAVE_RETRY_MS = 5000 };
-enum { NOTHING, OPEN_POWER, OPEN_CONFIG, OPEN_MENU, LOAD, FLOOR, ADD_CHOICE, ADD_STATUS, SHOW_CHOICE, SHOW_STATUS,
-       PRESSED, READ, SAVE };
+enum { NOTHING, OPEN_POWER, OPEN_CONFIG, OPEN_MENU, LOAD, FLOOR, ADD_CHOICE, ADD_STATUS, ADD_EXT, SHOW_CHOICE, SHOW_STATUS,
+       PRESSED, EXT_PRESSED, READ, SAVE };
 
 static struct {
     FxSdkClient client;
     uint32_t owner, generation, started, waiting;
     uint64_t power, config, menu;               /* bindings */
-    uint32_t row_choice, row_status;            /* menu rows */
+    uint32_t row_choice, row_status, row_ext;   /* menu rows */
     uint32_t choice, wanted;                    /* in force, and what the user asked for */
     uint32_t sent;                              /* the choice whose floor is on its way */
     uint8_t loaded, floor_due, choice_due, save_due, unsaved, known;
+    uint8_t ext_on, ext_done, ext_poll_turn;
     PortPowerInfo info;
     uint16_t shown[BG_TEXT], text[BG_TEXT];
     uint64_t retry_at, event_at, read_at, save_at;
@@ -59,16 +60,23 @@ static void compose(void)
 
 static FxResult add_row(const FxServiceModule *api, int status)
 {
-    static const char ids[2][FX_Z63_MENU2_ID_BYTES] = {"batguard.level", "batguard.status"};
+    static const char ids[3][FX_Z63_MENU2_ID_BYTES] = {"batguard.level", "batguard.status", "batguard.gate"};
     FxZ63Menu2Row row;
     clear(&row, sizeof(row));
     row.size = (uint32_t)sizeof(row);
     row.version = FX_Z63_MENU2_VERSION;
     bytes_copy(row.id, ids[status], sizeof(row.id));
-    row.place = FX_Z63_MENU_PLACE_NATIVE_SETUP;
-    row.order = 40 + status;
+    row.place = status == 2 ? FX_Z63_MENU_PLACE_CAT_SYSTEM : FX_Z63_MENU_PLACE_NATIVE_SETUP;
+    row.order = status == 2 ? 40 : 40 + status;
     row.visible = row.enabled = 1u;
-    if (status) {
+    if (status == 2) {
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        text_copy(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"电池防护");
+        text_copy(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"Battery guard");
+        text_copy(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关低电量暂停写入插件文件功能。");
+        text_copy(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle low battery file guard.");
+        row.value = g.ext_on ? 1u : 0u;
+    } else if (status) {
         row.control = FX_Z63_MENU2_CONTROL_STATUS;
         text_copy(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"电池电量");
         text_copy(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"Battery level");
@@ -95,7 +103,8 @@ static FxResult show(const FxServiceModule *api, int status)
     FxZ63Menu2Update change;
     clear(&change, sizeof(change));
     change.handle = status ? g.row_status : g.row_choice;
-    change.visible = change.enabled = 1u;
+    change.visible = status ? 1u : (g.ext_on ? 1u : 0u);
+    change.enabled = 1u;
     if (status) {
         bytes_copy(change.options[0], g.text, sizeof(g.text));
         bytes_copy(g.shown, g.text, sizeof(g.text));
@@ -160,6 +169,23 @@ static void answered(const FxServiceModule *api, uint32_t what, FxServiceReply *
     case ADD_STATUS:
         if (fx_sdk_z63_menu2_take_register(r, &g.row_status) != FX_OK) g.retry_at = now + RETRY_MS;
         break;
+    case ADD_EXT:
+        if (fx_sdk_z63_menu2_take_register(r, &g.row_ext) == FX_OK) g.ext_done = 1u;
+        else g.ext_done = 1u;
+        break;
+    case EXT_PRESSED: {
+        FxZ63Menu2Event e;
+        if (fx_sdk_z63_menu2_take_event(r, &e) == FX_OK && e.handle == g.row_ext &&
+            e.event == FX_Z63_MENU2_CONTROL_TOGGLE && e.value <= 1u) {
+            g.ext_on = e.value;
+            g.choice_due = 1u;
+            if (!g.ext_on && g.choice != 0u) { g.wanted = 0u; g.floor_due = 1u; g.save_due = 1u; g.save_at = now; }
+        } else if (r->result == FX_STALE) {
+            g.row_ext = 0u; g.ext_done = 0u;
+        }
+        g.event_at = now + EVENT_MS;
+        break;
+    }
     case SHOW_CHOICE: case SHOW_STATUS:
         if (r->result == FX_STALE) {
             if (what == SHOW_CHOICE) g.row_choice = 0u;
@@ -227,6 +253,7 @@ static FxResult next(const FxServiceModule *api, uint32_t *what)
     compose();
     if (!g.row_choice) { *what = ADD_CHOICE; g.choice_due = 0u; return add_row(api, 0); }
     if (!g.row_status) { *what = ADD_STATUS; return add_row(api, 1); }
+    if (!g.ext_done) { *what = ADD_EXT; return add_row(api, 2); }
     if (g.choice_due) { *what = SHOW_CHOICE; g.choice_due = 0u; return show(api, 0); }
     if (g.save_due && now >= g.save_at) {
         FxZ63CardConfigRecord record;
@@ -240,7 +267,14 @@ static FxResult next(const FxServiceModule *api, uint32_t *what)
         return r;
     }
     if (!same_text(g.text, g.shown)) { *what = SHOW_STATUS; return show(api, 1); }
-    if (now >= g.event_at) { *what = PRESSED; return fx_sdk_z63_menu2_event(c, api, g.menu, g.row_choice); }
+    if (now >= g.event_at) {
+        if (g.row_ext && (++g.ext_poll_turn & 1u)) {
+            *what = EXT_PRESSED;
+            return fx_sdk_z63_menu2_event(c, api, g.menu, g.row_ext);
+        }
+        *what = PRESSED;
+        return fx_sdk_z63_menu2_event(c, api, g.menu, g.row_choice);
+    }
     return FX_EMPTY;
 }
 
@@ -251,7 +285,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange) return FX_ARGUMENT;
     if (!g.started || g.owner != api->owner || g.generation != api->generation) {
         clear(&g, sizeof(g));
-        g.owner = api->owner; g.generation = api->generation; g.started = 1u;
+        g.owner = api->owner; g.generation = api->generation; g.started = 1u; g.ext_on = 1u;
     }
     /* The Port drops the floor and the menu rows together with this module's bindings. */
     if (api->event == FX_EVENT_STOP) return 0;

@@ -52,7 +52,12 @@
   "description_en": "Display aspect-ratio frame lines and center crosshairs on live view with optional auto-vertical framing.",
   "category": "assist",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_assist",
+      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › 构图辅助",
+      "path_en": "Setup > Extensions > Assist > Frame Guide",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_monitor_assist",

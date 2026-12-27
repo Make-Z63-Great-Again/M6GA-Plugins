@@ -54,7 +54,12 @@
   "description_en": "Adjust audio channel routing, low-cut/notch noise filtering, and recording gain.",
   "category": "audio",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频功能 › 录音处理",
+      "path_en": "Setup > Extensions > Video > Recorded sound",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_page:2:0x010a",

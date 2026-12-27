@@ -52,7 +52,12 @@
   "description_en": "Pause plugin file writes below a battery threshold without affecting camera shooting.",
   "category": "system",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_system",
+      "path_zh": "设定 › 扩展功能 › 系统 › 低电量防护",
+      "path_en": "Setup > Extensions > System > Battery Guard",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_setup",

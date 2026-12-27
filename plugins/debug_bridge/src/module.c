@@ -15,6 +15,7 @@
  * - 32 KiB bulk fast path (CAPS + zero-copy FD bridge)
  * - Menu UI status & Enable/Disable toggle (default OFF after every boot). */
 #include "fenestra_sdk.h"
+#include "fenestra_z63_sdk.h"
 #include "fenestra_memory.h"
 #include "fenestra_debug_control.h"
 #include "dbg_sha256.h"
@@ -53,6 +54,7 @@ enum {
     PENDING_FC_READ, PENDING_FC_CLOSE, PENDING_FC_BAK_OPEN, PENDING_FC_BAK_WRITE,
     PENDING_FC_BAK_CLOSE, PENDING_FC_UNLINK, PENDING_UI, PENDING_EVENTS,
     PENDING_ACTION, PENDING_STATUS_FACTS,
+    PENDING_M2_OPEN, PENDING_M2_REG, PENDING_M2_UPD, PENDING_M2_POLL,
 };
 
 enum { UI_PAGE = 1u, UI_STATUS, UI_ENABLE, UI_DISABLE, UI_INFO };
@@ -78,6 +80,8 @@ static uint64_t next_open_at, next_poll_at, next_ui_at, hot_until;
 static uint32_t enabled, preimage_ok, menu_ready, no_service;
 static uint32_t ui_ready, ui_unsupported, ui_dirty, ui_row, ui_action;
 static uint32_t ui_revision[UI_INFO + 1u];
+static uint64_t m2_binding;
+static uint32_t m2_ext_handle, m2_ext_done, m2_ext_dirty, m2_ext_poll_turn;
 static FxZ63DebugPortFacts port_facts;
 
 /* Local EL0 debug state (moved out of Port). */
@@ -394,6 +398,46 @@ static void fill_status_reply(uint8_t out[56]) {
     put32(out + 48, menu_ready); put32(out + 52, preimage_ok);
 }
 
+static void copy_u16_dbg(uint16_t *dst, uint32_t cap, const uint16_t *src) {
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+static void submit_m2_reg(const FxServiceModule *api) {
+    static FxZ63Menu2Row row;
+    memset(&row, 0, sizeof(row));
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    tcopy(row.id, FX_Z63_MENU2_ID_BYTES, "dbgbridge.gate");
+    row.place = FX_Z63_MENU_PLACE_CAT_DEBUG;
+    row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row.order = 10;
+    copy_u16_dbg(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, u"调试桥");
+    copy_u16_dbg(row.title_en, FX_Z63_MENU2_TEXT_UTF16, u"Debug bridge");
+    copy_u16_dbg(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"连接电脑调试查看日志，平时拍摄保持关闭。");
+    copy_u16_dbg(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"PC debug link; keep off.");
+    row.value = enabled ? 1u : 0u;
+    row.visible = 1u;
+    row.enabled = 1u;
+    pending = PENDING_M2_REG;
+    if (fx_sdk_z63_menu2_register(&client, api, m2_binding, &row) != FX_OK) {
+        pending = PENDING_NONE;
+        m2_ext_done = 1u;
+    }
+}
+static void submit_m2_upd(const FxServiceModule *api) {
+    static FxZ63Menu2Update upd;
+    memset(&upd, 0, sizeof(upd));
+    upd.handle = m2_ext_handle;
+    upd.value = enabled ? 1u : 0u;
+    upd.visible = 1u;
+    upd.enabled = 1u;
+    pending = PENDING_M2_UPD;
+    if (fx_sdk_z63_menu2_update(&client, api, m2_binding, &upd) != FX_OK) {
+        pending = PENDING_NONE;
+        m2_ext_dirty = 0u;
+    }
+}
 static void submit_ui(const FxServiceModule *api) {
     FxUiControl ctl;
     memset(&ctl, 0, sizeof(ctl));
@@ -1161,8 +1205,41 @@ static void handle_reply(const FxServiceModule *api) {
     case PENDING_ACTION:
         enabled = ui_action == 1u ? 1u : 0u;
         log_push(1u, (uint32_t)api->time_ms, enabled ? "USB debug enabled (WLM)" : "USB debug disabled (WLM)");
-        ui_action = 0u; ui_dirty = 1u; ui_row = UI_PAGE; next_ui_at = api->time_ms;
+        ui_action = 0u; ui_dirty = 1u; m2_ext_dirty = 1u; ui_row = UI_PAGE; next_ui_at = api->time_ms;
         break;
+    case PENDING_M2_OPEN:
+        if (rep.result == FX_OK && rep.value[0]) {
+            m2_binding = rep.value[0];
+            submit_m2_reg(api);
+        } else {
+            m2_ext_done = 1u;
+        }
+        break;
+    case PENDING_M2_REG:
+        if (rep.result == FX_OK && rep.value[0] && rep.value[0] <= UINT32_MAX) {
+            m2_ext_handle = (uint32_t)rep.value[0];
+            m2_ext_dirty = 0u;
+        }
+        m2_ext_done = 1u;
+        break;
+    case PENDING_M2_UPD:
+        m2_ext_dirty = 0u;
+        if (rep.result == FX_STALE || rep.result == FX_CAPABILITY) m2_ext_handle = 0u;
+        break;
+    case PENDING_M2_POLL: {
+        FxZ63Menu2Event mev;
+        FxResult tr = fx_sdk_z63_menu2_take_event(&rep, &mev);
+        if (tr == FX_OK && mev.handle == m2_ext_handle && !mev.reserved &&
+            (mev.event == 1u || mev.event == FX_Z63_MENU2_CONTROL_TOGGLE) &&
+            mev.value <= 1u) {
+            if (mev.value && !enabled) ui_action = 1u;
+            else if (!mev.value && enabled) ui_action = 2u;
+        } else if (tr == FX_STALE || tr == FX_CAPABILITY) {
+            m2_ext_handle = 0u;
+        }
+        next_ui_at = api->time_ms + 30u;
+        break;
+    }
     case PENDING_UI:
         if (rep.result == FX_OK) {
             if (ui_row <= UI_INFO) ui_revision[ui_row] = (uint32_t)rep.value[0];
@@ -1208,7 +1285,19 @@ int fenestra_module_entry(const FxModuleServices *base) {
     if (ui_action) {
         enabled = ui_action == 1u ? 1u : 0u;
         log_push(1u, (uint32_t)api->time_ms, enabled ? "USB debug enabled (WLM)" : "USB debug disabled (WLM)");
-        ui_action = 0u; ui_dirty = 1u; ui_row = UI_PAGE; next_ui_at = api->time_ms;
+        ui_action = 0u; ui_dirty = 1u; m2_ext_dirty = 1u; ui_row = UI_PAGE; next_ui_at = api->time_ms;
+        return 0;
+    }
+    if (!m2_ext_done && !job_active) {
+        pending = PENDING_M2_OPEN;
+        if (fx_sdk_open(&client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION) != FX_OK) {
+            pending = PENDING_NONE;
+            m2_ext_done = 1u;
+        }
+        return 0;
+    }
+    if (m2_ext_handle && m2_ext_dirty && !job_active) {
+        submit_m2_upd(api);
         return 0;
     }
     if (api->time_ms >= next_poll_at) {
@@ -1222,6 +1311,12 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
     if (ui_ready && !job_active && api->time_ms >= hot_until && api->time_ms >= next_ui_at) {
         if (ui_dirty) { submit_ui(api); return 0; }
+        if (m2_ext_handle && ((++m2_ext_poll_turn & 3u) == 0u)) {
+            pending = PENDING_M2_POLL;
+            if (fx_sdk_z63_menu2_event(&client, api, m2_binding, m2_ext_handle) != FX_OK)
+                pending = PENDING_NONE;
+            return 0;
+        }
         pending = PENDING_EVENTS;
         if (fx_sdk_events(&client, api) != FX_OK) pending = PENDING_NONE;
     }

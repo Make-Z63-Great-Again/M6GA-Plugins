@@ -53,7 +53,12 @@
   "description_en": "Choose among High, Fine, Normal, and Basic N-RAW tiers to balance quality and file size.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › N-RAW 画质",
+      "path_en": "Setup > Extensions > Video > N-RAW Quality",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_video_nraw",

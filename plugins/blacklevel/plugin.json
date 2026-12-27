@@ -52,7 +52,12 @@
   "description_en": "Control static black-level stabilization timing to inspect shadow color casts.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › 静态照片黑电平",
+      "path_en": "Setup > Extensions > Video > Black Level",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_monitor_row",

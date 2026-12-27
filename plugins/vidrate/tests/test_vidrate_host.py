@@ -76,6 +76,8 @@ typedef struct {
     const char *const *row_help_zh;
     const char *const *row_help_en;
     const char *const *row_titles;
+    uint32_t gate_place;
+    const char *gate_help_zh, *gate_help_en;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);
@@ -92,7 +94,12 @@ int fxh_save(const char *path, const void *buf, uint32_t len);
 void fxh_row(uint32_t row, const char *utf8);
 void fxh_rows2(uint32_t row, const char *a, const char *b);
 int fxh_rows_show(void);
+int fxh_gate_enabled(void);
+FxResult fxh_close_service(uint64_t binding);
 uint32_t fxh_presses(uint32_t row);
+uint32_t fxh_rate_controls(uint32_t mask);
+uint32_t fxh_grade(void);
+int fxh_confirm_grade(uint32_t grade);
 char *fxh_put(char *o, const char *s);
 char *fxh_num(char *o, uint64_t v);
 #endif
@@ -116,8 +123,9 @@ static char g_log_data[4096];
 static uint32_t g_log_len;
 static int g_save_log_count;
 static int g_rows_shown, g_no_slot;
+static uint32_t g_gate_off, g_gate_on, g_opens, g_closes;
 static uint32_t g_lose_status_at, g_confirmed;
-static int g_open_h265_ok;
+static int g_open_h265_ok, g_open_busy;
 static int g_open_prores_ok;
 static int g_inject_stale_once, g_bad_readback, g_busy_clear;
 static int g_h265_set_calls;
@@ -126,7 +134,7 @@ static uint32_t g_last_h265_percent;
 static uint32_t g_last_prores_grade;
 static RwhqStatus g_h265_st;
 static ProresGradeStatus g_prores_st;
-static uint32_t g_press_now[2];
+static uint32_t g_press_now[2], g_deny_controls, g_controls, g_prores_pick, g_reject_mark;
 static uint32_t g_press_step[8][2];
 static uint32_t g_press_steps;
 static uint32_t g_sleep_count;
@@ -179,8 +187,11 @@ static void reset_env(void) {
     g_log_len = 0u;
     g_save_log_count = 0;
     g_rows_shown = g_no_slot = 0;
+    g_gate_off = g_gate_on = UINT32_MAX;
+    g_opens = g_closes = 0u;
     g_lose_status_at = g_confirmed = 0;
     g_open_h265_ok = 1;
+    g_open_busy = 0;
     g_open_prores_ok = 1;
     g_inject_stale_once = g_bad_readback = g_busy_clear = 0;
     g_h265_set_calls = 0;
@@ -200,6 +211,7 @@ static void reset_env(void) {
     g_prores_st.ready = 1u;
 
     memset(g_press_now, 0, sizeof(g_press_now));
+    g_deny_controls = g_controls = g_reject_mark = 0u;
     memset(g_press_step, 0, sizeof(g_press_step));
     g_press_steps = 0u;
     g_sleep_count = 0u;
@@ -224,11 +236,16 @@ void fxh_sleep(uint32_t ms) {
     if (g_sleep_count == g_sleep_limit) { g_stop = 1; return; }
     g_now_ms += ms;
     if (g_sleep_count < g_press_steps) {
+        const uint32_t n = g_press_step[g_sleep_count][PRORES];
+        if (n) g_prores_pick = (set[PRORES] + n) % 4u;
         for (uint32_t i = 0; i < 2u; ++i) g_press_now[i] += g_press_step[g_sleep_count][i];
     }
     ++g_sleep_count;
     if (g_sleep_count == g_stop_at) g_stop = 1;
-    if (g_sleep_count == g_start_rec_at) g_prores_st.recording = 1u;
+    if (g_sleep_count == g_start_rec_at) {
+        g_prores_st.recording = 1u;
+        g_prores_st.recordings = 17u;
+    }
     if (g_bad_readback == 2 && g_sleep_count == 2u) g_prores_st.ready = 0u;
     if (g_bad_readback == 4 && g_sleep_count == 2u) {
         g_prores_st.recording = 2u;
@@ -253,7 +270,20 @@ void fxh_sleep(uint32_t ms) {
 
 int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return !g_ui_unavailable; }
 
+int fxh_gate_enabled(void) {
+    return g_sleep_count < g_gate_off || g_sleep_count >= g_gate_on;
+}
+
+FxResult fxh_close_service(uint64_t binding) {
+    assert(binding == 11u || binding == 22u);
+    ++g_closes;
+    if (binding == 11u) { g_h265_st.percent = 100u; g_h265_st.formats = 0u; }
+    else { g_prores_st.grade = 0u; g_prores_st.active = 0u; }
+    return FX_OK;
+}
+
 FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding) {
+    if ((int)++g_opens == g_open_busy) { *binding = 0u; return FX_BUSY; }
     if (strcmp(name, H265_RATE_NAME) == 0) {
         assert(version == H265_RATE_VERSION);
         if (!g_open_h265_ok) { *binding = 0u; return FX_CAPABILITY; }
@@ -284,6 +314,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                 g_lose_status_at = 0u;
                 return FX_TIMEOUT;
             }
+            if (g_bad_readback == 9 && g_sleep_count) ++g_prores_st.recordings;
             if (g_bad_readback == 7 && g_h265_set_calls && ++g_confirmed == 2u) {
                 g_h265_st.available = g_h265_st.writable = 0u;
                 g_h265_st.blocked_by = RWHQ_REASON_NO_HOOK;
@@ -428,21 +459,26 @@ void fxh_row(uint32_t row, const char *utf8) {
     fxh_rows2(row, utf8, 0);
 }
 
-int fxh_rows_show(void) { ++g_rows_shown; return !g_no_slot; }
+int fxh_rows_show(void) {
+    assert(!strcmp(g_rows[2], "状态: 正在读取"));
+    ++g_rows_shown;
+    return !g_no_slot;
+}
 uint32_t fxh_presses(uint32_t row) { assert(row < 2u); return g_press_now[row]; }
+uint32_t fxh_rate_controls(uint32_t mask) { return g_controls = mask & ~g_deny_controls; }
+uint32_t fxh_grade(void) { return g_prores_pick; }
+int fxh_confirm_grade(uint32_t grade) { return grade < 4u && !g_reject_mark; }
 
 static void test_default_stock_boot(void) {
     reset_env();
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
-    assert(g_cfg_seen.place == FXH_PLACE_NATIVE_VIDEO_FILE);
-    assert(g_cfg_seen.rows == 3u);
-    assert(g_cfg_seen.status_rows == (1u << 2));
+    assert(!g_cfg_seen.place && g_cfg_seen.gate_place == FXH_PLACE_VIDEO && g_controls == 3u);
     assert(g_rows_shown == 1);
     assert(!g_save_log_count && !g_log_len && g_load_count == 1);
     assert(g_save_cfg_count == 0);
-    assert(strcmp(g_rows[0], "H.265 码率: 100%, 原厂") == 0);
-    assert(strcmp(g_rows[1], "ProRes 422: HQ, 原厂") == 0);
+    assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
+    assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
     assert(strstr(text, "VIDRATE 0.1.2"));
     assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
@@ -476,8 +512,8 @@ static void test_press_stale_retry_and_save(void) {
     assert(g_prores_set_calls == 1 && g_last_prores_grade == 3u);
     assert(g_save_cfg_count == 1);
     assert(strcmp(g_cfg_data, "23\r\n") == 0);
-    assert(strcmp(g_rows[0], "H.265 码率: 45%") == 0);
-    assert(strcmp(g_rows[1], "ProRes 422: Proxy") == 0);
+    assert(strcmp(g_rows[0], "H.265 目标: 45%") == 0);
+    assert(strcmp(g_rows[1], "ProRes 目标: Proxy") == 0);
     assert(strcmp(g_rows[2], "状态: 等待录像") == 0);
 }
 
@@ -620,8 +656,8 @@ static void test_locked_or_unconfirmed_settings(void) {
     assert(fenestra_module_entry(&base) == 0);
     assert(!g_h265_set_calls && !g_prores_set_calls && !g_save_cfg_count);
     assert(!set[H265] && !set[PRORES] && !used[H265] && !used[PRORES]);
-    assert(failed[H265] == FX_CAPABILITY && failed[PRORES] == FX_CAPABILITY);
-    assert(saved[H265] == 2u && saved[PRORES] == 3u);
+    assert(!failed[H265] && !failed[PRORES]);
+    assert(!g_controls && !g_load_count && !saved[H265] && !saved[PRORES]);
     assert(strstr(text, "row_applied 0 blocked 1 unverified 10 "));
 
     reset_env();
@@ -869,14 +905,108 @@ static void test_press_blocked_without_evidence(void) {
     body();
     assert(set[H265] == 0u && set[PRORES] == 0u);
     assert(used[H265] == 0u && used[PRORES] == 0u);
-    assert(failed[H265] == FX_CAPABILITY && failed[PRORES] == FX_CAPABILITY);
+    assert(!g_controls && !g_load_count); /* no active control can consume a stale click */
     assert(g_h265_set_calls == 0 && g_prores_set_calls == 0 && g_save_attempts == 0);
-    assert(strcmp(g_rows[0], "H.265 码率: 100%, 原厂") == 0);
-    assert(strcmp(g_rows[1], "ProRes 422: HQ, 原厂") == 0);
-    assert(strcmp(g_rows[2], "状态: H.265 用不了") == 0);
+    assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
+    assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
+    assert(strcmp(g_rows[2], "状态: 仅原厂码率") == 0);
+}
+
+static void test_stock_target_is_read_only(void) {
+    for (unsigned mode = 0; mode < 8u; ++mode) {
+        reset_env();
+        g_h265_st.available = g_h265_st.writable = 0u;
+        g_h265_st.blocked_by = RWHQ_REASON_UNVERIFIED;
+        g_h265_st.unverified = RWHQ_UNVERIFIED_SESSION | RWHQ_UNVERIFIED_RATE_USERS;
+        g_prores_st.ready = 0u;
+        g_prores_st.reason = FX_CAPABILITY;
+        g_h265_st.row_result = RWHQ_ROW_FULL_RATE;
+        g_h265_st.stock_bps = g_h265_st.target_bps = 225000000u;
+        g_start_rec_at = 1u;
+        g_sleep_limit = 10u;
+        if (mode == 1u) g_end_rec_at = 7u;
+        if (mode == 2u) g_h265_st.target_bps = 135000000u;
+        if (mode == 3u) g_h265_st.applied = 1u;
+        if (mode == 4u) g_bad_readback = 9;
+        if (mode == 5u) g_lose_status_at = g_sleep_limit;
+        if (mode == 6u) g_h265_st.stock_bps = g_h265_st.target_bps = 1000000000u;
+        if (mode == 7u) g_h265_st.row_result = RWHQ_ROW_NONE;
+        body();
+        assert(!g_h265_set_calls && !g_prores_set_calls && !g_save_attempts && !g_save_log_count);
+        const char *expected = !mode ? "状态: 原厂目标225Mb/s" :
+            mode == 1u ? "状态: 上次目标225Mb/s" : "状态: 仅原厂码率";
+        assert(!strcmp(g_rows[2], expected));
+        if (mode < 2u) assert(strstr(text, "take 17 phase 1") && strstr(text, "stock 225000000"));
+    }
+}
+
+static void test_gate_controls_service_lifetime(void) {
+    for (int k = 1; k <= 2; ++k) {
+        reset_env();
+        config("23");
+        g_open_busy = k;
+        g_sleep_limit = 3u;
+        body();
+        assert(g_opens == (uint32_t)k + 2u && g_closes == (uint32_t)k - 1u);
+        assert(g_load_count == 1 && used[0] == 2u && used[1] == 3u);
+        reset_env();
+        config("23");
+        g_open_busy = k;
+        g_gate_off = 1u;
+        g_sleep_limit = 3u;
+        body();
+        assert(!g_load_count && !g_h265_set_calls && !g_prores_set_calls && g_closes == (uint32_t)k - 1u);
+    }
+
+    reset_env();
+    config("23");
+    g_gate_off = 0u;
+    g_sleep_limit = 4u;
+    body();
+    assert(g_rows_shown && !g_opens && !g_load_count && !g_save_attempts && !g_save_log_count);
+
+    reset_env();
+    config("23");
+    g_gate_off = g_press_steps = 1u;
+    g_press_step[0][0] = 1u;
+    g_sleep_limit = 4u;
+    body();
+    assert(g_opens == 2u && g_closes == 2u && !g_save_attempts && !g_save_log_count);
+    assert(!used[0] && !used[1] && !strcmp(g_cfg_data, "23"));
+    assert(!strcmp(g_rows[2], "状态: 正在读取"));
+
+    reset_env();
+    config("23");
+    g_gate_off = 1u;
+    g_gate_on = 4u;
+    g_press_steps = g_sleep_limit = 6u;
+    g_press_step[2][0] = 1u;
+    body();
+    assert(g_load_count == 2 && g_opens == 4u && g_closes == 2u && !g_save_attempts);
+    assert(used[0] == 2u && used[1] == 3u);
 }
 
 static void test_revoke_and_recheck(void) {
+    reset_env();
+    config("23");
+    g_deny_controls = 3u;
+    body();
+    assert(!g_controls && !g_load_count && !g_h265_set_calls && !g_prores_set_calls && !g_save_attempts);
+
+    reset_env();
+    config("23");
+    g_reject_mark = 1u;
+    body();
+    assert(g_controls == 1u && used[0] == 2u && !used[1] && !g_prores_st.grade);
+    assert(saved[1] == 3u && !g_save_attempts);
+
+    reset_env();
+    config("23");
+    g_deny_controls = 2u;
+    body();
+    assert(g_controls == 1u && g_load_count == 1 && used[0] == 2u && !used[1]);
+    assert(!g_prores_set_calls && saved[1] == 3u && !g_save_attempts);
+
     reset_env();
     config("23");
     g_no_slot = 1;
@@ -913,6 +1043,7 @@ static void test_revoke_and_recheck(void) {
 }
 
 int main(void) {
+    test_gate_controls_service_lifetime();
     test_revoke_and_recheck();
     test_config_is_one_record();
     test_save_failures_and_unavailable_card();
@@ -929,6 +1060,7 @@ int main(void) {
     test_cfg_restore_keeps_class_and_missing_port();
     test_busy_status_on_press();
     test_press_blocked_without_evidence();
+    test_stock_target_is_read_only();
     printf("VIDRATE HOST TESTS PASS\n");
     return 0;
 }
@@ -983,7 +1115,7 @@ class VidrateHostTests(unittest.TestCase):
             exe = Path(tmp) / "vidrate_files.exe"
             subprocess.run([
                 cc, "-std=c11", "-O1", "-Wall", "-Wextra", "-Werror",
-                f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'src/common'}",
+                f"-I{PLUGIN_DIR / 'include'}", f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'src/common'}",
                 f"-I{SDK_ROOT / 'include'}", str(PLUGIN_DIR / "tests/vidrate_files.c"), "-o", str(exe),
             ], check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=10)

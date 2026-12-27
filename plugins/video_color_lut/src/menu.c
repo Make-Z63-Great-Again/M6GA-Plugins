@@ -103,6 +103,36 @@ static void fill_sub_options(uint32_t which,
     }
 }
 
+void vcl_menu_fill_gate(FxZ63Menu2Row *row, uint32_t on)
+{
+    if (!row) return;
+    zero_bytes(row, (uint32_t)sizeof(*row));
+    row->size = (uint32_t)sizeof(*row);
+    row->version = FX_Z63_MENU2_VERSION;
+    put_id(row->id, "videocol.gate");
+    row->place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    row->order = 10;
+    row->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    PUT_TEXT(row->title_zh, u"视频色彩 LUT");
+    PUT_TEXT(row->title_en, u"Video Color LUT");
+    PUT_TEXT(row->help_zh, u"开关视频 Log 曲线与 3D LUT 预览功能。");
+    PUT_TEXT(row->help_en, u"Toggle Log curve & LUT assist.");
+    row->value = on ? 1u : 0u;
+    row->visible = 1u;
+    row->enabled = 1u;
+}
+
+void vcl_menu_update_gate(FxZ63Menu2Update *change, uint32_t handle,
+                          uint32_t on)
+{
+    if (!change) return;
+    zero_bytes(change, (uint32_t)sizeof(*change));
+    change->handle = handle;
+    change->value = on ? 1u : 0u;
+    change->visible = 1u;
+    change->enabled = 1u;
+}
+
 void vcl_menu_fill_log(FxZ63Menu2Row *row, uint32_t value)
 {
     if (!row) return;

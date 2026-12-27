@@ -727,11 +727,16 @@ int main(void)
     drive(100u);
     check(!menu.press_ready && !gate_set_calls && !config_write_calls,
           "an empty list has no first file and cannot enable the plugin");
-    check(fake_menu_press(&menu, "videocol.log", VCL_LOG_SLOG3), "Log row");
-    menu.press_kind = 1u; /* z63_menu_ui.c sends the same event for every row. */
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+    drive(120u);
+    check(published_view.log_type == VCL_LOG_NLOG && !color_committed && !commit_calls,
+          "gate-off ignores Log selection");
+    gate_on = 1u;
+    drive(120u);
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
     drive(120u);
     check(gate_on && published_view.log_type == VCL_LOG_SLOG3 && color_committed,
-          "generic menu event applies the selected Log");
+          "0x117 UI_SELECT_LOG applies the selected Log");
 
     reset_module();
     gate_on = 1u;
@@ -1114,8 +1119,9 @@ int main(void)
 
     /* One row the menu does not take must not keep the rest from working. */
     {
-        static const char *const ids[] = {"videocol.log", "videocol.va",
-                                          "videocol.lut", "videocol.route"};
+        static const char *const ids[] = {"videocol.va",
+                                          "videocol.lut", "videocol.route",
+                                          "videocol.gate"};
         for (uint32_t i = 0u; i < 4u; ++i) {
             uint32_t seen = 0u;
             reset_module();

@@ -62,15 +62,21 @@
   "description_en": "Select N-Log, S-Log3, or Log3G10 curves and apply 3D LUTs for monitor view assist.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › 视频色彩 LUT",
+      "path_en": "Setup > Extensions > Video > Video Color LUT",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_video_tone",
-        "path_zh": "视频拍摄菜单 › 色调模式 › Log 格式",
-        "path_en": "Video Recording Menu > Tone Mode > Log Format",
+        "path_zh": "视频拍摄菜单 › 色调模式 › S-Log3 / Log3G10",
+        "path_en": "Video Recording Menu > Tone Mode > S-Log3 / Log3G10",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "choice",
+        "note_zh": "由 Port video_native_pages.c 直接在 0x117 色调模式中与原厂 N-Log 并列显示，按右键进入 LUT 设置子页"
       },
       {
         "place": "native_video_tone",

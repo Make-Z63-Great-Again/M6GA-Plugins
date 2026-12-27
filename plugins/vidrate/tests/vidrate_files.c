@@ -10,6 +10,8 @@ static FxResult open_error, close_error, transfer_error;
 static uint32_t opens, closes, transfers, stop_on, short_eof, io_limit, wrong_count;
 static char payload[8];
 static uint32_t places, registered, missing_handle, retry_row, removed;
+static uint32_t native_count, native_removed, refuse, gate, busy, status_on;
+static FxZ63Menu3Event pick;
 
 void fxh_switch(void **save, void *load)
 {
@@ -32,14 +34,70 @@ void fxh_switch(void **save, void *load)
             memcpy(h, q->data, sizeof h);
             assert(h[0] && h[0] <= registered && !h[1]);
             removed |= 1u << h[0];
-        } else {
+        } else if (op == MENU2_OP(MENU2_REGISTER)) {
             Menu2Row row;
-            assert(op == MENU2_OP(MENU2_REGISTER) && q->bytes == sizeof row);
+            assert(q->bytes == sizeof row);
             memcpy(&row, q->data, sizeof row);
-            assert(row.place == (registered ? MENU2_OWN_PAGE : FXH_PLACE_NATIVE_VIDEO_FILE));
-            assert(row.control == (registered ? MENU2_CHOICE : MENU2_SUBPAGE));
+            assert(row.help_zh[0] && row.help_en[0]);
+            if (row.place == MENU2_OWN_PAGE) {
+                assert(row.control == MENU2_CHOICE && !strcmp(row.id, "vidrate.percent"));
+            } else {
+                assert(row.place == FXH_PLACE_VIDEO);
+                if (!strcmp(row.id, "vidrate.status")) {
+                    assert(row.control == MENU2_STATUS && !row.visible && !row.enabled && row.option_count == 1u);
+                } else {
+                    assert(!strcmp(row.id, "vidrate.gate") && row.control == MENU2_TOGGLE);
+                    assert(row.visible && row.enabled && !row.value);
+                }
+            }
             if (registered && retry_row) { r->result = FX_BUSY; retry_row = 0; }
             else if (++registered != missing_handle) r->value[0] = registered;
+        } else if (op == MENU2_OP(MENU2_EVENT)) {
+            uint32_t h[2];
+            memcpy(h, q->data, sizeof h);
+            assert(h[0] == gate_handle && !h[1]);
+            if (gate == 2u) r->result = FX_EMPTY;
+            else {
+                const uint32_t ev[] = {h[0], 1u, gate, 0u};
+                r->bytes = sizeof ev;
+                memcpy(r->data, ev, sizeof ev);
+                gate = 2u;
+            }
+        } else if (op == MENU2_OP(MENU2_UPDATE)) {
+            Menu2Update u;
+            memcpy(&u, q->data, sizeof u);
+            assert(u.handle == rows[2].handle && u.visible == u.enabled);
+            if (busy) { busy = 0u; r->result = FX_BUSY; }
+            else status_on = u.visible;
+        } else if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW)) {
+            FxZ63Menu3Insert ins;
+            assert(q->bytes == sizeof ins);
+            memcpy(&ins, q->data, sizeof ins);
+            assert(ins.page_id == 0x117u && ins.control == MENU2_SUBPAGE);
+            assert(ins.cond[0].kind == FX_Z63_M3_COND_PARENT_ROW_EQ && ins.cond[0].value == 0x31bau);
+            r->value[0] = 10u + ++native_count;
+        } else if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION)) {
+            FxZ63Menu3Mutex mx;
+            assert(q->bytes == sizeof mx);
+            memcpy(&mx, q->data, sizeof mx);
+            assert(mx.group == 2u && mx.page_id == 0x116u && mx.group_key == 1u);
+            assert(mx.option_id >= 11821u && mx.option_id <= 11823u);
+            if (mx.option_id == refuse) r->result = FX_CAPABILITY;
+            else r->value[0] = 10u + ++native_count;
+        } else if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE)) {
+            FxZ63Menu3SetValue mark;
+            assert(q->bytes == sizeof mark);
+            memcpy(&mark, q->data, sizeof mark);
+            assert(mark.handle == grades[1] && (mark.value == 0 || mark.value == 1));
+            if (busy) { busy = 0u; r->result = FX_BUSY; }
+        } else if (op == FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER)) {
+            assert(q->bytes == 4u);
+            if (busy) { r->result = FX_BUSY; busy = 0u; }
+            else ++native_removed;
+        } else {
+            assert(op == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT));
+            memcpy(r->data, &pick, sizeof pick);
+            r->bytes = sizeof pick;
         }
     } else {
         assert(q->arg[0] == FX_BIND_CALL && q->arg[1] == card);
@@ -139,23 +197,52 @@ int main(void)
     assert(fxh_load("VIDRATE.CFG", buf, sizeof buf) == 4 && !memcmp(buf, "23\r\n", 4));
     wrong_count = 1u;
     assert(fxh_load("VIDRATE.CFG", buf, sizeof buf) == -1 && !files[0].used);
-    static const FxhConfig config = {.id="vidrate", .title="Rate", .rows=2u, .place=FXH_PLACE_NATIVE_VIDEO_FILE};
+    static const FxhConfig config = {.id="vidrate", .title="Rate", .title_en="Rate",
+        .help_zh="Rate", .help_en="Rate", .gate_place=FXH_PLACE_VIDEO};
     cfg = &config;
     fxh_row(0, "H.265: 60%");
-    fxh_row(1, "ProRes 422: LT");
-    places = 1u << FXH_PLACE_VIDEO;
+    fxh_row(2, "状态: 仅原厂码率");
+    places = 1u << FXH_PLACE_NATIVE_VIDEO_FILE;
     assert(!fxh_rows_show() && !registered);
-    places |= 1u << FXH_PLACE_NATIVE_VIDEO_FILE;
-    assert(!fxh_rows_show() && !registered);
-    places |= 1u << MENU2_OWN_PAGE;
+    places = (1u << FXH_PLACE_VIDEO) | (1u << MENU2_OWN_PAGE);
     missing_handle = 1u;
     assert(!fxh_rows_show() && !shown && registered == 1u && !removed);
     registered = 0;
-    missing_handle = 3u;
-    assert(!fxh_rows_show() && !shown && registered == 3u && removed == 6u);
-    assert(!rows[0].handle && !rows[1].handle);
+    missing_handle = 2u;
+    assert(!fxh_rows_show() && !shown && registered == 2u && removed == 2u);
     registered = missing_handle = 0;
     retry_row = 1u;
-    assert(fxh_rows_show() && !retry_row && registered == 3u && rows[0].handle && rows[1].handle);
+    assert(fxh_rows_show() && !retry_row && registered == 2u && rows[2].handle && gate_handle);
+    gate = 1u;
+    assert(!fxh_gate_enabled());
+    gate = 0u;
+    assert(!fxh_gate_enabled() && !status_on && !native_count);
+    gate = busy = 1u;
+    assert(!fxh_gate_enabled() && !fxh_gate_enabled() && !status_on);
+    assert(fxh_gate_enabled() && status_on && !fxh_rate_controls(0u) && !native_count);
+    refuse = 11822u;
+    assert(fxh_rate_controls(3u) == 1u && rows[0].handle && native_count == 2u && native_removed == 1u);
+    refuse = 0u;
+    assert(fxh_rate_controls(3u) == 3u && native_count == 5u);
+    busy = 1u;
+    assert(fxh_confirm_grade(2u) && !busy && fxh_grade() == 2u);
+    assert(fxh_confirm_grade(0u) && !fxh_grade());
+    pick = (FxZ63Menu3Event){grades[2], FX_Z63_M3_EV_MUTEX_SELECT, 2u, 0x116u, 11823u, 1u, 0u, 0u};
+    assert(grade_event() && fxh_grade() == 3u);
+    pick.row_or_option = 11822u;
+    assert(!grade_event());
+    pick.kind = FX_Z63_M3_EV_STOCK_SELECT;
+    pick.row_or_option = 0u;
+    assert(grade_event() && !fxh_grade());
+    pick.row_or_option = 0x31b9u;
+    assert(grade_event() && !fxh_grade());
+    pick.handle++;
+    assert(!grade_event() && fxh_presses(1u) == 3u);
+    pick.handle = grades[2];
+    gate = 0u;
+    assert(!fxh_gate_enabled() && !status_on);
+    busy = 1u;
+    assert(!fxh_rate_controls(0u) && !busy && native_removed == native_count && !rows[0].handle);
+    assert(fxh_rate_controls(2u) == 2u && !grade_event());
     return 0;
 }
