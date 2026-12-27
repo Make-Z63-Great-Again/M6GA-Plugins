@@ -228,7 +228,10 @@ void fxh_sleep(uint32_t ms) {
     }
     ++g_sleep_count;
     if (g_sleep_count == g_stop_at) g_stop = 1;
-    if (g_sleep_count == g_start_rec_at) g_prores_st.recording = 1u;
+    if (g_sleep_count == g_start_rec_at) {
+        g_prores_st.recording = 1u;
+        g_prores_st.recordings = 17u;
+    }
     if (g_bad_readback == 2 && g_sleep_count == 2u) g_prores_st.ready = 0u;
     if (g_bad_readback == 4 && g_sleep_count == 2u) {
         g_prores_st.recording = 2u;
@@ -284,6 +287,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                 g_lose_status_at = 0u;
                 return FX_TIMEOUT;
             }
+            if (g_bad_readback == 9 && g_sleep_count) ++g_prores_st.recordings;
             if (g_bad_readback == 7 && g_h265_set_calls && ++g_confirmed == 2u) {
                 g_h265_st.available = g_h265_st.writable = 0u;
                 g_h265_st.blocked_by = RWHQ_REASON_NO_HOOK;
@@ -441,8 +445,8 @@ static void test_default_stock_boot(void) {
     assert(g_rows_shown == 1);
     assert(!g_save_log_count && !g_log_len && g_load_count == 1);
     assert(g_save_cfg_count == 0);
-    assert(strcmp(g_rows[0], "H.265 码率: 100%, 原厂") == 0);
-    assert(strcmp(g_rows[1], "ProRes 422: HQ, 原厂") == 0);
+    assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
+    assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
     assert(strstr(text, "VIDRATE 0.1.2"));
     assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
@@ -476,8 +480,8 @@ static void test_press_stale_retry_and_save(void) {
     assert(g_prores_set_calls == 1 && g_last_prores_grade == 3u);
     assert(g_save_cfg_count == 1);
     assert(strcmp(g_cfg_data, "23\r\n") == 0);
-    assert(strcmp(g_rows[0], "H.265 码率: 45%") == 0);
-    assert(strcmp(g_rows[1], "ProRes 422: Proxy") == 0);
+    assert(strcmp(g_rows[0], "H.265 目标: 45%") == 0);
+    assert(strcmp(g_rows[1], "ProRes 目标: Proxy") == 0);
     assert(strcmp(g_rows[2], "状态: 等待录像") == 0);
 }
 
@@ -871,9 +875,37 @@ static void test_press_blocked_without_evidence(void) {
     assert(used[H265] == 0u && used[PRORES] == 0u);
     assert(failed[H265] == FX_CAPABILITY && failed[PRORES] == FX_CAPABILITY);
     assert(g_h265_set_calls == 0 && g_prores_set_calls == 0 && g_save_attempts == 0);
-    assert(strcmp(g_rows[0], "H.265 码率: 100%, 原厂") == 0);
-    assert(strcmp(g_rows[1], "ProRes 422: HQ, 原厂") == 0);
-    assert(strcmp(g_rows[2], "状态: H.265 用不了") == 0);
+    assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
+    assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
+    assert(strcmp(g_rows[2], "状态: 仅原厂码率") == 0);
+}
+
+static void test_stock_target_is_read_only(void) {
+    for (unsigned mode = 0; mode < 8u; ++mode) {
+        reset_env();
+        g_h265_st.available = g_h265_st.writable = 0u;
+        g_h265_st.blocked_by = RWHQ_REASON_UNVERIFIED;
+        g_h265_st.unverified = RWHQ_UNVERIFIED_SESSION | RWHQ_UNVERIFIED_RATE_USERS;
+        g_prores_st.ready = 0u;
+        g_prores_st.reason = FX_CAPABILITY;
+        g_h265_st.row_result = RWHQ_ROW_FULL_RATE;
+        g_h265_st.stock_bps = g_h265_st.target_bps = 225000000u;
+        g_start_rec_at = 1u;
+        g_sleep_limit = 10u;
+        if (mode == 1u) g_end_rec_at = 7u;
+        if (mode == 2u) g_h265_st.target_bps = 135000000u;
+        if (mode == 3u) g_h265_st.applied = 1u;
+        if (mode == 4u) g_bad_readback = 9;
+        if (mode == 5u) g_lose_status_at = g_sleep_limit;
+        if (mode == 6u) g_h265_st.stock_bps = g_h265_st.target_bps = 1000000000u;
+        if (mode == 7u) g_h265_st.row_result = RWHQ_ROW_NONE;
+        body();
+        assert(!g_h265_set_calls && !g_prores_set_calls && !g_save_attempts && !g_save_log_count);
+        const char *expected = !mode ? "状态: 原厂目标225Mb/s" :
+            mode == 1u ? "状态: 上次目标225Mb/s" : "状态: 仅原厂码率";
+        assert(!strcmp(g_rows[2], expected));
+        if (mode < 2u) assert(strstr(text, "take 17 phase 1") && strstr(text, "stock 225000000"));
+    }
 }
 
 static void test_revoke_and_recheck(void) {
@@ -929,6 +961,7 @@ int main(void) {
     test_cfg_restore_keeps_class_and_missing_port();
     test_busy_status_on_press();
     test_press_blocked_without_evidence();
+    test_stock_target_is_read_only();
     printf("VIDRATE HOST TESTS PASS\n");
     return 0;
 }

@@ -35,7 +35,7 @@
   "switch": {
     "id": "vidrate",
     "name_zh": "录像码率",
-    "description": "降低 H.265 码率，或选 ProRes 422 的较小档位",
+    "description": "查看原厂 H.265 目标码率，当前仅支持原厂档位",
     "default": false,
     "group": "video"
   },
@@ -49,14 +49,14 @@
     "order": 100,
     "title_zh": "录像码率",
     "title_en": "Movie data rate",
-    "help_zh": "调整 H.265/ProRes 码率，平衡画质与时长。",
-    "help_en": "Adjust movie bitrate."
+    "help_zh": "查看录像目标值，当前仅使用原厂档位。",
+    "help_en": "View stock video targets."
   },
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "录像码率调节",
   "name_en": "Video Bitrate Control",
-  "description_zh": "调整 H.265 百分比码率与 ProRes 422 档位，在画质和录制时长间灵活取舍。",
-  "description_en": "Adjust H.265 bitrate percentage and ProRes 422 tiers to balance quality and recording time.",
+  "description_zh": "查看原厂 H.265 编码目标。当前版本只允许 100% 和 ProRes 422 HQ，非原厂档位待真机验收。",
+  "description_en": "Inspect stock H.265 encoder targets. Only 100% and ProRes 422 HQ are enabled pending camera validation.",
   "category": "video",
   "menus": {
     "extensions_switch": null,
