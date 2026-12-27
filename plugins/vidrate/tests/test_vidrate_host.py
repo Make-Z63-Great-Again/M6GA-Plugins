@@ -115,7 +115,8 @@ static int g_record_after_set, g_busy_status, g_stop_after_set;
 static char g_log_data[4096];
 static uint32_t g_log_len;
 static int g_save_log_count;
-static int g_rows_shown;
+static int g_rows_shown, g_no_slot;
+static uint32_t g_lose_status_at, g_confirmed;
 static int g_open_h265_ok;
 static int g_open_prores_ok;
 static int g_inject_stale_once, g_bad_readback, g_busy_clear;
@@ -177,7 +178,8 @@ static void reset_env(void) {
     memset(g_log_data, 0, sizeof(g_log_data));
     g_log_len = 0u;
     g_save_log_count = 0;
-    g_rows_shown = 0;
+    g_rows_shown = g_no_slot = 0;
+    g_lose_status_at = g_confirmed = 0;
     g_open_h265_ok = 1;
     g_open_prores_ok = 1;
     g_inject_stale_once = g_bad_readback = g_busy_clear = 0;
@@ -278,6 +280,14 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     if (binding == 11u) {
         if (operation == RWHQ_OP_STATUS) {
             assert(bytes == 0u);
+            if (g_lose_status_at == g_sleep_count && g_lose_status_at) {
+                g_lose_status_at = 0u;
+                return FX_TIMEOUT;
+            }
+            if (g_bad_readback == 7 && g_h265_set_calls && ++g_confirmed == 2u) {
+                g_h265_st.available = g_h265_st.writable = 0u;
+                g_h265_st.blocked_by = RWHQ_REASON_NO_HOOK;
+            }
             if (g_bad_readback == 1 && g_h265_set_calls) g_h265_st.formats = 0u;
             memcpy(g_reply.data, &g_h265_st, sizeof(g_h265_st));
             g_reply.bytes = (uint32_t)sizeof(g_h265_st);
@@ -317,6 +327,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             return FX_OK;
         }
         if (operation == RWHQ_OP_CLEAR) {
+            if (g_prores_st.recording) return FX_BUSY;
             if (g_busy_clear) { g_busy_clear = 0; return FX_BUSY; }
             if (g_bad_readback == 6 && g_h265_st.percent != 100u) {
                 RwhqStatus ack = g_h265_st;
@@ -417,7 +428,7 @@ void fxh_row(uint32_t row, const char *utf8) {
     fxh_rows2(row, utf8, 0);
 }
 
-int fxh_rows_show(void) { ++g_rows_shown; return 1; }
+int fxh_rows_show(void) { ++g_rows_shown; return !g_no_slot; }
 uint32_t fxh_presses(uint32_t row) { assert(row < 2u); return g_press_now[row]; }
 
 static void test_default_stock_boot(void) {
@@ -865,7 +876,44 @@ static void test_press_blocked_without_evidence(void) {
     assert(strcmp(g_rows[2], "状态: H.265 用不了") == 0);
 }
 
+static void test_revoke_and_recheck(void) {
+    reset_env();
+    config("23");
+    g_no_slot = 1;
+    body();
+    assert(g_rows_shown == 1 && !g_load_count && !g_h265_set_calls && !g_prores_set_calls && !g_save_attempts);
+
+    reset_env();
+    config("10");
+    g_sleep_limit = 6;
+    g_lose_status_at = 2;
+    g_start_rec_at = 1;
+    g_end_rec_at = 4;
+    body();
+    assert(!g_lose_status_at && !used[H265] && !clearing[H265]);
+    assert(g_h265_st.percent == 100u && saved[H265] == 1u && !g_save_attempts);
+
+    reset_env();
+    g_sleep_limit = 4;
+    g_press_steps = 1;
+    g_press_step[0][H265] = 1;
+    g_bad_readback = 7; /* capability lost after confirmation, before the file write */
+    body();
+    assert(g_confirmed >= 2u && !g_save_attempts && !used[H265] && !clearing[H265]);
+    assert(g_h265_st.percent == 100u);
+
+    reset_env();
+    config("10");
+    g_sleep_limit = g_press_steps = 2;
+    g_press_step[1][H265] = 1;
+    g_bad_readback = 5; /* capability lost as a replacement is requested */
+    body();
+    assert(!used[H265] && !clearing[H265] && g_h265_st.percent == 100u);
+    assert(saved[H265] == 1u && !g_save_attempts);
+}
+
 int main(void) {
+    test_revoke_and_recheck();
     test_config_is_one_record();
     test_save_failures_and_unavailable_card();
     test_deferred_io_and_stop();

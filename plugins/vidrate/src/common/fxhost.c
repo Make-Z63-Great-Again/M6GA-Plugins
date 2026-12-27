@@ -485,7 +485,7 @@ static void menu2_id(char *o, uint32_t row)                   /* "<id>.menu", "<
 }
 static void blank(void *p, uint32_t n) { for (uint32_t i = 0; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
 
-static FxResult menu2_page(void)
+static FxResult menu2_page(uint32_t *handle)
 {
     static Menu2Row q;
     blank(&q, (uint32_t)sizeof q);
@@ -498,12 +498,22 @@ static FxResult menu2_page(void)
     if (cfg->help_zh) utf16(q.help_zh, MENU2_HELP, 30u, cfg->help_zh, length(cfg->help_zh));
     if (cfg->help_en) utf16(q.help_en, MENU2_HELP, 30u, cfg->help_en, length(cfg->help_en));
     q.visible = q.enabled = 1u;
-    FxResult r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, 0);
+    const FxServiceReply *reply;
+    FxResult r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, &reply);
     if (r == FX_ARGUMENT && q.place == FXH_PLACE_ASSIST) {
         q.place = FXH_PLACE_PHOTO;
-        r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, 0);
+        r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, &reply);
+    }
+    if (r == FX_OK) {
+        *handle = (uint32_t)reply->value[0];
+        if (!*handle || *handle != reply->value[0]) return FX_INTEGRITY;
     }
     return r;
+}
+static FxResult menu2_remove(uint32_t handle)
+{
+    const uint32_t h[2] = {handle, 0u};
+    return fxh_call(menu, MENU2_OP(MENU2_UNREGISTER), h, (uint32_t)sizeof h, 0);
 }
 static void menu2_options(uint16_t (*o)[MENU2_OPTION], const char *t, uint32_t at)
 {
@@ -537,8 +547,7 @@ static FxResult menu2_row(uint32_t i)
         return fxh_call(menu, MENU2_OP(MENU2_UPDATE), &u, (uint32_t)sizeof u, 0);
     }
     if (w->handle) {                                          /* the name of a row cannot be changed */
-        const uint32_t h[2] = {w->handle, 0u};
-        const FxResult e = fxh_call(menu, MENU2_OP(MENU2_UNREGISTER), h, (uint32_t)sizeof h, 0);
+        const FxResult e = menu2_remove(w->handle);
         if (e != FX_OK) return e;
         w->handle = 0u;
     }
@@ -559,7 +568,10 @@ static FxResult menu2_row(uint32_t i)
     q.visible = q.enabled = 1u;
     const FxServiceReply *r;
     const FxResult e = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, &r);
-    if (e == FX_OK) { w->handle = (uint32_t)r->value[0]; w->valued = valued; }
+    if (e == FX_OK) {
+        if (!r->value[0] || r->value[0] > UINT32_MAX) return FX_INTEGRITY;
+        w->handle = (uint32_t)r->value[0]; w->valued = valued;
+    }
     return e;
 }
 
@@ -623,22 +635,50 @@ static int menu_step(void)                                   /* flush changed ro
 int fxh_rows_show(void)
 {
     if (!cfg->rows || shown) return shown != 0u;
+    if (cfg->rows > FXH_ROWS_MAX) return 0;
     for (uint32_t t = 0; t < BUSY_TRIES && !stop; ++t) {
         const FxServiceReply *r;
         if (!menu) {
             static uint64_t found;
             FxResult o = found ? FX_OK : fxh_open_service("z63.menu", 1u, &found);
             if (o == FX_OK) o = fxh_call(found, MENU2_OP(MENU2_PLACES), 0, 0u, &r);
-            if (o == FX_OK) menu = found;
-            /* a busy Port is asked again; ARGUMENT means version 1 and CAPABILITY no such service: the standard page */
+            if (o == FX_OK) {
+                const uint32_t slots = (1u << FXH_PLACE_NATIVE_VIDEO_FILE) | (1u << MENU2_OWN_PAGE);
+                if (cfg->place == FXH_PLACE_NATIVE_VIDEO_FILE && (r->value[0] & slots) != slots) return 0;
+                menu = found;
+            }
+            /* Retry a busy Port. Video choices need the native menu and its child page. */
             else if (o != FX_ARGUMENT && o != FX_CAPABILITY && t < MENU_TRIES) { idle(100u); continue; }
         }
-        const FxResult e = menu ? menu2_page() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
+        if (!menu && cfg->place == FXH_PLACE_NATIVE_VIDEO_FILE) return 0;
+        uint32_t page = 0u;
+        const FxResult e = menu ? menu2_page(&page) : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
         if (e == FX_OK) {
             menu_kind = menu ? 1u : 2u;
             shown = 1u;
             for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) rows[i].dirty = 1u;
             (void)menu_step();
+            if (cfg->place == FXH_PLACE_NATIVE_VIDEO_FILE) {
+                for (uint32_t n = 0; !stop; ++n) {
+                    uint32_t pending = 0u, missing = 0u;
+                    for (uint32_t i = 0; i < cfg->rows; ++i) {
+                        pending |= rows[i].dirty;
+                        missing |= !rows[i].dirty && !rows[i].handle;
+                    }
+                    if (missing) break;
+                    if (!pending) return 1;
+                    if (n >= MENU_TRIES) break;
+                    idle(100u);
+                    (void)menu_step();
+                }
+                shown = 0u;
+                for (uint32_t i = 0; i < cfg->rows; ++i) {
+                    if (rows[i].handle) (void)menu2_remove(rows[i].handle);
+                    rows[i].handle = 0u;
+                }
+                (void)menu2_remove(page);
+                return 0;
+            }
             return 1;
         }
         if (e != FX_BUSY && e != FX_TIMEOUT && e != FX_INTERRUPTED) return 0;
