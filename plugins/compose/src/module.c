@@ -12,7 +12,7 @@ enum { ROW_MENU, ROW_ON, ROW_FRAME, ROW_CROSS, ROW_AUTO_VERT, ROW_GATE, ROWS };
 enum {
     OP_NONE, OP_OPEN_MENU, OP_OPEN_GATE, OP_OPEN_CONFIG, OP_OPEN_SCENE, OP_OPEN_ORIENT, OP_CLOSE_ORIENT,
     OP_LOOKUP, OP_GATE_GET, OP_LOAD, OP_REGISTER, OP_LIST, OP_PRESS, OP_GATE_SET, OP_GATE_KEEP,
-    OP_SAVE, OP_UPDATE, OP_UPDATE_GATE, OP_CAPS, OP_VIEW, OP_ORIENT, OP_SUBMIT, OP_HIDE
+    OP_SAVE, OP_UPDATE, OP_UPDATE_GATE, OP_UPDATE_MENU, OP_CAPS, OP_VIEW, OP_ORIENT, OP_SUBMIT, OP_HIDE
 };
 
 typedef struct {
@@ -21,7 +21,7 @@ typedef struct {
     uint64_t menu, gate, config, scene, orient;
     uint64_t retry_at, view_at, press_at, gate_at, save_at, orient_at, orient_retry_at, scene_retry_at;
     uint32_t feature, gate_known, on, want_on, set_gate, keep_gate;
-    uint32_t loaded, save, listed, rows, handle[ROWS], press, show_on, show_gate;
+    uint32_t loaded, save, listed, rows, handle[ROWS], press, show_on, show_gate, show_menu;
     uint32_t able, refused;             /* the scene service can do what this needs; or it said no for good */
     uint32_t posture;                   /* POSTURE_... from optional camera.video.orientation (read-only) */
     ComposeSettings set;
@@ -82,7 +82,8 @@ static FxResult register_row(const FxServiceModule *api, uint32_t i)
     copy16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, row_text[i].help_zh);
     copy16(row.help_en, FX_Z63_MENU2_HELP_UTF16, row_text[i].help_en);
     row.value = row_value(i);
-    row.visible = row.enabled = 1u;
+    row.visible = i == ROW_MENU ? (s.on ? 1u : 0u) : 1u;
+    row.enabled = 1u;
     return fx_sdk_z63_menu2_register(&s.client, api, s.menu, &row);
 }
 static FxResult set_list(const FxServiceModule *api)
@@ -153,6 +154,10 @@ static void next(const FxServiceModule *api)
         FxZ63Menu2Update u = {0};
         u.handle = s.handle[ROW_GATE]; u.value = s.on ? 1u : 0u; u.visible = 1u; u.enabled = 1u;
         ask(OP_UPDATE_GATE, fx_sdk_z63_menu2_update(&s.client, api, s.menu, &u));
+    } else if (s.show_menu) {
+        FxZ63Menu2Update u = {0};
+        u.handle = s.handle[ROW_MENU]; u.visible = s.on ? 1u : 0u; u.enabled = 1u;
+        ask(OP_UPDATE_MENU, fx_sdk_z63_menu2_update(&s.client, api, s.menu, &u));
     } else if (s.keep_gate) ask(OP_GATE_KEEP, fx_sdk_z63_gate_persist(&s.client, api, s.gate));
     else if ((!s.on || !s.set.auto_vertical) && s.orient)
         ask(OP_CLOSE_ORIENT, fx_sdk_platform(&s.client, api, FX_BIND_CLOSE, s.orient, 0u, 0u, 0, 0u));
@@ -239,7 +244,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         s.gate_known = 1u;
         if (s.on != (r->value[0] == 1u)) {
             s.on = r->value[0] == 1u;
-            s.show_on = s.show_gate = s.rows == ROWS;
+            s.show_on = s.show_gate = s.show_menu = s.rows == ROWS;
             s.live = s.refused = 0u;
             if (!s.on) s.posture = POSTURE_UNKNOWN;
         }
@@ -273,7 +278,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
     }
     case OP_GATE_SET:
         s.set_gate = 0u;
-        s.show_on = s.show_gate = 1u;   /* the rows show what is in effect, also after a refusal */
+        s.show_on = s.show_gate = s.show_menu = 1u;   /* the rows show what is in effect, also after a refusal */
         if (e == FX_OK) {
             s.on = s.want_on;
             s.keep_gate = 1u;
@@ -284,6 +289,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         break;
     case OP_UPDATE: s.show_on = 0u; break;
     case OP_UPDATE_GATE: s.show_gate = 0u; break;
+    case OP_UPDATE_MENU: s.show_menu = 0u; break;
     case OP_GATE_KEEP: s.keep_gate = 0u; break;
     case OP_SAVE:                       /* refused while a video is recorded: again until it is on the card */
         if (e == FX_OK) s.save = 0u; else s.save_at = later;
