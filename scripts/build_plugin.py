@@ -925,7 +925,30 @@ def compile_plugin(sdk_dir: Path, plugin_dir: Path, manifest: dict) -> int:
     return status
 
 
-def stage_plugins(dest: Path, manifests: dict[str, dict]) -> None:
+def static_gate_manifest(src: Path, manifest: dict, stem: str) -> dict:
+    path = src.with_suffix(".manifest.json")
+    built = load_json(path)
+    pid = manifest["id"]
+    switch = manifest.get("switch")
+    ext = manifest.get("menus", {}).get("extensions_switch")
+    if (not isinstance(switch, dict) or switch.get("default") is not False or not switch.get("id")
+            or not isinstance(ext, dict) or ext.get("control") != "toggle"):
+        raise SystemExit(f"pack: {pid} needs a default-off extensions toggle")
+    # The SDK records the long build name. Only the staged pair uses the FAT32 stem.
+    if (built.get("package_id") != pid or built.get("file") != src.name or src.stem != pid
+            or built.get("card_stem", stem) != stem or switch.get("card_stem", stem) != stem):
+        raise SystemExit(f"pack: {path} does not match {pid} / {stem}.wlm")
+    if built.get("target") != "portable" or built.get("portable") is not True or built.get("entry_abi") != 1:
+        raise SystemExit(f"pack: {path} must describe portable EL0")
+    for field in ("version", "feature_id", "switch", "menu", "menus", "always_keep", "name_zh", "name_en"):
+        if built.get(field) != manifest.get(field):
+            raise SystemExit(f"pack: {path} has stale {field}, rebuild {pid}")
+    if (built.get("sha256"), built.get("bytes")) != sha256_and_size(src):
+        raise SystemExit(f"pack: {path} digest or size differs from {src.name}")
+    return dict(built, card_stem=stem)
+
+
+def stage_plugins(dest: Path, manifests: dict[str, dict], *, static_gates: bool = False) -> None:
     # FAT32 discovery rejects mangled long names. Only the staged copies use 8.3 names.
     files = {}
     for pid, manifest in manifests.items():
@@ -937,6 +960,8 @@ def stage_plugins(dest: Path, manifests: dict[str, dict]) -> None:
         if not src.is_file():
             raise SystemExit(f"pack: missing {src}")
         files[name] = src
+        if static_gates:
+            files[f"{stem}.manifest.json"] = static_gate_manifest(src, manifest, stem)
     if not files:
         raise SystemExit("pack: no plugins selected")
     target = dest / "PLUGINS"
@@ -944,22 +969,28 @@ def stage_plugins(dest: Path, manifests: dict[str, dict]) -> None:
         raise SystemExit("pack: PLUGINS must be a local directory")
     if any(p.name not in files for p in target.glob("*.[wW][lL][mM]")):
         raise SystemExit("pack: unrelated WLM files found, use a fresh PACK_DIR")
+    if static_gates and any(p.name not in files for p in target.glob("*.manifest.json")):
+        raise SystemExit("pack: unrelated manifests found, use a fresh PACK_DIR")
     copies = {target / name: src for name, src in files.items()}
     if "shutter" in manifests:
         copies[dest / "SHUTTER_SOUND" / "HAJIMI.WAV"] = ROOT / "plugins/shutter/assets/HAJIMI.WAV"
     for path, src in copies.items():
-        if not src.is_file() or path.is_symlink() or path.parent.resolve() != dest.resolve() / path.parent.name:
+        if ((isinstance(src, Path) and not src.is_file()) or path.is_symlink()
+                or path.parent.resolve() != dest.resolve() / path.parent.name):
             raise SystemExit(f"pack: invalid source or destination for {path.name}")
     for path, src in copies.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
             staged = Path(tmp.name)
         try:
-            shutil.copyfile(src, staged)
+            if isinstance(src, dict):
+                write_json(staged, src)
+            else:
+                shutil.copyfile(src, staged)
             staged.replace(path)
         finally:
             staged.unlink(missing_ok=True)
-    print(f"pack: staged {len(files)} plugin(s) in {dest}")
+    print(f"pack: staged {len(manifests)} plugin(s) in {dest}")
 
 
 def main() -> int:
@@ -1001,7 +1032,13 @@ def main() -> int:
     parser.add_argument("--yank", action="store_true", help="mark the updated channel pointer as yanked")
     parser.add_argument("--yank-reason", default=None, help="reason for yanking a release pointer")
     parser.add_argument("--stage", type=Path, help="stage compiled files under a local FENESTRA directory")
+    parser.add_argument("--static-gates", action="store_true",
+                        help="with --stage, pair short-name WLMs with host manifests and omit burst_c40")
     args = parser.parse_args()
+    if args.static_gates and not args.stage:
+        parser.error("--static-gates requires --stage")
+    if args.static_gates and len(set(args.plugin)) != len(args.plugin):
+        parser.error("duplicate plugin id for --static-gates")
 
     if args.check_pr is not None:
         out = subprocess.check_output(
@@ -1067,6 +1104,8 @@ def main() -> int:
         plugin_dirs.append(ROOT / "plugins" / pid)
     if not plugin_dirs:
         plugin_dirs = discover_plugin_dirs(ROOT / "plugins")
+    if args.static_gates:
+        plugin_dirs = [p for p in plugin_dirs if p.name not in EXTENSIONS_SWITCH_EXEMPT]
 
     manifests = {}
     for plugin_dir in plugin_dirs:
@@ -1082,7 +1121,7 @@ def main() -> int:
             if status:
                 return status
     if args.stage:
-        stage_plugins(args.stage, manifests)
+        stage_plugins(args.stage, manifests, static_gates=args.static_gates)
     return 0
 
 

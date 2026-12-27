@@ -124,6 +124,48 @@ class RepoSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "unique"):
                 bp.stage_plugins(root / "out", {pid: {"card_stem": "dup"} for pid in ("one", "two")})
 
+    def test_static_stage_pairs_short_names_with_matching_build_manifests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bp, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            pid = "demo_plugin"
+            fields = dict(feature_id="org.demo.feature", switch={"id": "demo_gate", "default": False},
+                          menu={"help_zh": "说明", "help_en": "Help"},
+                          menus={"extensions_switch": {"control": "toggle", "place": "cat_photo",
+                                                       "path_zh": "照片", "path_en": "Photo"}, "native_menus": []})
+            plugin = write_demo_plugin(root / "plugins", pid, card_stem="demo", **fields)
+            write_demo_plugin(root / "plugins", "burst_c40", card_stem="burstc40",
+                              menus={"extensions_switch": None, "native_menus": []})
+            wlm = root / "build" / pid / f"{pid}.wlm"
+            wlm.parent.mkdir(parents=True)
+            wlm.write_bytes(b"module")
+            digest, size = bp.sha256_and_size(wlm)
+            source = wlm.with_suffix(".manifest.json")
+            built = dict(schema="fenestra.module-manifest/v1", package_id=pid, file=wlm.name,
+                         version="0.1.0", portable=True, target="portable", entry_abi=1,
+                         sha256=digest, bytes=size, **fields)
+            dest = root / "out"
+            selected = {pid: bp.validate_manifest(plugin)}
+            with self.assertRaisesRegex(SystemExit, "manifest"):
+                bp.stage_plugins(dest, selected, static_gates=True)
+            for bad in ({"package_id": "other"}, {"card_stem": "old"}, {"file": "old.wlm"},
+                        {"version": "0.0.1"}, {"feature_id": "other"}, {"sha256": "0" * 64},
+                        {"switch": {"id": "stale", "default": False}}, {"menus": {}}):
+                bp.write_json(source, {**built, **bad})
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    bp.stage_plugins(dest, selected, static_gates=True)
+            self.assertFalse(dest.exists())
+            bp.write_json(source, built)
+            with patch.object(sys, "argv", ["build_plugin.py", "--stage", str(dest), "--static-gates"]):
+                self.assertEqual(bp.main(), 0)
+            target = dest / "PLUGINS"
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ["demo.manifest.json", "demo.wlm"])
+            self.assertEqual(bp.load_json(source), built)
+            self.assertEqual(bp.load_json(target / "demo.manifest.json"), dict(built, card_stem="demo"))
+            self.assertEqual((target / "demo.wlm").read_bytes(), wlm.read_bytes())
+            (target / "old.manifest.json").touch()
+            with self.assertRaisesRegex(SystemExit, "unrelated manifests"):
+                bp.stage_plugins(dest, selected, static_gates=True)
+
     def test_explicit_compile_requires_builder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(SystemExit):
