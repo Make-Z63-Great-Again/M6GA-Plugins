@@ -36,7 +36,7 @@
     "group": "system"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 8192,
+  "user_stack_bytes": 4096,
   "optimize": "z",
   "period_ms": 100,
   "menu": {

@@ -37,7 +37,7 @@
     "group": "focus"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 8192,
+  "user_stack_bytes": 4096,
   "menu": {
     "id": "facereg.menu",
     "place": "native_af_row",

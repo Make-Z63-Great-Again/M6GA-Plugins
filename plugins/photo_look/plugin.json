@@ -48,7 +48,7 @@
     "group": "photo"
   },
   "native_stack_bytes": 32768,
-  "user_stack_bytes": 8192,
+  "user_stack_bytes": 4096,
   "menu": {
     "id": "photo_look.menu",
     "place": "native_page:2:0x0056",
