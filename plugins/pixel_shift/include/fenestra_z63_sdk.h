@@ -28,6 +28,9 @@ enum {
 #define FX_Z63_MENU2_LIST_LABEL_UTF16 24u
 #define FX_Z63_MENU2_LIST_CHUNK 12u
 #define FX_Z63_MENU2_LIST_NO_SELECTION UINT32_MAX
+#define FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG 0x80000000u
+#define FX_Z63_MENU_PLACE_NATIVE_PAGE(group, page_id) \
+    (FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG | (((uint32_t)(group) & 0xffu) << 16) | ((uint32_t)(page_id) & 0xffffu))
 
 enum {
     FX_Z63_MENU_PLACE_CAT_PHOTO = 1u,

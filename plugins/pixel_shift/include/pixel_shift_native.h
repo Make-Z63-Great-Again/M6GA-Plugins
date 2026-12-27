@@ -1,0 +1,21 @@
+#ifndef M6GA_PIXEL_SHIFT_NATIVE_H
+#define M6GA_PIXEL_SHIFT_NATIVE_H
+
+#include "fenestra_z63_sdk.h"
+#include "pixel_shift_policy.h"
+
+typedef struct PxnView {
+    const pxs_frame *frames;
+    uint32_t count, group, mask, active, busy, progress, result, state, revision;
+} PxnView;
+
+/* Raw menu value, distinct from the decoded PXM_ACTION_RESCAN. */
+#define PXN_CANCEL 5u
+
+/* Increment revision when replacing the scan, even for an unchanged count.
+ * Drain the pending reply before sharing the exchange with another client. */
+int pxn_waiting(const FxServiceModule *api);
+int pxn_step(FxSdkClient *client, const FxServiceModule *api, uint64_t menu_binding,
+             const PxnView *v, uint32_t *action);
+
+#endif
