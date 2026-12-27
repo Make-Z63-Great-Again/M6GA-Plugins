@@ -42,6 +42,8 @@ class AfOverlayHostTests(unittest.TestCase):
         self.assertEqual(manifest["target"], "portable")
         self.assertIn("@Ran-ying", manifest["maintainers"])
         self.assertIn("service:z63.menu", manifest["requires"])
+        self.assertIn("service:z63.gate", manifest["requires"])
+        self.assertEqual(manifest["menu"]["id"], manifest["feature_id"])
         self.assertIn("service:camera.af.subject_overlay", manifest["requires"])
         self.assertNotIn("service:camera.af.subjects", manifest["requires"])
         self.assertNotIn("service:camera.display.scene", manifest["requires"])

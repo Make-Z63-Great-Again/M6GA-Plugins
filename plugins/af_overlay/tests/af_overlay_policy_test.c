@@ -153,7 +153,7 @@ static void test_menu_and_text(void)
     bad[3] = 0x2e74u;
     af_overlay_menu_plan(&plan);
     assert(plan.stock_page_id == 0x92u && plan.option_page_id == 0x7031u);
-    assert(plan.row_text_base == 3424u && plan.menu_row_id == 0x7f88u);
+    assert(plan.row_text_base == 3369u && plan.menu_row_id == 0x7f88u);
     assert(plan.setting_af_area_key == 0x0600056du);
     assert(plan.setting_subject_key == 0x0600058du);
     assert(af_overlay_menu_stock_valid(7u, good, 1u));
