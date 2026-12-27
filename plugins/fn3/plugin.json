@@ -38,48 +38,48 @@
     "id": "fn3.gate",
     "place": "cat_assist",
     "order": 50,
-    "title_zh": "Fn3 组合键",
+    "title_zh": "Fn3 自定义控制",
     "title_en": "Fn3 combo key",
-    "help_zh": "同时按 Fn1+Fn2 作为第三个自定义按键。",
+    "help_zh": "同时按 Fn1 和 Fn2 使用 Fn3。",
     "help_en": "Fn1+Fn2 combo as Fn3 key."
   },
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "Fn3 组合按键",
   "name_en": "Fn3 Custom Button",
-  "description_zh": "同时按下 Fn1 与 Fn2 使用已分配的 Fn3 功能。原厂页面仅显示状态。",
-  "description_en": "Press Fn1+Fn2 to use an assigned Fn3 action. The native pages show status only.",
+  "description_zh": "在原厂 f2、f3、g2 页面为 Fn1 和 Fn2 的组合键分配拍摄、回放和视频功能。",
+  "description_en": "Assign Fn1+Fn2 actions on the native f2, f3 and g2 pages.",
   "category": "assist",
   "menus": {
     "extensions_switch": {
       "place": "cat_assist",
-      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › Fn3 组合键",
+      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › Fn3 自定义控制",
       "path_en": "Setup > Extensions > Assist > Fn3 combo key",
       "control": "toggle"
     },
     "native_menus": [
       {
         "place": "native_page:2:0x01e5",
-        "path_zh": "自定义设定菜单 › f2 › Fn3 组合键",
+        "path_zh": "自定义设定菜单 › f2 › Fn3 自定义控制",
         "path_en": "Custom Settings > f2 > Fn3 combo key",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "status"
+        "control": "list"
       },
       {
         "place": "native_page:2:0x01ee",
-        "path_zh": "自定义设定菜单 › f3 › Fn3 组合键",
+        "path_zh": "自定义设定菜单 › f3 › Fn3 自定义控制",
         "path_en": "Custom Settings > f3 > Fn3 combo key",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "status"
+        "control": "list"
       },
       {
         "place": "native_page:2:0x0211",
-        "path_zh": "自定义设定菜单 › g2 › Fn3 组合键",
+        "path_zh": "自定义设定菜单 › g2 › Fn3 自定义控制",
         "path_en": "Custom Settings > g2 > Fn3 combo key",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "status"
+        "control": "list"
       }
     ]
   }

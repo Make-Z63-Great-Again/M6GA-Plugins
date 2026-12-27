@@ -4,6 +4,22 @@
 
 int main(void)
 {
+    g.route_verified = g.gate_on = g.cfg_ready = 1u;
+    assert(fn3_menu_status_code(1) == 3u); /* Older input service, no picker. */
+    g.picker = 1u;
+    const uint32_t counts[] = {6, 2, 3};
+    for (unsigned i = 0; i < 3; ++i) {
+        g.menu_want_status = fn3_menu_status_code(i);
+        build_list(i);
+        assert(g.list.total == counts[i] && g.list.selected == UINT32_MAX);
+    }
+    g.cfg_valid = 1u;
+    g.cfg.valid_mask = 2u;
+    g.menu_want_status = fn3_menu_status_code(1);
+    build_list(1);
+    assert(g.list.selected == 0 && g.list.labels[0][0] == '*');
+    assert(fn3_menu_status_code(0) == FN3_LIST);
+    memset(&g, 0, sizeof(g));
     FxServiceExchange ex = {0};
     FxServiceReply cfg = {.result = FX_OK, .bytes = 1, .data = {'1'}};
     assert(read_config(&cfg) == FX_OK && g.cfg_enabled && g.action_enabled);
