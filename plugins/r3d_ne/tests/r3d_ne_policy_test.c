@@ -172,9 +172,9 @@ int main(void)
                r3d_ne_apply_plan(NULL, 1) == R3D_NE_PLAN_REFUSE &&
                r3d_ne_apply_plan(NULL, 0) == R3D_NE_PLAN_REFUSE);
 
-    check_true("mode usable 7/1 and invalid 0/MAX",
+    check_true("stock zero and NEV supported, unknown selectors rejected",
                r3d_ne_mode_usable(7u) && r3d_ne_mode_usable(1u) &&
-               !r3d_ne_mode_usable(0u) && !r3d_ne_mode_usable(UINT32_MAX));
+               r3d_ne_mode_usable(0u) && !r3d_ne_mode_usable(8u) && !r3d_ne_mode_usable(UINT32_MAX));
 
     r3d_ne_fill_status(&status, 4u, R3D_NE_STATE_STOCK, R3D_NE_FILE_TYPE_NRAW, 0u);
     check_true("status stock nraw",
@@ -252,7 +252,7 @@ int main(void)
     check_u32("plan action clear ignores invalid mode",
               r3d_ne_plan_action(0, 9u, 0u, &set), R3D_NE_ACTION_CLEAR);
     check_true("plan action rejects invalid modes",
-               r3d_ne_plan_action(1, 9u, 0u, &set) == R3D_NE_ACTION_INVALID_MODE &&
+               r3d_ne_plan_action(1, 9u, 8u, &set) == R3D_NE_ACTION_INVALID_MODE &&
                r3d_ne_plan_action(1, 9u, UINT32_MAX, &set) == R3D_NE_ACTION_INVALID_MODE);
     memset(&set, 0xEE, sizeof(set));
     check_true("plan action fills SET payload",
@@ -278,7 +278,7 @@ int main(void)
     check_u32("option action on with valid mode",
               r3d_ne_option_action(1u, 0u, 7u), R3D_NE_OPTION_APPLY);
     check_true("option action on with invalid mode unavailable",
-               r3d_ne_option_action(1u, 0u, 0u) == R3D_NE_OPTION_MODE_UNAVAILABLE &&
+               r3d_ne_option_action(1u, 0u, 8u) == R3D_NE_OPTION_MODE_UNAVAILABLE &&
                r3d_ne_option_action(1u, 0u, UINT32_MAX) ==
                    R3D_NE_OPTION_MODE_UNAVAILABLE);
 
@@ -289,7 +289,7 @@ int main(void)
     check_u32("restore action applies saved on with valid mode",
               r3d_ne_restore_action(1, 1u, 0u, 7u), R3D_NE_RESTORE_APPLY);
     check_true("restore action saved on with invalid mode unavailable",
-               r3d_ne_restore_action(1, 1u, 0u, 0u) ==
+               r3d_ne_restore_action(1, 1u, 0u, 8u) ==
                    R3D_NE_RESTORE_MODE_UNAVAILABLE &&
                r3d_ne_restore_action(1, 1u, 0u, UINT32_MAX) ==
                    R3D_NE_RESTORE_MODE_UNAVAILABLE);

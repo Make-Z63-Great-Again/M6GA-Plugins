@@ -114,7 +114,7 @@ r3d_ne_plan_t r3d_ne_apply_plan(const r3d_ne_observation_t *obs, int enable)
 
 int r3d_ne_mode_usable(uint32_t mode_id)
 {
-    return mode_id != 0u && mode_id != R3D_NE_MODE_INVALID;
+    return mode_id <= R3D_NE_FILE_TYPE_NEV;
 }
 
 void r3d_ne_fill_status(r3d_ne_status_t *out, uint32_t revision,
@@ -179,10 +179,7 @@ r3d_ne_action_t r3d_ne_plan_action(int enable, uint32_t revision,
     if (!enable) return R3D_NE_ACTION_CLEAR;
     if (!set) return R3D_NE_ACTION_NONE;
     if (!r3d_ne_mode_usable(mode_id)) return R3D_NE_ACTION_INVALID_MODE;
-    /* Port 9feef41 SET requires the fixed NEV selector (7), not the current
-     * selector read back by STATUS (which is N-RAW/6 on a fresh STOCK body).
-     * mode_id is still validated above so an unavailable N-RAW selector blocks
-     * enabling, matching the old plugin's option gate. */
+    /* STATUS reports the current file type. SET always requests NEV. */
     set->expected_revision = revision;
     set->enabled = 1u;
     set->mode_selector = R3D_NE_FILE_TYPE_NEV;

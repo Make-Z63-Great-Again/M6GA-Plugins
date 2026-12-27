@@ -445,6 +445,14 @@ static FxResult handle_status_reply(const FxServiceReply *reply)
         current_enabled = status.enabled ? 1u : 0u;
         have_status = 1u;
         if (job == STATUS_JOB_PICK) {
+            if (current_enabled && (status.flags & R3D_NE_FLAG_READY)) {
+                /* The stock UI can apply the choice before delivering the event. */
+                config_load_pending = 0u;
+                config_load_done = 1u;
+                config_save_value = 1u;
+                config_save_pending = 1u;
+                return FX_OK;
+            }
             FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 1u};
             return handle_ui_event(&event);
         }
@@ -559,6 +567,16 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
                 (void)ev; /* KEEP_GATE: return to stock format without disabling gate */
                 m3_synced_val = 0u;
                 ui_dirty = 1u;
+                if (!config_load_done) {
+                    /* A stock pick supersedes even a card read deferred by BUSY. */
+                    config_load_pending = 0u;
+                    config_load_done = 1u;
+                    action_target = 0u;
+                    action_pending = 1u;
+                    action_restore = 0u;
+                    busy_attempts = 0u;
+                    return FX_OK;
+                }
                 FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 0u};
                 return handle_ui_event(&event);
             }

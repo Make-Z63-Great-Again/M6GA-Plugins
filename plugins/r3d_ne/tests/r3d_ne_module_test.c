@@ -16,7 +16,7 @@ int fenestra_module_entry(const FxModuleServices *base);
 static FxServiceModule api;
 static FxServiceExchange exchange;
 static FakeMenu menu;
-static r3d_ne_status_t camera = {1u, 1u, 0u, 3u, 0u, 0u};
+static r3d_ne_status_t camera = {1u, 1u, 0u, 0u, 0u, 0u};
 static uint8_t card[FX_Z63_CARD_CONFIG_RECORD_BYTES];
 static uint32_t app_ready, card_busy, saves, early_calls, sets;
 static uint32_t recording, reject_set, checked;
@@ -143,7 +143,6 @@ static void press_m3(uint32_t kind, uint32_t opt_id) {
 }
 
 int main(int argc, char **argv) {
-    (void)argv;
     api.base.abi = FX_ABI;
     api.base.bytes = (uint32_t)sizeof(api);
     api.service_abi = FX_SERVICE_ABI;
@@ -156,6 +155,16 @@ int main(int argc, char **argv) {
     r3d_ne_config_encode(1u, 0u, card);
     run(3000u);
     CHECK(early_calls == 0u && camera.enabled == 0u);
+    if (argc > 1 && strcmp(argv[1], "stock-before-load") == 0) {
+        app_ready = card_busy = 1u;
+        run(3000u);
+        press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0u);
+        run(500u);
+        card_busy = 0u;
+        run(3000u);
+        CHECK(!camera.enabled && saves == 1u && saved(0u));
+        return failures ? 1 : 0;
+    }
     if (argc > 1) {
         r3d_ne_config_encode(0u, 0u, card);
         press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
@@ -172,6 +181,12 @@ int main(int argc, char **argv) {
     card_busy = 0u;
     run(3000u);
     CHECK(camera.enabled == 1u && saves == 0u);
+    /* The stock UI may already have applied a native pick before polling. */
+    r3d_ne_config_encode(0u, 0u, card);
+    press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
+    run(500u);
+    CHECK(saves == 1u && saved(1u));
+    saves = 0u;
 
     CHECK(fake_menu_press(&menu, ROW, 2u));
     run(500u);
