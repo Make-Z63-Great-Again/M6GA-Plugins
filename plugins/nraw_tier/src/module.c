@@ -1,6 +1,7 @@
 /* N-RAW tier WLM module wired to camera.video.codec_nraw v2 and z63.menu v3.
- * Registers Fine / Basic as MUTEX_OPTION rows directly inside Nikon's stock
- * "视频品质（N-RAW）" page (2:0x0119) ordered High -> Fine -> Normal -> Basic,
+ * Registers 精细 / 基本 (Fine / Basic) as MUTEX_OPTION rows directly inside Nikon's stock
+ * "视频品质（N-RAW）" page (2:0x0119) ordered 高品质 -> 精细 -> 标准 -> 基本
+ * (High -> Fine -> Normal -> Basic),
  * keeps an ON/OFF gate switch in 扩展功能 > 视频功能, and links a dynamic
  * BADGE_BIND onto the video root menu row (2:0x010a, 0x31b5). */
 #include "fenestra_sdk.h"
@@ -58,8 +59,10 @@ static uint32_t poll_turn;
 
 static const uint16_t k_parent_zh[] = {'N','-','R','A','W',' ',0x6863u,0x4f4du,0u}; /* N-RAW 档位 */
 static const uint16_t k_parent_en[] = {'N','-','R','A','W',' ','T','i','e','r',0u};
-static const uint16_t k_fine[] = {'F','i','n','e',0u};
-static const uint16_t k_basic[] = {'B','a','s','i','c',0u};
+static const uint16_t k_fine_zh[] = u"精细";
+static const uint16_t k_basic_zh[] = u"基本";
+static const uint16_t k_fine_en[] = {'F','i','n','e',0u};
+static const uint16_t k_basic_en[] = {'B','a','s','i','c',0u};
 
 static void zero_bytes(void *p, uint32_t n) {
     uint8_t *b = (uint8_t *)p;
@@ -146,8 +149,8 @@ static int queue_reg_m3(const FxServiceModule *api, uint32_t idx) {
         mx.anchor_row_id = idx == 0u ? FX_Z63_M3_ROW_NRAW_HIGH : FX_Z63_M3_ROW_NRAW_NORMAL;
         copy_ascii_id(mx.id, FX_Z63_MENU3_ID_BYTES, idx == 0u ? "nraw.fine" : "nraw.bas");
         copy_ascii_id(mx.badge, FX_Z63_MENU3_BADGE_BYTES, idx == 0u ? "Fine" : "Basic");
-        copy_u16(mx.title_zh, FX_Z63_MENU3_TITLE_UTF16, idx == 0u ? k_fine : k_basic);
-        copy_u16(mx.title_en, FX_Z63_MENU3_TITLE_UTF16, idx == 0u ? k_fine : k_basic);
+        copy_u16(mx.title_zh, FX_Z63_MENU3_TITLE_UTF16, idx == 0u ? k_fine_zh : k_basic_zh);
+        copy_u16(mx.title_en, FX_Z63_MENU3_TITLE_UTF16, idx == 0u ? k_fine_en : k_basic_en);
         copy_u16(mx.help_zh, FX_Z63_MENU3_HELP_UTF16, u"切换 N-RAW 压缩档位；选原厂恢复。");
         copy_u16(mx.help_en, FX_Z63_MENU3_HELP_UTF16, u"Select N-RAW quality tier.");
         r = fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,

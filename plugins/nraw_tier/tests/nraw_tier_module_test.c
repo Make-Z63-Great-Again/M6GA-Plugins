@@ -173,7 +173,10 @@ static void boot(void) {
           menu.m3_last_mutex.option_id == FX_Z63_M3_ROW_NRAW_BASIC &&
           menu.m3_last_mutex.anchor_row_id == FX_Z63_M3_ROW_NRAW_NORMAL &&
           (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_KEEP_GATE) != 0u &&
-          (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_POS_AFTER) != 0u);
+          (menu.m3_last_mutex.flags & FX_Z63_M3_FLAG_POS_AFTER) != 0u &&
+          memcmp(menu.m3_last_mutex.title_zh, u"基本", sizeof(u"基本")) == 0 &&
+          memcmp(menu.m3_last_mutex.title_en, u"Basic", sizeof(u"Basic")) == 0 &&
+          strcmp(menu.m3_last_mutex.badge, "Basic") == 0);
     CHECK(menu.m3_last_badge.group == 2u &&
           menu.m3_last_badge.page_id == FX_Z63_M3_PAGE_VIDEO_ROOT &&
           menu.m3_last_badge.row_id == FX_Z63_M3_ROW_NRAW_QUALITY &&
