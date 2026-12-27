@@ -34,8 +34,8 @@
   },
   "menu": {
     "id": "blacklvl.stills",
-    "place": "native_monitor_row",
-    "order": 10,
+    "place": "native_monitor_assist",
+    "order": 40,
     "title_zh": "静态照片黑电平",
     "title_en": "Black level",
     "help_zh": "开关静态照片暗部基准校正，排查暗部偏色。",
@@ -60,13 +60,13 @@
     },
     "native_menus": [
       {
-        "place": "native_monitor_row",
+        "place": "native_monitor_assist",
         "path_zh": "自定义设定菜单 › 监看 › 静态照片黑电平",
         "path_en": "Custom Settings > Monitor > Black Level",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage",
-        "note_zh": "Port 0f138134 将旧槽位 12 标记为 FX_Z63_MENU_PLACE_RETIRED_12，仍在原厂监看页 2/0x193 兼容投影，待后续迁至独立槽位或真机验收"
+        "control": "toggle",
+        "note_zh": "已从退役槽位 12 迁移至 native_monitor_assist 单行 TOGGLE；关闭扩展总开关时自动隐藏并关闭校正"
       }
     ]
   }

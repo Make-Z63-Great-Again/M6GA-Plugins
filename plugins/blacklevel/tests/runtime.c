@@ -31,18 +31,19 @@ static void test_status_cadence(void) {
         default: assert(0);
         }
     }
-    assert(m2_step == 4u && m2_ext_handle && m2_shown_valid && polls > 1u && statuses > 1u);
+    assert(m2_step == 2u && m2_stills_handle && m2_ext_handle && m2_shown_valid && polls > 1u && statuses > 1u);
 }
 
 int main(void) {
     FxServiceExchange ex = {0};
     FxServiceModule api = {.exchange = &ex};
-    m2_radio[0] = 5u;
-    m2_radio[1] = 6u;
+    m2_stills_handle = 5u;
+    m2_ext_handle = 6u;
     writable = 1u;
+    stills = 0u;
     for (uint32_t i = 0; i < 4; ++i) {
-        FxZ63Menu2Event ev = {i == 1 ? 5u : 6u, 1u, i == 2 ? 2u : 0u, 0u};
-        m2_poll_idx = 1u;
+        FxZ63Menu2Event ev = {i == 1 ? 6u : 5u, FX_Z63_MENU2_CONTROL_TOGGLE, i == 2 ? 2u : 1u, 0u};
+        m2_upd_idx = 0u;
         phase = BL_PH_MENU_POLL;
         ex.reply.sequence = client.pending = i + 1u;
         ex.reply.bytes = i == 0 ? 12u : sizeof(ev);
@@ -51,6 +52,17 @@ int main(void) {
         assert(m2_stills_dirty == (i == 3));
     }
     assert(m2_stills_target == 1u);
+    /* Turning off the extensions toggle hides the native row and clears stills. */
+    stills = 1u;
+    m2_stills_dirty = 0u;
+    m2_upd_idx = 2u;
+    phase = BL_PH_MENU_POLL;
+    FxZ63Menu2Event off = {6u, FX_Z63_MENU2_CONTROL_TOGGLE, 0u, 0u};
+    ex.reply.sequence = client.pending = 9u;
+    ex.reply.bytes = sizeof(off);
+    memcpy(ex.reply.data, &off, sizeof(off));
+    assert(step_reply(&api) == 0);
+    assert(m2_ext_on == 0u && m2_ext_dirty == 1u && m2_stills_dirty == 1u && m2_stills_target == 0u);
     test_status_cadence();
     return 0;
 }
