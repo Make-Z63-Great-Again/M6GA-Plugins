@@ -128,10 +128,6 @@ int main(void)
     settle();
     assert(client.sequence == 17);
     api.capabilities |= FX_SDK_BINDING;
-    view.scanning = 1;
-    settle();
-    assert(!live && client.sequence == 17);
-    view.scanning = 0;
     client.pending = 17;
     uint32_t action = 0;
     assert(!pxn_step(&client, &api, binding, &view, &action) && client.sequence == 17);
@@ -140,13 +136,22 @@ int main(void)
     settle();
     assert(!live);
     dynamic = 1;
+    view.scanning = 1;
     api.time_ms += 600;
     fail_op = FX_Z63_MENU2_LIST_SET;
     settle();
     assert(live && !enabled);
     api.time_ms += 600;
     settle();
-    assert(live && enabled && equal(list.labels[0], u"每组 4 张  已选 0"));
+    assert(live && enabled && equal(list.labels[2], u"正在扫描照片"));
+    assert(equal(list.labels[5], u"-"));
+    press(5);
+    view.retrying = 1;
+    settle();
+    assert(enabled && equal(list.labels[2], u"暂时不可用，正在重试"));
+    view.scanning = view.retrying = 0;
+    settle();
+    assert(live && enabled && !clicks && equal(list.labels[0], u"每组 4 张  已选 0"));
     pick(3, 0);
     pick(4, 0);
     for (unsigned i = 0; i < 4; ++i) {

@@ -413,9 +413,12 @@ int main(void) {
     scanning = gate_on = 1u;
     run(3000u);
     CHECK(scans == 2u);
+    CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
+    CHECK(fake_menu_press(&menu, "pxshift.retouch", 5u));
+    CHECK(!selections && !reads && !runs);
     gate_on = 0u;
     run(3000u);
-    CHECK(pixel_closes == 2u);
+    CHECK(pixel_closes == 2u && !menu.open_list && !menu.press_ready);
     scanning = 0u;
 
     /* A card that cannot be read is tried again about once a second. */
@@ -424,9 +427,14 @@ int main(void) {
     gate_on = 1u;
     run(10000u);
     CHECK(scans >= 5u && scans <= 12u && pixel_opens == 3u && gate_on == 1u);
+    CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
+    CHECK(fake_menu_press(&menu, "pxshift.retouch", 5u));
     no_card = 0u;
+    frames = 1u;
     run(3000u);
-    CHECK(statuses > 2u);
+    CHECK(statuses > 2u && menu.open_list && !menu.press_ready && !selections);
+    press(5u);
+    CHECK(selected.count == 1u && selected.scan_index[0] == 0u);
 
     /* Exercise the real client against paged, reverse-order wire entries. */
     frames = 32u;
@@ -563,6 +571,21 @@ int main(void) {
     CHECK(gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
 
     check_merge();
+
+    /* Use the real switch event path. An outstanding retry must not hold the row open. */
+    ++api.generation;
+    api.event = FX_EVENT_TICK;
+    menu = (FakeMenu){0};
+    exchange = (FxServiceExchange){0};
+    gate_on = 0u;
+    no_card = 1u;
+    run(500u);
+    CHECK(fake_menu_press(&menu, "pxshift.gate", 1u));
+    run(500u);
+    CHECK(gate_on && fake_menu_enter_list(&menu, "pxshift.retouch"));
+    CHECK(fake_menu_press(&menu, "pxshift.gate", 0u));
+    run(500u);
+    CHECK(!gate_on && !menu.open_list && menu.live_count == 1u && gate_sets == 2u && gate_saves == 2u);
     printf("%s pixel_shift module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
