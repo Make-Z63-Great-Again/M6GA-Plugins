@@ -466,8 +466,8 @@ static int submit_nrow_register(const FxServiceModule *api, uint32_t idx)
     static const uint16_t k_raw_he[] = u"Keep full-frame RAW file.";
     static const uint16_t k_sdr_zh[] = u"SDR";
     static const uint16_t k_sdr_en[] = u"SDR";
-    static const uint16_t k_sdr_hz[] = u"选择 SDR 照片的 JPEG 或 HEIF 格式。";
-    static const uint16_t k_sdr_he[] = u"Choose JPEG or HEIF for SDR.";
+    static const uint16_t k_sdr_hz[] = u"在 SDR 上按右键选择 JPEG 或 HEIF。";
+    static const uint16_t k_sdr_he[] = u"Right for SDR JPEG or HEIF.";
     static const uint16_t k_239_zh[] = u"2.39:1 宽幅";
     static const uint16_t k_239_en[] = u"2.39:1 Wide";
     static const uint16_t k_239_hz[] = u"启用 2.39:1 宽银幕裁剪比例。";

@@ -230,7 +230,7 @@ enum {
 #define FX_Z63_PT_F_SDR_WIRED           256u
 #define FX_Z63_PT_F_RAW_WIRED           512u
 /* Retire bit 1024 so a legacy selector cannot use the new menu protocol. */
-#define FX_Z63_PT_F_SDR_CONFIRMED       4096u /* Compressed output and cancellable menu events. */
+#define FX_Z63_PT_F_SDR_CONFIRMED       8192u /* Native SDR child, compressed output and cancellable events. */
 #define FX_Z63_PT_F_SDR_FAILED          2048u /* Synchronous encode or copy failed on our latest shot. */
 typedef struct {
     uint32_t flags, stock_area, tone_mode, release_mode, stock_sdr_heif, reserved;

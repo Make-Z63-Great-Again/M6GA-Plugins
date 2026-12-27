@@ -581,12 +581,12 @@ static void test_sdr_busy_hide(void)
         check(tone_calls == 1u && (last_report_flags & PT_REPORT_F_SDR_READY), "fresh HEIF after hide");
     }
     reset_module(1u);
-    status_now.flags = (status_now.flags & ~FX_Z63_PT_F_SDR_CONFIRMED) | 1024u;
+    status_now.flags = (status_now.flags & ~FX_Z63_PT_F_SDR_CONFIRMED) | 1024u | 4096u;
     run_ms(4000u);
     turn(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
     run_ms(2000u);
     check(!shown("phototls.sdr") && shown("phototls.raw") && !tone_calls && !last_report_flags,
-          "legacy compressed bit cannot authorize the new selector");
+          "neither legacy compressed output nor the appended choice authorizes native SDR");
 }
 
 static void test_sdr(void)
