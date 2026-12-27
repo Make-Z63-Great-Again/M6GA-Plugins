@@ -107,8 +107,10 @@ static void answer_v3(void) {
     if ((request->arg[0] == FX_BIND_OPEN && !strcmp((const char *)request->data, FX_Z63_CARD_CONFIG_BINDING)) ||
         (request->arg[0] != FX_BIND_OPEN && request->arg[1] == 0x3741u)) {
         FxServiceReply r = {.sequence=request->sequence, .result=FX_OK};
-        if (request->arg[0] == FX_BIND_OPEN) r.value[0] = 0x3741u;
-        else if (request->arg[0] == FX_BIND_CALL && request->arg[2] == FX_Z63_CARD_CONFIG_READ) {
+        if (request->arg[0] == FX_BIND_OPEN) {
+            CHECK(fake_menu_handle(&menu, "nrawtier.gate") != 0u);
+            r.value[0] = 0x3741u;
+        } else if (request->arg[0] == FX_BIND_CALL && request->arg[2] == FX_Z63_CARD_CONFIG_READ) {
             if (read_result != FX_OK) r.result = read_result;
             else if (!config.bytes) r.result = FX_EMPTY;
             else { memcpy(r.data, &config, sizeof(config)); r.bytes = sizeof(config); }

@@ -570,10 +570,10 @@ int fenestra_module_entry(const FxModuleServices *base) {
     if (stopping) return stop_next(api);
     if (api->time_ms < retry_at) return 0;
     if (!svc_binding) return queue_open_svc(api);
-    if ((!config_loaded || config_dirty) && api->time_ms >= config_retry_at)
-        return config_step(api);
     if (!menu_binding) return queue_open_menu(api);
     if (!gate_handle) return queue_reg_gate(api);
+    if ((!config_loaded || config_dirty) && api->time_ms >= config_retry_at)
+        return config_step(api);
     if (gate_update && api->time_ms >= gate_retry_at) {
         FxZ63Menu2Update change = {.handle = gate_handle, .value = ext_enabled, .visible = 1u, .enabled = 1u};
         gate_retry_at = api->time_ms + NRAW_STATUS_MS;
