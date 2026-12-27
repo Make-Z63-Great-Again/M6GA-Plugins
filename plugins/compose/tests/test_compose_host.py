@@ -247,8 +247,9 @@ int main(void) {
     assert(s.posture == POSTURE_UNKNOWN && s.redraw);
 
     s.menu = s.gate = s.config = s.feature = s.gate_known = s.loaded = s.listed = 1u;
-    s.rows = ROWS; s.on = 1u; s.scene = 9u; s.drawn = 1u;
+    s.rows = ROWS; s.on = 1u; s.scene = 9u; s.drawn = s.live = 1u;
     r.result = FX_BUSY; s.op = OP_VIEW; answered(&api, &r);
+    assert(s.live && s.drawn);
     r.result = FX_OK; r.value[0] = 0u; s.op = OP_GATE_GET; answered(&api, &r);
     assert(!s.on);
     next(&api);
@@ -276,6 +277,29 @@ int main(void) {
     s.client.pending = 0u;
     assert(register_row(&api, ROW_FRAME) == FX_OK);
     assert(!memcmp(&row, x.request.data, sizeof row));
+
+    /* While a menu covers live view, the old wide scene must not survive until re-entry. */
+    memset(&s, 0, sizeof s);
+    s.menu = s.gate = s.config = s.feature = s.gate_known = s.loaded = s.listed = 1u;
+    s.rows = ROWS; s.on = s.able = s.drawn = s.live = 1u; s.scene = 9u;
+    compose_defaults(&s.set);
+    v.flags = 0u; v.x = 0u; r.bytes = sizeof v; memcpy(r.data, &v, sizeof v);
+    s.op = OP_VIEW; answered(&api, &r);
+    next(&api);
+    assert(s.op == OP_HIDE && x.request.arg[2] == FX_SCENE_HIDE);
+    s.client.pending = 0u; answered(&api, &r);
+    assert(!s.drawn && s.redraw);
+
+    /* Slow worker: even if every tick is later than VIEW_MS, a queued list pick must run. */
+    s.press = ROW_ON; s.handle[ROW_FRAME] = 42u;
+    s.press_at = api.time_ms; s.gate_at = api.time_ms + RETRY_MS;
+    api.time_ms += VIEW_MS + 25u;
+    next(&api);
+    assert(s.op == OP_PRESS && s.press == ROW_FRAME);
+    FxZ63Menu2Event pick = {42u, 1u, COMPOSE_FRAME_1_1, 0u};
+    r.bytes = sizeof pick; memcpy(r.data, &pick, sizeof pick);
+    s.client.pending = 0u; answered(&api, &r);
+    assert(s.set.frame == COMPOSE_FRAME_1_1 && s.redraw && s.save);
     return 0;
 }
 """

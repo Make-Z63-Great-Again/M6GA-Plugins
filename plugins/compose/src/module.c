@@ -137,6 +137,8 @@ static void next(const FxServiceModule *api)
 {
     static FxZ63CardConfigRecord record; /* One pending read or write per client. */
     const uint64_t now = api->time_ms;
+    /* A slow tick can miss every view deadline. Give older menu and gate polls a turn. */
+    const uint64_t input_at = s.press_at < s.gate_at ? s.press_at : s.gate_at;
     if (now < s.retry_at) return;
     if (!s.menu) ask(OP_OPEN_MENU, fx_sdk_open(&s.client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION));
     else if (!s.gate) ask(OP_OPEN_GATE, fx_sdk_open(&s.client, api, FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION));
@@ -148,7 +150,8 @@ static void next(const FxServiceModule *api)
     } else if (s.rows < ROWS) ask(OP_REGISTER, register_row(api, s.rows));
     else if (!s.listed) ask(OP_LIST, set_list(api));
     else if (s.set_gate) ask(OP_GATE_SET, fx_sdk_z63_gate_set(&s.client, api, s.gate, s.feature, s.want_on));
-    else if (!s.on && s.drawn) ask(OP_HIDE, fx_sdk_platform(&s.client, api, FX_BIND_CALL, s.scene, FX_SCENE_HIDE, 0u, 0, 0u));
+    /* The Port retains a hidden scene and would paint it again on the first live frame. */
+    else if (s.drawn && (!s.on || !s.live)) ask(OP_HIDE, fx_sdk_platform(&s.client, api, FX_BIND_CALL, s.scene, FX_SCENE_HIDE, 0u, 0, 0u));
     else if (s.show_on) {
         FxZ63Menu2Update u = {0};
         u.handle = s.handle[ROW_ON]; u.value = s.on && !s.refused; u.visible = 1u;
@@ -170,17 +173,17 @@ static void next(const FxServiceModule *api)
         ask(OP_CAPS, fx_sdk_platform(&s.client, api, FX_BIND_CALL, s.scene, FX_SCENE_QUERY, 0u, 0, 0u));
     else if (s.on && s.set.auto_vertical && !s.orient && now >= s.orient_retry_at)
         ask(OP_OPEN_ORIENT, fx_sdk_open(&s.client, api, ORIENTATION_NAME, ORIENTATION_VERSION));
-    else if (s.on && s.set.auto_vertical && s.orient && now >= s.orient_at)
+    else if (s.on && s.set.auto_vertical && s.orient && now >= s.orient_at && s.orient_at <= input_at)
         ask(OP_ORIENT, fx_sdk_platform(&s.client, api, FX_BIND_CALL, s.orient, ORIENTATION_STATUS, 0u, 0, 0u));
     else if (s.on && s.able && s.live && (s.redraw || !s.drawn || !same(&s.area, &s.drawn_area))) ask(OP_SUBMIT, submit(api));
-    else if (s.on && s.able && now >= s.view_at) ask(OP_VIEW, fx_sdk_scene_view(&s.client, api, s.scene));
+    else if (s.on && s.able && now >= s.view_at && s.view_at <= input_at) ask(OP_VIEW, fx_sdk_scene_view(&s.client, api, s.scene));
     else if (s.save && now >= s.save_at) {
         for (uint32_t i = 0u; i < sizeof record; ++i) ((uint8_t *)&record)[i] = 0u;
         record.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
         record.bytes = FX_Z63_CARD_CONFIG_RECORD_BYTES;
         compose_encode(&s.set, record.record);
         ask(OP_SAVE, fx_sdk_z63_plugin_config_write(&s.client, api, s.config, &record));
-    } else if (now >= s.gate_at) ask(OP_GATE_GET, fx_sdk_z63_gate_get(&s.client, api, s.gate, s.feature));
+    } else if (now >= s.gate_at && s.gate_at <= s.press_at) ask(OP_GATE_GET, fx_sdk_z63_gate_get(&s.client, api, s.gate, s.feature));
     else if (now >= s.press_at) {
         s.press = s.press + 1u < ROWS ? s.press + 1u : ROW_ON;
         s.press_at = now + (s.press == ROW_ON ? PRESS_MS : 0u);
@@ -312,6 +315,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
     case OP_VIEW: {
         FxSceneView v;
         s.view_at = api->time_ms + VIEW_MS;
+        if (e == FX_BUSY) break;
         s.live = fx_sdk_scene_take_view(r, &v) == FX_OK && (v.flags & FX_SCENE_VIEW_LIVE) &&
                  v.w && v.h && v.width <= FX_SCENE_EXTENT && v.height <= FX_SCENE_EXTENT &&
                  v.x + v.w <= v.width && v.y + v.h <= v.height;
