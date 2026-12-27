@@ -7,8 +7,8 @@
 typedef struct PxnView {
     const pxs_frame *frames;
     uint32_t count, group, mask, active, busy, progress, result, state, revision, can_continue, read_only;
-    /* Preserve an open LIST, but neither show partial frames nor accept input. */
-    uint32_t scanning;
+    /* Show only status until a complete scan and fresh service status arrive. */
+    uint32_t scanning, retrying;
 } PxnView;
 
 /* Raw menu value, distinct from the decoded PXM_ACTION_RESCAN. */
