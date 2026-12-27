@@ -500,8 +500,9 @@ static FxResult menu2_page(void)
         menu_req.place = FXH_PLACE_PHOTO;
         r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &menu_req, (uint32_t)sizeof menu_req, &rr);
     }
-    if (r == FX_OK && rr) page_handle = (uint32_t)rr->value[0];
-    return r;
+    if (r != FX_OK) return r;
+    page_handle = rr ? (uint32_t)rr->value[0] : 0u;
+    return page_handle ? FX_OK : FX_INTEGRITY;
 }
 static void menu2_gate_id(char *o)
 {
@@ -511,13 +512,13 @@ static void menu2_gate_id(char *o)
     while (*s) o[n++] = *s++;
     while (n < MENU2_ID) o[n++] = 0;
 }
-static void menu2_gate_show(void)
+static FxResult menu2_gate_show(void)
 {
-    if (!cfg->gate_place || gate_handle || !menu) return;
+    if (!cfg->gate_place || gate_handle) return FX_OK;
     blank(&menu_req, (uint32_t)sizeof menu_req);
     menu_req.size = (uint32_t)sizeof menu_req; menu_req.version = MENU2_VERSION;
     menu2_gate_id(menu_req.id);
-    menu_req.place = cfg->gate_place; menu_req.control = 1u; menu_req.order = 100;
+    menu_req.place = cfg->gate_place; menu_req.control = MENU2_TOGGLE; menu_req.order = 100;
     utf16(menu_req.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, cfg->title, length(cfg->title));
     const char *en = cfg->title_en ? cfg->title_en : cfg->id;
     utf16(menu_req.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
@@ -533,7 +534,9 @@ static void menu2_gate_show(void)
         menu_req.place = FXH_PLACE_PHOTO;
         r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &menu_req, (uint32_t)sizeof menu_req, &rr);
     }
-    if (r == FX_OK && rr) gate_handle = (uint32_t)rr->value[0];
+    if (r != FX_OK) return r;
+    gate_handle = rr ? (uint32_t)rr->value[0] : 0u;
+    return gate_handle ? FX_OK : FX_INTEGRITY;
 }
 static void menu2_gate_poll(void)
 {
@@ -687,10 +690,10 @@ int fxh_rows_show(void)
             /* a busy Port is asked again; ARGUMENT means version 1 and CAPABILITY no such service: the standard page */
             else if (o != FX_ARGUMENT && o != FX_CAPABILITY && t < MENU_TRIES) { idle(100u); continue; }
         }
-        const FxResult e = menu ? menu2_page() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
+        FxResult e = menu ? menu2_gate_show() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
+        if (menu && e == FX_OK) e = menu2_page();
         if (e == FX_OK) {
             menu_kind = menu ? 1u : 2u;
-            if (menu) menu2_gate_show();
             shown = 1u;
             for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) rows[i].dirty = 1u;
             (void)menu_step();
