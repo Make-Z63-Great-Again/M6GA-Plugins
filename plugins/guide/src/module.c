@@ -274,6 +274,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .id = "guide", .body = body, .rows = 4u, .status_rows = 1u << 3, .place = FXH_PLACE_NATIVE_MONITOR_ASSIST,
         .title = "手持辅助", .title_en = "Handheld guide",
         .help_zh = "显示手持抖动与方向提示，助端稳。", .help_en = "Handheld drift guide overlay.",
+        .gate_place = FXH_PLACE_ASSIST,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &config);

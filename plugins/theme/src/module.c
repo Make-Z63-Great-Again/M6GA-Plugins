@@ -458,6 +458,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .place = FXH_PLACE_NATIVE_SETUP,
         .title = "显示风格", .title_en = "Display style",
         .help_zh = "切换菜单配色风格与中文字体。", .help_en = "Switch UI theme & CN font.",
+        .gate_place = FXH_PLACE_SYSTEM,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
         .row_titles = k_row_titles,
     };

@@ -62,7 +62,12 @@
   "description_en": "Select N-Log, S-Log3, or Log3G10 curves and apply 3D LUTs for monitor view assist.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › 视频色彩 LUT",
+      "path_en": "Setup > Extensions > Video > Video Color LUT",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_video_tone",

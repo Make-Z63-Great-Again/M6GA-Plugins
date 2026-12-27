@@ -69,6 +69,8 @@ typedef struct {
     const char *const *row_help_zh;
     const char *const *row_help_en;
     const char *const *row_titles;
+    uint32_t gate_place;
+    const char *gate_help_zh, *gate_help_en;
 } FxhConfig;
 
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config);

@@ -54,7 +54,12 @@
   "description_en": "Write rotation metadata into vertical or inverted videos so editors auto-orient them.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频功能 › 视频方向数据",
+      "path_en": "Setup > Extensions > Video > Video orientation",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_video_extra",

@@ -55,7 +55,12 @@
   "description_en": "Keep the screen awake and show camera-drift cues during bursts or long exposures.",
   "category": "assist",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_assist",
+      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › 手持辅助",
+      "path_en": "Setup > Extensions > Assist > Shooting guide",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_monitor_assist",

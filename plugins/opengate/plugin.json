@@ -51,7 +51,12 @@
   "description_en": "Record N-RAW or H.265 using the full 3:2 sensor area for flexible horizontal/vertical cropping.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › Open Gate 3:2",
+      "path_en": "Setup > Extensions > Video > Open Gate 3:2",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_video_file",

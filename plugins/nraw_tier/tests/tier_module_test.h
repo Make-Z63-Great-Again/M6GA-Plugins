@@ -98,7 +98,7 @@ static void init_api(void) {
 
 static void check_page(const char *parent, uint32_t place, const char *const ids[5]) {
     FxZ63Menu2Row *row = fake_menu_row(&menu, fake_menu_handle(&menu, parent));
-    CHECK(menu.live_count == 6u);
+    CHECK(menu.live_count == 7u);
     CHECK(row && row->place == place && row->control == FX_Z63_MENU2_CONTROL_SUBPAGE);
     for (uint32_t i = 0u; i < 5u; ++i) {
         row = fake_menu_row(&menu, fake_menu_handle(&menu, ids[i]));

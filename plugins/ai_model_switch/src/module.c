@@ -11,7 +11,8 @@ typedef struct {
     FxSdkClient client;
     FxServiceReply reply;
     uint32_t main_line, ui_line, action_line;
-    uint64_t callback_binding, ai_binding;
+    uint64_t callback_binding, ai_binding, menu_binding;
+    uint32_t m2_ext_handle, m2_ext_on, m2_ext_poll_turn, m2_ext_dirty;
     uint32_t ui_ready, ui_dirty;
     uint32_t subject, variants[FX_Z63_AI_SLOT_COUNT], active_mask, last_result;
     uint32_t request_sequence, request_kind;
@@ -294,10 +295,36 @@ done:
     return 0;
 }
 
+static void copy_u16_ai(uint16_t *dst, uint32_t cap, const uint16_t *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static void build_m2_gate(FxZ63Menu2Row *row)
+{
+    zero_bytes(row, (uint32_t)sizeof(*row));
+    row->size = (uint32_t)sizeof(*row);
+    row->version = FX_Z63_MENU2_VERSION;
+    copy_text(row->id, FX_Z63_MENU2_ID_BYTES, "ai_model.gate");
+    row->place = FX_Z63_MENU_PLACE_CAT_FOCUS;
+    row->control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row->order = 30;
+    copy_u16_ai(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, u"AI 对焦模型");
+    copy_u16_ai(row->title_en, FX_Z63_MENU2_TEXT_UTF16, u"AI AF model");
+    copy_u16_ai(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关 AI 主体识别模型切换功能。");
+    copy_u16_ai(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle AI AF model switch.");
+    row->value = g.m2_ext_on ? 1u : 0u;
+    row->visible = 1u;
+    row->enabled = 1u;
+}
+
 static int main_step(const FxServiceModule *api)
 {
     AI_TAKE();
     AI_START(g.main_line)
+    g.m2_ext_on = 1u;
     AI_CALL(g.main_line,
             fx_sdk_open(&g.client, api, FX_Z63_CALLBACK_BINDING,
                         FX_Z63_CALLBACK_VERSION));
@@ -313,8 +340,55 @@ static int main_step(const FxServiceModule *api)
     if (g.reply.result != FX_OK || !g.reply.value[0]) return 3;
     g.ai_binding = g.reply.value[0];
 
+    /* Best-effort z63.menu v2 Extensions switch registration (AGENTS.md §0). */
+    AI_CALL(g.main_line,
+            fx_sdk_open(&g.client, api, FX_Z63_MENU_BINDING,
+                        FX_Z63_MENU_VERSION));
+    if (g.reply.result == FX_OK && g.reply.value[0]) {
+        g.menu_binding = g.reply.value[0];
+        static FxZ63Menu2Row m2_row;
+        build_m2_gate(&m2_row);
+        AI_CALL(g.main_line,
+                fx_sdk_z63_menu2_register(&g.client, api, g.menu_binding,
+                                          &m2_row));
+        if (g.reply.result == FX_OK && g.reply.value[0])
+            g.m2_ext_handle = (uint32_t)g.reply.value[0];
+    }
+
     for (;;) {
         MAIN_WAIT_UI();
+
+        if (g.m2_ext_handle && g.m2_ext_dirty) {
+            FxZ63Menu2Update upd;
+            zero_bytes(&upd, (uint32_t)sizeof(upd));
+            upd.handle = g.m2_ext_handle;
+            upd.value = g.m2_ext_on ? 1u : 0u;
+            upd.visible = 1u;
+            upd.enabled = 1u;
+            g.m2_ext_dirty = 0u;
+            AI_CALL(g.main_line,
+                    fx_sdk_z63_menu2_update(&g.client, api, g.menu_binding,
+                                            &upd));
+        }
+
+        if (g.m2_ext_handle && ((++g.m2_ext_poll_turn & 3u) == 0u)) {
+            AI_CALL(g.main_line,
+                    fx_sdk_z63_menu2_event(&g.client, api, g.menu_binding,
+                                           g.m2_ext_handle));
+            FxZ63Menu2Event mev;
+            if (fx_sdk_z63_menu2_take_event(&g.reply, &mev) == FX_OK &&
+                mev.handle == g.m2_ext_handle && !mev.reserved &&
+                (mev.event == 1u || mev.event == FX_Z63_MENU2_CONTROL_TOGGLE) &&
+                mev.value <= 1u) {
+                g.m2_ext_on = mev.value;
+                g.m2_ext_dirty = 1u;
+                if (!g.m2_ext_on) {
+                    start_action(1u, g.subject, FX_Z63_AI_SLOT_COUNT,
+                                 FX_Z63_AI_VARIANT_STOCK);
+                    goto next;
+                }
+            }
+        }
 
         AI_CALL(g.main_line,
                 fx_sdk_z63_callback_poll(&g.client, api, g.callback_binding,

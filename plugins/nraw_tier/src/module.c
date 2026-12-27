@@ -7,7 +7,7 @@
 
 #define NRAW_RETRY_MS 250u
 #define NRAW_STATUS_MS 1000u
-#define NRAW_MENU_ROWS 6u /* [0]=subpage, [1..5]=默认/High/Fine/Normal/Basic */
+#define NRAW_MENU_ROWS 7u /* [0]=subpage, [1..5]=默认/High/Fine/Normal/Basic, [6]=cat_video toggle */
 #define NRAW_ROWS 5u
 #define NRAW_OPT_IDLE 0u
 #define NRAW_OPT_ACTIVE 1u
@@ -23,6 +23,7 @@ enum {
     PH_POLL_EVT,
     PH_APPLY,
     PH_UPDATE_MENU,
+    PH_EXT_UPDATE,
     PH_STOP_CLEAR,
     PH_STOP_UNREG,
     PH_STOP_CLOSE_MENU,
@@ -50,6 +51,8 @@ static uint32_t pending_row;
 static uint32_t shown_val[NRAW_ROWS];
 static uint32_t shown_valid;
 static uint32_t stop_unreg_idx;
+static uint32_t ext_enabled = 1u;
+static uint32_t ext_poll_turn;
 
 /* Row index -> NRAW tier value. Row 0 restores stock (CLEAR). */
 static const uint32_t k_row_tier[NRAW_ROWS] = {
@@ -71,7 +74,7 @@ static const uint16_t k_basic[] = {'B','a','s','i','c',0u};
 static const uint16_t *const k_titles_zh[NRAW_ROWS] = {k_off_zh, k_high_zh, k_fine, k_norm, k_basic};
 static const uint16_t *const k_titles_en[NRAW_ROWS] = {k_off_en, k_high_en, k_fine, k_norm, k_basic};
 static const char *const k_row_ids[NRAW_MENU_ROWS] = {
-    "nraw.tier", "nraw.off", "nraw.high", "nraw.fine", "nraw.norm", "nraw.bas"
+    "nraw.tier", "nraw.off", "nraw.high", "nraw.fine", "nraw.norm", "nraw.bas", "nrawtier.gate"
 };
 
 static void zero_bytes(void *p, uint32_t n) {
@@ -144,6 +147,15 @@ static int queue_reg_menu(const FxServiceModule *api, uint32_t idx) {
         copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_parent_en);
         copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"选择 N-RAW 压缩档位，平衡画质与容量。");
         copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Pick N-RAW quality tier.");
+    } else if (idx == 6u) {
+        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+        row.order = 20;
+        copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_parent_zh);
+        copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_parent_en);
+        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关 N-RAW 压缩档位功能。");
+        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle N-RAW tier feature.");
+        row.value = ext_enabled ? 1u : 0u;
     } else {
         row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
         row.control = FX_Z63_MENU2_CONTROL_RADIO;
@@ -321,6 +333,12 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         }
         return queue_status(api);
     }
+    if (phase == PH_EXT_UPDATE) {
+        if (!ext_enabled && observed_tier != NRAW_TIER_NONE)
+            return queue_apply(api, 0u);
+        phase = PH_IDLE;
+        return 0;
+    }
     if (phase == PH_UPDATE_MENU) {
         if (reply->result == FX_OK)
             shown_val[m2_upd_idx] = desired_row_val(m2_upd_idx);
@@ -338,15 +356,36 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         FxZ63Menu2Event ev;
         FxServiceReply copy = *reply;
         uint32_t clicked_idx = m2_poll_idx;
-        m2_poll_idx = (m2_poll_idx + 1u) % NRAW_ROWS;
+        m2_poll_idx = (m2_poll_idx + 1u) % (NRAW_ROWS + 1u);
         if (fx_sdk_z63_menu2_take_event(&copy, &ev) == FX_OK) {
+            if (clicked_idx == NRAW_ROWS) {
+                if (ev.handle == m2_handle[6u] && !ev.reserved &&
+                    ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && ev.value <= 1u) {
+                    ext_enabled = ev.value;
+                    if (m2_handle[0u]) {
+                        FxZ63Menu2Update upd;
+                        zero_bytes(&upd, (uint32_t)sizeof(upd));
+                        upd.handle = m2_handle[0u];
+                        upd.visible = ext_enabled ? 1u : 0u;
+                        upd.enabled = 1u;
+                        if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd) == FX_OK) {
+                            phase = PH_EXT_UPDATE;
+                            return 0;
+                        }
+                    }
+                    if (!ext_enabled && observed_tier != NRAW_TIER_NONE)
+                        return queue_apply(api, 0u);
+                }
+                phase = PH_IDLE;
+                return 0;
+            }
             /* Clear shown_valid so every click refreshes all 5 rows and overwrites
              * z63_menu2_select's optimistic slot->value change. */
             shown_valid = 0u;
             m2_upd_dirty = 1u;
             if (ev.handle == m2_handle[clicked_idx + 1u] && !ev.reserved &&
                 (ev.event == 1u || ev.event == FX_Z63_MENU2_CONTROL_RADIO) && ev.value <= NRAW_OPT_FAIL) {
-                if (writable) return queue_apply(api, clicked_idx);
+                if (ext_enabled && writable) return queue_apply(api, clicked_idx);
                 fail_row = clicked_idx + 1u;
             }
         }
@@ -439,5 +478,6 @@ int fenestra_module_entry(const FxModuleServices *base) {
         m2_upd_dirty = 0u;
     }
     if (api->time_ms >= next_status_at) return queue_status(api);
+    (void)ext_poll_turn;
     return queue_poll_evt(api, m2_poll_idx);
 }

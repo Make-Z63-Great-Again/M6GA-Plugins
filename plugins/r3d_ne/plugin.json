@@ -52,7 +52,12 @@
   "description_en": "Enable R3D NE video recording format options for expanded color-grading latitude.",
   "category": "video",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › R3D NE",
+      "path_en": "Setup > Extensions > Video > R3D NE",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_video_file",

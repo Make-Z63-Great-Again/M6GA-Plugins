@@ -54,7 +54,12 @@
   "description_en": "Register frequent faces to prioritize locking and tracking them in group scenes.",
   "category": "focus",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_focus",
+      "path_zh": "设定 › 扩展功能 › 对焦与识别 › 人脸登记",
+      "path_en": "Setup > Extensions > Focus > Face registration",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_af_row",

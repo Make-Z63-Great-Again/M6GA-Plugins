@@ -65,7 +65,12 @@
   "description_en": "Apply preset color looks, 3D LUT files, and soft-focus styling directly in camera.",
   "category": "photo",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片功能 › 照片风格",
+      "path_en": "Setup > Extensions > Photo > Photo look",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_photo_tone",

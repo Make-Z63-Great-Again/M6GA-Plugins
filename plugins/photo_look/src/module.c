@@ -820,6 +820,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         .title = "照片风格",
         .title_en = "Photo look",
         .help_zh = "套用预设色调、3D LUT 与柔焦。", .help_en = "Apply color looks & 3D LUT.",
+        .gate_place = FXH_PLACE_PHOTO,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);

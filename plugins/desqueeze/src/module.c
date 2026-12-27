@@ -7,17 +7,21 @@
 
 enum {
     DS_OP_OPEN_MENU = 1, DS_OP_OPEN_GATE, DS_OP_GATE_LOOKUP, DS_OP_GATE_GET,
-    DS_OP_ACTIVE, DS_OP_M2_REG, DS_OP_M2_UPDATE, DS_OP_M2_POLL,
-    DS_OP_OPEN_VIEW, DS_OP_SET_VIEW, DS_OP_CLOSE_VIEW, DS_OP_STOP_UNREGISTER
+    DS_OP_ACTIVE, DS_OP_M2_REG, DS_OP_M2_EXT_REG, DS_OP_M2_UPDATE,
+    DS_OP_M2_EXT_UPDATE, DS_OP_M2_POLL, DS_OP_M2_EXT_POLL, DS_OP_GATE_SET,
+    DS_OP_GATE_PERSIST, DS_OP_OPEN_VIEW, DS_OP_SET_VIEW, DS_OP_CLOSE_VIEW,
+    DS_OP_STOP_UNREGISTER
 };
 
 typedef struct {
     FxSdkClient client;
     uint32_t owner, generation, op, stopping;
     uint32_t gate_code, gate_on, requested_ratio, published_ratio;
+    uint32_t gate_set_pending, gate_set_target, gate_persist_pending;
     uint32_t dispatch_ratio, dispatch_rows;
     uint32_t m2_handle, m2_shown_valid, m2_shown_idx, shown_enabled;
-    uint32_t want_ui_value, want_ui_enabled;
+    uint32_t ext_handle, ext_failed, ext_shown_valid, ext_shown_on, ext_poll_turn;
+    uint32_t want_ui_value, want_ui_enabled, want_ext_on;
     uint64_t menu_binding, gate_binding, view_binding;
 } DesqRuntime;
 
@@ -87,6 +91,41 @@ static int queue_ui_page(const FxServiceModule *api) {
     FxResult result = fx_sdk_z63_menu2_register(&desq.client, api, desq.menu_binding, &row);
     if (result != FX_OK) return (int)result;
     desq.op = DS_OP_M2_REG;
+    return 0;
+}
+
+static int queue_ui_ext(const FxServiceModule *api) {
+    FxZ63Menu2Row row = {0};
+    row.size = (uint32_t)sizeof(row);
+    row.version = FX_Z63_MENU2_VERSION;
+    copy_text(row.id, (uint32_t)sizeof(row.id), "desq.gate");
+    row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row.order = 10;
+    copy_u16_d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_zh);
+    copy_u16_d(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_en);
+    copy_u16_d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关变形镜头后屏反挤压功能。");
+    copy_u16_d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle LCD desqueeze feature.");
+    row.value = desq.gate_on ? 1u : 0u;
+    row.visible = 1u;
+    row.enabled = 1u;
+    FxResult result = fx_sdk_z63_menu2_register(&desq.client, api, desq.menu_binding, &row);
+    if (result != FX_OK) return (int)result;
+    desq.op = DS_OP_M2_EXT_REG;
+    return 0;
+}
+
+static int queue_ui_ext_update(const FxServiceModule *api, uint32_t on) {
+    if (!desq.ext_handle) return 0;
+    FxZ63Menu2Update upd = {0};
+    upd.handle = desq.ext_handle;
+    upd.value = on ? 1u : 0u;
+    upd.visible = 1u;
+    upd.enabled = 1u;
+    desq.want_ext_on = on ? 1u : 0u;
+    FxResult result = fx_sdk_z63_menu2_update(&desq.client, api, desq.menu_binding, &upd);
+    if (result != FX_OK) return (int)result;
+    desq.op = DS_OP_M2_EXT_UPDATE;
     return 0;
 }
 
@@ -189,6 +228,19 @@ static int submit_active(const FxServiceModule *api) {
         return 0;
     }
     if (!desq.m2_handle) return queue_ui_page(api);
+    if (!desq.ext_handle && !desq.ext_failed) return queue_ui_ext(api);
+    if (desq.gate_set_pending) {
+        if (fx_sdk_z63_gate_set(&desq.client, api, desq.gate_binding,
+                                desq.gate_code ? desq.gate_code : FX_Z63_DESQUEEZE_ID,
+                                desq.gate_set_target) == FX_OK)
+            desq.op = DS_OP_GATE_SET;
+        return 0;
+    }
+    if (desq.gate_persist_pending) {
+        if (fx_sdk_z63_gate_persist(&desq.client, api, desq.gate_binding) == FX_OK)
+            desq.op = DS_OP_GATE_PERSIST;
+        return 0;
+    }
     if (desq.requested_ratio && !desq.view_binding) {
         if (fx_sdk_open(&desq.client, api, FX_DESQUEEZE_BINDING, FX_DESQUEEZE_VERSION) == FX_OK)
             desq.op = DS_OP_OPEN_VIEW;
@@ -210,6 +262,13 @@ static int submit_active(const FxServiceModule *api) {
     if (!desq.m2_shown_valid || desq.m2_shown_idx != desq_ratio_to_idx(desq.published_ratio) ||
         desq.shown_enabled != desq.gate_on)
         return queue_ui_choice(api, desq.published_ratio, desq.gate_on);
+    if (desq.ext_handle && (!desq.ext_shown_valid || desq.ext_shown_on != desq.gate_on))
+        return queue_ui_ext_update(api, desq.gate_on);
+    if (desq.ext_handle && ((++desq.ext_poll_turn & 3u) == 0u)) {
+        if (fx_sdk_z63_menu2_event(&desq.client, api, desq.menu_binding, desq.ext_handle) == FX_OK)
+            desq.op = DS_OP_M2_EXT_POLL;
+        return 0;
+    }
     if (fx_sdk_z63_menu2_event(&desq.client, api, desq.menu_binding, desq.m2_handle) == FX_OK)
         desq.op = DS_OP_M2_POLL;
     return 0;
@@ -243,6 +302,11 @@ static void finish_reply(const FxServiceReply *reply) {
         if (result == FX_OK && value && value <= UINT32_MAX) desq.m2_handle = (uint32_t)value;
         desq.m2_shown_valid = 0u;
         break;
+    case DS_OP_M2_EXT_REG:
+        if (result == FX_OK && value && value <= UINT32_MAX) desq.ext_handle = (uint32_t)value;
+        else if (result != FX_BUSY) desq.ext_failed = 1u;
+        desq.ext_shown_valid = 0u;
+        break;
     case DS_OP_M2_UPDATE:
         desq.m2_shown_valid = result == FX_OK;
         desq.m2_shown_idx = desq.want_ui_value;
@@ -250,6 +314,40 @@ static void finish_reply(const FxServiceReply *reply) {
         if (result == FX_STALE) desq.m2_handle = 0u;
         desq.op = DS_OP_GATE_GET;
         return;
+    case DS_OP_M2_EXT_UPDATE:
+        desq.ext_shown_valid = result == FX_OK;
+        desq.ext_shown_on = desq.want_ext_on;
+        if (result == FX_STALE) desq.ext_handle = 0u;
+        desq.op = DS_OP_GATE_GET;
+        return;
+    case DS_OP_M2_EXT_POLL:
+        if (result == FX_OK && reply->bytes == sizeof(FxZ63Menu2Event) &&
+            read_u32(reply->data) == desq.ext_handle && !read_u32(reply->data + 12u)) {
+            uint32_t ev = read_u32(reply->data + 4u);
+            uint32_t val = read_u32(reply->data + 8u);
+            desq.ext_shown_valid = 0u;
+            if ((ev == 1u || ev == FX_Z63_MENU2_CONTROL_TOGGLE) && val <= 1u) {
+                desq.gate_set_target = val;
+                desq.gate_set_pending = 1u;
+            }
+        } else if (result == FX_STALE) {
+            desq.ext_handle = 0u;
+        }
+        desq.op = DS_OP_GATE_GET;
+        return;
+    case DS_OP_GATE_SET:
+        desq.gate_set_pending = 0u;
+        desq.ext_shown_valid = 0u;
+        desq.m2_shown_valid = 0u;
+        if (result == FX_OK) {
+            desq.gate_on = desq.gate_set_target;
+            if (!desq.gate_on) desq.requested_ratio = FX_Z63_DESQ_OFF;
+            desq.gate_persist_pending = 1u;
+        }
+        break;
+    case DS_OP_GATE_PERSIST:
+        if (result != FX_BUSY) desq.gate_persist_pending = 0u;
+        break;
     case DS_OP_M2_POLL:
         if (result == FX_OK && reply->bytes == sizeof(FxZ63Menu2Event) &&
             read_u32(reply->data) == desq.m2_handle && !read_u32(reply->data + 12u)) {

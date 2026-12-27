@@ -56,7 +56,12 @@
   "description_en": "List custom WAV shutter sounds in the native Camera Sound menu with live preview and 3 play modes.",
   "category": "audio",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_assist",
+      "path_zh": "设定 › 扩展功能 › 拍摄辅助 › 快门声",
+      "path_en": "Setup > Extensions > Assist > Shutter sound",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_sound_row",

@@ -53,7 +53,12 @@
   "description_en": "Fine-tune highlight-weighted metering range to prevent blown highlights or dark frames.",
   "category": "photo",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片功能 › 高光测光扩展",
+      "path_en": "Setup > Extensions > Photo > Highlight metering",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_page:2:0x007d",
