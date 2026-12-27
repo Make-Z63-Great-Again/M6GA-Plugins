@@ -727,11 +727,16 @@ int main(void)
     drive(100u);
     check(!menu.press_ready && !gate_set_calls && !config_write_calls,
           "an empty list has no first file and cannot enable the plugin");
-    check(fake_menu_press(&menu, "videocol.log", VCL_LOG_SLOG3), "Log row");
-    menu.press_kind = 1u; /* z63_menu_ui.c sends the same event for every row. */
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
+    drive(120u);
+    check(published_view.log_type == VCL_LOG_NLOG && !color_committed && !commit_calls,
+          "gate-off ignores Log selection");
+    gate_on = 1u;
+    drive(120u);
+    deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
     drive(120u);
     check(gate_on && published_view.log_type == VCL_LOG_SLOG3 && color_committed,
-          "generic menu event applies the selected Log");
+          "0x117 UI_SELECT_LOG applies the selected Log");
 
     reset_module();
     gate_on = 1u;
@@ -1114,17 +1119,17 @@ int main(void)
 
     /* One row the menu does not take must not keep the rest from working. */
     {
-        static const char *const ids[] = {"videocol.log", "videocol.va",
+        static const char *const ids[] = {"videocol.va",
                                           "videocol.lut", "videocol.route",
                                           "videocol.gate"};
-        for (uint32_t i = 0u; i < 5u; ++i) {
+        for (uint32_t i = 0u; i < 4u; ++i) {
             uint32_t seen = 0u;
             reset_module();
             menu.refuse_id = ids[i];
             gate_on = 1u;
             app_ready = 1u;
             boot_ready();
-            check(menu.refused >= 1u && menu.live_count == 8u &&
+            check(menu.refused >= 1u && menu.live_count == 7u &&
                   !fake_menu_handle(&menu, ids[i]),
                   "all rows but the refused one are there");
             deliver_ui(FX_Z63_VIDEO_COLOR_UI_SELECT_LOG, VCL_LOG_SLOG3);
@@ -1145,7 +1150,7 @@ int main(void)
                 if (menu.live[j] && strcmp(menu.row[j].id, ids[i]) == 0)
                     ++seen;
             check(fake_menu_handle(&menu, ids[i]) != 0u &&
-                  menu.live_count == 9u && seen == 1u,
+                  menu.live_count == 8u && seen == 1u,
                   "the refused row is tried again and registered once");
         }
     }

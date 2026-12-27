@@ -1623,8 +1623,10 @@ static void menu_row_refused(const FxServiceModule *api, uint32_t row,
 
 static int menu_row_due(const FxServiceModule *api, uint32_t row)
 {
-    int there = row == 0u ? vcl.menu_registered != 0u :
-        row == 1u ? vcl.menu_va_registered != 0u :
+    /* S-Log3/Log3G10 are shown directly beside N-Log on 0x117 by Port
+     * video_native_pages.c; do not append a duplicate videocol.log row. */
+    if (row == 0u) return 0;
+    int there = row == 1u ? vcl.menu_va_registered != 0u :
         row == 2u + VCL_SUB_COUNT ? vcl.menu_lut_registered != 0u :
         row == 3u + VCL_SUB_COUNT ? vcl.menu_gate_registered != 0u :
         (vcl.menu_sub_reg_mask & (1u << (row - 2u))) != 0u;
@@ -1865,8 +1867,7 @@ static void handle_ui_command(const FxServiceModule *api,
         vcl.stock_tone_pending = 1u;
         request_cleanup(1);
         vcl.cycle_requested = 0u;
-        if (vcl.legacy_gate_on)
-            vcl.gate_off_after_cleanup = 1u;
+        /* Keep the feature gate ON so S-Log3 / Log3G10 remain selectable on 0x117. */
         ui_reset_all_state();
         vcl.stock_tone_target = arg;
         vcl.stock_tone_pending = 1u;

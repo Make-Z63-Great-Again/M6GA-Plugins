@@ -202,6 +202,11 @@ static void pump_exchange(void) {
                     out.value[0] = 6u;
                 } else if (strcmp(row.id, "videocol.photo") == 0) {
                     out.value[0] = 7u;
+                } else if (strcmp(row.id, "videocol.gate") == 0) {
+                    assert(row.place == FX_Z63_MENU_PLACE_CAT_VIDEO);
+                    assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
+                    g_sim.log_handle = 9u;
+                    out.value[0] = 9u;
                 } else {
                     out.value[0] = 8u;
                 }
@@ -472,14 +477,14 @@ static void run_scenario(int fail_target, int fail_count, uint64_t delay_ms,
         assert(fenestra_module_entry(&mod.base) == 0);
         pump_exchange();
         if (tick == 12) {
-            assert(g_sim.reg_log && g_sim.reg_va);
-            assert(g_sim.log_place == FX_Z63_MENU_PLACE_NATIVE_VIDEO_TONE);
+            assert(!g_sim.reg_log && g_sim.reg_va);
             assert(g_sim.va_place == FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST);
         }
-        if (trigger_slog3 && !event_sent && g_sim.view_published) {
+        if (trigger_slog3 && !event_sent && g_sim.view_published && g_sim.log_handle == 9u) {
             g_sim.has_pending_event = 1;
-            g_sim.pending_event_handle = g_sim.log_handle;
-            g_sim.pending_event_val = 1u; /* S-Log3 */
+            g_sim.pending_event_handle = g_sim.log_handle; /* videocol.gate */
+            g_sim.pending_event_kind = FX_Z63_MENU2_CONTROL_TOGGLE;
+            g_sim.pending_event_val = 1u;
             event_sent = 1;
         }
         g_sim.now_ms += 25u;
@@ -527,10 +532,7 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     assert(g_sim.last_view.curve_active == 0u);
     assert(g_sim.last_diag.loops > 0u);
 
-    /* 1) S-Log3 via both menu2 event + UI command (matches menu.c click path) */
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 1u;
+    /* 1) S-Log3 via 0x117 native Tone Mode UI command */
     g_sim.has_pending_ui_cmd = 1;
     g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
     g_sim.pending_ui_arg0 = 1u;
@@ -538,12 +540,9 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     assert(g_sim.last_view.log_type == 1u);
     assert(g_sim.last_view.log_selected == 1u);
     assert(g_sim.last_view.curve_active == 1u);
-    assert(g_sim.last_diag.ui_cmd >= 1u || g_sim.last_diag.m2_ev >= 1u);
+    assert(g_sim.last_diag.ui_cmd >= 1u);
 
     /* 2) Log3G10 */
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 2u;
     g_sim.has_pending_ui_cmd = 1;
     g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
     g_sim.pending_ui_arg0 = 2u;
@@ -553,9 +552,6 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     assert(g_sim.last_view.curve_active == 1u);
 
     /* 3) Back to N-Log */
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 0u;
     g_sim.has_pending_ui_cmd = 1;
     g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
     g_sim.pending_ui_arg0 = 0u;
@@ -564,43 +560,37 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     assert(g_sim.last_view.curve_active == 0u);
 
     /* 4) S-Log3 again */
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 1u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u;
     step_sim(&mod, 80);
     assert(g_sim.last_view.log_type == 1u);
     assert(g_sim.last_view.log_selected == 1u);
     assert(g_sim.last_view.curve_active == 1u);
 
-    /* 5) Back to N-Log, then force curve apply failure -> menu rolls back to 0 */
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 0u;
+    /* 5) Back to N-Log, then force curve apply failure -> rolls back to 0 */
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 0u;
     step_sim(&mod, 80);
     assert(g_sim.last_view.log_type == 0u);
 
     g_sim.fail_color_commit = 1;
-    g_sim.menu_update_count = 0;
-    g_sim.last_menu_update_val = 99u;
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 2u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 2u;
     step_sim(&mod, 120);
     assert(g_sim.last_view.log_type == 0u);
     assert(g_sim.last_view.curve_active == 0u);
-    assert(g_sim.menu_update_count >= 1);
-    assert(g_sim.last_menu_update_val == 0u);
     printf("PASS log_roundtrip_ft3_and_rollback (loops=%u m2=%u ui=%u rej=%u)\n",
            g_sim.last_diag.loops, g_sim.last_diag.m2_ev,
            g_sim.last_diag.ui_cmd, g_sim.last_diag.rej);
 
-    /* 6) Unsupported format (file_type=2) must NOT livelock: reverts menu to 0,
+    /* 6) Unsupported format (file_type=2) must NOT livelock: reverts to 0,
      * sets log_error != 0, keeps gate_on == 1, and still accepts S-Log3 after
      * switching back to file_type=3. */
     g_sim.fail_color_commit = 0;
     g_sim.sim_file_type = 2u;
-    g_sim.menu_update_count = 0;
-    g_sim.last_menu_update_val = 99u;
     g_sim.has_pending_ui_cmd = 1;
     g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
     g_sim.pending_ui_arg0 = 1u;
@@ -609,14 +599,12 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
     assert(g_sim.last_view.curve_active == 0u);
     assert(g_sim.last_view.log_error != 0u);
     assert(g_sim.gate_on == 1u);
-    assert(g_sim.menu_update_count >= 1);
-    assert(g_sim.last_menu_update_val == 0u);
     assert((g_sim.last_diag.flags & 0x20u) == 0u); /* cycle_requested cleared */
 
     g_sim.sim_file_type = 3u;
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 1u;
+    g_sim.has_pending_ui_cmd = 1;
+    g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
+    g_sim.pending_ui_arg0 = 1u;
     step_sim(&mod, 120);
     assert(g_sim.last_view.log_type == 1u);
     assert(g_sim.last_view.curve_active == 1u);
@@ -628,9 +616,6 @@ static void run_log_roundtrip_and_rollback(uint32_t gen) {
      * FX_BUSY (regression for real-camera DSC_3365 -> DSC_3366). */
     g_sim.gate_persist_calls = 0u;
     g_sim.fail_gate_persist = 1;
-    g_sim.has_pending_event = 1;
-    g_sim.pending_event_handle = g_sim.log_handle;
-    g_sim.pending_event_val = 2u;
     g_sim.has_pending_ui_cmd = 1;
     g_sim.pending_ui_op = FX_Z63_VIDEO_COLOR_UI_SELECT_LOG;
     g_sim.pending_ui_arg0 = 2u;
