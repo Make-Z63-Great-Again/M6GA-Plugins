@@ -86,7 +86,7 @@ static int queue_ui_page(const FxServiceModule *api) {
     desq_fill_opts(row.options);
     row.option_count = FX_Z63_MENU2_OPTIONS;
     row.value = desq_ratio_to_idx(desq.gate_on ? desq.requested_ratio : FX_Z63_DESQ_OFF);
-    row.visible = 1u;
+    row.visible = desq.gate_on ? 1u : 0u;
     row.enabled = desq.gate_on;
     FxResult result = fx_sdk_z63_menu2_register(&desq.client, api, desq.menu_binding, &row);
     if (result != FX_OK) return (int)result;
@@ -135,7 +135,7 @@ static int queue_ui_choice(const FxServiceModule *api, uint32_t value, uint32_t 
     FxZ63Menu2Update upd = {0};
     upd.handle = desq.m2_handle;
     upd.value = idx;
-    upd.visible = 1u;
+    upd.visible = enabled ? 1u : 0u;
     upd.enabled = enabled ? 1u : 0u;
     desq_fill_opts(upd.options);
     desq.want_ui_value = idx;
