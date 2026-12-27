@@ -147,6 +147,16 @@ enum { FX_Z63_M3_IMENU_PHOTO = 1u, FX_Z63_M3_IMENU_VIDEO = 2u, FX_Z63_M3_IMENU_P
 #define FX_Z63_M3_TONE_HV_SLOG3     11826u
 #define FX_Z63_M3_TONE_HV_LOG3G10   11828u
 
+/* Verified Z6III C2.01 native photo page/row IDs (semantic IDs only). */
+#define FX_Z63_M3_PAGE_PHOTO_AREA_ROOT    0x002bu
+#define FX_Z63_M3_PAGE_PHOTO_AREA         0x002cu
+#define FX_Z63_M3_PAGE_PHOTO_TONE         0x002du
+#define FX_Z63_M3_PAGE_PHOTO_PICTURE_CTRL 0x0056u
+#define FX_Z63_M3_ROW_PHOTO_AREA_ENTRY    0x2a27u
+#define FX_Z63_M3_ROW_PHOTO_AREA_169      0x2ccfu
+#define FX_Z63_M3_ROW_PHOTO_AREA_239      0x7f70u
+#define FX_Z63_M3_ROW_PHOTO_AREA_6524     0x7f71u
+
 enum {
     FX_Z63_M3_EV_NONE = 0u,
     FX_Z63_M3_EV_ROW_CLICK,
