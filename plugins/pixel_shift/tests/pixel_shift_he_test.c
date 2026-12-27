@@ -22,16 +22,16 @@ static void sample(pxs_he_workspace *w, const char *path, const char *reference)
     rc = pxs_he_start(w, &probe.frame);
     while (rc == PXS_HE_MORE || rc == PXS_HE_ROW) {
         if (rc == PXS_HE_MORE) {
-            assert(w->offset == at && w->bytes && w->bytes <= sizeof(input));
-            assert(w->bytes <= probe.frame.length - (at - probe.frame.strip));
-            assert(fread(input, 1, w->bytes, file) == w->bytes);
-            at += w->bytes;
+            assert(w->state.offset == at && w->state.bytes && w->state.bytes <= sizeof(input));
+            assert(w->state.bytes <= probe.frame.length - (at - probe.frame.strip));
+            assert(fread(input, 1, w->state.bytes, file) == w->state.bytes);
+            at += w->state.bytes;
             ++reads;
-            if (w->bytes > max_read) max_read = w->bytes;
-            rc = pxs_he_feed(w, input, w->bytes);
+            if (w->state.bytes > max_read) max_read = w->state.bytes;
+            rc = pxs_he_feed(w, input, w->state.bytes);
             continue;
         }
-        assert(w->row == y && y < PXS_HE_HEIGHT);
+        assert(w->state.row == y && y < PXS_HE_HEIGHT);
         if (ref) assert(fread(expected, 1, sizeof(expected), ref) == sizeof(expected));
         for (uint32_t x = 0; x < PXS_HE_WIDTH; ++x) {
             uint32_t v = w->samples[x];
@@ -47,7 +47,7 @@ static void sample(pxs_he_workspace *w, const char *path, const char *reference)
         ++y;
         rc = pxs_he_advance(w);
     }
-    if (rc != PXS_HE_DONE) fprintf(stderr, "rejected at %u, precinct %u, row %u\n", at, w->precinct, y);
+    if (rc != PXS_HE_DONE) fprintf(stderr, "rejected at %u, precinct %u, row %u\n", at, w->state.precinct, y);
     assert(rc == PXS_HE_DONE && y == PXS_HE_HEIGHT && at == probe.frame.strip + probe.frame.length);
     if (ref) {
         assert(fgetc(ref) == EOF && !ferror(ref));
@@ -186,8 +186,8 @@ static void synthetic(pxs_he_workspace *w)
         stream[corrupt[i]] ^= 255;
         int rc = pxs_he_start(w, &f);
         while (rc == PXS_HE_MORE) {
-            assert(w->offset >= f.strip && w->offset <= f.strip + LENGTH - w->bytes);
-            rc = pxs_he_feed(w, stream + (w->offset - f.strip), w->bytes);
+            assert(w->state.offset >= f.strip && w->state.offset <= f.strip + LENGTH - w->state.bytes);
+            rc = pxs_he_feed(w, stream + (w->state.offset - f.strip), w->state.bytes);
         }
         assert(rc == PXS_HE_INVALID);
         stream[corrupt[i]] ^= 255;
@@ -197,24 +197,33 @@ static void synthetic(pxs_he_workspace *w)
     assert(pxs_he_feed(w, stream, 149) == PXS_HE_MORE);
     assert(pxs_he_feed(w, stream + 149, 18) == PXS_HE_MORE);
     assert(pxs_he_feed(w, stream + 167, PXS_NEF_CHUNK) == PXS_HE_MORE);
-    assert(pxs_he_feed(w, stream + 167 + PXS_NEF_CHUNK, w->bytes - 1u) == PXS_HE_INVALID);
+    assert(pxs_he_feed(w, stream + 167 + PXS_NEF_CHUNK, w->state.bytes - 1u) == PXS_HE_INVALID);
     assert(pxs_he_advance(w) == PXS_HE_INVALID);
-    for (int bad_tail = 1; bad_tail >= 0; --bad_tail) {
+    assert(pxs_he_begin(&w->state, &f) == PXS_HE_MORE);
+    assert(pxs_he_block(&w->state, stream, 149, w->samples) == PXS_HE_MORE);
+    assert(pxs_he_block(&w->state, stream + 149, 18, w->samples) == PXS_HE_MORE);
+    assert(pxs_he_block(&w->state, stream + 167, BLOCK - 1u, w->samples) == PXS_HE_INVALID);
+    assert(pxs_he_block(&w->state, stream + 167, BLOCK, w->samples) == PXS_HE_INVALID);
+    for (int mode = 3; mode >= 0; --mode) {
+        int direct = mode & 2, bad_tail = mode & 1;
         stream[LENGTH - 1] = bad_tail ? 0 : 17;
         uint32_t y = 0, off = f.strip;
-        int rc = pxs_he_start(w, &f);
+        int rc = direct ? pxs_he_begin(&w->state, &f) : pxs_he_start(w, &f);
         while (rc == PXS_HE_MORE || rc == PXS_HE_ROW) {
             if (rc == PXS_HE_MORE) {
-                assert(w->offset == off && w->bytes && w->bytes <= PXS_NEF_CHUNK);
-                assert(w->bytes <= f.strip + LENGTH - off);
-                off += w->bytes;
-                rc = pxs_he_feed(w, stream + (w->offset - f.strip), w->bytes);
+                uint32_t bytes = direct ? w->state.need : w->state.bytes;
+                assert(w->state.offset == off && bytes && bytes <= f.strip + LENGTH - off);
+                assert(bytes <= (direct ? PXS_HE_MAX_BODY : PXS_NEF_CHUNK));
+                const uint8_t *data = stream + (off - f.strip);
+                off += bytes;
+                rc = direct ? pxs_he_block(&w->state, data, bytes, w->samples)
+                            : pxs_he_feed(w, data, bytes);
             } else {
-                assert(w->row == y && y < PXS_HE_HEIGHT);
+                assert(w->state.row == y && y < PXS_HE_HEIGHT);
                 for (uint32_t x = 0; x < PXS_HE_WIDTH; ++x)
                     assert(w->samples[x] == (y >= 4035 && x < 6 ? corner[y - 4035][x] : 2734));
                 ++y;
-                rc = pxs_he_advance(w);
+                rc = direct ? pxs_he_next(&w->state, w->samples) : pxs_he_advance(w);
             }
         }
         assert(off == f.strip + LENGTH);
