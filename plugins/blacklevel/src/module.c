@@ -48,12 +48,12 @@ static uint32_t applied_stills;
 static uint32_t applied_revision;
 static uint32_t stop_attempts;
 
-/* z63.menu v2 self-declared state: single Monitor assist TOGGLE + CAT_VIDEO gate. */
+/* z63.menu v2 self-declared state: single Monitor assist TOGGLE + CAT_PHOTO gate. */
 static uint32_t m2_stills_handle;
 static uint32_t m2_ext_handle;
 static uint32_t m2_ext_on = 1u;
 static uint32_t m2_ext_dirty;
-static uint32_t m2_step;      /* 0=stills toggle, 1=cat_video toggle, 2=ready */
+static uint32_t m2_step;      /* 0=stills toggle, 1=cat_photo toggle, 2=ready */
 static uint32_t m2_failed;
 static uint32_t m2_shown_valid;
 static uint32_t m2_shown_stills;
@@ -240,7 +240,7 @@ static int queue_menu_reg(const FxServiceModule *api)
         copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle stills black level.");
     } else {
         copy_id(row.id, FX_Z63_MENU2_ID_BYTES, "blacklvl.gate");
-        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+        row.place = FX_Z63_MENU_PLACE_CAT_PHOTO;
         row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
         row.order = 10;
         row.visible = 1u;

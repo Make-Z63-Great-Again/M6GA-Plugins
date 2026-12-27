@@ -260,6 +260,27 @@ static void mode_refused(void) {
     CHECK(clears == 1u && tier == NRAW_TIER_NONE && menu.m3_live == 0u);
 }
 
+static void mode_stock_during_ack(void) {
+    boot();
+    for (unsigned i = 0; i < 32; ++i) {
+        uint32_t idx = i & 1u;
+        unsigned delayed = (i / 2u) & 1u;
+        status_result = delayed ? FX_BUSY : FX_OK;
+        queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE + idx,
+                       idx ? FX_Z63_M3_ROW_NRAW_BASIC : FX_Z63_M3_ROW_NRAW_FINE);
+        run_v3(30u);
+        CHECK(sets_ok == i + 1u);
+        queue_mutex_ev(FX_Z63_M3_EV_STOCK_SELECT, FAKE_M3_HANDLE + idx,
+                       idx ? FX_Z63_M3_ROW_NRAW_NORMAL : FX_Z63_M3_ROW_NRAW_HIGH);
+        run_v3(30u);
+        CHECK(!m3_ev_ready && clears == i + !delayed);
+        status_result = FX_OK;
+        run_v3(220u);
+        CHECK(clears == i + 1u && tier == NRAW_TIER_NONE && !m3_active_opt);
+        if (failures) return;
+    }
+}
+
 static void mode_status(void) {
     boot();
     tier = NRAW_TIER_FINE;
@@ -381,6 +402,7 @@ int main(int argc, char **argv) {
         }
     } else if (strcmp(argv[1], "select") == 0) mode_select();
     else if (strcmp(argv[1], "stock_busy") == 0) mode_stock_busy();
+    else if (strcmp(argv[1], "stock_during_ack") == 0) mode_stock_during_ack();
     else if (strcmp(argv[1], "refused") == 0) mode_refused();
     else if (strcmp(argv[1], "status") == 0) mode_status();
     else if (strcmp(argv[1], "rebind") == 0) mode_rebind();

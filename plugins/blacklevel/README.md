@@ -17,11 +17,11 @@ Nikon Z6III C2.01 黑电平快慢稳定序列与静态照片黑电平（Stills b
 
 ## 功能与使用
 
-> **菜单职责边界（`AGENTS.md` §0）**：扩展功能菜单（`cat_photo`）仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件不向用户暴露静态照片黑电平稳定包选项，挂于照片拍摄菜单相关原厂槽位（若 Port 提供）或仅通过总开关控制。
+> **菜单职责边界（`AGENTS.md` §0）**：扩展功能菜单（`cat_photo`）仅放 ON/OFF 总开关。**原厂无直接对应控件说明（§0.3 例外）**：Z6III 原厂固件不向用户暴露静态照片黑电平稳定包选项，静态校正开关挂在原厂监看菜单。
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/blklvl.wlm`。独立构建仍生成 `blacklevel.wlm`。
 - 默认状态：关闭（`switch.default=false`），关闭时不向传感器发送快/慢稳定包。
-- 菜单位置：总开关位于设定 › 扩展功能 › 视频（`cat_video`）；原厂监看菜单 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST` 下挂单行 `TOGGLE`（`静态照片黑电平`），关闭总开关时自动隐藏并关闭静态校正。
+- 菜单位置：总开关位于设定 › 扩展功能 › 照片功能（`cat_photo`）；原厂监看菜单 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST` 下挂单行 `TOGGLE`（`静态照片黑电平`），关闭总开关时自动隐藏并关闭静态校正。
 - 策略规则（`include/blacklevel_policy.h` + `src/blacklevel_policy.c`）：
   - 有效模式范围为 `8..16`；`publish`、`pass`、`start` 要求 `inhibit == 0`。
   - `gain`：启用且原厂调用成功时发送 fast 包（`0x81 0x28 0x30 0x08`）。
@@ -39,6 +39,10 @@ Nikon Z6III C2.01 黑电平快慢稳定序列与静态照片黑电平（Stills b
 - QEMU 冷启动已观察到菜单入口及两个子项注册。未验证真机校正效果。
 
 ## 更新日志
+
+### 未发布
+
+- [fixed] 冷启目录与加载后的总开关均归入照片功能。
 
 ### v0.1.1 (2026-12-26)
 
