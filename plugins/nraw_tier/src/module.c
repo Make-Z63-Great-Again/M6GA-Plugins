@@ -464,7 +464,8 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
                         return queue_apply(api, want);
                     m3_sync_dirty = 1u;
                 } else if (ek == FX_Z63_M3_EV_STOCK_SELECT) {
-                    config_restore = 0u;
+                    /* A busy encoder still owns the old tier until CLEAR is confirmed. */
+                    config_restore = 1u;
                     if (!config_loaded || saved_tier != NRAW_TIER_NONE) {
                         saved_tier = NRAW_TIER_NONE;
                         config_dirty = config_loaded = 1u;

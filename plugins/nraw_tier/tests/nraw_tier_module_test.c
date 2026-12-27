@@ -229,6 +229,22 @@ static void mode_select(void) {
     CHECK(menu.bad_requests == 0u && clears == 1u);
 }
 
+static void mode_stock_busy(void) {
+    boot();
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_FINE);
+    run_v3(60u);
+    CHECK(sets_ok == 1u && tier == NRAW_TIER_FINE);
+    writable = 0u;
+    run_v3(120u);
+    queue_mutex_ev(FX_Z63_M3_EV_STOCK_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_HIGH);
+    run_v3(120u);
+    CHECK(!clears && tier == NRAW_TIER_FINE && config.record[5] == 255u);
+    writable = 1u;
+    run_v3(180u);
+    CHECK(clears == 1u && tier == NRAW_TIER_NONE && !m3_active_opt);
+    CHECK(sets == 1u && config_writes == 2u && config.record[4] == 1u);
+}
+
 static void mode_refused(void) {
     boot();
     set_result = FX_BUSY;
@@ -364,6 +380,7 @@ int main(int argc, char **argv) {
             CHECK(clears == 1u && tier == NRAW_TIER_NONE && sets_ok == 1u);
         }
     } else if (strcmp(argv[1], "select") == 0) mode_select();
+    else if (strcmp(argv[1], "stock_busy") == 0) mode_stock_busy();
     else if (strcmp(argv[1], "refused") == 0) mode_refused();
     else if (strcmp(argv[1], "status") == 0) mode_status();
     else if (strcmp(argv[1], "rebind") == 0) mode_rebind();
