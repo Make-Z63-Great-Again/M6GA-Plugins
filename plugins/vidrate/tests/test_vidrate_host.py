@@ -110,7 +110,7 @@ static char g_cfg_data[32];
 static uint32_t g_cfg_len;
 static int g_save_cfg_count;
 static int g_load_error, g_load_count, g_save_error, g_save_attempts, g_ui_unavailable, g_stop;
-static uint32_t g_stop_at, g_start_rec_at, g_first_save_at;
+static uint32_t g_stop_at, g_start_rec_at, g_first_save_at, g_busy_status_at;
 static int g_record_after_set, g_busy_status, g_stop_after_set;
 static char g_log_data[4096];
 static uint32_t g_log_len;
@@ -169,7 +169,7 @@ static void reset_env(void) {
 
     g_has_cfg = 0;
     g_load_error = g_load_count = g_save_error = g_save_attempts = g_ui_unavailable = g_stop = 0;
-    g_stop_at = g_start_rec_at = g_first_save_at = 0u;
+    g_stop_at = g_start_rec_at = g_first_save_at = g_busy_status_at = 0u;
     g_record_after_set = g_busy_status = g_stop_after_set = 0;
     memset(g_cfg_data, 0, sizeof(g_cfg_data));
     g_cfg_len = 0u;
@@ -242,6 +242,10 @@ void fxh_sleep(uint32_t ms) {
     }
     if (g_end_rec_at && g_sleep_count == g_end_rec_at) {
         g_prores_st.recording = 0u;
+        if (g_h265_st.blocked_by == RWHQ_REASON_RECORDING) {
+            g_h265_st.blocked_by = RWHQ_REASON_NONE;
+            g_h265_st.writable = 1u;
+        }
     }
 }
 
@@ -267,6 +271,10 @@ FxResult fxh_open_service(const char *name, uint32_t version, uint64_t *binding)
 FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                   uint32_t bytes, const FxServiceReply **reply) {
     memset(&g_reply, 0, sizeof(g_reply));
+    if (g_busy_status_at && g_sleep_count == g_busy_status_at && operation == 0u) {
+        g_busy_status_at = 0u; /* both STATUS calls share the Port lock */
+        return FX_BUSY;
+    }
     if (binding == 11u) {
         if (operation == RWHQ_OP_STATUS) {
             assert(bytes == 0u);
@@ -809,15 +817,44 @@ static void test_row_after_preparation(void) {
     assert(end == last);
 }
 
+static void test_busy_status_on_press(void) {
+    for (unsigned k = 0; k < KINDS; ++k) for (unsigned step = 1; step <= 3; ++step) {
+        reset_env();
+        g_prores_st.recording = 2u;
+        g_h265_st.blocked_by = RWHQ_REASON_RECORDING;
+        g_h265_st.writable = 0u;
+        g_press_steps = g_busy_status_at = step;
+        g_press_step[0][k] = 1u;
+        if (step > 1u) g_press_step[step - 1u][k] = 1u;
+        g_end_rec_at = step == 3u ? 3u : 5u; /* last case supersedes a pending choice at stop */
+        g_sleep_limit = 8u;
+        body();
+        const unsigned n = step == 1u ? 1u : 2u;
+        assert(!g_busy_status_at && used[k] == n && !failed[k]);
+        assert(g_h265_set_calls + g_prores_set_calls == 1);
+        assert(g_save_cfg_count == 1 && g_first_save_at >= g_end_rec_at);
+        assert(g_cfg_data[k] == '0' + (int)n && g_cfg_data[1u - k] == '0');
+    }
+
+    reset_env();
+    g_bad_readback = 2; /* ProRes loses readiness before its next poll */
+    g_sleep_limit = g_press_steps = g_busy_status_at = 3u;
+    g_press_step[0][PRORES] = g_press_step[2][H265] = 1u;
+    body();
+    assert(!g_busy_status_at && !g_h265_set_calls && !used[PRORES] && !g_prores_st.grade);
+    assert(g_save_cfg_count == 1 && saved[PRORES] == 1u);
+}
+
 static void test_press_blocked_without_evidence(void) {
     reset_env();
-    g_h265_st.available = 0u;
-    g_h265_st.unverified = RWHQ_UNVERIFIED_SESSION;
+    g_h265_st.available = g_h265_st.writable = 0u;
+    g_h265_st.blocked_by = RWHQ_REASON_UNVERIFIED;
+    g_h265_st.unverified = RWHQ_UNVERIFIED_SESSION | RWHQ_UNVERIFIED_RATE_USERS;
     g_prores_st.ready = 0u;
     g_prores_st.reason = FX_CAPABILITY;
-    g_sleep_limit = g_press_steps = 1u;
-    g_press_step[0][0] = 1u;
-    g_press_step[0][1] = 1u;
+    g_sleep_limit = 8u;
+    g_press_steps = g_busy_status_at = 6u;
+    for (unsigned i = 0; i < g_press_steps; ++i) g_press_step[i][i % KINDS] = 1u;
     body();
     assert(set[H265] == 0u && set[PRORES] == 0u);
     assert(used[H265] == 0u && used[PRORES] == 0u);
@@ -842,6 +879,7 @@ int main(void) {
     test_press_stale_retry_and_save();
     test_busy_defers_until_recording_ends();
     test_cfg_restore_keeps_class_and_missing_port();
+    test_busy_status_on_press();
     test_press_blocked_without_evidence();
     printf("VIDRATE HOST TESTS PASS\n");
     return 0;

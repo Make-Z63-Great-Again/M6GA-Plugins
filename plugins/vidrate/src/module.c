@@ -236,21 +236,22 @@ static void body(void)
         for (uint32_t k = 0; k < KINDS; ++k) {
             const uint32_t p = fxh_presses(k), n = p - presses[k];
             if (!n) continue;
-            presses[k] = p;
             if (!used[k] && !clearing[k] && (!look(k) || !available(k))) {
+                if (failed[k] == FX_BUSY) continue; /* Leave the press pending until STATUS answers. */
                 /* Without verified hardware evidence, keep stock rate locked. */
                 set[k] = 0u;
                 if (!failed[k]) failed[k] = FX_CAPABILITY;
-                changed |= 1u << k;
-                continue;
+            } else {
+                set[k] = (set[k] + n) % limit[k];
+                apply(k);
             }
-            set[k] = (set[k] + n) % limit[k];
-            apply(k);
+            presses[k] = p;
             changed |= 1u << k;
         }
         if (!changed && (!on || ++turn % 2u)) continue;
         int sampled[KINDS] = {0};
         if (!changed) for (uint32_t k = 0; k < KINDS; ++k) {
+            if (fxh_presses(k) != presses[k]) continue; /* Do not apply the older choice while a press waits. */
             const int pending = failed[k] == FX_BUSY && used[k] != set[k];
             sampled[k] = look(k);
             if (!sampled[k]) {
