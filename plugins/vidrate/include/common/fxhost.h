@@ -9,7 +9,7 @@
  *
  * Files use "card.files" (or the read-only "z63.file" where only that exists). What a Port does not offer
  * fails like a file error: fxh_can_write() tells a read-only card service from a full card.
- * Menu rows use "z63.menu" version 2 where a Port has it, else the standard Fenestra page and action controls.
+ * z63.menu v2 owns the switch and status. Only v3 can attach choices to the native file type.
  * A row text "name: value" is shown as a name with a value.
  */
 #ifndef FXHOST_H
@@ -88,6 +88,9 @@ int fxh_rows_show(void);
 int fxh_gate_enabled(void);
 FxResult fxh_close_service(uint64_t binding);
 uint32_t fxh_presses(uint32_t row);
+uint32_t fxh_rate_controls(uint32_t mask);
+uint32_t fxh_grade(void);
+int fxh_confirm_grade(uint32_t grade);
 
 void fxh_log_clear(void);
 void fxh_log(const char *text);

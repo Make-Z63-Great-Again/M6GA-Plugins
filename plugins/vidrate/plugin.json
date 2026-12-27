@@ -44,8 +44,8 @@
   "optimize": "z",
   "period_ms": 100,
   "menu": {
-    "id": "vidrate.menu",
-    "place": "native_video_file",
+    "id": "vidrate.gate",
+    "place": "cat_video",
     "order": 100,
     "title_zh": "录像码率",
     "title_en": "Movie data rate",
@@ -67,12 +67,22 @@
     },
     "native_menus": [
       {
-        "place": "native_video_file",
-        "path_zh": "视频拍摄菜单 › 视频文件类型 › 录像码率",
-        "path_en": "Video Recording Menu > Video File Type > Movie Data Rate",
+        "place": "native_page:2:0x0116",
+        "path_zh": "视频拍摄菜单 › 视频文件类型 › ProRes 422 / LT / Proxy",
+        "path_en": "Video Recording Menu > Video File Type > ProRes 422 / LT / Proxy",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage"
+        "control": "choice",
+        "note_zh": "须获 ProRes 调档能力，同原厂 HQ 互斥。常规版隐藏，原厂菜单与 i 菜单待真机验收。"
+      },
+      {
+        "place": "native_page:2:0x0117",
+        "path_zh": "视频拍摄菜单 › 视频文件类型(H.265 10-bit) › 色调模式 › H.265 码率",
+        "path_en": "Video Recording Menu > Video File Type (H.265 10-bit) > Tone Mode > H.265 Rate",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage",
+        "note_zh": "须获 H.265 调档能力且父项为 H.265 10 位。常规版隐藏，原厂菜单与 i 菜单待真机验收。"
       }
     ]
   }
