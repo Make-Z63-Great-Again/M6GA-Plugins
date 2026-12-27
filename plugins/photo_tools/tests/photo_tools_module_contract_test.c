@@ -84,7 +84,7 @@ static void reset_module(uint32_t gate_on)
     api.exchange = &exchange;
     status_now.flags = FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_PREIMAGE |
                       FX_Z63_PT_F_ORDINARY | FX_Z63_PT_F_SDR_WIRED |
-                      FX_Z63_PT_F_RAW_WIRED |
+                      FX_Z63_PT_F_RAW_WIRED | FX_Z63_PT_F_SDR_COMPRESSED |
                       FX_Z63_PT_F_SDR_PREIMAGE | FX_Z63_PT_F_ROUTEB_PREIMAGE;
     status_now.stock_area = FX_Z63_PHOTO_TOOLS_AREA_FX;
     status_now.tone_mode = PT_TONE_MODE_HLG;
@@ -542,6 +542,24 @@ static void test_sdr(void)
     press("phototls.sdr", 1u);
     const uint32_t chosen = PT_REPORT_F_SDR_HEIF, ready = chosen | PT_REPORT_F_SDR_READY;
     check(last_report_flags == ready && option_is("HEIF"), "HEIF is ready");
+    status_now.flags |= FX_Z63_PT_F_SDR_FAILED;
+    run_ms(2500u);
+    check(!last_report_flags && shown("phototls.sdr") && !value_of("phototls.sdr"),
+          "a failed synchronous shot withdraws HEIF without touching the stock tone");
+    status_now.flags &= ~FX_Z63_PT_F_SDR_FAILED;
+    run_ms(2500u);
+    check(!last_report_flags && tone_calls == 3u, "a failed shot cannot rearm itself");
+    press("phototls.sdr", 1u);
+    status_now.flags &= ~FX_Z63_PT_F_SDR_COMPRESSED;
+    run_ms(2500u);
+    turn(FX_EVENT_ACTION, PT_ACTION_SDR_HEIF);
+    run_ms(2500u);
+    check(!shown("phototls.sdr") && !last_report_flags && tone_calls == 4u,
+          "RAW-only or an older Port withdraws HEIF and rejects direct selection");
+    status_now.flags |= FX_Z63_PT_F_SDR_COMPRESSED;
+    run_ms(2500u);
+    check(shown("phototls.sdr") && !value_of("phototls.sdr"), "returning to compressed starts on JPEG");
+    press("phototls.sdr", 1u);
     sdr_update_busy = 1u;
     status_now.flags &= ~FX_Z63_PT_F_SDR_PREIMAGE;
     run_ms(2500u);
@@ -549,8 +567,17 @@ static void test_sdr(void)
           "losing the SDR preimage withdraws HEIF and retries a busy row update");
     status_now.flags |= FX_Z63_PT_F_SDR_PREIMAGE;
     run_ms(2500u);
-    check(shown("phototls.sdr") && last_report_flags == ready,
-          "HEIF resumes when the complete chain returns");
+    check(shown("phototls.sdr") && last_report_flags == 0u && !value_of("phototls.sdr"),
+          "a failed preimage requires an explicit new HEIF choice");
+    press("phototls.sdr", 1u);
+    status_now.tone_mode = PT_TONE_MODE_HLG;
+    run_ms(2500u);
+    check(!last_report_flags && !value_of("phototls.sdr") && status_now.tone_mode == PT_TONE_MODE_HLG,
+          "stock HLG withdraws the SDR choice without overwriting the new tone");
+    status_now.tone_mode = PT_TONE_MODE_SDR;
+    run_ms(2500u);
+    check(!last_report_flags, "returning from HLG does not silently select HEIF");
+    press("phototls.sdr", 1u);
     status_now.flags &= ~FX_Z63_PT_F_ORDINARY;
     run_ms(2500u);
     check(last_report_flags == chosen && option_is("HEIF停:高速帧"), "high-speed frame capture");
@@ -605,6 +632,19 @@ static void test_sdr(void)
     press("phototls.sdr", 1u);
     check(last_report_flags == 0u && value_of("phototls.sdr") == 0u,
           "a refused tone write puts the row back to JPEG");
+    tone_result = FX_OK;
+    press("phototls.sdr", 1u);
+    tone_result = FX_IO;
+    press("phototls.sdr", 0u);
+    check(!last_report_flags && !value_of("phototls.sdr") && restore_calls == 1u,
+          "a failed JPEG transition cannot leave the old HEIF arm active");
+
+    reset_module(1u);
+    run_ms(4000u);
+    tone_result = FX_INTEGRITY;
+    press("phototls.sdr", 1u);
+    check(restore_calls == 1u && !last_report_flags && !value_of("phototls.sdr"),
+          "an unconfirmed first tone write requests recovery of any partial change");
 }
 
 static int routeb_is(uint32_t selector, uint32_t y, uint32_t h,
