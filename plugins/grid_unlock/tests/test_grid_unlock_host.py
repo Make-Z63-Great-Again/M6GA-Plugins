@@ -299,6 +299,24 @@ static void test_toggle_on_auto_memory_and_stop_restore(void) {
     assert(strcmp(g_rows[1], "状态: d16/g17 已解锁") == 0);
 }
 
+static void test_switch_before_poll_then_disable_and_reenable(void) {
+    reset_env();
+    g_has_cfg = 1;
+    memcpy(g_cfg_data, "1 2 2\r\n", 7u);
+    g_cfg_len = 7u;
+    g_inject_at_sleep = 1u;
+    g_inject_photo = 1u; /* 4x4 */
+    g_inject_video = 7u; /* 16:9 */
+    g_sleep_limit = g_press_total = 3u;
+    g_press_seq[1] = g_press_seq[2] = 1u;
+    FxModuleServices base = {1u};
+    assert(fenestra_module_entry(&base) == 0);
+    assert(g_call_count == 4u && !g_calls[1].enable && g_calls[2].enable && !g_calls[3].enable);
+    assert(g_calls[1].photo == GRID_OFF && g_calls[1].video == GRID_OFF);
+    assert(g_calls[2].photo == 1u && g_calls[2].video == 7u);
+    assert(strcmp(g_cfg_data, "1 1 7\r\n") == 0 && g_save_cfg_count == 2);
+}
+
 static void test_boot_recovery_and_stop_keeps_cfg(void) {
     reset_env();
     g_has_cfg = 1;
@@ -362,6 +380,7 @@ static void test_taken_failed_and_old_port_fallback(void) {
 int main(void) {
     test_first_boot_default_off();
     test_toggle_on_auto_memory_and_stop_restore();
+    test_switch_before_poll_then_disable_and_reenable();
     test_boot_recovery_and_stop_keeps_cfg();
     test_legacy_cfg_and_malformed_cfg();
     test_taken_failed_and_old_port_fallback();

@@ -29,8 +29,8 @@ static int apply_unlock(int enable, uint32_t photo, uint32_t video)
 {
     const GridUnlock q = {
         .enable = enable ? 1u : 0u,
-        .photo = photo < GRID_COUNT ? photo : GRID_OFF,
-        .video = video < GRID_COUNT ? video : GRID_OFF,
+        .photo = enable && photo < GRID_COUNT ? photo : GRID_OFF,
+        .video = enable && video < GRID_COUNT ? video : GRID_OFF,
         .reserved = 0u
     };
     FxResult e = FX_OK;
@@ -120,6 +120,20 @@ static void body(void)
     while (!fxh_stopping()) {
         fxh_sleep(200u);
         const uint32_t p = fxh_presses(0);
+        /* Disabling clears both Port selections, including changes since the last poll. */
+        if (port && ok && enabled && (p != seen || ++poll_ticks >= 5u)) {
+            poll_ticks = 0u;
+            if (ask(GRID_STATUS, 0, 0u, 0) &&
+                now.reason == GRID_READY &&
+                now.unlocked == 1u &&
+                now.photo < GRID_COUNT &&
+                now.video < GRID_COUNT &&
+                (now.photo != saved_photo || now.video != saved_video)) {
+                saved_photo = now.photo;
+                saved_video = now.video;
+                if (p == seen) save_cfg(enabled, saved_photo, saved_video);
+            }
+        }
         if (p != seen) {
             if (((p - seen) & 1u) != 0u) enabled = !enabled;
             seen = p;
@@ -132,20 +146,6 @@ static void body(void)
             fxh_sleep(0u);
             save_cfg(enabled, saved_photo, saved_video);
             poll_ticks = 0u;
-            continue;
-        }
-        if (port && ok && enabled && ++poll_ticks >= 5u) {
-            poll_ticks = 0u;
-            if (ask(GRID_STATUS, 0, 0u, 0) &&
-                now.reason == GRID_READY &&
-                now.unlocked == 1u &&
-                now.photo < GRID_COUNT &&
-                now.video < GRID_COUNT &&
-                (now.photo != saved_photo || now.video != saved_video)) {
-                saved_photo = now.photo;
-                saved_video = now.video;
-                save_cfg(enabled, saved_photo, saved_video);
-            }
         }
     }
     if (port && !unsupported_port)
