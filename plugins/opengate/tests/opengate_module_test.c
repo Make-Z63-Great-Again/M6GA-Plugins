@@ -45,12 +45,12 @@ int main(void) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "nraw_opengate"));
                 if (i < 10) r.result = FX_EMPTY;
-                else r.value[0] = 17u;
+                else r.value[0] = 30u; /* Z63_FEATURE_NRAW_OPENGATE */
             } else if (op == FX_Z63_GATE_GET) r.value[0] = enabled;
             else if (op == FX_Z63_GATE_SET) {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
-                assert(g.id_code == 17u && g.value <= 1u);
+                assert(g.id_code == 30u && g.value <= 1u);
                 enabled = g.value;
             } else assert(op == FX_Z63_GATE_PERSIST);
         } else if (q->arg[1] == 2u) {
@@ -83,6 +83,13 @@ int main(void) {
             assert(opens > 1u); /* malformed status must close before publishing */
             assert(!set.p.rate_h265_mask && !set.p.rate_p422_6k_mask && !set.p.rate_p422_4k_mask);
             assert(set.p.rate_nraw_6k_mask == 0x1c0u && set.p.rate_nraw_4k_mask == 0x1c0u);
+            for (uint32_t j = 0; j < 6u; ++j) {
+                const FxZ63OpenGateRowMap *m = &set.p.frame_maps[j];
+                assert(j < set.p.frame_map_count && m->index == (j < 3u ? 70u : 82u) + j % 3u);
+                assert(m->twin_index == m->index + 5u);
+                assert(m->expected_id == (j < 3u ? 0x3192u : 0x3199u) + j % 3u);
+                assert(m->twin_id == (j < 3u ? 0x3203u : 0x3208u) + j % 3u);
+            }
             assert(set.p.rate_praw_6k_mask == 0x180u && set.p.rate_praw_4k_mask == 0x1c0u);
             if (!stale) {
                 stale = 1u;
