@@ -60,6 +60,16 @@ CARD_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
 ALLOWED_CATEGORIES = {"photo", "video", "focus", "display", "audio", "system", "assist", "tools"}
 ALLOWED_EXT_CONTROLS = {"toggle", "status"}
 ALLOWED_NATIVE_CONTROLS = {"toggle", "choice", "list", "radio", "subpage", "action", "status"}
+LIFECYCLE_TRIGGERS = {
+    "pixel_shift": "native_menu",
+    "debug_bridge": "dev_usb",
+    **dict.fromkeys((
+        "photo_look", "photo_tools", "photo_enhance", "raw_precapture",
+        "video_color_lut", "vidrate", "recfx", "gyro_sidecar", "opengate", "desqueeze",
+        "nraw_tier", "r3d_ne", "nlog_nr", "vorient", "compose", "af_overlay",
+        "guide", "shutter", "facereg", "ai_model_switch",
+    ), "scene"),
+}
 RESERVED_NAMES = {
     "con", "prn", "aux", "nul",
     *(f"com{i}" for i in range(1, 10)),
@@ -284,7 +294,7 @@ def validate_manifest(plugin_dir: Path) -> dict:
     if not isinstance(pid, str) or not PLUGIN_ID_RE.fullmatch(pid) or pid in RESERVED_NAMES:
         raise SystemExit(f"build: invalid plugin id {pid!r}")
     if "lifecycle" in manifest:
-        trigger = {"pixel_shift": "native_menu", "debug_bridge": "dev_usb"}.get(pid)
+        trigger = LIFECYCLE_TRIGGERS.get(pid)
         if not trigger or manifest["lifecycle"] != {"mode": "on_demand", "triggers": [trigger]}:
             raise SystemExit(f"build: invalid lifecycle for {pid}")
     if len(pid) > 8 and "card_stem" not in manifest:

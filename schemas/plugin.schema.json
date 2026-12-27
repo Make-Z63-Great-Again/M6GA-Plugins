@@ -18,6 +18,19 @@
             "id": { "const": "debug_bridge" },
             "lifecycle": { "const": { "mode": "on_demand", "triggers": ["dev_usb"] } }
           }
+        },
+        {
+          "properties": {
+            "id": {
+              "enum": [
+                "photo_look", "photo_tools", "photo_enhance", "raw_precapture",
+                "video_color_lut", "vidrate", "recfx", "gyro_sidecar", "opengate", "desqueeze",
+                "nraw_tier", "r3d_ne", "nlog_nr", "vorient", "compose", "af_overlay",
+                "guide", "shutter", "facereg", "ai_model_switch"
+              ]
+            },
+            "lifecycle": { "const": { "mode": "on_demand", "triggers": ["scene"] } }
+          }
         }
       ]
     }

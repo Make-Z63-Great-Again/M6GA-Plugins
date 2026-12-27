@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "opengate",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "version": "0.2.0",
   "kind": "portable",
   "target": "portable",

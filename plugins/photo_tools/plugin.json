@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "photo_tools",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "phottool",
   "version": "0.1.2",
   "kind": "portable",

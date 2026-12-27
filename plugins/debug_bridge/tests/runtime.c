@@ -24,6 +24,12 @@ int main(void) {
     }
     assert(controls == 2);
     api.event = FX_EVENT_STOP;
-    assert(fenestra_module_entry(&api.base) == 0 && ex.reply.sequence == ex.request.sequence);
+    assert(fenestra_module_entry(&api.base) == 0 && ex.reply.sequence + 1 == ex.request.sequence);
+    assert(ex.request.operation == FX_S_EVENT && !enabled && !job_active && !wr_active);
+    ex.reply.sequence = ex.request.sequence;
+    ex.reply.result = FX_OK;
+    ex.reply.value[0] = FX_EVENT_STOP;
+    assert(fenestra_module_entry(&api.base) == 0 && ex.request.operation == FX_S_EVENT);
+    assert(ex.reply.sequence + 1 == ex.request.sequence);
     return 0;
 }

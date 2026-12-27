@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "desqueeze",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "desq",
   "version": "0.1.0",
   "kind": "portable",

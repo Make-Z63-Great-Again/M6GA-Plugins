@@ -221,7 +221,10 @@ static void answer(void) {
     memset(&a, 0, sizeof(a));
     a.sequence = q->sequence;
     a.result = (uint32_t)FX_ARGUMENT;
-    if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_OPEN) {
+    if (q->operation == FX_S_EVENT) {
+        CHECK(api.event == FX_EVENT_STOP && !fake_menu_handle(&menu, "pxshift.retouch"));
+        a.result = FX_EMPTY;
+    } else if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_OPEN) {
         const char *name = (const char *)q->data;
         a.result = (uint32_t)FX_OK;
         a.value[1] = FX_BIND_DEVICE;

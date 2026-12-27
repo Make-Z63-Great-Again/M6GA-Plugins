@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "facereg",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "version": "0.4.0",
   "kind": "portable",
   "target": "portable",

@@ -13,12 +13,14 @@ static pxs_frame frames[32];
 static PxnView view = {.frames = frames, .group = 4, .count = 32, .revision = 1};
 static uint64_t binding = 71u;
 static FxZ63Menu2ListChunk list;
+static uint32_t ack;
 static unsigned enabled, live, clicks, fail_op = UINT32_MAX, dynamic = 1;
 static FxZ63Menu2Event queue[8];
 
 static void press(unsigned item)
 {
     assert(live && enabled && clicks < 8);
+    ack = 0u;
     queue[clicks++] = (FxZ63Menu2Event){1u, 1u, item, 0u};
 }
 
@@ -55,6 +57,7 @@ static void respond(void)
         memcpy(&handle, q->data, sizeof(handle));
         assert(live && handle == 1);
         if (op == FX_Z63_MENU2_LIST_SET) {
+            ack = 0u;
             assert(q->bytes == sizeof(list));
             memcpy(&list, q->data, sizeof(list));
             assert(list.total == 10 && list.count == list.total && !list.offset && !list.reserved);
@@ -64,9 +67,12 @@ static void respond(void)
             assert(q->bytes == sizeof(change));
             memcpy(&change, q->data, sizeof(change));
             enabled = change.enabled && change.visible;
+            ack = change.value;
+            assert(!ack || (ack == UINT32_C(0x50584944) && enabled && view.stop_ready && !view.scanning &&
+                            !view.busy && view.state != PXS_MERGE_RUNNING));
             if (enabled) assert(list.count && !clicks);
         } else if (op == FX_Z63_MENU2_UNREGISTER) {
-            live = enabled = clicks = 0;
+            live = enabled = clicks = ack = 0;
         } else {
             assert(op == FX_Z63_MENU2_EVENT && q->bytes == 8);
             if (!clicks) r->result = FX_EMPTY;
@@ -147,8 +153,24 @@ int main(void)
     api.time_ms += 600;
     settle();
     assert(live && enabled && equal(list.labels[0], u"每组 4 张  已选 0"));
+    assert(!ack);
+    view.stop_ready = 1u;
+    settle();
+    assert(ack == Z63_PIXEL_IDLE_ACK);
     pick(3, 0);
     pick(4, 0);
+    assert(ack == Z63_PIXEL_IDLE_ACK); /* ignored clicks must not pin the worker */
+    press(4u); /* An ignored click must not acknowledge or discard the next real action. */
+    press(2u);
+    api.time_ms += 200u;
+    assert(!tick());
+    assert(!tick() && !ack);
+    assert(tick() == 4u && !ack);
+    view.stop_ready = 0u;
+    settle();
+    assert(!ack);
+    view.stop_ready = 1u;
+    settle();
     for (unsigned i = 0; i < 4; ++i) {
         pick(0, 1);
         view.group = pxs_next_group(view.group);
@@ -160,9 +182,10 @@ int main(void)
         unsigned row = 5u + i % 4u;
         if (i == 31u) assert(equal(list.labels[row], u"[ ] 32 DSC_0032.NEF"));
         pick(row, 16u + i);
+        assert(!ack);
         assert(pxs_toggle_frame(view.mask, i, view.count, 1, &view.mask));
         settle();
-        assert(list.labels[row][1] == 'x');
+        assert(!ack && list.labels[row][1] == 'x');
     }
     assert(view.mask == UINT32_MAX && equal(list.labels[0], u"每组 4 张  已选 32"));
     pick(3, 0);
@@ -172,6 +195,7 @@ int main(void)
     pick(1, 2);
     view.mask = 0;
     settle();
+    assert(ack == Z63_PIXEL_IDLE_ACK);
     pick(2, 4);
     view.can_continue = 1;
     ++view.revision;
@@ -207,7 +231,7 @@ int main(void)
     view.scanning = 1;
     view.frames = NULL;
     settle();
-    assert(live && !enabled && !clicks && equal(list.labels[2], u"正在扫描照片"));
+    assert(live && !enabled && !ack && !clicks && equal(list.labels[2], u"正在扫描照片"));
     assert(equal(list.labels[4], u"-") && equal(list.labels[5], u"-"));
     uint32_t paused = client.sequence;
     api.time_ms += 1000u;
@@ -237,7 +261,7 @@ int main(void)
     /* A queued double press is never a confirmation of freshly painted labels. */
     press(3);
     pick(4, 0);
-    assert(equal(list.labels[4], u"确认合成并保存"));
+    assert(!ack && equal(list.labels[4], u"确认合成并保存"));
     pick(3, 0);
     pick(4, 0);
     pick(3, 0);
@@ -275,7 +299,7 @@ int main(void)
     view.progress = 57;
     api.time_ms += 300;
     settle();
-    assert(equal(list.labels[4], u"正在合成 57%"));
+    assert(!ack && equal(list.labels[4], u"正在合成 57%"));
     pick(5, 0);
     pick(2, 0);
     /* Slow ticks and changing progress must not starve cancellation. */
@@ -287,17 +311,28 @@ int main(void)
     }
     assert(action == PXN_CANCEL);
     view.busy = 0;
+    view.stop_ready = 0;
+    view.mask = 0u;
     view.state = PXS_MERGE_CANCELLED;
     settle();
-    assert(equal(list.labels[4], u"已取消合成"));
+    assert(!ack && equal(list.labels[4], u"已取消合成"));
+    view.stop_ready = 1;
+    settle();
+    assert(ack == Z63_PIXEL_IDLE_ACK);
     view.state = PXS_MERGE_FAILED;
     view.result = FX_IO;
     settle();
     assert(equal(list.labels[4], u"存储卡读写失败"));
     view.state = PXS_MERGE_DONE;
+    view.mask = 15u;
     view.result = FX_OK;
     settle();
-    assert(equal(list.labels[4], u"合成完成"));
+    assert(ack == Z63_PIXEL_IDLE_ACK && equal(list.labels[4], u"合成完成"));
+    pick(3, 0);
+    assert(!ack && equal(list.labels[4], u"确认合成并保存"));
+    api.time_ms += 10001u;
+    settle();
+    assert(ack == Z63_PIXEL_IDLE_ACK);
     binding = 0;
     settle();
     binding = 71;
@@ -310,7 +345,7 @@ int main(void)
     view.active = 0;
     api.event = FX_EVENT_STOP;
     settle();
-    assert(!live && !enabled);
+    assert(!live && !enabled && !ack);
     ++api.generation;
     api.event = FX_EVENT_TICK;
     view.active = 1;
@@ -321,7 +356,7 @@ int main(void)
     view.mask = 0;
     view.state = PXS_MERGE_IDLE;
     settle();
-    assert(enabled);
+    assert(enabled && ack == Z63_PIXEL_IDLE_ACK);
     pick(5, 0);
     pick(2, 4);
     view.scanning = 1;
@@ -330,6 +365,16 @@ int main(void)
     view.active = 0;
     settle();
     assert(!live);
+    for (unsigned i = 0u; i < 100u; ++i) {
+        ++api.generation;
+        api.event = FX_EVENT_TICK;
+        view = (PxnView){.active = 1u, .group = 4u, .stop_ready = 1u};
+        settle();
+        assert(live && enabled && ack == Z63_PIXEL_IDLE_ACK && !clicks);
+        api.event = FX_EVENT_STOP;
+        settle();
+        assert(!live && !enabled && !ack && !pxn_waiting(&api));
+    }
     puts("PASS pixel shift native LIST");
     return 0;
 }
