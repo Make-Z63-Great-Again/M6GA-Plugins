@@ -56,6 +56,7 @@ static void dispatch(void)
             static uint32_t m3_next = 0x90u;
             uint32_t op3 = subop & 0xffu;
             if (op3 == 1u) { ex.reply.value[0] = m3_next++; ex.reply.result = FX_OK; }
+        else if (op3 == 16u) { ex.reply.result = FX_EMPTY; }
             else ex.reply.result = FX_EMPTY;
             return;
         }

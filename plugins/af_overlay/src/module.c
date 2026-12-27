@@ -20,7 +20,7 @@
 enum {
     OP_NONE = 0u,
     OP_OPEN_MENU, OP_OPEN_GATE, OP_GATE_GET, OP_MENU_REGISTER,
-    OP_MENU_EVENT, OP_GATE_SET, OP_MENU_UPDATE, OP_M3_REG, OP_CLOSE_MENU, OP_CLOSE_GATE,
+    OP_MENU_EVENT, OP_M3_EVENT, OP_GATE_SET, OP_MENU_UPDATE, OP_M3_REG, OP_CLOSE_MENU, OP_CLOSE_GATE,
     OP_OPEN_SERVICE, OP_CONFIGURE, OP_TEXT_HANS, OP_TEXT_HANT,
     OP_QUERY, OP_NEXT_EVENT, OP_SELECT,
     /* Optional overlay pipeline: camera.af.subjects + camera.display.scene */
@@ -37,7 +37,7 @@ static uint64_t service_binding, menu_binding, gate_binding;
 static uint64_t subjects_binding, scene_binding;
 static uint64_t menu_at, retry_opt_at, next_poll_at, next_observe_at, status_at, observed_at;
 static uint32_t menu_handle, gate_val, requested_on, selected_mirror, stopping, rollback_pending;
-static uint32_t m3_reg_mask, m3_active, m3_handles[2];
+static uint32_t m3_reg_mask, m3_active, m3_handles[2], m3_poll_turn;
 static uint64_t rollback_at;
 static uint32_t subjects_tried, subjects_refused;
 static uint32_t scene_tried, scene_able, scene_refused, scene_max_cmds, scene_drawn, view_live;
@@ -377,6 +377,29 @@ static void handle_menu_reply(const FxServiceModule *api, const FxServiceReply *
             m3_reg_mask |= 1u << m3_active;
         } else {
             m3_reg_mask = 3u;
+        }
+        menu_at = api->time_ms;
+        return;
+    case OP_M3_EVENT:
+        if (r->result == FX_BUSY) return;
+        if (r->result == FX_STALE) {
+            m3_handles[0] = m3_handles[1] = 0u;
+            m3_reg_mask = 0u;
+            menu_at = api->time_ms;
+            return;
+        }
+        if (r->result == FX_OK && r->bytes == sizeof(FxZ63Menu3Event)) {
+            FxZ63Menu3Event ev;
+            for (uint32_t i = 0u; i < sizeof(ev); ++i)
+                ((uint8_t *)&ev)[i] = r->data[i];
+            if ((ev.handle == m3_handles[0] || ev.handle == m3_handles[1]) &&
+                (ev.kind == FX_Z63_M3_EV_TOGGLE || ev.kind == FX_Z63_M3_EV_ROW_CLICK) &&
+                !ev.reserved && ev.value <= 1u) {
+                gate_val = UINT32_MAX;
+                if (fx_sdk_z63_gate_set(&client, api, gate_binding, AF_FEATURE_ID, ev.value) == FX_OK)
+                    op = OP_GATE_SET;
+                break;
+            }
         }
         menu_at = api->time_ms;
         return;
@@ -765,6 +788,11 @@ static void submit_next(const FxServiceModule *api)
                     op = OP_M3_REG;
                 else
                     m3_reg_mask = 3u;
+            } else if ((m3_handles[0] || m3_handles[1]) && !(++m3_poll_turn & 1u)) {
+                if (fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                    FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
+                                    0, 0u) == FX_OK)
+                    op = OP_M3_EVENT;
             } else if (fx_sdk_z63_menu2_event(&client, api, menu_binding, menu_handle) == FX_OK)
                 op = OP_MENU_EVENT;
         } else if (menu_binding || gate_binding) {

@@ -166,6 +166,7 @@ enum {
     VCL_MENU_UPDATE_SUB,
     VCL_MENU_EVENT_SUB,
     VCL_MENU_M3_OP,
+    VCL_MENU_M3_EVENT,
 };
 
 typedef struct {
@@ -327,6 +328,7 @@ typedef struct {
     uint32_t m3_active;
     uint32_t m3_disabled;
     uint32_t m3_handles[5];
+    uint32_t m3_poll_turn;
     uint64_t m3_retry_at;
     uint32_t diag_step;
     int32_t diag_err;
@@ -2402,6 +2404,35 @@ static void handle_menu_reply(const FxServiceModule *api,
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
         break;
+    case VCL_MENU_M3_EVENT:
+        if (result == FX_OK && reply->bytes == sizeof(FxZ63Menu3Event)) {
+            FxZ63Menu3Event ev;
+            for (uint32_t b = 0u; b < (uint32_t)sizeof(ev); ++b)
+                ((uint8_t *)&ev)[b] = reply->data[b];
+            uint32_t want = VCL_LOG_COUNT;
+            if (ev.page_id == FX_Z63_M3_PAGE_VIDEO_TONE &&
+                ev.kind == FX_Z63_M3_EV_MUTEX_SELECT) {
+                if (ev.row_or_option == FX_Z63_M3_TONE_HV_SLOG3) want = VCL_LOG_SLOG3;
+                else if (ev.row_or_option == FX_Z63_M3_TONE_HV_LOG3G10) want = VCL_LOG_LOG3G10;
+            } else if (ev.page_id == FX_Z63_M3_PAGE_VIDEO_TONE &&
+                       ev.kind == FX_Z63_M3_EV_STOCK_SELECT) {
+                want = VCL_LOG_NLOG; /* KEEP_GATE */
+            }
+            if (want < VCL_LOG_COUNT) {
+                if (want != VCL_LOG_NLOG && !vcl.legacy_gate_on) {
+                    vcl.gate_set_pending = 1u;
+                    vcl.gate_target = 1u;
+                }
+                if (accept_log_choice(want)) vcl.menu_update_pending = 1u;
+                vcl.diag_dirty = 1u;
+            }
+        } else if (result == FX_EMPTY) {
+            vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.ui_poll_due = 1u;
+        }
+        vcl.menu_phase = VCL_MENU_IDLE;
+        vcl.step = VCL_STEP_IDLE;
+        break;
     default:
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
@@ -2702,6 +2733,16 @@ static void run_menu_tail(const FxServiceModule *api)
                 vcl.step = VCL_STEP_MENU_WAIT;
                 return;
             }
+        }
+    }
+    if (!vcl.m3_disabled && (vcl.m3_handles[0] || vcl.m3_handles[1]) &&
+        !(++vcl.m3_poll_turn & 3u)) {
+        if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL, vcl.menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
+                            0, 0u) == FX_OK) {
+            vcl.menu_phase = VCL_MENU_M3_EVENT;
+            vcl.step = VCL_STEP_MENU_WAIT;
+            return;
         }
     }
     if (!vcl.menu_registered)

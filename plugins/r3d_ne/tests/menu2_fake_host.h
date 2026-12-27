@@ -99,6 +99,10 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
             reply->result = (uint32_t)FX_EMPTY;
             return;
         }
+        if (mop == FX_Z63_MENU3_SET_VALUE && request->bytes == sizeof(FxZ63Menu3SetValue)) {
+            reply->result = (uint32_t)FX_OK;
+            return;
+        }
         if (menu->m3_count < FAKE_M3_MAX) {
             uint32_t dedup_key = 0u;
             if (mop == FX_Z63_MENU3_INSERT_ROW && request->bytes == sizeof(FxZ63Menu3Insert)) {

@@ -65,7 +65,7 @@
         "i_menu_path_zh": "视频 i 菜单 › 画面尺寸/帧频 › Open Gate 3:2",
         "i_menu_path_en": "Video i Menu > Frame Size/Frame Rate > Open Gate 3:2",
         "control": "choice",
-        "note_zh": "通过 z63.menu v3 IMENU_BIND + PAGE_HOOK + BADGE_BIND 与 Port imenu_strip.c 对齐，不再在 0x116 视频文件类型另起独立开关行"
+        "note_zh": "通过 z63.menu v3 IMENU_BIND + PAGE_HOOK(ENTER/EXIT) 与 Port imenu_strip.c 对齐，不再在 0x116 视频文件类型另起独立开关行；0x118 孪生行徽章待行 ID 核实后补充"
       }
     ]
   }

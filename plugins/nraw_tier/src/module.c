@@ -1,6 +1,8 @@
-/* N-RAW tier WLM module wired to camera.video.codec_nraw v2 and z63.menu v2.
- * Declares "N-RAW 档位" under 扩展功能 > 视频功能 with five option rows
- * (默认 / High / Fine / Normal / Basic) showing real applied status. */
+/* N-RAW tier WLM module wired to camera.video.codec_nraw v2 and z63.menu v3.
+ * Registers Fine / Basic as MUTEX_OPTION rows directly inside Nikon's stock
+ * "视频品质（N-RAW）" page (2:0x0119) alongside stock High (0x31b6) and Normal
+ * (0x31b7), keeps an ON/OFF gate switch in 扩展功能 > 视频功能, and binds
+ * status badges onto 0x116's N-RAW rows (0x3184 / 0x3185). */
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "fenestra_z63_menu3.h"
@@ -8,12 +10,8 @@
 
 #define NRAW_RETRY_MS 250u
 #define NRAW_STATUS_MS 1000u
-#define NRAW_MENU_ROWS 6u /* [0..4]=默认/High/Fine/Normal/Basic on OWN_PAGE, [5]=cat_video toggle */
-#define NRAW_M3_ITEMS 3u  /* [0]=INSERT_ROW on 0x117(N-RAW), [1]=BADGE 0x3184, [2]=BADGE 0x3185 */
-#define NRAW_ROWS 5u
-#define NRAW_OPT_IDLE 0u
-#define NRAW_OPT_ACTIVE 1u
-#define NRAW_OPT_FAIL 2u
+#define NRAW_M3_ITEMS 4u /* [0]=Fine mutex, [1]=Basic mutex, [2]=badge 0x3184, [3]=badge 0x3185 */
+#define NRAW_M3_GROUP_KEY 1u
 
 enum {
     PH_IDLE = 0,
@@ -21,16 +19,17 @@ enum {
     PH_REBIND,
     PH_STATUS,
     PH_OPEN_MENU,
-    PH_REG_MENU,
+    PH_REG_GATE,
     PH_REG_M3,
+    PH_SYNC_M3,
     PH_UPD_M3_BADGE,
-    PH_POLL_EVT,
+    PH_POLL_GATE,
+    PH_POLL_M3,
     PH_APPLY,
-    PH_UPDATE_MENU,
-    PH_EXT_UPDATE,
+    PH_EXT_UNREG_M3,
     PH_STOP_CLEAR,
     PH_STOP_UNREG_M3,
-    PH_STOP_UNREG,
+    PH_STOP_UNREG_GATE,
     PH_STOP_CLOSE_MENU,
     PH_STOP_CLOSE_SVC,
     PH_STOPPED,
@@ -39,16 +38,14 @@ enum {
 static FxSdkClient client;
 static uint64_t svc_binding;
 static uint64_t menu_binding;
-static uint32_t m2_handle[NRAW_MENU_ROWS];
+static uint32_t gate_handle;
 static uint32_t m3_handle[NRAW_M3_ITEMS];
-static uint32_t m2_reg_idx;
 static uint32_t m3_reg_idx;
+static uint32_t m3_sync_dirty;
+static uint32_t m3_sync_idx;
 static uint32_t m3_badge_dirty;
 static uint32_t m3_badge_idx;
 static uint32_t m3_unsupported;
-static uint32_t m2_poll_idx;
-static uint32_t m2_upd_idx;
-static uint32_t m2_upd_dirty;
 static uint32_t phase;
 static uint32_t stopping;
 static uint64_t retry_at;
@@ -56,41 +53,23 @@ static uint64_t next_status_at;
 static uint32_t observed_revision;
 static uint32_t writable;
 static uint32_t observed_tier = NRAW_TIER_NONE;
-static uint32_t fail_row;
-static uint32_t pending_row;
-static uint32_t shown_val[NRAW_ROWS];
-static uint32_t shown_valid;
-static uint32_t stop_unreg_idx;
-static uint32_t stop_m3_idx;
+static uint32_t pending_apply;
 static uint32_t ext_enabled = 1u;
-static uint32_t ext_poll_turn;
+static uint32_t ext_unreg_idx;
+static uint32_t stop_m3_idx;
+static uint32_t poll_turn;
 
-/* Row index -> NRAW tier value. Row 0 restores stock (CLEAR). */
-static const uint32_t k_row_tier[NRAW_ROWS] = {
-    NRAW_TIER_NONE, NRAW_TIER_HIGH, NRAW_TIER_FINE, NRAW_TIER_NORMAL, NRAW_TIER_BASIC
-};
-
-static const uint16_t k_opt_idle[] = {0x672au, 0x9009u, 0u};           /* 未选 */
-static const uint16_t k_opt_active[] = {0x5df2u, 0x751fu, 0x6548u, 0u}; /* 已生效 */
-static const uint16_t k_opt_fail[] = {0x5931u, 0x8d25u, 0u};           /* 失败 */
 static const uint16_t k_parent_zh[] = {'N','-','R','A','W',' ',0x6863u,0x4f4du,0u}; /* N-RAW 档位 */
 static const uint16_t k_parent_en[] = {'N','-','R','A','W',' ','T','i','e','r',0u};
-static const uint16_t k_off_zh[] = {0x9ed8u, 0x8ba4u, 0u};             /* 默认 */
-static const uint16_t k_off_en[] = {'D','e','f','a','u','l','t',0u};
-static const uint16_t k_high_zh[] = {'H','i','g','h',0u};
-static const uint16_t k_high_en[] = {'H','i','g','h',0u};
+static const uint16_t k_off_zh[] = {0x9ed8u, 0x8ba4u, 0u}; /* 默认 */
+static const uint16_t k_high[] = {'H','i','g','h',0u};
 static const uint16_t k_fine[] = {'F','i','n','e',0u};
 static const uint16_t k_norm[] = {'N','o','r','m','a','l',0u};
 static const uint16_t k_basic[] = {'B','a','s','i','c',0u};
-static const uint16_t *const k_titles_zh[NRAW_ROWS] = {k_off_zh, k_high_zh, k_fine, k_norm, k_basic};
-static const uint16_t *const k_titles_en[NRAW_ROWS] = {k_off_en, k_high_en, k_fine, k_norm, k_basic};
-static const char *const k_row_ids[NRAW_MENU_ROWS] = {
-    "nraw.off", "nraw.high", "nraw.fine", "nraw.norm", "nraw.bas", "nrawtier.gate"
-};
 
 static const uint16_t *tier_badge_label(void) {
     if (!ext_enabled) return u"";
-    if (observed_tier == NRAW_TIER_HIGH) return k_high_zh;
+    if (observed_tier == NRAW_TIER_HIGH) return k_high;
     if (observed_tier == NRAW_TIER_FINE) return k_fine;
     if (observed_tier == NRAW_TIER_NORMAL) return k_norm;
     if (observed_tier == NRAW_TIER_BASIC) return k_basic;
@@ -100,6 +79,10 @@ static const uint16_t *tier_badge_label(void) {
 static void zero_bytes(void *p, uint32_t n) {
     uint8_t *b = (uint8_t *)p;
     for (uint32_t i = 0u; i < n; ++i) b[i] = 0u;
+}
+
+static uint32_t read_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static void copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
@@ -117,17 +100,6 @@ static void copy_ascii_id(char *dst, uint32_t cap, const char *src) {
 static void schedule(const FxServiceModule *api, uint32_t delay_ms) {
     retry_at = api->time_ms > UINT64_MAX - delay_ms ? UINT64_MAX : api->time_ms + delay_ms;
     phase = PH_IDLE;
-}
-
-static uint32_t desired_row_val(uint32_t row_idx) {
-    if (fail_row == row_idx + 1u) return NRAW_OPT_FAIL;
-    return observed_tier == k_row_tier[row_idx] ? NRAW_OPT_ACTIVE : NRAW_OPT_IDLE;
-}
-
-static void fill_options(uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16]) {
-    copy_u16(options[0], FX_Z63_MENU2_OPTION_UTF16, k_opt_idle);
-    copy_u16(options[1], FX_Z63_MENU2_OPTION_UTF16, k_opt_active);
-    copy_u16(options[2], FX_Z63_MENU2_OPTION_UTF16, k_opt_fail);
 }
 
 static int queue_open_svc(const FxServiceModule *api) {
@@ -151,67 +123,50 @@ static int queue_open_menu(const FxServiceModule *api) {
     return 0;
 }
 
-static int queue_reg_menu(const FxServiceModule *api, uint32_t idx) {
+static int queue_reg_gate(const FxServiceModule *api) {
     FxZ63Menu2Row row;
     zero_bytes(&row, (uint32_t)sizeof(row));
     row.size = (uint32_t)sizeof(row);
     row.version = FX_Z63_MENU2_VERSION;
-    copy_ascii_id(row.id, FX_Z63_MENU2_ID_BYTES, k_row_ids[idx]);
-    row.order = (int32_t)((idx + 1u) * 10u);
+    copy_ascii_id(row.id, FX_Z63_MENU2_ID_BYTES, "nrawtier.gate");
+    row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
+    row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
+    row.order = 20;
+    copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_parent_zh);
+    copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_parent_en);
+    copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关 N-RAW 压缩档位功能。");
+    copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle N-RAW tier feature.");
+    row.value = ext_enabled ? 1u : 0u;
     row.visible = 1u;
     row.enabled = 1u;
-    if (idx == 5u) {
-        row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
-        row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
-        row.order = 20;
-        copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_parent_zh);
-        copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_parent_en);
-        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关 N-RAW 压缩档位功能。");
-        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle N-RAW tier feature.");
-        row.value = ext_enabled ? 1u : 0u;
-    } else {
-        row.place = FX_Z63_MENU_PLACE_OWN_PAGE;
-        row.control = FX_Z63_MENU2_CONTROL_RADIO;
-        copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_titles_zh[idx]);
-        copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_titles_en[idx]);
-        copy_u16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"为该 N-RAW 规格单独选择压缩画质档位。");
-        copy_u16(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Set tier for this N-RAW mode.");
-        fill_options(row.options);
-        row.option_count = 3u;
-        row.value = desired_row_val(idx);
-    }
     FxResult r = fx_sdk_z63_menu2_register(&client, api, menu_binding, &row);
     if (r != FX_OK) return (int)r;
-    phase = PH_REG_MENU;
+    phase = PH_REG_GATE;
     return 0;
 }
 
 static int queue_reg_m3(const FxServiceModule *api, uint32_t idx) {
     FxResult r;
-    if (idx == 0u) {
-        FxZ63Menu3Insert ins;
-        zero_bytes(&ins, (uint32_t)sizeof(ins));
-        ins.size = (uint32_t)sizeof(ins);
-        ins.version = FX_Z63_MENU3_VERSION;
-        ins.group = 2u;
-        ins.page_id = FX_Z63_M3_PAGE_VIDEO_TONE;
-        ins.anchor_row_id = FX_Z63_M3_ROW_NRAW_A_NLOG;
-        ins.position = FX_Z63_M3_POS_AFTER;
-        ins.control = FX_Z63_MENU2_CONTROL_SUBPAGE;
-        ins.order = 20;
-        copy_ascii_id(ins.id, FX_Z63_MENU3_ID_BYTES, "nraw.tier.v3");
-        copy_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, k_parent_zh);
-        copy_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, k_parent_en);
-        copy_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"在 N-RAW 下选择压缩档位。");
-        copy_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Pick N-RAW quality tier.");
-        ins.cond[0].kind = FX_Z63_M3_COND_PARENT_ROW_EQ;
-        ins.cond[0].value = FX_Z63_M3_ROW_NRAW_A;
-        ins.cond[1].kind = FX_Z63_M3_COND_PARENT_ROW_EQ;
-        ins.cond[1].flags = FX_Z63_M3_COND_OR;
-        ins.cond[1].value = FX_Z63_M3_ROW_NRAW_B;
+    if (idx < 2u) {
+        FxZ63Menu3Mutex mx;
+        zero_bytes(&mx, (uint32_t)sizeof(mx));
+        mx.size = (uint32_t)sizeof(mx);
+        mx.version = FX_Z63_MENU3_VERSION;
+        mx.group = 2u;
+        mx.page_id = FX_Z63_M3_PAGE_VIDEO_NRAW_QUALITY;
+        mx.group_key = NRAW_M3_GROUP_KEY;
+        mx.option_id = idx == 0u ? FX_Z63_M3_ROW_NRAW_FINE : FX_Z63_M3_ROW_NRAW_BASIC;
+        mx.flags = FX_Z63_M3_FLAG_KEEP_GATE;
+        mx.order = idx == 0u ? 15 : 25;
+        copy_ascii_id(mx.id, FX_Z63_MENU3_ID_BYTES, idx == 0u ? "nraw.fine" : "nraw.bas");
+        copy_ascii_id(mx.badge, FX_Z63_MENU3_BADGE_BYTES, idx == 0u ? "Fine" : "Basic");
+        copy_u16(mx.title_zh, FX_Z63_MENU3_TITLE_UTF16, idx == 0u ? k_fine : k_basic);
+        copy_u16(mx.title_en, FX_Z63_MENU3_TITLE_UTF16, idx == 0u ? k_fine : k_basic);
+        copy_u16(mx.help_zh, FX_Z63_MENU3_HELP_UTF16, u"切换 N-RAW 压缩档位；选原厂恢复。");
+        copy_u16(mx.help_en, FX_Z63_MENU3_HELP_UTF16, u"Select N-RAW quality tier.");
         r = fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
-                            FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW), 0u,
-                            &ins, (uint32_t)sizeof(ins));
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION), 0u,
+                            &mx, (uint32_t)sizeof(mx));
     } else {
         FxZ63Menu3Badge bg;
         zero_bytes(&bg, (uint32_t)sizeof(bg));
@@ -219,7 +174,7 @@ static int queue_reg_m3(const FxServiceModule *api, uint32_t idx) {
         bg.version = FX_Z63_MENU3_VERSION;
         bg.group = 2u;
         bg.page_id = FX_Z63_M3_PAGE_VIDEO_FILE;
-        bg.row_id = (idx == 1u) ? FX_Z63_M3_ROW_NRAW_A : FX_Z63_M3_ROW_NRAW_B;
+        bg.row_id = (idx == 2u) ? FX_Z63_M3_ROW_NRAW_A : FX_Z63_M3_ROW_NRAW_B;
         copy_u16(bg.label, FX_Z63_MENU3_LIST_LABEL_UTF16, tier_badge_label());
         r = fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
                             FX_Z63_M3_CMD(FX_Z63_MENU3_BADGE_BIND), 0u,
@@ -227,6 +182,17 @@ static int queue_reg_m3(const FxServiceModule *api, uint32_t idx) {
     }
     if (r != FX_OK) return (int)r;
     phase = PH_REG_M3;
+    return 0;
+}
+
+static int queue_m3_sync(const FxServiceModule *api, uint32_t idx) {
+    uint32_t want_tier = idx == 0u ? NRAW_TIER_FINE : NRAW_TIER_BASIC;
+    FxZ63Menu3SetValue sv = {m3_handle[idx], observed_tier == want_tier ? 1 : 0};
+    FxResult r = fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                 FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
+                                 &sv, (uint32_t)sizeof(sv));
+    if (r != FX_OK) return (int)r;
+    phase = PH_SYNC_M3;
     return 0;
 }
 
@@ -247,40 +213,17 @@ static int queue_m3_badge(const FxServiceModule *api, uint32_t idx) {
     return 0;
 }
 
-static int queue_update_menu(const FxServiceModule *api, uint32_t row_idx) {
-    FxZ63Menu2Update upd;
-    zero_bytes(&upd, (uint32_t)sizeof(upd));
-    upd.handle = m2_handle[row_idx];
-    upd.value = desired_row_val(row_idx);
-    upd.visible = ext_enabled ? 1u : 0u;
-    upd.enabled = 1u;
-    fill_options(upd.options);
-    FxResult r = fx_sdk_z63_menu2_update(&client, api, menu_binding, &upd);
-    if (r != FX_OK) return (int)r;
-    phase = PH_UPDATE_MENU;
-    return 0;
-}
-
-static int queue_poll_evt(const FxServiceModule *api, uint32_t row_idx) {
-    FxResult r = fx_sdk_z63_menu2_event(&client, api, menu_binding, m2_handle[row_idx]);
-    if (r != FX_OK) return (int)r;
-    phase = PH_POLL_EVT;
-    return 0;
-}
-
-static int queue_apply(const FxServiceModule *api, uint32_t row_idx) {
-    pending_row = row_idx + 1u;
-    fail_row = 0u;
-    uint32_t tier = k_row_tier[row_idx];
+static int queue_apply(const FxServiceModule *api, uint32_t tier) {
+    pending_apply = 1u;
     if (tier == NRAW_TIER_NONE) {
         FxResult r = fx_sdk_z63_nraw_restore(&client, api, svc_binding);
-        if (r != FX_OK) { fail_row = pending_row; pending_row = 0u; m2_upd_dirty = 1u; return (int)r; }
+        if (r != FX_OK) { pending_apply = 0u; m3_sync_dirty = 1u; return (int)r; }
         phase = PH_APPLY;
         return 0;
     }
     nraw_tier_policy_config_t config;
     if (!nraw_tier_policy_config(&config)) {
-        fail_row = pending_row; pending_row = 0u; m2_upd_dirty = 1u;
+        pending_apply = 0u; m3_sync_dirty = 1u;
         return (int)FX_INTEGRITY;
     }
     FxZ63NrawPolicySet set;
@@ -311,18 +254,26 @@ static int queue_apply(const FxServiceModule *api, uint32_t row_idx) {
         }
     }
     FxResult r = fx_sdk_z63_nraw_set(&client, api, svc_binding, &set);
-    if (r != FX_OK) { fail_row = pending_row; pending_row = 0u; m2_upd_dirty = 1u; return (int)r; }
+    if (r != FX_OK) { pending_apply = 0u; m3_sync_dirty = 1u; return (int)r; }
     phase = PH_APPLY;
     return 0;
 }
 
-static int next_dirty_row(uint32_t start) {
-    for (uint32_t i = start; i < NRAW_ROWS; ++i) {
-        if (!m2_handle[i]) continue;
-        if (!shown_valid || shown_val[i] != desired_row_val(i))
-            return (int)i;
+static int queue_ext_unreg_next(const FxServiceModule *api) {
+    while (ext_unreg_idx < 2u) {
+        uint32_t h = m3_handle[ext_unreg_idx++];
+        if (h && fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                 FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
+                                 &h, (uint32_t)sizeof(h)) == FX_OK) {
+            m3_handle[ext_unreg_idx - 1u] = 0u;
+            phase = PH_EXT_UNREG_M3;
+            return 0;
+        }
     }
-    return -1;
+    m3_badge_dirty = 1u;
+    if (observed_tier != NRAW_TIER_NONE) return queue_apply(api, NRAW_TIER_NONE);
+    phase = PH_IDLE;
+    return 0;
 }
 
 static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply) {
@@ -346,25 +297,23 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
                     nraw_tier_parse_codec_status(reply->data, reply->bytes, &st);
         const int owned = valid && st.bound && st.owner == api->owner &&
                           st.generation == api->generation;
-        const int confirmed = owned && (!pending_row || st.revision == observed_revision + 1u);
+        const int confirmed = owned && (!pending_apply || st.revision == observed_revision + 1u);
         writable = confirmed && st.writable && st.revision != UINT32_MAX;
         if (confirmed) {
             observed_revision = st.revision;
-            if (observed_tier != st.observed_tier) m3_badge_dirty = 1u;
-            observed_tier = st.observed_tier;
-            if (pending_row) {
-                uint32_t wanted = k_row_tier[pending_row - 1u];
-                fail_row = observed_tier == wanted ? 0u : pending_row;
-                pending_row = 0u;
+            if (observed_tier != st.observed_tier) {
+                m3_badge_dirty = 1u;
+                m3_sync_dirty = 1u;
             }
-            m2_upd_dirty = 1u;
+            observed_tier = st.observed_tier;
+            if (pending_apply) { pending_apply = 0u; m3_sync_dirty = 1u; }
         } else if (reply->result != FX_BUSY) {
-            if (observed_tier != NRAW_TIER_NONE) m3_badge_dirty = 1u;
+            if (observed_tier != NRAW_TIER_NONE) {
+                m3_badge_dirty = 1u;
+                m3_sync_dirty = 1u;
+            }
             observed_tier = NRAW_TIER_NONE;
-            if (pending_row) { fail_row = pending_row; pending_row = 0u; }
-            m2_upd_dirty = 1u;
-            /* Release a stale lease or unconfirmed idle mutation. A malformed
-             * frame report alone must never tear down an ongoing recording. */
+            if (pending_apply) { pending_apply = 0u; m3_sync_dirty = 1u; }
             if (((valid && (!owned || st.writable)) || reply->result == FX_STALE ||
                  reply->result == FX_INTERRUPTED) &&
                 fx_sdk_platform(&client, api, FX_BIND_CLOSE, svc_binding, 0u, 0u, 0, 0u) == FX_OK) {
@@ -380,22 +329,17 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
     if (phase == PH_OPEN_MENU) {
         if (reply->result == FX_OK && reply->value[0]) {
             menu_binding = reply->value[0];
-            m2_reg_idx = 0u;
-            return queue_reg_menu(api, 0u);
+            return queue_reg_gate(api);
         }
         schedule(api, NRAW_RETRY_MS);
         return 0;
     }
-    if (phase == PH_REG_MENU) {
+    if (phase == PH_REG_GATE) {
         uint32_t h = 0u;
         FxServiceReply copy = *reply;
         if (fx_sdk_z63_menu2_take_register(&copy, &h) == FX_OK && h) {
-            m2_handle[m2_reg_idx++] = h;
-            if (m2_reg_idx < NRAW_MENU_ROWS)
-                return queue_reg_menu(api, m2_reg_idx);
-            m3_reg_idx = 0u;
-            shown_valid = 0u;
-            m2_upd_dirty = 1u;
+            gate_handle = h;
+            m3_reg_idx = ext_enabled ? 0u : 2u;
             phase = PH_IDLE;
             return 0;
         }
@@ -408,10 +352,19 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
             if (m3_reg_idx < NRAW_M3_ITEMS)
                 return queue_reg_m3(api, m3_reg_idx);
             m3_badge_dirty = 0u;
+            m3_sync_dirty = 1u;
         } else if (reply->result == FX_CAPABILITY || reply->result == FX_ARGUMENT) {
             m3_unsupported = 1u;
             m3_reg_idx = NRAW_M3_ITEMS;
         }
+        phase = PH_IDLE;
+        return 0;
+    }
+    if (phase == PH_SYNC_M3) {
+        if (++m3_sync_idx < 2u && m3_handle[m3_sync_idx])
+            return queue_m3_sync(api, m3_sync_idx);
+        m3_sync_idx = 0u;
+        m3_sync_dirty = 0u;
         phase = PH_IDLE;
         return 0;
     }
@@ -424,72 +377,51 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
     }
     if (phase == PH_APPLY) {
         if (reply->result != FX_OK) {
-            fail_row = pending_row;
-            pending_row = 0u;
-            m2_upd_dirty = 1u;
+            pending_apply = 0u;
+            m3_sync_dirty = 1u;
         }
         return queue_status(api);
     }
-    if (phase == PH_EXT_UPDATE) {
-        m3_badge_dirty = 1u;
-        m2_upd_dirty = 1u;
-        if (!ext_enabled && observed_tier != NRAW_TIER_NONE)
-            return queue_apply(api, 0u);
-        phase = PH_IDLE;
-        return 0;
-    }
-    if (phase == PH_UPDATE_MENU) {
-        if (reply->result == FX_OK)
-            shown_val[m2_upd_idx] = desired_row_val(m2_upd_idx);
-        int next = next_dirty_row(m2_upd_idx + 1u);
-        if (next >= 0) {
-            m2_upd_idx = (uint32_t)next;
-            return queue_update_menu(api, m2_upd_idx);
-        }
-        shown_valid = 1u;
-        m2_upd_dirty = 0u;
-        phase = PH_IDLE;
-        return 0;
-    }
-    if (phase == PH_POLL_EVT) {
+    if (phase == PH_EXT_UNREG_M3) return queue_ext_unreg_next(api);
+    if (phase == PH_POLL_GATE) {
         FxZ63Menu2Event ev;
         FxServiceReply copy = *reply;
-        uint32_t clicked_idx = m2_poll_idx;
-        m2_poll_idx = (m2_poll_idx + 1u) % (NRAW_ROWS + 1u);
-        if (fx_sdk_z63_menu2_take_event(&copy, &ev) == FX_OK) {
-            if (clicked_idx == NRAW_ROWS) {
-                if (ev.handle == m2_handle[5u] && !ev.reserved &&
-                    ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && ev.value <= 1u) {
-                    ext_enabled = ev.value;
-                    m3_badge_dirty = 1u;
-                    shown_valid = 0u;
-                    m2_upd_dirty = 1u;
-                    if (!m3_unsupported) {
-                        if (!ext_enabled && m3_handle[0u]) {
-                            uint32_t h = m3_handle[0u];
-                            m3_handle[0u] = 0u;
-                            if (fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
-                                                FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
-                                                &h, (uint32_t)sizeof(h)) == FX_OK) {
-                                phase = PH_EXT_UPDATE;
-                                return 0;
-                            }
-                        } else if (ext_enabled && !m3_handle[0u]) {
-                            m3_reg_idx = 0u;
-                        }
-                    }
-                    if (!ext_enabled && observed_tier != NRAW_TIER_NONE)
-                        return queue_apply(api, 0u);
+        if (fx_sdk_z63_menu2_take_event(&copy, &ev) == FX_OK &&
+            ev.handle == gate_handle && !ev.reserved &&
+            ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && ev.value <= 1u) {
+            ext_enabled = ev.value;
+            m3_badge_dirty = 1u;
+            if (!m3_unsupported) {
+                if (!ext_enabled) {
+                    ext_unreg_idx = 0u;
+                    return queue_ext_unreg_next(api);
                 }
-                phase = PH_IDLE;
-                return 0;
+                if (!m3_handle[0u] || !m3_handle[1u]) m3_reg_idx = 0u;
             }
-            shown_valid = 0u;
-            m2_upd_dirty = 1u;
-            if (ev.handle == m2_handle[clicked_idx] && !ev.reserved &&
-                (ev.event == 1u || ev.event == FX_Z63_MENU2_CONTROL_RADIO) && ev.value <= NRAW_OPT_FAIL) {
-                if (ext_enabled && writable) return queue_apply(api, clicked_idx);
-                fail_row = clicked_idx + 1u;
+            if (!ext_enabled && observed_tier != NRAW_TIER_NONE)
+                return queue_apply(api, NRAW_TIER_NONE);
+        }
+        phase = PH_IDLE;
+        return 0;
+    }
+    if (phase == PH_POLL_M3) {
+        if (reply->result == FX_OK && reply->bytes == sizeof(FxZ63Menu3Event)) {
+            const uint8_t *d = reply->data;
+            uint32_t eh = read_u32_le(d), ek = read_u32_le(d + 4u);
+            uint32_t pg = read_u32_le(d + 12u), ro = read_u32_le(d + 16u);
+            if (pg == FX_Z63_M3_PAGE_VIDEO_NRAW_QUALITY &&
+                (eh == m3_handle[0u] || eh == m3_handle[1u])) {
+                if (ek == FX_Z63_M3_EV_MUTEX_SELECT) {
+                    uint32_t want = ro == FX_Z63_M3_ROW_NRAW_FINE ? NRAW_TIER_FINE
+                                  : (ro == FX_Z63_M3_ROW_NRAW_BASIC ? NRAW_TIER_BASIC : NRAW_TIER_NONE);
+                    if (want != NRAW_TIER_NONE && ext_enabled && writable)
+                        return queue_apply(api, want);
+                    m3_sync_dirty = 1u;
+                } else if (ek == FX_Z63_M3_EV_STOCK_SELECT) {
+                    if (observed_tier != NRAW_TIER_NONE && writable)
+                        return queue_apply(api, NRAW_TIER_NONE);
+                    m3_sync_dirty = 1u;
+                }
             }
         }
         phase = PH_IDLE;
@@ -500,9 +432,9 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
 }
 
 static int stop_next(const FxServiceModule *api) {
-    if (svc_binding && (observed_tier != NRAW_TIER_NONE || pending_row)) {
+    if (svc_binding && (observed_tier != NRAW_TIER_NONE || pending_apply)) {
         observed_tier = NRAW_TIER_NONE;
-        pending_row = 0u;
+        pending_apply = 0u;
         if (fx_sdk_z63_nraw_restore(&client, api, svc_binding) == FX_OK) {
             phase = PH_STOP_CLEAR;
             return 0;
@@ -519,12 +451,11 @@ static int stop_next(const FxServiceModule *api) {
             return 0;
         }
     }
-    while (stop_unreg_idx < NRAW_MENU_ROWS) {
-        uint32_t h = m2_handle[stop_unreg_idx++];
-        if (menu_binding && h &&
-            fx_sdk_z63_menu2_unregister(&client, api, menu_binding, h) == FX_OK) {
-            m2_handle[stop_unreg_idx - 1u] = 0u;
-            phase = PH_STOP_UNREG;
+    if (menu_binding && gate_handle) {
+        uint32_t h = gate_handle;
+        gate_handle = 0u;
+        if (fx_sdk_z63_menu2_unregister(&client, api, menu_binding, h) == FX_OK) {
+            phase = PH_STOP_UNREG_GATE;
             return 0;
         }
     }
@@ -581,22 +512,27 @@ int fenestra_module_entry(const FxModuleServices *base) {
     if (api->time_ms < retry_at) return 0;
     if (!svc_binding) return queue_open_svc(api);
     if (!menu_binding) return queue_open_menu(api);
-    if (m2_reg_idx < NRAW_MENU_ROWS) return queue_reg_menu(api, m2_reg_idx);
-    if (!m3_unsupported && m3_reg_idx < NRAW_M3_ITEMS) return queue_reg_m3(api, m3_reg_idx);
+    if (!gate_handle) return queue_reg_gate(api);
+    if (!m3_unsupported && m3_reg_idx < NRAW_M3_ITEMS) {
+        if (!ext_enabled && m3_reg_idx < 2u) m3_reg_idx = 2u;
+        return queue_reg_m3(api, m3_reg_idx);
+    }
+    if (!m3_unsupported && m3_sync_dirty && m3_handle[0u]) {
+        m3_sync_idx = 0u;
+        return queue_m3_sync(api, 0u);
+    }
     if (!m3_unsupported && m3_badge_dirty && m3_reg_idx >= NRAW_M3_ITEMS) {
         m3_badge_idx = 0u;
         return queue_m3_badge(api, 0u);
     }
-    if (m2_upd_dirty || !shown_valid) {
-        int next = next_dirty_row(0u);
-        if (next >= 0) {
-            m2_upd_idx = (uint32_t)next;
-            return queue_update_menu(api, m2_upd_idx);
-        }
-        shown_valid = 1u;
-        m2_upd_dirty = 0u;
-    }
     if (api->time_ms >= next_status_at) return queue_status(api);
-    (void)ext_poll_turn;
-    return queue_poll_evt(api, m2_poll_idx);
+    if (!m3_unsupported && m3_handle[0u] && !(++poll_turn & 1u)) {
+        FxResult r = fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                     FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u, 0, 0u);
+        if (r == FX_OK) { phase = PH_POLL_M3; return 0; }
+        return (int)r;
+    }
+    FxResult r = fx_sdk_z63_menu2_event(&client, api, menu_binding, gate_handle);
+    if (r == FX_OK) { phase = PH_POLL_GATE; return 0; }
+    return (int)r;
 }

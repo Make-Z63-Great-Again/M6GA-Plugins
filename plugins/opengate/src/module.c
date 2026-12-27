@@ -57,19 +57,13 @@ static uint32_t revision;
 static uint64_t next_retry_ms;
 static uint32_t stop_requested;
 static uint32_t ext_wait;  /* 0=none, 1=m3_reg */
-static uint32_t m3_handles[3];
+static uint32_t m3_handles[2];
 static uint32_t m3_step_idx;
 static uint32_t m3_unsupported;
 
-static void og_ext_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
-    uint32_t i = 0u;
-    while (i + 1u < cap && src[i]) { dst[i] = src[i]; ++i; }
-    while (i < cap) dst[i++] = 0u;
-}
-
 static int og_ext_step(const FxServiceModule *api) {
     if (!m2.menu_open || !m2.gate_open || !m2.feature_code || !m2.value_ready ||
-        !m2.row_registered || m3_unsupported || m3_step_idx >= 3u)
+        !m2.row_registered || m3_unsupported || m3_step_idx >= 2u)
         return 0;
     FxResult r = FX_ARGUMENT;
     if (m3_step_idx == 0u) {
@@ -84,29 +78,16 @@ static int og_ext_step(const FxServiceModule *api) {
         r = fx_sdk_platform(&client, api, FX_BIND_CALL, m2.menu_binding,
                             FX_Z63_M3_CMD(FX_Z63_MENU3_IMENU_BIND), 0u,
                             &im, (uint32_t)sizeof(im));
-    } else if (m3_step_idx == 1u) {
+    } else {
         FxZ63Menu3PageHook ph = {0};
         ph.size = (uint32_t)sizeof(ph);
         ph.version = FX_Z63_MENU3_VERSION;
         ph.group = 2u;
         ph.page_id = FX_Z63_M3_PAGE_VIDEO_FRAME;
-        ph.event_mask = FX_Z63_M3_HOOK_ENTER;
+        ph.event_mask = FX_Z63_M3_HOOK_ENTER | FX_Z63_M3_HOOK_EXIT;
         r = fx_sdk_platform(&client, api, FX_BIND_CALL, m2.menu_binding,
                             FX_Z63_M3_CMD(FX_Z63_MENU3_PAGE_HOOK), 0u,
                             &ph, (uint32_t)sizeof(ph));
-    } else {
-        FxZ63Menu3Badge bg = {0};
-        bg.size = (uint32_t)sizeof(bg);
-        bg.version = FX_Z63_MENU3_VERSION;
-        bg.group = 2u;
-        bg.page_id = FX_Z63_M3_PAGE_VIDEO_FRAME;
-        bg.row_id = 0u;
-        og_ext_copy_u16(bg.label, FX_Z63_MENU3_LIST_LABEL_UTF16, u"3:2 OG");
-        bg.cond[0].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
-        bg.cond[0].target = m2.feature_code;
-        r = fx_sdk_platform(&client, api, FX_BIND_CALL, m2.menu_binding,
-                            FX_Z63_M3_CMD(FX_Z63_MENU3_BADGE_BIND), 0u,
-                            &bg, (uint32_t)sizeof(bg));
     }
     if (r == FX_OK) { ext_wait = 1u; return 1; }
     m3_unsupported = 1u;
@@ -272,8 +253,8 @@ static int handle_stop_reply(const FxServiceModule *api,
     }
     if (binding)
         (void)begin_close(api, PH_STOP_CLOSE_WAIT);
-    else if (m2.menu_open && (m3_handles[0] || m3_handles[1] || m3_handles[2])) {
-        for (uint32_t i = 0u; i < 3u; ++i) {
+    else if (m2.menu_open && (m3_handles[0] || m3_handles[1])) {
+        for (uint32_t i = 0u; i < 2u; ++i) {
             if (!m3_handles[i]) continue;
             uint32_t h = m3_handles[i];
             m3_handles[i] = 0u;
@@ -295,8 +276,8 @@ static int begin_stop(const FxServiceModule *api) {
         return 0;
     if (binding)
         (void)begin_close(api, PH_STOP_CLOSE_WAIT);
-    else if (m2.menu_open && (m3_handles[0] || m3_handles[1] || m3_handles[2])) {
-        for (uint32_t i = 0u; i < 3u; ++i) {
+    else if (m2.menu_open && (m3_handles[0] || m3_handles[1])) {
+        for (uint32_t i = 0u; i < 2u; ++i) {
             if (!m3_handles[i]) continue;
             uint32_t h = m3_handles[i];
             m3_handles[i] = 0u;
@@ -351,7 +332,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
         client = (FxSdkClient){0};
         stop_requested = 0u;
         ext_wait = 0u;
-        m3_handles[0] = m3_handles[1] = m3_handles[2] = m3_step_idx = m3_unsupported = 0u;
+        m3_handles[0] = m3_handles[1] = m3_step_idx = m3_unsupported = 0u;
         schedule_boot(api, 0u);
     }
     if (api->event == (uint32_t)FX_EVENT_STOP)

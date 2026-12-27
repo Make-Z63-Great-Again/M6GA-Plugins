@@ -54,6 +54,7 @@ static uint64_t card_binding;
 static uint64_t menu_binding;
 static uint32_t m3_mutex_handle;
 static uint32_t m3_unsupported;
+static uint32_t m3_synced_val = 2u;
 static uint32_t m2_ext_handle;
 static uint32_t m2_ext_done;
 static uint32_t m2_ext_poll_turn;
@@ -201,6 +202,15 @@ static int submit_ui_put(const FxServiceModule *api)
         row.enabled = 1u;
         return submit_result(
             fx_sdk_z63_menu2_register(&client, api, menu_binding, &row),
+            WAIT_UI_PUT);
+    }
+    if (m3_mutex_handle && have_status && m3_synced_val != (current_enabled ? 1u : 0u)) {
+        ui_stage = 3u;
+        FxZ63Menu3SetValue sv = {m3_mutex_handle, current_enabled ? 1 : 0};
+        return submit_result(
+            fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
+                            &sv, (uint32_t)sizeof(sv)),
             WAIT_UI_PUT);
     }
     ui_stage = 4u;
@@ -467,6 +477,12 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             ui_dirty = 1u;
             return FX_OK;
         }
+        if (ui_stage == 3u && (reply->result == FX_CAPABILITY || reply->result == FX_ARGUMENT)) {
+            m3_synced_val = current_enabled ? 1u : 0u;
+            ui_stage = 4u;
+            ui_dirty = 1u;
+            return FX_OK;
+        }
         if (reply->result != FX_OK) {
             ui_stage = 3u; /* do not wedge the worker on menu failure */
             ui_dirty = 0u;
@@ -484,6 +500,10 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             if (reply->value[0]) m2_ext_handle = (uint32_t)reply->value[0];
             m2_ext_done = 1u;
             ui_stage = 3u;
+            ui_dirty = 1u;
+        } else if (ui_stage == 3u) {
+            m3_synced_val = current_enabled ? 1u : 0u;
+            ui_stage = 4u;
             ui_dirty = 1u;
         } else {
             ui_stage = 3u;

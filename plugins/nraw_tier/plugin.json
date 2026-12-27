@@ -34,11 +34,11 @@
   },
   "menu": {
     "id": "nraw.tier.v3",
-    "place": "native_video_file",
-    "order": 20,
+    "place": "native_page:2:0x0119",
+    "order": 15,
     "title_zh": "N-RAW 档位",
     "title_en": "N-RAW tier",
-    "help_zh": "在 N-RAW 下选择压缩档位。",
+    "help_zh": "在视频品质（N-RAW）中选择压缩档位。",
     "help_en": "Pick N-RAW quality tier."
   },
   "always_keep": true,
@@ -61,13 +61,13 @@
     },
     "native_menus": [
       {
-        "place": "native_video_file",
-        "path_zh": "视频拍摄菜单 › 视频文件类型 › N-RAW › N-RAW 档位",
-        "path_en": "Video Recording Menu > Video File Type > N-RAW > N-RAW Quality Tier",
+        "place": "native_page:2:0x0119",
+        "path_zh": "视频拍摄菜单 › 视频品质（N-RAW）",
+        "path_en": "Video Recording Menu > Video Quality (N-RAW)",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "subpage",
-        "note_zh": "使用 z63.menu v3 条件插入到 0x116 N-RAW 子页 (0x117) 并在 N-RAW 行显示档位徽章，不再于视频拍摄菜单根目录另起入口"
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 直接接入原厂「视频品质（N-RAW）」页面 (2:0x0119)，在 High (0x31b6) 与 Normal (0x31b7) 并列增加 Fine (0x31e2) 与 Basic (0x31e3)，切回原厂项保留总开关 (KEEP_GATE)"
       }
     ]
   }

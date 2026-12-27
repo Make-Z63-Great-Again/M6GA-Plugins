@@ -20,7 +20,7 @@ Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策�
 - 默认状态：关闭（`switch.default=false`）。
 - 菜单位置：
   - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › Open Gate 3:2`（`cat_video`，`opengate.gate`，ON/OFF 总开关）。
-  - 原厂菜单选择内容：通过 `z63.menu` v3 `IMENU_BIND` + `PAGE_HOOK` + `BADGE_BIND` 接入 **`视频拍摄菜单 › 画面尺寸/帧频 (0x118)`** 及 **`视频 i 菜单` 画面尺寸条**（与 Port `imenu_strip.c` 对齐），不再在 `0x116` 视频文件类型页另起独立开关行。
+  - 原厂菜单选择内容：通过 `z63.menu` v3 `IMENU_BIND` + `PAGE_HOOK(ENTER/EXIT)` 接入 **`视频拍摄菜单 › 画面尺寸/帧频 (0x118)`** 及 **`视频 i 菜单` 画面尺寸条**（与 Port `imenu_strip.c` 对齐），不再在 `0x116` 视频文件类型页另起独立开关行；`0x118` 孪生行徽章待行 ID 核实后补充。
 - 模块结构：
   - `include/opengate_policy.h` + `src/opengate_policy.c`：纯策略状态机（plan 选择、几何表同步与回退、N-RAW 头与 dims/sensor 规则、分类器、帧适配与 AF 映射）。
   - `include/opengate_config.h` + `src/opengate_config.c`：紧凑策略表，与 `fenestra_opengate_service.h` 中 `FxZ63OpenGatePolicy` 尺寸严格一致。

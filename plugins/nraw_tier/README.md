@@ -19,7 +19,7 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/nrawtier.wlm`。独立构建仍生成 `nraw_tier.wlm`。
 - 菜单位置：
   - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › N-RAW 画质`（`cat_video`，`nrawtier.gate`，ON/OFF 总开关）。
-  - 原厂菜单选择内容：通过 `z63.menu` v3 条件挂载在 **`视频拍摄菜单 › 视频文件类型 (0x116) › N-RAW › N-RAW 档位`**（子页 `0x117`，仅在从 `0x3184` / `0x3185` 进入时显示），并在 `0x116` 的 `N-RAW` 行绑定当前档位徽章；提供 **默认 / High / Fine / Normal / Basic** 五个单选行，实时反映 Port 应用状态（`未选` / `已生效` / `失败`）。不再于视频拍摄菜单根目录另建独立入口。
+  - 原厂菜单选择内容：通过 `z63.menu` v3 `MUTEX_OPTION` 直接挂入原厂 **`视频拍摄菜单 › 视频品质（N-RAW）`（`2:0x0119`）**，与原厂 `High`（`0x31b6`）和 `Normal`（`0x31b7`）并列提供 **`Fine`（`0x31e2`）** 和 **`Basic`（`0x31e3`）**，切回原厂项保留总开关（`KEEP_GATE`），并在 `0x116` 的 `N-RAW` 行绑定当前档位徽章；不再挂在 `0x117` 色调模式子页或视频拍摄菜单根目录。
 - 运行时行为：
   - 打开 `camera.video.codec_nraw` v2，先读 72 B STATUS，再以 `expected_revision` 发送 396 B `FxZ63NrawPolicySet`（完整参数由插件持有，Port 不保存第二份策略表）。
   - 选择档位后发送 v2 SET，选「默认」发送 CLEAR。只读或忙时不自动重放选择，空闲后需重新选择。停用时清除策略并关闭绑定。

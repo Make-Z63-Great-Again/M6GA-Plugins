@@ -559,6 +559,20 @@ static int main_step(const FxServiceModule *api)
                     } else if (g.reply.result == FX_STALE) {
                         g.gate_handle = g.gate_code = g.gate_on = g.gate_refresh = 0u;
                     }
+                    if (g.m3_shortcut_h) {
+                        CO_CALL(g.main_line,
+                                fx_sdk_platform(&g.client, api, FX_BIND_CALL, g.menu_binding,
+                                                FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
+                                                0, 0u));
+                        if (g.reply.result == FX_OK && g.reply.bytes == sizeof(FxZ63Menu3Event)) {
+                            FxZ63Menu3Event ev3;
+                            for (g.i = 0u; g.i < sizeof(ev3); ++g.i)
+                                ((uint8_t *)&ev3)[g.i] = g.reply.data[g.i];
+                            if (ev3.kind == FX_Z63_M3_EV_KEY_SHORTCUT &&
+                                ev3.page_id == FX_Z63_M3_KEY_FN3 && g.gate_on)
+                                g.next_settings_ms = api->time_ms;
+                        }
+                    }
                 }
                 /* The UI toggles before SET. Repair its value on rejection. */
                 if (g.gate_refresh) {
