@@ -242,6 +242,24 @@ static void test_cube_parse_and_sample(void)
     /* Channel-swap cube exercises corner ordering and interpolation. */
     CHECK(parse_cube_file(17u, CUBE_SWAP_RB, &size) == 0);
     CHECK(vcl_lut3d_generation(&g_lut) == 2u);
+    const uint16_t src[] = {65535, 0, 0, 0, 0, 65535};
+    const uint16_t swapped[] = {0, 0, 65535, 65535, 0, 0};
+    uint16_t scratch[7] = {0, 0, 0, 0, 0, 0, 1234};
+    vcl_lut3d_outputs out;
+    uint64_t epoch = vcl_lut3d_generation(&g_lut);
+    for (uint32_t route = 0; route < VCL_VA_MODE_COUNT; ++route) {
+        CHECK(vcl_lut3d_render_rgb16(&g_lut, epoch, route, 100, src, 2, scratch, 2, &out));
+        CHECK(!memcmp(out.monitor, (route & VCL_VA_MODE_MONITOR) ? swapped : src, sizeof(src)));
+        CHECK(!memcmp(out.record, (route & VCL_VA_MODE_BURN) ? swapped : src, sizeof(src)));
+        CHECK(scratch[6] == 1234);
+    }
+    CHECK(vcl_lut3d_render_rgb16(&g_lut, epoch, VCL_VA_MODE_BOTH, 50, src, 2, scratch, 2, &out));
+    CHECK(out.monitor == out.record && out.record[0] == 32768 && out.record[2] == 32768);
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch - 1, 3, 100, src, 2, scratch, 2, &out));
+    CHECK(!out.monitor && !out.record);
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch, 3, 100, src, 2, scratch, 1, &out));
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch, 3, 100, scratch, 2, scratch + 1, 2, &out));
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch, 4, 100, src, 2, scratch, 2, &out));
     CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 0u, 0u, rgb) &&
           rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
     CHECK(vcl_lut3d_sample_q16(&g_lut, 0u, 65535u, 0u, rgb) &&

@@ -129,6 +129,18 @@ int vcl_lut3d_sample_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
 /* Blend the LUT result with identity RGB using a strength percentage. */
 int vcl_lut3d_sample_mix_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
                              uint16_t b, uint32_t strength, uint16_t out[3]);
+/* Full-range RGB16 in the cube's input space, before any 1D burn or View Assist.
+ * Hold the grid fixed and reserve a separate scratch span for both consumers. */
+typedef struct {
+    const uint16_t *monitor;
+    const uint16_t *record;
+} vcl_lut3d_outputs;
+
+int vcl_lut3d_render_rgb16(const vcl_lut3d_state *st, uint64_t generation,
+                           uint32_t route, uint32_t strength,
+                           const uint16_t *src, uint32_t pixels,
+                           uint16_t *scratch, uint32_t capacity_pixels,
+                           vcl_lut3d_outputs *out);
 /* Resample the active LUT along the neutral axis to a 229-point Q15 curve. */
 int vcl_lut3d_resample_curve229_q15(const vcl_lut3d_state *st, uint32_t strength,
                                     const uint16_t base[229],

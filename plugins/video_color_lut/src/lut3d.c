@@ -481,22 +481,6 @@ int vcl_lut3d_path_valid(const char *path)
     return 1;
 }
 
-static uint16_t lut_corner(const uint16_t *t, uint32_t n,
-                           uint32_t r0, uint32_t g0, uint32_t b0,
-                           uint32_t mask, uint32_t ch)
-{
-    uint32_t r = r0 + (mask & 1u);
-    uint32_t g = g0 + ((mask >> 1) & 1u);
-    uint32_t b = b0 + ((mask >> 2) & 1u);
-    if (r >= n)
-        r = n - 1u;
-    if (g >= n)
-        g = n - 1u;
-    if (b >= n)
-        b = n - 1u;
-    return t[((b * n + g) * n + r) * 3u + ch];
-}
-
 int vcl_lut3d_sample_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
                          uint16_t b, uint16_t out[3])
 {
@@ -516,39 +500,31 @@ int vcl_lut3d_sample_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
     uint32_t g0 = sg / 65535u, fg = sg % 65535u;
     uint32_t b0 = sb / 65535u, fb = sb % 65535u;
     uint32_t w[3] = {fr, fg, fb};
-    uint32_t ax[3] = {0u, 1u, 2u};
+    uint32_t step[3] = {r0 < maxv ? 3u : 0u, g0 < maxv ? 3u * n : 0u,
+                        b0 < maxv ? 3u * n * n : 0u};
     for (uint32_t i = 0u; i < 2u; i++) {
         for (uint32_t j = i + 1u; j < 3u; j++) {
             if (w[j] > w[i]) {
                 uint32_t tw = w[i];
                 w[i] = w[j];
                 w[j] = tw;
-                uint32_t ta = ax[i];
-                ax[i] = ax[j];
-                ax[j] = ta;
+                uint32_t ta = step[i];
+                step[i] = step[j];
+                step[j] = ta;
             }
         }
     }
-    uint64_t nw[3];
-    for (uint32_t i = 0u; i < 3u; i++)
-        nw[i] = ((uint64_t)w[i] * 65536u + 32767u) / 65535u;
-    uint32_t m0 = 1u << ax[0];
-    uint32_t m1 = m0 | (1u << ax[1]);
-    for (uint32_t ch = 0u; ch < 3u; ch++) {
-        int64_t c0 = lut_corner(t, n, r0, g0, b0, 0u, ch);
-        int64_t c1 = lut_corner(t, n, r0, g0, b0, m0, ch);
-        int64_t c2 = lut_corner(t, n, r0, g0, b0, m1, ch);
-        int64_t c3 = lut_corner(t, n, r0, g0, b0, 7u, ch);
-        int64_t v = c0 << 16;
-        v += (c1 - c0) * (int64_t)nw[0];
-        v += (c2 - c1) * (int64_t)nw[1];
-        v += (c3 - c2) * (int64_t)nw[2];
-        v = (v + 32768) >> 16;
-        if (v < 0)
-            v = 0;
-        if (v > 65535)
-            v = 65535;
-        out[ch] = (uint16_t)v;
+    /* Round w * 65536 / 65535. The four nonnegative weights sum to 65536. */
+    for (uint32_t i = 0; i < 3; ++i)
+        w[i] += w[i] >= 32768u;
+    const uint16_t *c0 = t + ((b0 * n + g0) * n + r0) * 3u;
+    const uint16_t *c1 = c0 + step[0];
+    const uint16_t *c2 = c1 + step[1];
+    const uint16_t *c3 = c2 + step[2];
+    for (uint32_t ch = 0; ch < 3; ++ch) {
+        uint32_t value = c0[ch] * (65536u - w[0]) + c1[ch] * (w[0] - w[1]) +
+                         c2[ch] * (w[1] - w[2]) + c3[ch] * w[2];
+        out[ch] = (uint16_t)((value + 32768u) >> 16);
     }
     return 1;
 }
@@ -576,6 +552,35 @@ int vcl_lut3d_sample_mix_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
                                  (uint64_t)src[i] * inv + 16384u) >> 15);
         out[i] = (uint16_t)(v > 65535u ? 65535u : v);
     }
+    return 1;
+}
+
+int vcl_lut3d_render_rgb16(const vcl_lut3d_state *st, uint64_t generation,
+                           uint32_t route, uint32_t strength,
+                           const uint16_t *src, uint32_t pixels,
+                           uint16_t *scratch, uint32_t capacity_pixels,
+                           vcl_lut3d_outputs *out)
+{
+    if (!out)
+        return 0;
+    out->monitor = out->record = NULL;
+    if (!src || !pixels || route >= VCL_VA_MODE_COUNT || strength > 100u ||
+        pixels > UINT32_MAX / (3u * sizeof(*src)))
+        return 0;
+    if (route == VCL_VA_MODE_OFF || !strength) {
+        out->monitor = out->record = src;
+        return 1;
+    }
+    uintptr_t a = (uintptr_t)src, b = (uintptr_t)scratch;
+    if (!scratch || capacity_pixels < pixels || !vcl_lut3d_active(st) ||
+        generation != st->generation || (a > b ? a - b : b - a) < pixels * 3u * sizeof(*src))
+        return 0;
+    for (uint32_t i = 0; i < 3u * pixels; i += 3u) {
+        if (!vcl_lut3d_sample_mix_q16(st, src[i], src[i + 1], src[i + 2], strength, scratch + i))
+            return 0;
+    }
+    out->monitor = (route & VCL_VA_MODE_MONITOR) ? scratch : src;
+    out->record = (route & VCL_VA_MODE_BURN) ? scratch : src;
     return 1;
 }
 
