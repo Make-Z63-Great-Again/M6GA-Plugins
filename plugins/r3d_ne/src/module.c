@@ -542,12 +542,15 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             uint32_t ro = read_u32_le(d + 16u), ev = read_u32_le(d + 20u);
             if (eh == m3_mutex_handle && ek == FX_Z63_M3_EV_MUTEX_SELECT &&
                 ro == FX_Z63_M3_FILE_SINGLE_ID && gate_enabled) {
+                /* Menu3 has already changed the check mark, even if SET later fails. */
+                m3_synced_val = 1u;
                 ui_dirty = 1u;
                 FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 1u};
                 return handle_ui_event(&event);
             }
             if (eh == m3_mutex_handle && ek == FX_Z63_M3_EV_STOCK_SELECT) {
                 (void)ev; /* KEEP_GATE: return to stock format without disabling gate */
+                m3_synced_val = 0u;
                 ui_dirty = 1u;
                 FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 0u};
                 return handle_ui_event(&event);
