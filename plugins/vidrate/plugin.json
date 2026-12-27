@@ -35,7 +35,7 @@
   "switch": {
     "id": "vidrate",
     "name_zh": "录像码率",
-    "description": "查看原厂 H.265 目标码率，当前仅支持原厂档位",
+    "description": "在视频文件类型中调整 H.265 目标码率和 ProRes 422 档位",
     "default": false,
     "group": "video"
   },
@@ -49,14 +49,14 @@
     "order": 100,
     "title_zh": "录像码率",
     "title_en": "Movie data rate",
-    "help_zh": "查看录像目标值，当前仅使用原厂档位。",
-    "help_en": "View stock video targets."
+    "help_zh": "在视频文件类型中调 H.265 和 ProRes 422。",
+    "help_en": "Set H.265 or ProRes 422 rate."
   },
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "录像码率调节",
   "name_en": "Video Bitrate Control",
-  "description_zh": "查看原厂 H.265 编码目标。当前版本只允许 100% 和 ProRes 422 HQ，非原厂档位待真机验收。",
-  "description_en": "Inspect stock H.265 encoder targets. Only 100% and ProRes 422 HQ are enabled pending camera validation.",
+  "description_zh": "在支持调档的 Port 上调整 H.265 目标码率和 ProRes 422 档位。H.264 和 RAW 保持原厂设置，待真机验收。",
+  "description_en": "Adjust H.265 targets and ProRes 422 grades on supported Ports. H.264 and RAW stay unchanged. Camera testing is pending.",
   "category": "video",
   "menus": {
     "extensions_switch": {
@@ -73,7 +73,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "须获 ProRes 调档能力，同原厂 HQ 互斥。常规版隐藏，原厂菜单与 i 菜单待真机验收。"
+        "note_zh": "须获 ProRes 调档能力，同原厂 HQ 互斥。原厂菜单与 i 菜单待真机验收。"
       },
       {
         "place": "native_page:2:0x0117",
@@ -82,7 +82,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "subpage",
-        "note_zh": "须获 H.265 调档能力且父项为 H.265 10 位。常规版隐藏，原厂菜单与 i 菜单待真机验收。"
+        "note_zh": "须获 H.265 调档能力且父项为 H.265 10 位。原厂菜单与 i 菜单待真机验收。"
       }
     ]
   }

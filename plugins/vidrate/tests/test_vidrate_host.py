@@ -479,7 +479,7 @@ static void test_default_stock_boot(void) {
     assert(g_save_cfg_count == 0);
     assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
     assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
-    assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
+    assert(strcmp(g_rows[2], "状态: 原厂码率") == 0);
     assert(strstr(text, "VIDRATE 0.1.2"));
     assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
 }
@@ -492,7 +492,7 @@ static void test_prores_capability_log(void) {
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);
     assert(!g_save_log_count && g_prores_set_calls == 0);
-    assert(strcmp(g_rows[2], "状态: 关闭, 原厂码率") == 0);
+    assert(strcmp(g_rows[2], "状态: 原厂码率") == 0);
     assert(strstr(text, "ms=system counter timestamp"));
     assert(strstr(text, "ready/reason=ProRes 422 non-HQ support"));
     assert(strstr(text, "ms 10687 take 0 phase 0 "));
