@@ -56,6 +56,17 @@ int main(void) {
     record_front(front, &st, &m);
     assert(front[0] != 0u);
 
+    extern uint8_t saved[];
+    extern uint32_t written;
+    st.recorder_bytes = SG_READ_MAX + 7u;
+    record_front(front, &st, &m);
+    assert(record_save(1u, &st, &m) == 0);
+    assert(written == GR_FRONT + st.recorder_bytes && !memcmp(front, saved, GR_FRONT));
+    for (uint32_t i = 0; i < st.recorder_bytes; ++i) assert(saved[GR_FRONT + i] == (uint8_t)i);
+    st.parameter_bytes = st.recorder_bytes;
+    assert(record_parameters(1u, &st) == 0 && written == st.parameter_bytes);
+    for (uint32_t i = 0; i < written; ++i) assert(saved[i] == (uint8_t)i);
+
     printf("GUIDE HOST TESTS PASS\n");
     return 0;
 }
@@ -115,13 +126,31 @@ class GuideHostTests(unittest.TestCase):
             stubs = tdir / "stubs.c"
             stubs.write_text(
                 '#include "fxhost.h"\n'
-                "FxResult fxh_call(uint64_t b, uint32_t op, const void *d, uint32_t n, const FxServiceReply **r)"
-                "{(void)b;(void)op;(void)d;(void)n;(void)r;return -1;}\n"
-                "int fxh_open(const char *p, int m){(void)p;(void)m;return -1;}\n"
-                "int fxh_write(int fd, const void *b, uint32_t n){(void)fd;(void)b;(void)n;return -1;}\n"
+                r"""
+#include "guide_record.h"
+#include <string.h>
+uint8_t saved[GR_FRONT + SG_READ_MAX + 7u];
+uint32_t written;
+FxResult fxh_call(uint64_t b, uint32_t op, const void *d, uint32_t n, const FxServiceReply **r) {
+    static FxServiceReply reply;
+    const SgRead *q = d;
+    if (!b || op != SG_READ || n != sizeof *q || q->bytes > SG_READ_MAX) return -1;
+    for (uint32_t i = 0; i < q->bytes; ++i) reply.data[i] = (uint8_t)(q->offset + i);
+    reply.bytes = q->bytes;
+    *r = &reply;
+    return FX_OK;
+}
+int fxh_open(const char *p, int mode) { written = 0; return p && mode == HOST_WRITE ? 1 : -1; }
+int fxh_write(int fd, const void *b, uint32_t n) {
+    if (fd != 1 || n > sizeof saved - written) return -1;
+    memcpy(saved + written, b, n);
+    written += n;
+    return (int)n;
+}
+"""
                 "int fxh_close(int fd){(void)fd;return 0;}\n"
                 "int fxh_load(const char *p, void *b, uint32_t c){(void)p;(void)b;(void)c;return -1;}\n"
-                "int fxh_can_write(void){return 0;}\n"
+                "int fxh_can_write(void){return 1;}\n"
                 "char *fxh_put(char *o, const char *s){while(*s)*o++=*s++;*o=0;return o;}\n"
                 "char *fxh_num(char *o, uint64_t v){char t[24];uint32_t n=0;do{t[n++]=(char)('0'+v%10u);v/=10u;}while(v);while(n)*o++=t[--n];*o=0;return o;}\n",
                 encoding="utf-8",

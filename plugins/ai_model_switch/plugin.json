@@ -8,6 +8,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
+  "optimize": "z",
   "entry": "src/module.c",
   "sources": [
     "src/ai_models_policy.c"
