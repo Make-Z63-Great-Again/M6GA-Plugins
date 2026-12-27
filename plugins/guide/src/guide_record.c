@@ -61,15 +61,18 @@ static int32_t new_file(const char *stem, int *fd)
     }
     return GR_FULL;
 }
+/* fxh_write completes the header before area() starts copying recorder chunks. */
+_Static_assert(SG_READ_MAX <= GR_FRONT, "record chunk must fit");
+static uint8_t record_buf[GR_FRONT];
+
 static int32_t area(uint64_t service, uint32_t which, uint32_t bytes, int fd)      /* 0, or GR_... */
 {
-    static uint8_t part[SG_READ_MAX];
     for (uint32_t at = 0; at < bytes;) {
         const SgRead q = {.area = which, .offset = at, .bytes = bytes - at < SG_READ_MAX ? bytes - at : SG_READ_MAX};
         const FxServiceReply *r;
         if (fxh_call(service, SG_READ, &q, (uint32_t)sizeof q, &r) != FX_OK || r->bytes != q.bytes) return GR_READ;
-        copy(part, r->data, q.bytes);                       /* the next call reuses the reply */
-        if (fxh_write(fd, part, q.bytes) != (int)q.bytes) return GR_WRITE;
+        copy(record_buf, r->data, q.bytes);                       /* the next call reuses the reply */
+        if (fxh_write(fd, record_buf, q.bytes) != (int)q.bytes) return GR_WRITE;
         at += q.bytes;
     }
     return 0;
@@ -86,12 +89,11 @@ int32_t record_parameters(uint64_t service, const SgStatus *s)
 }
 int32_t record_save(uint64_t service, const SgStatus *s, const struct motion *m)
 {
-    static uint8_t front[GR_FRONT];
     int fd = -1;
     const int32_t n = new_file("GUIDE", &fd);
     if (n < 0) return n;
-    record_front(front, s, m);
-    int32_t e = fxh_write(fd, front, GR_FRONT) == (int)GR_FRONT ? 0 : GR_WRITE;
+    record_front(record_buf, s, m);
+    int32_t e = fxh_write(fd, record_buf, GR_FRONT) == (int)GR_FRONT ? 0 : GR_WRITE;
     if (!e && s->recorder_bytes && s->recorder_bytes <= 1048576u) e = area(service, SG_AREA_RECORDER, s->recorder_bytes, fd);
     return fxh_close(fd) ? GR_WRITE : e ? e : n;
 }
