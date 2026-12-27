@@ -251,7 +251,7 @@ static int32_t apply_zh_font(uint32_t want)
     int32_t q = want ? zh_font_apply(ZH_FONT_REL_PATH) : zh_font_restore();
     if (q == ZHF_OK || q == ZHF_ALREADY_ACTIVE || q == ZHF_REUSED_CACHE) {
         zh_on = want ? 1u : 0u;
-        if (want && q == ZHF_OK) zh_published_by_us = 1u;
+        if (want && q != ZHF_ALREADY_ACTIVE) zh_published_by_us = 1u;
         if (!want) zh_published_by_us = 0u;
         zh_note = 0;
         log_code("zh_font result ", q);
