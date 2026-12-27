@@ -8,6 +8,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
+  "optimize": "2",
   "entry": "src/module.c",
   "sources": [
     "src/lut3d.c",
