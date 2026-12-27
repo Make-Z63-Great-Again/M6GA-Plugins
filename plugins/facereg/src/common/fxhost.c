@@ -426,6 +426,7 @@ static Row rows[FXH_ROWS_MAX];
 static uint32_t shown, menu_kind, turn, polled;                       /* menu_kind: 1 z63.menu v2, 2 standard controls */
 static uint64_t menu;
 static uint32_t gate_handle, page_handle, gate_on = 1u, gate_turn;
+int fxh_gate_enabled(void) { return gate_on != 0u; }
 
 void fxh_rows2(uint32_t row, const char *a, const char *b)
 {
