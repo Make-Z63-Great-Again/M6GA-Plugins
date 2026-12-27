@@ -75,7 +75,10 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
     reply->result = (uint32_t)FX_ARGUMENT;
     if (request->bytes >= sizeof(handle))
         memcpy(&handle, request->data, sizeof(handle));
-    if (op == FX_Z63_MENU2_REGISTER) {
+    if (op == FX_Z63_MENU2_PLACE_INFO) {
+        reply->value[1] = FX_Z63_MENU_PLACE_NATIVE_PAGE_FLAG;
+        reply->result = (uint32_t)FX_OK;
+    } else if (op == FX_Z63_MENU2_REGISTER) {
         FxZ63Menu2Row row;
         if (request->bytes == sizeof(row) && menu->count < FAKE_MENU_ROWS) {
             memcpy(&row, request->data, sizeof(row));
@@ -85,7 +88,8 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
             }
             if (row.size == sizeof(row) && row.version == FX_Z63_MENU2_VERSION &&
                 row.id[0] && !row.id[FX_Z63_MENU2_ID_BYTES - 1u] && row.title_zh[0] &&
-                row.title_en[0] && row.place && row.place < FX_Z63_MENU_PLACE_COUNT &&
+                row.title_en[0] && row.place && (row.place < FX_Z63_MENU_PLACE_COUNT ||
+                row.place == FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x33bu)) &&
                 !row.reserved && fake_menu_texts_fit(&row) &&
                 !fake_menu_handle(menu, row.id)) {
                 menu->row[menu->count] = row;

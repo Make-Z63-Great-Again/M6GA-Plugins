@@ -77,6 +77,60 @@ static void test_private_staging(void) {
     CHECK(opened == 1u && removed == 1u);
 }
 
+/* The production module sees only one asynchronous reply at a time. */
+static uint8_t encoded[LENGTH], history[PXS_MAX_FRAMES][FX_Z63_PIXEL_SHIFT_HISTORY];
+static uint32_t pipeline, previous, history_bytes, slices, staged, commits, cancelled;
+
+static uint32_t expected_size(void) {
+    uint32_t width = frames < 16u ? 6063u : 12126u;
+    uint32_t height = frames == 4u ? 4039u : frames == 8u ? 4037u : frames == 16u ? 8078u : 8074u;
+    return 512u + width * height * 6u;
+}
+
+static void transfer(const FxServiceRequest *q, FxServiceReply *a) {
+    if (q->arg[2] == FX_Z63_PIXEL_SHIFT_RUN) {
+        FxZ63PixelShiftRun r;
+        memcpy(&r, q->data, sizeof(r));
+        CHECK(r.count == frames && r.number == 101u && r.output_bytes == expected_size());
+        CHECK(r.history_bytes && r.history_bytes <= sizeof(history[0]));
+        previous = UINT32_MAX;
+        history_bytes = r.history_bytes;
+        slices = staged = 0;
+        ++runs;
+        a->value[0] = FX_Z63_PIXEL_SHIFT_IO;
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_SLICE) {
+        FxZ63PixelShiftSlice r;
+        memcpy(&r, q->data, sizeof(r));
+        CHECK(r.scan_index == slices % frames && r.offset >= FIX_STRIP &&
+              r.offset + r.bytes <= FIX_STRIP + LENGTH && !r.reserved);
+        void *state = (void *)(uintptr_t)r.history;
+        if (previous != UINT32_MAX) memcpy(history[previous], state, history_bytes);
+        if (slices >= frames) memcpy(state, history[r.scan_index], history_bytes);
+        previous = r.scan_index;
+        memcpy((void *)(uintptr_t)r.input, encoded + (r.offset - FIX_STRIP), r.bytes);
+        ++slices;
+        a->value[0] = r.bytes;
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_STAGE) {
+        FxZ63PixelShiftStage r;
+        memcpy(&r, q->data, sizeof(r));
+        CHECK(r.offset == staged && r.bytes && r.bytes <= FX_Z63_PIXEL_SHIFT_WINDOW);
+        const uint8_t *data = (const uint8_t *)(uintptr_t)r.address;
+        if (!staged) CHECK(r.bytes == 512u && !memcmp(data, "II*\0\x08\0\0\0", 8u));
+        else {
+            uint32_t i = 0;
+            while (i < r.bytes && data[i] == (2734u & 255u) && data[i+1] == (2734u >> 8)) i += 2u;
+            CHECK(i == r.bytes);
+        }
+        staged += r.bytes;
+        a->value[0] = r.bytes;
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_COMMIT) {
+        CHECK(staged == expected_size() && slices == frames * (frames < 16u ? 506u : frames == 16u ? 2020u : 2019u));
+        a->value[0] = staged;
+        ++commits;
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_CANCEL) ++cancelled;
+    else CHECK(0);
+}
+
 static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
     a->result = (uint32_t)FX_OK;
     if (q->arg[2] == FX_Z63_PIXEL_SHIFT_SCAN_BEGIN) {
@@ -96,7 +150,7 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         if (cursor < frames) {
             entry.index = cursor++;
             entry.has_entry = 1u;
-            entry.bytes_low = empty_file ? 0u : FIX_SIZE;
+            entry.bytes_low = empty_file ? 0u : pipeline ? FIX_STRIP + LENGTH : FIX_SIZE;
             snprintf(entry.path, sizeof(entry.path), "A:\\DCIM\\DSC_%04u.%s",
                      duplicate ? 1u : frames - cursor, wrong_type ? "jpg" : "nef");
         }
@@ -110,6 +164,7 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         else ++statuses;
         status.busy = running;
         status.runner_present = running || runner_flag;
+        if (pipeline) a->value[0] = FX_Z63_PIXEL_SHIFT_IO;
         if (invalid_busy) status.runner_present = 0u;
         status.merge_state = running ? FX_Z63_PIXEL_SHIFT_RUNNING : FX_Z63_PIXEL_SHIFT_IDLE;
         if (done) {
@@ -129,6 +184,16 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         CHECK(q->bytes == sizeof(r) && !scanning);
         if (!gate_on) { a->result = FX_INTERRUPTED; return; }
         memcpy(&r, q->data, sizeof(r));
+        if (pipeline) {
+            make_nef(frames, r.scan_index + 1u);
+            word(FIX_CFA + 118u, LENGTH);
+            if (r.offset >= FIX_STRIP) {
+                memcpy(a->data, encoded + (r.offset - FIX_STRIP), r.bytes);
+                if (r.offset == FIX_STRIP + LENGTH - 2u) ++completed_inputs;
+            } else memcpy(a->data, nef + r.offset, r.bytes);
+            a->bytes = r.bytes;
+            return;
+        }
         CHECK(!r.reserved && r.bytes && r.bytes <= sizeof(a->data) && r.offset <= FIX_SIZE - r.bytes);
         CHECK(r.scan_index == selected.scan_index[completed_inputs]);
         ++reads;
@@ -139,6 +204,8 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         memcpy(a->data, nef + r.offset, r.bytes);
         a->bytes = r.bytes - short_reply;
         if (r.offset == FIX_SIZE - 2u) ++completed_inputs;
+    } else if (pipeline && q->arg[2] >= FX_Z63_PIXEL_SHIFT_RUN) {
+        transfer(q, a);
     } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_RUN) {
         ++runs;
         a->result = (uint32_t)FX_CAPABILITY;
@@ -211,6 +278,80 @@ static void act(uint32_t value) {
     run(step_ms);
     api.event = 0u;
     run(500u);
+}
+
+static void press(uint32_t item) {
+    uint32_t h = fake_menu_handle(&menu, "pxshift.retouch");
+    CHECK(h && fake_menu_row(&menu, h)->enabled);
+    CHECK(fake_menu_press(&menu, "pxshift.retouch", item));
+    menu.press_kind = 1u; /* confirmed native list item */
+    run(650u);
+    CHECK(!menu.press_ready);
+}
+
+static void select_four(void) {
+    for (uint32_t i = 0; i < 4; ++i) press(5u + i);
+    CHECK(selected.count == 4u);
+    completed_inputs = 0;
+    press(3u);
+}
+
+static void check_merge(void) {
+    ++api.generation;
+    api.capabilities |= FX_SDK_MEMORY | FX_SDK_FILES;
+    api.event = 0u;
+    menu = (FakeMenu){0};
+    exchange = (FxServiceExchange){0};
+    pipeline = gate_on = runner_flag = 1u;
+    frames = 4;
+    he_stream_fixture(encoded);
+    run(4000u);
+    CHECK(menu.live_count == 2u && menu.list_sets);
+    select_four();
+    CHECK(!runs);
+    press(4u);
+    run(1800u);
+    CHECK(runs == 1u && slices && !commits);
+    press(3u); /* Cancel after the DNG header was staged. */
+    CHECK(cancelled == 1u && !commits);
+    press(2u);
+    run(1000u);
+    select_four();
+    press(4u);
+    step_ms = 1u;
+    for (unsigned n = 0; n < 22000u && !commits; ++n) run(1u);
+    CHECK(runs == 2u && commits == 1u && cancelled == 1u);
+    step_ms = 10u;
+    run(2000u);
+    CHECK(!menu.bad_requests && commits == 1u);
+    api.event = FX_EVENT_STOP;
+    run(400u);
+    CHECK(!fake_menu_handle(&menu, "pxshift.retouch"));
+    for (preference = 1; preference <= 3; ++preference) {
+        ++api.generation;
+        api.event = FX_EVENT_TICK;
+        menu = (FakeMenu){0};
+        exchange = (FxServiceExchange){0};
+        frames = 4u << preference;
+        run(5500u);
+        for (unsigned i = 0; i < frames; ++i) {
+            if (i && !(i % 4u)) press(9u);
+            press(5u + i % 4u);
+        }
+        CHECK(selected.count == frames);
+        press(3u);
+        CHECK(commits == preference);
+        press(4u);
+        step_ms = 1u;
+        for (unsigned n = 0; n < 130000u && commits == preference && !failures; ++n) run(1u);
+        CHECK(commits == preference + 1u && cancelled == 1u && !menu.bad_requests);
+        run(20u);
+        api.event = FX_EVENT_STOP;
+        run(50u);
+        CHECK(!fake_menu_handle(&menu, "pxshift.retouch"));
+        step_ms = 10u;
+        if (failures) break;
+    }
 }
 
 int main(void) {
@@ -399,6 +540,7 @@ int main(void) {
     CHECK(pixel_closes == 4u && scan_ends >= 1u && reads == before && !runs);
     CHECK(gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
 
+    check_merge();
     printf("%s pixel_shift module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;

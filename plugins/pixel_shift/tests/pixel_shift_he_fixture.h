@@ -16,4 +16,25 @@ static void he_header_fixture(uint8_t *head, uint32_t length)
     };
     memcpy(head, header, sizeof(header));
 }
+enum { BLOCK = 800, LENGTH = 149 + 64 * 6 + 1010 * (12 + BLOCK) + 2 };
+static inline void he_stream_fixture(uint8_t *stream)
+{
+    uint8_t prefix[] = {255,32,0,4,0,0, 0,BLOCK >> 8,(uint8_t)BLOCK, 0,0, 255,255,255,255,255,255,192};
+    uint8_t body[BLOCK + 2] = {[BLOCK] = 255,17};
+    for (uint32_t k = 0; k < 8; ++k) {
+        memset(body + 19u*k + 7, 255, 12);
+        if (k == 2 || k == 6) body[19u*k + 18] = 254;
+    }
+    he_header_fixture(stream, LENGTH);
+    uint32_t n = 149u;
+    for (uint32_t i = 0; i < 1010; ++i) {
+        uint32_t skip = i % 16u ? 6u : 0u;
+        prefix[5] = (uint8_t)(i / 16u);
+        memcpy(stream + n, prefix + skip, sizeof(prefix) - skip);
+        n += (uint32_t)sizeof(prefix) - skip;
+        memcpy(stream + n, body, BLOCK);
+        n += BLOCK;
+    }
+    memcpy(stream + n, body + BLOCK, 2);
+}
 #endif

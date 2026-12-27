@@ -114,6 +114,8 @@ class PixelShiftHostTests(unittest.TestCase):
                     str(PLUGIN_DIR / "src/pixel_shift_he.c"),
                     str(PLUGIN_DIR / "src/pixel_shift_file.c"),
                     str(PLUGIN_DIR / "src/pixel_shift_menu.c"),
+                    str(PLUGIN_DIR / "src/pixel_shift_run.c"),
+                    str(PLUGIN_DIR / "src/pixel_shift_native.c"),
                     str(PLUGIN_DIR / "src/module.c"),
                     str(TESTS_DIR / "pixel_shift_module_test.c"),
                     "-o", str(exe),

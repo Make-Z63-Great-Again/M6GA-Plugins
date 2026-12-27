@@ -60,7 +60,6 @@ static void sample(pxs_he_workspace *w, const char *path, const char *reference)
 }
 
 /* Flat field with a single signed Cb detail in the last, short slice. */
-enum { BLOCK = 800, LENGTH = 149 + 64 * 6 + 1010 * (12 + BLOCK) + 2 };
 
 typedef struct {
     const uint8_t *stream;
@@ -159,12 +158,6 @@ static void synthetic(pxs_he_workspace *w)
     uint8_t head[149];
     he_header_fixture(head, LENGTH);
     pxs_nef_frame f = {.width = 6064, .height = 4040, .strip = 4096, .length = LENGTH};
-    uint8_t prefix[] = {255,32,0,4,0,0, 0,BLOCK >> 8,(uint8_t)BLOCK, 0,0, 255,255,255,255,255,255,192};
-    uint8_t body[BLOCK + 2] = {[BLOCK] = 255,17};
-    for (uint32_t k = 0; k < 8; ++k) {
-        memset(body + 19u*k + 7, 255, 12);
-        if (k == 2 || k == 6) body[19u*k + 18] = 254;
-    }
     assert(pxs_he_start(NULL, &f) == PXS_HE_INVALID);
     f.strip = UINT32_MAX - LENGTH + 1u;
     assert(pxs_he_start(w, &f) == PXS_HE_INVALID);
@@ -179,18 +172,8 @@ static void synthetic(pxs_he_workspace *w)
                                 167, 168, 170, 173, 174, 319};
     uint8_t *stream = malloc(LENGTH);
     assert(stream);
-    memcpy(stream, head, sizeof(head));
-    uint32_t n = sizeof(head);
-    for (uint32_t i = 0; i < 1010; ++i) {
-        uint32_t skip = i % 16u ? 6u : 0u;
-        prefix[5] = (uint8_t)(i / 16u);
-        memcpy(stream + n, prefix + skip, sizeof(prefix) - skip);
-        n += (uint32_t)sizeof(prefix) - skip;
-        memcpy(stream + n, body, BLOCK);
-        n += BLOCK;
-    }
-    assert(n == LENGTH - 2);
-    memcpy(stream + n, body + BLOCK, 2);
+    he_stream_fixture(stream);
+    uint32_t n = LENGTH - 2u;
     uint8_t *detail = stream + n - BLOCK + 7u * 19u;
     memcpy(detail, "\x00\x00\x10\x00\x01\x00\x01\x7f", 8);
     memcpy(detail + 19, "\xe0\x00\x88\x80\x80", 5); /* depth 3, magnitude 7, negative */

@@ -169,9 +169,26 @@ int main(void)
     view.mask = 0;
     settle();
     pick(2, 4);
+    view.can_continue = 1;
+    ++view.revision;
+    settle();
+    for (unsigned page = 1; page < 8; ++page) pick(9, 0);
+    pick(9, PXN_CONTINUE);
+    view.mask = 1u << 31;
+    ++view.revision;
+    settle();
+    assert(equal(list.labels[2], u"从所选照片开始扫描"));
+    pick(2, PXN_CONTINUE);
+    view.can_continue = 0;
     ++view.revision;
     view.count = 4;
     view.mask = 15u;
+    view.read_only = 1u;
+    settle();
+    pick(3, 0);
+    pick(4, 0);
+    assert(equal(list.labels[3], u"仅可浏览"));
+    view.read_only = 0;
     settle();
     /* A queued double press is never a confirmation of freshly painted labels. */
     press(3);

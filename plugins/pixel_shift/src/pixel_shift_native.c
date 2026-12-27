@@ -43,7 +43,7 @@ static const uint16_t *failure(uint32_t result)
     case FX_CAPABILITY: return u"失败: 不支持此操作";
     case FX_BUDGET: return u"失败: 资源不足";
     case FX_BUSY: return u"相机忙，请重试";
-    case FX_STALE: return u"选择已过期，请重新扫描";
+    case FX_STALE: return u"文件已存在或已更改";
     case FX_TIMEOUT: return u"操作超时，请重试";
     case FX_IO: case FX_CLOSE: return u"存储卡读写失败";
     case FX_BOUNDS: return u"失败: 数据超出范围";
@@ -61,7 +61,7 @@ static int running(const PxnView *v)
 
 static int ready(const PxnView *v)
 {
-    return pxs_supported_group(v->group) && pxs_group_valid(1, v->group, v->mask, v->count, 0);
+    return !v->read_only && pxs_supported_group(v->group) && pxs_group_valid(1, v->group, v->mask, v->count, 0);
 }
 
 static void filename(uint16_t *dst, const PxnView *v, uint32_t i)
@@ -83,6 +83,11 @@ static void filename(uint16_t *dst, const PxnView *v, uint32_t i)
     dst[pos] = 0u;
 }
 
+static int more(const PxnView *v)
+{
+    return v->can_continue && v->count == PXS_MAX_FRAMES;
+}
+
 static void labels(FxZ63Menu2ListChunk *chunk, const PxnView *v)
 {
     uint16_t (*s)[FX_Z63_MENU2_LIST_LABEL_UTF16] = chunk->labels;
@@ -97,10 +102,12 @@ static void labels(FxZ63Menu2ListChunk *chunk, const PxnView *v)
         append(s[STATUS], pos, u"%");
     } else {
         append(s[CLEAR], 0u, u"清空选择");
-        append(s[SCAN], 0u, u"重新扫描");
-        append(s[START], 0u, ui.confirm_until ? u"取消确认" : ready(v) ? u"开始合成" : u"请先选好照片");
+        append(s[SCAN], 0u, more(v) && pxs_selected_count(v->mask) == 1u
+               ? u"从所选照片开始扫描" : u"重新扫描");
+        append(s[START], 0u, v->read_only ? u"仅可浏览" : ui.confirm_until ? u"取消确认" : ready(v) ? u"开始合成" : u"请先选好照片");
         const uint16_t *status = v->count ? u"选择照片后开始合成" : u"没有可用的照片";
-        if (ui.confirm_until) status = u"确认合成并保存";
+        if (v->read_only) status = u"当前不支持合成";
+        else if (ui.confirm_until) status = u"确认合成并保存";
         else if (v->state == PXS_MERGE_CANCELLED) status = u"已取消合成";
         else if (v->state == PXS_MERGE_FAILED || v->result != FX_OK) status = failure(v->result);
         else if (v->state == PXS_MERGE_DONE) status = u"合成完成";
@@ -111,7 +118,8 @@ static void labels(FxZ63Menu2ListChunk *chunk, const PxnView *v)
     if (!running(v) && v->count > FILES) {
         pos = number(s[PAGE], 0u, ui.first / FILES + 1u);
         pos = number(s[PAGE], append(s[PAGE], pos, u"/"), (v->count + FILES - 1u) / FILES);
-        append(s[PAGE], pos, ui.first + FILES < v->count ? u"  下一页" : u"  返回首页");
+        append(s[PAGE], pos, ui.first + FILES < v->count ? u"  下一页" :
+               more(v) && !v->mask ? u"  更多照片" : u"  返回首页");
     } else {
         pos = number(s[PAGE], append(s[PAGE], 0u, u"共 "), v->count);
         append(s[PAGE], pos, u" 张");
@@ -131,6 +139,7 @@ static int changed(const PxnView *v)
 {
     const PxnView *s = &ui.shown;
     return !s->active || s->revision != v->revision || s->count != v->count ||
+           s->can_continue != v->can_continue || s->read_only != v->read_only ||
            s->group != v->group || s->mask != v->mask || s->busy != v->busy ||
            s->result != v->result || s->state != v->state;
 }
@@ -140,11 +149,12 @@ static uint32_t click(const PxnView *v, uint32_t item, uint64_t now)
     if (running(v)) return item == START ? PXN_CANCEL : 0u;
     if (item == GROUP) return PXM_ACTION_CYCLE_SIZE;
     if (item == CLEAR) return PXM_ACTION_CLEAR;
-    if (item == SCAN) return 4u;
+    if (item == SCAN) return more(v) && pxs_selected_count(v->mask) == 1u ? PXN_CONTINUE : 4u;
     if (item >= FIRST_FILE && item < PAGE) {
         uint32_t i = ui.first + item - FIRST_FILE;
         if (i < v->count) return 16u + i;
     } else if (item == PAGE && v->count > FILES) {
+        if (more(v) && !v->mask && ui.first + FILES >= v->count) return PXN_CONTINUE;
         ui.first = ui.first + FILES < v->count ? ui.first + FILES : 0u;
         ui.confirm_until = 0u;
         ui.phase = PAUSE;

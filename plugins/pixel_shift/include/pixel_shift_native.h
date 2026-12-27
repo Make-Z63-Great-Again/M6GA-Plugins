@@ -6,11 +6,12 @@
 
 typedef struct PxnView {
     const pxs_frame *frames;
-    uint32_t count, group, mask, active, busy, progress, result, state, revision;
+    uint32_t count, group, mask, active, busy, progress, result, state, revision, can_continue, read_only;
 } PxnView;
 
 /* Raw menu value, distinct from the decoded PXM_ACTION_RESCAN. */
 #define PXN_CANCEL 5u
+#define PXN_CONTINUE 6u
 
 /* Increment revision when replacing the scan, even for an unchanged count.
  * Drain the pending reply before sharing the exchange with another client. */

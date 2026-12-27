@@ -239,6 +239,33 @@ typedef struct {
     uint32_t scan_index[FX_Z63_PIXEL_SHIFT_MAX_FRAMES];
 } FxZ63PixelShiftSelection;
 typedef struct { uint32_t scan_index, offset, bytes, reserved; } FxZ63PixelShiftRead;
+
+/* Optional block I/O on the existing v2 binding. Work addresses must name
+ * writable image ranges, never the module stack. The codec lives in EL0. */
+#define FX_Z63_PIXEL_SHIFT_IO UINT32_C(0x50585331)
+#define FX_Z63_PIXEL_SHIFT_WINDOW 65536u
+#define FX_Z63_PIXEL_SHIFT_HISTORY (176u * 1024u)
+enum {
+    FX_Z63_PIXEL_SHIFT_SLICE = 9u,
+    FX_Z63_PIXEL_SHIFT_STAGE = 10u,
+    FX_Z63_PIXEL_SHIFT_COMMIT = 11u,
+    FX_Z63_PIXEL_SHIFT_SCAN_CONTINUE = 12u
+};
+typedef struct {
+    uint32_t count, number, history_bytes, output_bytes;
+} FxZ63PixelShiftRun;
+typedef struct {
+    uint64_t history, input;
+    uint32_t scan_index, offset, bytes, reserved;
+} FxZ63PixelShiftSlice;
+typedef struct {
+    uint64_t address;
+    uint32_t offset, bytes;
+} FxZ63PixelShiftStage;
+_Static_assert(sizeof(FxZ63PixelShiftRun) == 16u, "pixel run ABI");
+_Static_assert(sizeof(FxZ63PixelShiftSlice) == 32u, "pixel slice ABI");
+_Static_assert(sizeof(FxZ63PixelShiftStage) == 16u, "pixel stage ABI");
+
 _Static_assert(sizeof(FxZ63PixelShiftRead) == 16u, "Z63 pixel shift read ABI");
 _Static_assert(sizeof(FxZ63PixelShiftStatus) == 36u, "Z63 pixel shift status ABI");
 _Static_assert(sizeof(FxZ63PixelShiftScanBegin) == 8u, "Z63 pixel shift scan begin ABI");

@@ -1,7 +1,8 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "nefx_merge_core.h"
-#include "pixel_shift_file.h"
+#include "pixel_shift_run.h"
+#include "pixel_shift_native.h"
 #include "pixel_shift_nef.h"
 #include "pixel_shift_menu.h"
 #include "pixel_shift_policy.h"
@@ -15,8 +16,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 40,
     .title_zh = u"像素位移合成",
     .title_en = u"Pixel shift",
-    .help_zh = u"当前仅支持只读扫描，合成不可用。",
-    .help_en = u"Scan only; merge unavailable.",
+    .help_zh = u"在润饰菜单选择照片，合成为DNG。",
+    .help_en = u"Merge HE photos in Retouch.",
 };
 
 #if defined(FX_FREESTANDING)
@@ -25,62 +26,8 @@ static const M6gaMenu2Spec k_m2_spec = {
 #include <string.h>
 #endif
 
-/*
- * Pixel-shift WLM runtime.
- *
- * Group, mask, validation, policy and menu state live here. The v2 Port
- * binding provides only bounded privileged operations: paced directory
- * scan, selected scan-index handoff, one merge step per call, and a
- * monotonic completion sequence.
- * Services: camera.photo.pixel_shift v2, z63.gate v1, z63.menu v1.
- */
-
-_Static_assert(FX_Z63_GATE_VERSION == 1u, "pixel_shift gate ABI");
-_Static_assert(FX_Z63_MENU2_VERSION == 2u, "pixel_shift menu v2 ABI");
-
-static void px_m2_copy_id(char *dst, const char *src) {
-    uint32_t i = 0u;
-    while (i + 1u < FX_Z63_MENU2_ID_BYTES && src && src[i]) { dst[i] = src[i]; ++i; }
-    while (i < FX_Z63_MENU2_ID_BYTES) dst[i++] = '\0';
-}
-
-static void px_m2_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
-    uint32_t i = 0u;
-    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
-    while (i < cap) dst[i++] = 0u;
-}
-
-__attribute__((unused)) static FxResult px_m2_register(FxSdkClient *c, const FxServiceModule *api, uint64_t b) {
-    static const uint16_t k_title_zh[] = u"像素位移合成";
-    static const uint16_t k_title_en[] = u"Pixel shift";
-    static const uint16_t k_opt[] = u"待机";
-    FxZ63Menu2Row row = {0};
-    row.size = (uint32_t)sizeof(row);
-    row.version = FX_Z63_MENU2_VERSION;
-    px_m2_copy_id(row.id, "pxshift.state");
-    row.place = FX_Z63_MENU_PLACE_CAT_PHOTO;
-    row.control = FX_Z63_MENU2_CONTROL_STATUS;
-    row.order = 20;
-    px_m2_copy_u16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_title_zh);
-    px_m2_copy_u16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_title_en);
-    px_m2_copy_u16(row.options[0], FX_Z63_MENU2_OPTION_UTF16, k_opt);
-    row.option_count = 1u;
-    row.visible = 1u;
-    row.enabled = 1u;
-    return fx_sdk_z63_menu2_register(c, api, b, &row);
-}
-
-static FxResult px_m2_update(FxSdkClient *c, const FxServiceModule *api, uint64_t b,
-                             uint32_t handle, uint32_t visible, uint32_t active) {
-    static const uint16_t k_idle[] = u"待机";
-    static const uint16_t k_run[] = u"运行中";
-    FxZ63Menu2Update upd = {0};
-    upd.handle = handle;
-    upd.visible = visible ? 1u : 0u;
-    upd.enabled = 1u;
-    px_m2_copy_u16(upd.options[0], FX_Z63_MENU2_OPTION_UTF16, active ? k_run : k_idle);
-    return fx_sdk_z63_menu2_update(c, api, b, &upd);
-}
+/* The WLM owns frame selection, validation, decoding and DNG output.
+ * Each service continuation uses the module's one exchange slot. */
 _Static_assert(FX_Z63_PIXEL_SHIFT_VERSION == 2u, "pixel_shift service ABI");
 _Static_assert(PXS_NEF_CHUNK <= FX_SERVICE_BYTES, "NEF input window fits a reply");
 _Static_assert(FX_Z63_PIXEL_SHIFT_MAX_FRAMES == PXS_MAX_FRAMES,
@@ -110,15 +57,13 @@ enum {
     PX_OP_ACTION_SELECT,
     PX_OP_READ,
     PX_OP_STEP,
-    PX_OP_DISPATCH,
+    PX_OP_TRANSFER,
+    PX_OP_ABORT,
     PX_OP_ACTIVE,
     PX_OP_CLOSE_PIXEL,
     PX_OP_STOP_CANCEL,
     PX_OP_STOP_SCAN,
     PX_OP_STOP_SELECT,
-    PX_OP_STOP_DISPATCH,
-    PX_OP_STOP_HIDE,
-    PX_OP_STOP_UNREGISTER,
     PX_OP_STOP_CLOSE_PIXEL,
     PX_OP_STOP_CLOSE_GATE,
     PX_OP_STOP_CLOSE_MENU,
@@ -130,15 +75,15 @@ typedef struct {
     uint32_t owner, generation;
     uint32_t op, ready, stopping, stopped;
     uint32_t gate_on, need_scan, scanned, status_valid;
-    uint32_t menu_handle, menu_visible;
-    uint32_t menu_value, menu_value_valid, dispatch_value;
-    uint64_t gate_binding, pixel_binding, menu_binding;
+    uint32_t revision, native_pending, io_ready, confirmed, transfer, cancelled;
+    uint64_t gate_binding, pixel_binding;
 
     uint32_t frame_count, raw_count, group_size, selected_mask;
+    uint32_t can_continue, continue_scan;
     uint32_t preferred_raw, last_completion_sequence;
     uint32_t busy, merge_state, last_result;
     uint32_t progress_staged, progress_total, run_active;
-    uint32_t merge_unsupported, requested_action, requested_index;
+    uint32_t requested_action, requested_index;
     pxs_frame frames[PXS_MAX_FRAMES];
     pxs_nef_probe probe;
     pxs_nef_burst burst;
@@ -150,7 +95,7 @@ typedef struct {
 } PxRuntime;
 
 static PxRuntime px;
-static uint32_t policy_checked;
+
 
 static int text_eq(const char *left, const char *right)
 {
@@ -170,160 +115,6 @@ static uint32_t read_le32(const uint8_t *p)
 static int is_stop_op(uint32_t op)
 {
     return op >= PX_OP_STOP_CANCEL && op <= PX_OP_STOPPED;
-}
-
-static int dummy_open(void *ctx, const char *path)
-{
-    (void)ctx;
-    (void)path;
-    return -1;
-}
-
-static int dummy_write(void *ctx, int fd, const uint8_t *bytes, uint32_t length)
-{
-    (void)ctx;
-    (void)fd;
-    (void)bytes;
-    (void)length;
-    return -1;
-}
-
-static int dummy_close(void *ctx, int fd)
-{
-    (void)ctx;
-    (void)fd;
-    return -1;
-}
-
-static int dummy_exists(void *ctx, const char *path)
-{
-    (void)ctx;
-    (void)path;
-    return 0;
-}
-
-static int dummy_rename(void *ctx, const char *from, const char *to)
-{
-    (void)ctx;
-    (void)from;
-    (void)to;
-    return -1;
-}
-
-static int dummy_remove(void *ctx, const char *path)
-{
-    (void)ctx;
-    (void)path;
-    return -1;
-}
-
-static int policy_self_check(void)
-{
-    uint32_t next_group = 0u;
-    uint32_t next_mask = 0u;
-    uint32_t count = 0u;
-    uint32_t pixels = 0u;
-    char output[64];
-    char final_copy[PXS_PATH_BYTES];
-    char temp_path[PXS_PATH_BYTES + 8u];
-    pxs_frame frames[2];
-    const char *paths[2] = {"B.NEF", "A.NEF"};
-    const uint64_t bytes[2] = {2u, 1u};
-    const pxs_nefx_metadata meta = {
-        2u, 2u, 4u, 16u, 1u, 0u, 0u, 0u, 0u, 8u
-    };
-    uint8_t header[PXS_NEFX_HEADER_BYTES];
-    pxs_sink_state sink = {0u, 1u, 1, 16u, 0u};
-    nefx_job job;
-    nefx_output planned;
-    uint32_t action = 0u;
-    uint32_t index = 0u;
-    const FxPixelNefxFileOps ops = {
-        0, dummy_open, dummy_write, dummy_close,
-        dummy_exists, dummy_rename, dummy_remove
-    };
-    FxPixelNefxFileSink file_sink;
-    nefx_sink bound;
-
-    if (!pxs_allowed(1, 1) || !pxs_editable(1, 1, 0) ||
-        pxs_editable(1, 1, 1))
-        return 0;
-    if (!pxs_supported_group(4u) || pxs_supported_group(5u) ||
-        pxs_effective_group(0u) != PXS_GROUP_DEFAULT ||
-        pxs_next_group(4u) != 8u || pxs_preferred_group(3u) != 32u ||
-        pxs_preferred_group(4u) != 0u)
-        return 0;
-    if (pxs_selected_count(0x5u) != 2u ||
-        !pxs_cycle_group(4u, 1, &next_group, &next_mask) ||
-        next_group != 8u || next_mask != 0u)
-        return 0;
-    uint32_t mask = 0u;
-    if (!pxs_toggle_frame(0u, 3u, 32u, 1, &mask) || mask != 8u ||
-        !pxs_clear_frames(1, &mask) || mask != 0u)
-        return 0;
-    if (!pxs_group_valid(1, 4u, 0xfu, 8u, &next_group) ||
-        next_group != 4u ||
-        !pxs_merge_request_valid(1, 4u, 0xfu, 8u, 4u, &next_group) ||
-        pxs_run_preflight(1, 4u, 0xfu, 8u, 0, 1, &next_group) !=
-            PXS_RUN_OK ||
-        pxs_run_preflight(1, 4u, 0xfu, 8u, 0, 0, &next_group) !=
-            PXS_RUN_CAPABILITY)
-        return 0;
-    if (pxs_merge_state(1, 0) != PXS_MERGE_DONE ||
-        pxs_merge_state(0, 1) != PXS_MERGE_CANCELLED ||
-        pxs_run_state(0) != PXS_MERGE_FAILED ||
-        pxs_on_complete_state(1u, 0, PXS_MERGE_DONE) != PXS_MERGE_FAILED ||
-        pxs_reset_state(0, PXS_MERGE_FAILED) != PXS_MERGE_IDLE ||
-        !pxs_progress_total(640u, 480u, &pixels) || pixels != 307200u)
-        return 0;
-    if (!pxs_is_nef_name("DSC_0001.nef") ||
-        !pxs_frame_path_valid("A:\\DCIM\\DSC_0001.NEF") ||
-        !pxs_output_path("A:\\DCIM\\DSC_0001.NEF", output,
-                         (uint32_t)sizeof(output)) || output[0] != 'A' ||
-        !pxs_set_frames(frames, paths, bytes, 2u, &count) || count != 2u ||
-        !pxs_sort_frames(frames, count) || frames[0].path[0] != 'A' ||
-        !pxs_nefx_header_encode(&meta, header) || header[0] != 'F' ||
-        !pxs_sink_prepare_paths("A:\\DCIM\\X_MERGED.FNX1", 4u, final_copy,
-                                (uint32_t)sizeof(final_copy), temp_path,
-                                (uint32_t)sizeof(temp_path)))
-        return 0;
-    if (!pxs_sink_can_begin(1, 1, sink.state))
-        return 0;
-    sink.state = 1u;
-    pixels = 0u;
-    if (!pxs_sink_stage_length(&sink, 1, 1, 4u, &pixels) || pixels != 8u)
-        return 0;
-    sink.written = 16u;
-    if (!pxs_sink_can_commit(&sink, 1, 0) ||
-        !pxs_sink_abort_removes_temp(1u))
-        return 0;
-
-    memset(&job, 0, sizeof(job));
-    job.width = 4u;
-    job.height = 4u;
-    job.frame_count = 4u;
-    job.sample_bits = 14u;
-    job.cfa = NEFX_RGGB;
-    job.layout = NEFX_LAYOUT_RGB;
-    job.shift[1].dx = 1;
-    job.shift[2].dy = 1;
-    job.shift[3].dx = 1;
-    job.shift[3].dy = 1;
-    if (nefx_merge_plan(&job, &planned) != NEFX_OK ||
-        planned.width != 3u || planned.height != 3u)
-        return 0;
-    if (!fx_pixel_nefx_file_sink_prepare(
-            &file_sink, &ops, "A:\\DCIM\\X_MERGED.FNX1", 4u))
-        return 0;
-    fx_pixel_nefx_file_sink_bind(&file_sink, &bound);
-    if (!bound.begin || !bound.stage || !bound.commit || !bound.abort)
-        return 0;
-    if (!pxm_decode_action(16u, &action, &index) ||
-        action != PXM_ACTION_TOGGLE || index != 0u ||
-        pxm_stock() != pxm_pack(PXS_GROUP_DEFAULT, 0u, 0u,
-                                PXS_MERGE_IDLE, 0u, 0u, 0u))
-        return 0;
-    return 1;
 }
 
 static int decode_status(const FxServiceReply *reply,
@@ -377,6 +168,11 @@ static int apply_status(const FxZ63PixelShiftStatus *status)
     if (!status_fields_valid(status))
         return 0;
     px.busy = status->busy;
+    if (status->merge_state == PXS_MERGE_IDLE && px.merge_state >= PXS_MERGE_DONE &&
+        px.last_completion_sequence == status->completion_sequence) {
+        px.status_valid = 1u;
+        return 1;
+    }
     px.last_result = status->last_result;
     px.progress_staged = status->progress_staged;
     px.progress_total = status->progress_total;
@@ -391,68 +187,19 @@ static int apply_status(const FxZ63PixelShiftStatus *status)
     px.status_valid = 1u;
     px.run_active = px.busy &&
                     px.merge_state == PXS_MERGE_RUNNING ? 1u : 0u;
-    if (!px.busy && notified)
-        px.merge_unsupported = 0u;
     return 1;
 }
 
-static uint32_t current_menu_value(void)
+static void settle(void)
 {
-    if (!px.gate_on || !px.scanned || !px.status_valid || px.busy)
-        return px.gate_on && px.busy && px.scanned
-            ? pxm_pack(pxs_effective_group(px.group_size),
-                       pxs_selected_count(px.selected_mask),
-                       px.frame_count, px.merge_state, 1u, 1u,
-                       px.merge_unsupported)
-            : pxm_stock();
-    return pxm_pack(pxs_effective_group(px.group_size),
-                    pxs_selected_count(px.selected_mask),
-                    px.frame_count, px.merge_state,
-                    pxs_allowed(1, px.gate_on != 0u) ? 1u : 0u,
-                    px.busy ? 1u : 0u, px.merge_unsupported);
-}
-
-static int submit_dispatch(const FxServiceModule *api, uint32_t value)
-{
-    if (!px.menu_handle || !px.menu_visible || !px.menu_binding)
-        return 0;
-    if (px_m2_update(&px.client, api, px.menu_binding,
-                     px.menu_handle, px.menu_visible,
-                     px.run_active ? 1u : 0u) != FX_OK)
-        return 0;
-    px.dispatch_value = value;
-    px.op = PX_OP_DISPATCH;
-    return 1;
-}
-
-static int maybe_dispatch(const FxServiceModule *api)
-{
-    if (px.stopping)
-        return 0;
-    uint32_t desired = current_menu_value();
-    if (!px.menu_handle || !px.menu_visible ||
-        (px.menu_value_valid && px.menu_value == desired))
-        return 0;
-    return submit_dispatch(api, desired);
-}
-
-static void settle(const FxServiceModule *api)
-{
-    if (!maybe_dispatch(api))
-        px.op = PX_OP_GATE_GET;
+    px.op = PX_OP_GATE_GET;
 }
 
 static void fail_to_stock(const FxServiceModule *api)
 {
-    px.status_valid = 0u;
-    px.run_active = 0u;
-    px.busy = 0u;
-    px.merge_unsupported = 0u;
-    px.requested_action = 0u;
-    /* Without this a missing card would be scanned without a pause. */
+    px.status_valid = px.run_active = px.busy = px.requested_action = px.confirmed = 0u;
     px.retry_at = api->time_ms + PX_RETRY_MS;
-    if (!maybe_dispatch(api))
-        px.op = PX_OP_ACTIVE;
+    px.op = PX_OP_ACTIVE;
 }
 
 static void clear_probe(void)
@@ -465,6 +212,8 @@ static void clear_probe(void)
 static void clear_local_state(void)
 {
     clear_probe();
+    px.can_continue = px.continue_scan = 0u;
+    px.confirmed = px.cancelled = px.io_ready = px.transfer = 0u;
     px.gate_on = 0u;
     px.need_scan = 0u;
     px.scanned = 0u;
@@ -479,7 +228,6 @@ static void clear_local_state(void)
     px.progress_staged = 0u;
     px.progress_total = 0u;
     px.run_active = 0u;
-    px.merge_unsupported = 0u;
     px.requested_action = 0u;
 }
 
@@ -509,13 +257,13 @@ static int finish_scan(void)
         if (preferred_group)
             px.group_size = preferred_group;
     }
+    ++px.revision;
     px.scanned = 1u;
     px.need_scan = 0u;
     px.merge_state = PXS_MERGE_IDLE;
     px.last_result = 0u;
     px.busy = 0u;
     px.run_active = 0u;
-    px.merge_unsupported = 0u;
     px.progress_staged = 0u;
     px.progress_total = 0u;
     return 1;
@@ -526,7 +274,9 @@ static void finish_action_select(const FxServiceModule *api, FxResult result)
     if (result == FX_OK) {
         px.group_size = px.pending_group;
         px.selected_mask = px.pending_mask;
-        settle(api);
+        px.merge_state = PXS_MERGE_IDLE;
+        px.last_result = FX_OK;
+        settle();
         return;
     }
     fail_to_stock(api);
@@ -537,14 +287,14 @@ static void reject_input(const FxServiceModule *api, FxResult result)
     clear_probe();
     px.last_result = (uint32_t)result;
     px.merge_state = PXS_MERGE_FAILED;
-    px.merge_unsupported = result == FX_CAPABILITY ? PXM_MENU_MERGE_UNSUPPORTED : 0u;
+    px.confirmed = 0u;
     if (result == FX_INTERRUPTED || result == FX_IO || result == FX_CLOSE || result == FX_STATE) {
         px.need_scan = 1u;
         px.scanned = px.selected_mask = 0u;
         fail_to_stock(api);
         return;
     }
-    settle(api);
+    settle();
 }
 
 static void probe_next_frame(const FxServiceModule *api)
@@ -569,19 +319,42 @@ static void finish_read(const FxServiceModule *api, const FxServiceReply *reply)
     }
     int rc = pxs_nef_feed(&px.probe, reply->data, reply->bytes);
     if (rc == PXS_NEF_MORE) return;
-    if (rc == PXS_NEF_READY) rc = pxs_nef_add(&px.burst, &px.probe.frame, px.group_size);
+    if (rc == PXS_NEF_READY) {
+        rc = pxs_nef_add(&px.burst, &px.probe.frame, px.group_size);
+        if (rc != PXS_NEF_INVALID)
+            pxs_run_frame(px.frames[px.probe_index].scan_index, &px.probe.frame);
+    }
     if (rc == PXS_NEF_MORE) {
         ++px.probe_index;
         probe_next_frame(api);
         return;
     }
-    /* Validate the nominal source grid even on scan-only Ports. No runner
-     * may publish a file without working memory and a compatible writer. */
-    nefx_job job;
-    nefx_output output;
-    const int valid = rc == PXS_NEF_READY && pxs_nef_job(&px.burst, &job) &&
-                      nefx_merge_plan(&job, &output) == NEFX_OK;
-    reject_input(api, valid ? FX_CAPABILITY : FX_INTEGRITY);
+    if (rc != PXS_NEF_READY) {
+        reject_input(api, FX_INTEGRITY);
+        return;
+    }
+    /* A generic module action can request a preflight, never a card write. */
+    const FxResult plan = pxs_run_begin(&px.burst);
+    if (plan != FX_OK || !px.confirmed || !px.io_ready) {
+        reject_input(api, plan == FX_OK ? FX_CAPABILITY : plan);
+        return;
+    }
+    clear_probe();
+    px.confirmed = 0u;
+    px.transfer = px.run_active = px.busy = 1u;
+    px.progress_staged = 0u;
+    px.progress_total = 100u;
+    px.merge_state = PXS_MERGE_RUNNING;
+    px.op = PX_OP_TRANSFER;
+}
+
+static void abort_run(FxResult error)
+{
+    clear_probe();
+    px.last_result = (uint32_t)error;
+    px.merge_state = px.cancelled ? PXS_MERGE_CANCELLED : PXS_MERGE_FAILED;
+    px.confirmed = px.transfer = px.cancelled = px.busy = px.run_active = 0u;
+    px.op = PX_OP_ABORT;
 }
 
 static void execute_action(const FxServiceModule *api)
@@ -591,7 +364,7 @@ static void execute_action(const FxServiceModule *api)
     px.requested_action = 0u;
     px.requested_index = UINT32_MAX;
     if (!action || !px.gate_on || !px.scanned || px.busy || px.run_active) {
-        settle(api);
+        settle();
         return;
     }
     int editable = pxs_editable(1, px.gate_on != 0u, px.busy != 0u);
@@ -610,7 +383,7 @@ static void execute_action(const FxServiceModule *api)
         next_group = px.group_size;
     } else if (action == PXM_ACTION_RESCAN) {
         if (!editable) {
-            settle(api);
+            settle();
             return;
         }
         px.need_scan = 1u;
@@ -619,14 +392,11 @@ static void execute_action(const FxServiceModule *api)
         px.selected_mask = 0u;
         px.merge_state = PXS_MERGE_IDLE;
         px.last_result = 0u;
-        px.merge_unsupported = 0u;
-        if (!maybe_dispatch(api))
-            px.op = PX_OP_SCAN_BEGIN;
+        px.op = PX_OP_SCAN_BEGIN;
         return;
     } else if (action == PXM_ACTION_MERGE) {
         if (!pxs_group_valid(1, px.group_size, px.selected_mask, px.frame_count, NULL)) {
-            px.merge_unsupported = 0u;
-            settle(api);
+            settle();
             return;
         }
         if (!(api->capabilities & FX_SDK_FILES)) {
@@ -634,16 +404,19 @@ static void execute_action(const FxServiceModule *api)
             return;
         }
         clear_probe();
+        px.progress_staged = 0u;
+        px.last_result = FX_OK;
+        px.merge_state = PXS_MERGE_IDLE;
         probe_next_frame(api);
         return;
     }
     if (!submit) {
-        settle(api);
+        settle();
         return;
     }
     FxZ63PixelShiftSelection selection;
     if (!build_selection(next_mask, &selection)) {
-        settle(api);
+        settle();
         return;
     }
     px.pending_group = next_group;
@@ -653,7 +426,7 @@ static void execute_action(const FxServiceModule *api)
         px.op = PX_OP_ACTION_SELECT;
         return;
     }
-    settle(api);
+    settle();
 }
 
 static void finish_scan_reply(const FxServiceModule *api,
@@ -689,6 +462,7 @@ static void finish_scan_reply(const FxServiceModule *api,
         goto invalid;
     }
     if (entry.done) {
+        px.can_continue = entry.count == PXS_MAX_FRAMES && reply->value[1] == FX_Z63_PIXEL_SHIFT_IO;
         if (!finish_scan())
             goto invalid;
         px.op = PX_OP_STATUS;
@@ -740,7 +514,7 @@ static void finish_reply(const FxServiceModule *api,
                 }
                 px.pixel_binding = 0u;
             }
-            settle(api);
+            settle();
             break;
         }
         px.gate_on = 1u;
@@ -779,7 +553,7 @@ static void finish_reply(const FxServiceModule *api,
         break;
     case PX_OP_CLOSE_PIXEL:
         px.pixel_binding = 0u;
-        settle(api);
+        settle();
         break;
     case PX_OP_SCAN_BEGIN:
         if (result == FX_OK &&
@@ -790,7 +564,8 @@ static void finish_reply(const FxServiceModule *api,
                 fail_to_stock(api);
                 break;
             }
-            px.preferred_raw = begin.preferred_raw;
+            px.preferred_raw = px.continue_scan ? UINT32_MAX : begin.preferred_raw;
+            px.continue_scan = 0u;
             px.need_scan = 0u;
             px.raw_count = 0u;
             px.frame_count = 0u;
@@ -798,6 +573,7 @@ static void finish_reply(const FxServiceModule *api,
             px.scanned = 0u;
             px.op = PX_OP_SCAN_NEXT;
         } else {
+            px.continue_scan = 0u;
             fail_to_stock(api);
         }
         break;
@@ -816,7 +592,9 @@ static void finish_reply(const FxServiceModule *api,
             px.op = PX_OP_SCAN_BEGIN;
             break;
         }
-        if (px.busy || status.scan_active) px.requested_action = 0u;
+        px.io_ready = status.runner_present && reply->value[0] == FX_Z63_PIXEL_SHIFT_IO &&
+                      (api->capabilities & (FX_SDK_MEMORY | FX_SDK_FILES)) == (FX_SDK_MEMORY | FX_SDK_FILES);
+        if (px.busy || status.scan_active) px.confirmed = px.requested_action = 0u;
         /* An idle poll sent before the click cannot authorize a selection. */
         if (px.requested_action && reply->sequence > px.action_after) {
             execute_action(api);
@@ -826,7 +604,7 @@ static void finish_reply(const FxServiceModule *api,
             px.op = PX_OP_STEP;
             break;
         }
-        settle(api);
+        settle();
         break;
     }
     case PX_OP_ACTION_SELECT:
@@ -846,29 +624,31 @@ static void finish_reply(const FxServiceModule *api,
             fail_to_stock(api);
             break;
         }
-        px.merge_unsupported = 0u;
         if (px.run_active) {
             px.op = PX_OP_STEP;
-        } else if (!maybe_dispatch(api))
-            px.op = PX_OP_GATE_GET;
+        } else settle();
         break;
     }
-    case PX_OP_DISPATCH:
-        if (result == FX_OK) {
-            px.menu_value = px.dispatch_value;
-            px.menu_value_valid = 1u;
-            px.op = px.stopping ? PX_OP_STOP_HIDE
-                  : px.run_active ? PX_OP_STEP
-                  : px.need_scan ? PX_OP_SCAN_BEGIN : PX_OP_GATE_GET;
-        } else if (result == FX_STALE) {
-            px.menu_handle = 0u;
-            px.menu_visible = 0u;
-            px.menu_value_valid = 0u;
-            px.op = px.stopping ? PX_OP_STOP_HIDE : PX_OP_GATE_GET;
-        } else {
-            px.menu_value_valid = 0u;
-            px.op = px.stopping ? PX_OP_STOP_HIDE : PX_OP_GATE_GET;
+    case PX_OP_TRANSFER: {
+        if (px.stopping) break;
+        int done;
+        result = pxs_run_take(reply, &px.progress_staged, &done);
+        if (result != FX_OK) abort_run(result);
+        else if (done) {
+            px.busy = px.run_active = px.transfer = 0u;
+            px.merge_state = PXS_MERGE_DONE;
+            px.last_result = FX_OK;
+            settle();
         }
+        break;
+    }
+    case PX_OP_ABORT:
+        /* CANCEL invalidates the service scan. Re-scan explicitly for the
+         * next job, retaining the error until the user acts. */
+        px.selected_mask = 0u;
+        px.frame_count = px.raw_count = 0u;
+        ++px.revision;
+        settle();
         break;
     case PX_OP_ACTIVE:
         px.op = PX_OP_ACTIVE;
@@ -881,17 +661,6 @@ static void finish_reply(const FxServiceModule *api,
         break;
     case PX_OP_STOP_SELECT:
         px.stop_select_done = 1u;
-        px.op = PX_OP_STOP_DISPATCH;
-        break;
-    case PX_OP_STOP_DISPATCH:
-        px.op = PX_OP_STOP_HIDE;
-        break;
-    case PX_OP_STOP_HIDE:
-        px.menu_visible = 0u;
-        px.op = PX_OP_STOP_UNREGISTER;
-        break;
-    case PX_OP_STOP_UNREGISTER:
-        px.menu_handle = 0u;
         px.op = PX_OP_STOP_CLOSE_PIXEL;
         break;
     case PX_OP_STOP_CLOSE_PIXEL:
@@ -900,10 +669,6 @@ static void finish_reply(const FxServiceModule *api,
         break;
     case PX_OP_STOP_CLOSE_GATE:
         px.gate_binding = 0u;
-        px.op = PX_OP_STOP_CLOSE_MENU;
-        break;
-    case PX_OP_STOP_CLOSE_MENU:
-        px.menu_binding = 0u;
         px.op = PX_OP_STOPPED;
         break;
     case PX_OP_STOPPED:
@@ -929,7 +694,7 @@ static int stop_step(const FxServiceModule *api)
     for (;;) {
         switch (px.op) {
         case PX_OP_STOP_CANCEL:
-            if (px.run_active && px.gate_on && px.pixel_binding &&
+            if ((px.run_active || px.transfer) && px.gate_on && px.pixel_binding &&
                 px.ready) {
                 if (fx_sdk_z63_pixel_shift_cancel(
                         &px.client, api, px.pixel_binding) == FX_OK)
@@ -962,32 +727,6 @@ static int stop_step(const FxServiceModule *api)
             px.stop_select_done = 1u;
             /* The switch is the user's setting: it stays as it is and is not
              * saved as off. */
-            px.op = PX_OP_STOP_DISPATCH;
-            break;
-        case PX_OP_STOP_DISPATCH:
-            if (px.menu_handle && px.menu_visible && px.menu_value_valid &&
-                px.menu_value != pxm_stock() &&
-                submit_dispatch(api, pxm_stock()))
-                return 0;
-            px.op = PX_OP_STOP_HIDE;
-            break;
-        case PX_OP_STOP_HIDE:
-            if (px.menu_handle && px.menu_visible && px.menu_binding) {
-                if (px_m2_update(&px.client, api, px.menu_binding,
-                                 px.menu_handle, 0u, 0u) == FX_OK)
-                    return 0;
-                px.menu_visible = 0u;
-            }
-            px.op = PX_OP_STOP_UNREGISTER;
-            break;
-        case PX_OP_STOP_UNREGISTER:
-            if (px.menu_handle && px.menu_binding) {
-                if (fx_sdk_z63_menu2_unregister(
-                        &px.client, api, px.menu_binding,
-                        px.menu_handle) == FX_OK)
-                    return 0;
-                px.menu_handle = 0u;
-            }
             px.op = PX_OP_STOP_CLOSE_PIXEL;
             break;
         case PX_OP_STOP_CLOSE_PIXEL:
@@ -1008,16 +747,6 @@ static int stop_step(const FxServiceModule *api)
                     return 0;
                 px.gate_binding = 0u;
             }
-            px.op = PX_OP_STOP_CLOSE_MENU;
-            break;
-        case PX_OP_STOP_CLOSE_MENU:
-            if (px.menu_binding) {
-                if (fx_sdk_platform(&px.client, api, FX_BIND_CLOSE,
-                                    px.menu_binding, 0u, 0u, 0, 0u) ==
-                    FX_OK)
-                    return 0;
-                px.menu_binding = 0u;
-            }
             px.op = PX_OP_STOPPED;
             break;
         case PX_OP_STOPPED:
@@ -1028,6 +757,36 @@ static int stop_step(const FxServiceModule *api)
             break;
         }
     }
+}
+
+static void queue_action(uint32_t value, int confirmed)
+{
+    if (px.stopping || px.stopped || !px.gate_on || !px.scanned) return;
+    if (px.transfer || px.probe.phase || px.run_active) {
+        if (value == PXN_CANCEL && (px.transfer || px.probe.phase)) px.cancelled = 1u;
+        return;
+    }
+    uint32_t action, index;
+    if (px.requested_action) return;
+    px.continue_scan = confirmed && value == PXN_CONTINUE && px.can_continue;
+    if (pxm_decode_action(px.continue_scan ? 4u : value, &action, &index)) {
+        px.action_after = px.client.sequence;
+        px.requested_action = action;
+        px.requested_index = index;
+        px.confirmed = confirmed && action == PXM_ACTION_MERGE;
+    }
+}
+
+static int native_menu(const FxServiceModule *api)
+{
+    uint32_t value = 0u;
+    PxnView view = {px.frames, px.frame_count, px.group_size, px.selected_mask,
+                    px.gate_on && px.scanned && px.status_valid && !px.stopping,
+                    px.busy || px.probe.phase, px.progress_staged, px.last_result,
+                    px.merge_state, px.revision, px.can_continue, !px.io_ready};
+    px.native_pending = (uint32_t)pxn_step(&px.client, api, m2.menu_binding, &view, &value);
+    if (value) queue_action(value, 1);
+    return px.native_pending != 0u;
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
@@ -1044,37 +803,20 @@ int fenestra_module_entry(const FxModuleServices *base)
          (FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING)) !=
         (FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING))
         return (int)FX_CAPABILITY;
-    if (!policy_checked) {
-        if (!policy_self_check())
-            return (int)FX_INTEGRITY;
-        policy_checked = 1u;
-    }
     if (px.owner != api->owner || px.generation != api->generation) {
         memset(&px, 0, sizeof(px));
         px.owner = api->owner;
         px.generation = api->generation;
         px.op = PX_OP_OPEN_GATE;
-        px.menu_value = pxm_stock();
-        px.menu_value_valid = 1u;
         px.group_size = PXS_GROUP_DEFAULT;
         px.requested_index = UINT32_MAX;
     }
     if (api->event == FX_EVENT_STOP) {
-        if (!px.stopped)
-            begin_stop();
-    } else if (api->event == FX_EVENT_ACTION && !px.stopping &&
-               !px.stopped && px.gate_on && px.scanned && !px.run_active && !px.probe.phase) {
-        uint32_t action = PXM_ACTION_NONE;
-        uint32_t index = UINT32_MAX;
-        if (pxm_decode_action(api->event_value, &action, &index)) {
-            px.action_after = px.client.sequence;
-            px.requested_action = action;
-            px.requested_index = index;
-        }
-    }
+        if (!px.stopped && !px.stopping) begin_stop();
+    } else if (api->event == FX_EVENT_ACTION) queue_action(api->event_value, 0);
     if (px.stopped)
         return 0;
-    if (mm2_waiting(&m2, api))
+    if (mm2_waiting(&m2, api) || pxn_waiting(api))
         return 0;
     if (px.client.pending) {
         FxServiceReply reply;
@@ -1083,15 +825,23 @@ int fenestra_module_entry(const FxModuleServices *base)
             return 0;
         if (taken != FX_OK) {
             px.client.pending = 0u;
-            return 0;
-        }
-        finish_reply(api, &reply);
-        return 0;
+            if (px.transfer) abort_run(taken);
+            else fail_to_stock(api);
+        } else finish_reply(api, &reply);
+        /* Continue a fresh request in this invocation for bulk work. The
+         * normal SDK scheduler yields after a bounded request burst. */
+        if (px.client.pending || (px.op != PX_OP_TRANSFER && px.op != PX_OP_ABORT)) return 0;
     }
-    if (px.stopping)
+    if (px.native_pending && native_menu(api)) return 0;
+    if (px.stopping) {
+        /* mm2_waiting already waited for any toggle reply. The stopped
+         * toggle will never consume it, so let the list unregister now. */
+        if (native_menu(api)) return 0;
         return stop_step(api);
-    if (mm2_step(&m2, &px.client, api, &k_m2_spec))
-        return 0;
+    }
+    if (mm2_step(&m2, &px.client, api, &k_m2_spec)) return 0;
+    if (native_menu(api)) return 0;
+    if (px.cancelled) abort_run(FX_INTERRUPTED);
     if (api->time_ms < px.retry_at)
         return 0;
     switch (px.op) {
@@ -1108,12 +858,23 @@ int fenestra_module_entry(const FxModuleServices *base)
                           FX_Z63_PIXEL_SHIFT_VERSION);
         break;
     case PX_OP_SCAN_BEGIN:
-        (void)fx_sdk_z63_pixel_shift_scan_begin(
-            &px.client, api, px.pixel_binding);
+        if (px.continue_scan)
+            (void)fx_sdk_platform(&px.client, api, FX_BIND_CALL, px.pixel_binding,
+                                  FX_Z63_PIXEL_SHIFT_SCAN_CONTINUE, 0, NULL, 0);
+        else (void)fx_sdk_z63_pixel_shift_scan_begin(&px.client, api, px.pixel_binding);
         break;
     case PX_OP_SCAN_NEXT:
         (void)fx_sdk_z63_pixel_shift_scan_next(
             &px.client, api, px.pixel_binding, 16u);
+        break;
+    case PX_OP_TRANSFER: {
+        FxResult rc = pxs_run_send(&px.client, api, px.pixel_binding);
+        if (rc != FX_OK) abort_run(rc);
+        break;
+    }
+    case PX_OP_ABORT:
+        if (fx_sdk_z63_pixel_shift_cancel(&px.client, api, px.pixel_binding) != FX_OK)
+            px.op = PX_OP_CLOSE_PIXEL;
         break;
     case PX_OP_READ:
         if (fx_sdk_z63_pixel_shift_read(&px.client, api, px.pixel_binding,
