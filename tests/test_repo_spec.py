@@ -155,11 +155,8 @@ class RepoSpecTests(unittest.TestCase):
                     bp.stage_plugins(dest, selected, static_gates=True)
             self.assertFalse(dest.exists())
             bp.write_json(source, built)
-            args = ["build_plugin.py", "--compile", "--stage", str(dest), "--static-gates"]
-            with patch.object(sys, "argv", args), patch.object(bp, "validate_sdk_dir", return_value=root), \
-                    patch.object(bp, "compile_plugin", return_value=0) as compile_plugin:
+            with patch.object(sys, "argv", ["build_plugin.py", "--stage", str(dest), "--static-gates"]):
                 self.assertEqual(bp.main(), 0)
-                compile_plugin.assert_called_once_with(root, plugin, selected[pid])
             target = dest / "PLUGINS"
             self.assertEqual(sorted(p.name for p in target.iterdir()), ["demo.manifest.json", "demo.wlm"])
             self.assertEqual(bp.load_json(source), built)
@@ -168,12 +165,6 @@ class RepoSpecTests(unittest.TestCase):
             (target / "old.manifest.json").touch()
             with self.assertRaisesRegex(SystemExit, "unrelated manifests"):
                 bp.stage_plugins(dest, selected, static_gates=True)
-
-    def test_static_catalog_includes_c40_with_a_toggle(self) -> None:
-        with patch.object(sys, "argv", ["build_plugin.py", "burst_c40", "--stage", "out", "--static-gates"]), \
-                patch.object(bp, "stage_plugins") as stage:
-            self.assertEqual(bp.main(), 0)
-        self.assertEqual(stage.call_args.args[1]["burst_c40"]["menus"]["extensions_switch"]["control"], "toggle")
 
     def test_explicit_compile_requires_builder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):

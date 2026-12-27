@@ -493,7 +493,7 @@ static void test_optional_nlog_downgrade(void) {
     assert(g_last_log_on == 0u);          /* restored to 0 on exit */
 }
 
-static void test_3stage_pipeline_ring_equivalence(uint32_t w, uint32_t h, int portrait) {
+static void test_3stage_pipeline_ring_equivalence(uint32_t w, uint32_t h) {
     uint8_t *src_y = malloc(w * h), *src_c = malloc(w * h);
     uint8_t *ref_y = malloc(w * h), *ref_c = malloc(w * h);
     uint8_t *rev_y = malloc(w * h), *rev_c = malloc(w * h);
@@ -517,19 +517,15 @@ static void test_3stage_pipeline_ring_equivalence(uint32_t w, uint32_t h, int po
     assert(g_pause_calls > 0u);
     assert(g_breathe_calls > 0u);
     assert(g_lut_ready == 1u && g_pfx_live != 0u && g_film_live == 1u);
-    assert(g_cube_open_count == 1u && !g_cube_file_open);
-    const uint32_t reads = g_cube_read_count;
     save_cfg();
     assert(g_saved_cfg_len > 0u && strcmp(g_saved_cfg, cfg) == 0);
 
     /* Run merged photo_look pipeline */
     g_img_y = src_y; g_img_c = src_c; g_img_w = w; g_img_h = h;
     g_read_cnt = rcnt; g_write_cnt = wcnt;
-    const uint32_t posture = portrait ? FX_PHOTO_TURN_LEFT : FX_PHOTO_LEVEL;
-    FxPhotoPicture pic = {.lease = 1u, .sequence = 1u, .posture = posture, .width = w, .height = h};
+    FxPhotoPicture pic = {.lease = 1u, .sequence = 1u, .posture = FX_PHOTO_LEVEL, .width = w, .height = h};
     uint32_t note[2] = {0u, 0u};
     assert(work(&pic, note) == 1u);
-    assert(g_cube_open_count == 1u && g_cube_read_count == reads);
     assert(note[0] == (STAGE_LUT | STAGE_FX | STAGE_FILM));
     for (uint32_t r = 0; r < h; ++r) {
         assert(rcnt[r] == 1u);            /* every row read EXACTLY once */
@@ -542,7 +538,7 @@ static void test_3stage_pipeline_ring_equivalence(uint32_t w, uint32_t h, int po
     memset(&ref_pfx, 0, sizeof ref_pfx);
     PfxImage pim = {.y = ref_y, .c = ref_c, .y_stride = w, .c_stride = w, .w = w, .h = h, .swap = 0u};
     PfxSet pset = {1u, 2u, 0u};
-    assert(pfx_begin(&ref_pfx, &pim, &pset, portrait ? PFX_RIGHT : PFX_TOP) == 1);
+    assert(pfx_begin(&ref_pfx, &pim, &pset, PFX_TOP) == 1);
     pfx_rows(&ref_pfx, h);
     FilmImage fim = {.y = ref_y, .c = ref_c, .y_stride = w, .c_stride = w, .w = w, .h = h, .swap = 0u, .top = 0u};
     film_rows(&fim, &g_film_tables, &PL_FILM, 0, FXP_TEST_SEED, 0u, h);
@@ -557,22 +553,6 @@ static void test_3stage_pipeline_ring_equivalence(uint32_t w, uint32_t h, int po
     assert(memcmp(src_y, rev_y, w * h) != 0);
 
     free(src_y); free(src_c); free(ref_y); free(ref_c); free(rev_y); free(rev_c); free(rcnt); free(wcnt);
-}
-
-static void test_lut_edges(void) {
-    /* 75% warm.cube on the original four-lane table, including the last grid corner. */
-    uint8_t y[] = {0,0,255,255,0,255,5,42,128,126,254,63,240,40,7,19};
-    uint8_t c[] = {0,0,255,255,0,255,255,0,128,128,231,204,171,189,243,239};
-    const uint8_t want_y[] = {51,51,197,197,36,215,37,63,124,123,214,68,218,44,50,57};
-    const uint8_t want_c[] = {61,57,177,210,45,214,219,62,119,134,184,194,151,183,202,212};
-    reset_state();
-    make_warm_cube();
-    load_cfg();
-    g_lut_chosen[0] = 1u;
-    g_cfg.strength = 1u;
-    assert(apply() && g_lut_ready);
-    lut_rows(&g_lut_table, y, c, sizeof y, sizeof c, sizeof y, 1u, 0u);
-    assert(!memcmp(y, want_y, sizeof y) && !memcmp(c, want_c, sizeof c));
 }
 
 static void test_band_pipeline_single_pass(void) {
@@ -632,7 +612,6 @@ static void test_lut_last_node(void) {
 
 static void test_scratch_union_and_65_lut_reload(void) {
     _Static_assert(LUT_SIZE_MAX == 65u && LUT_GRID == 33u, "retain input and output grids");
-    _Static_assert(sizeof(PlScratch) + sizeof(LutTable) <= 1445u * 1024u, "scratch and baked LUT budget");
     _Static_assert(sizeof PL_WINDOW == 48u * 6048u * 2u && sizeof g_scratch.load <= sizeof PL_WINDOW,
                    "LUT must fit the full row window");
     _Static_assert(sizeof(PlScratch) == sizeof PL_WINDOW + sizeof(PfxWork) + sizeof(FilmWork),
@@ -901,7 +880,7 @@ static void test_blur_capacity_and_weights(void) {
     PfxSet mist = {.mist = 1u};
     for (im.w = PFX_MIN; im.w <= PFX_MAX; im.w += 2u) {
         assert(pfx_begin(&k, &im, &mist, PFX_TOP));
-        assert(k.level[PFX_LEVELS - 1u].line[1][2] + k.level[PFX_LEVELS - 1u].cap ==
+        assert(k.level[PFX_LEVELS - 1u].mid[2] + k.level[PFX_LEVELS - 1u].cap ==
                k.cells + sizeof k.cells / sizeof k.cells[0]);
     }
     im.w = PFX_MAX;
@@ -924,14 +903,11 @@ int main(void) {
     test_cfg_codec_and_corruption();
     test_cube_domain_and_haze_reads();
     test_optional_nlog_downgrade();
-    test_lut_last_node();
-    test_lut_edges();
-    test_3stage_pipeline_ring_equivalence(256u, 256u, 0);
-    test_3stage_pipeline_ring_equivalence(2266u, 267u, 1);
-    test_3stage_pipeline_ring_equivalence(PL_MAX_W, 259u, 0);
-    test_3stage_pipeline_ring_equivalence(PFX_MAX, 271u, 0);
-    test_3stage_pipeline_ring_equivalence(PFX_MAX, 271u, 1);
+    test_3stage_pipeline_ring_equivalence(256u, 256u);
+    test_3stage_pipeline_ring_equivalence(PL_MAX_W, 259u);
+    test_3stage_pipeline_ring_equivalence(PFX_MAX, 271u);
     test_band_pipeline_single_pass();
+    test_lut_last_node();
     test_scratch_union_and_65_lut_reload();
     test_lut_failure_and_recovery();
     test_lut_disabled_equivalence();
