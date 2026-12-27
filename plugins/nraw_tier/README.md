@@ -10,9 +10,9 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
 
 - 机型 / 固件：Nikon Z6III C2.01
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
-- 依赖服务：`service:camera.video.codec_nraw` v2、`service:z63.menu`
+- 依赖服务：`service:camera.video.codec_nraw` v2、`service:z63.menu`、`service:camera.card.config` v1
 - 冲突插件：无
-- 闪存 / NVM：不写入。当前模块仅使用会话档位，不读写配置文件。
+- 闪存 / NVM：不写入。Port 在 APP_READY 后读写本插件的卡内配置。
 
 ## 功能与使用
 
@@ -38,6 +38,8 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
 ## 更新日志
 
 ### 未发布
+
+- [fixed] 保存已确认的 Fine / Basic 档位。重启后等待编码器可写再恢复预算，选回原厂画质或关闭扩展开关会清除已存档位。
 
 - [fixed] `2:0x0119` 子页中文选项改为 `高品质 → 精细 → 标准 → 基本`（英文界面保持 `High → Fine → Normal → Basic`），父页 `2:0x010a` 行 `0x31b5` 右侧徽章保持 ASCII 短标 `Fine` / `Basic`。
 - [fixed] `2:0x0119` 档位顺序调整为 `High → Fine → Normal → Basic`，继承原厂单选样式、黄框选中态与点击即返回行为（移除 `[已选]` 文字后缀），并在 `2:0x010a` 行 `0x31b5` 右侧联动实时显示 `Fine` / `Basic`（选回原厂恢复 `HIGH` / `NORM`）。

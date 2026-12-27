@@ -20,7 +20,8 @@
   "feature_id": "org.m6ga.nraw_tier",
   "requires": [
     "service:camera.video.codec_nraw",
-    "service:z63.menu"
+    "service:z63.menu",
+    "service:camera.card.config"
   ],
   "provides": [],
   "conflicts": [],
