@@ -91,14 +91,16 @@ MODULE_TEST_C = r"""
 #include <string.h>
 
 /* Replay the Port's v2 choice event (action 1), without a fixed feature code. */
-static void exercise(int stop, int invalid_status) {
+static void exercise(int stop, int invalid_status, int catalog) {
     FxServiceExchange x = {0};
     FxServiceModule api = {.service_abi=FX_SERVICE_ABI, .exchange=&x, .owner=1u,
                            .generation=1u, .event=FX_EVENT_TICK};
     api.base.abi = FX_ABI; api.base.bytes = sizeof api;
     desq = (DesqRuntime){0};
-    int selected = 0, applied = 0, closed = 0;
-    for (unsigned i=0; i<60; ++i) {
+    int selected = 0, applied = 0, closed = 0, registered = 0;
+    unsigned gate = catalog, toggled = 0;
+    const unsigned code = catalog ? 23u : 51u;
+    for (unsigned i=0; i<100; ++i) {
         api.time_ms += 100u;
         assert(fenestra_module_entry(&api.base) == 0);
         FxServiceRequest *q = &x.request;
@@ -113,12 +115,43 @@ static void exercise(int stop, int invalid_status) {
         } else if (q->arg[0] == FX_BIND_CLOSE) {
             assert(q->arg[1] == 3 && applied); closed++; break;
         } else if (q->arg[1] == 2) {
-            if (q->arg[2] == FX_Z63_GATE_LOOKUP) r->result = FX_EMPTY;
-            else { assert(q->arg[2] == FX_Z63_GATE_GET); r->value[1] = !applied || stop || invalid_status; }
+            if (q->arg[2] == FX_Z63_GATE_LOOKUP) {
+                if (!strcmp((char *)q->data,"desqueeze")) {
+                    if (catalog) r->value[0] = code;
+                    else r->result = FX_EMPTY;
+                } else {
+                    assert(!catalog && registered == 2 && !strcmp((char *)q->data,"desq.gate"));
+                    r->value[0] = code;
+                }
+            } else {
+                FxZ63GateRequest g; memcpy(&g,q->data,sizeof g);
+                assert(g.id_code == code);
+                if (q->arg[2] == FX_Z63_GATE_SET) {
+                    assert(toggled && !gate && g.value == 1u); gate = 1;
+                } else {
+                    assert(q->arg[2] == FX_Z63_GATE_GET);
+                    r->value[1] = !applied || stop || invalid_status;
+                    r->value[0] = gate && r->value[1];
+                }
+            }
         } else if (q->arg[1] == 1) {
-            if (q->arg[2] == 512u + FX_Z63_MENU2_REGISTER) r->value[0] = 11;
+            if (q->arg[2] == 512u + FX_Z63_MENU2_REGISTER) {
+                FxZ63Menu2Row row; memcpy(&row,q->data,sizeof row);
+                if (!registered) {
+                    assert(row.place == FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST);
+                    assert(row.visible == gate && row.enabled == gate && !row.value);
+                } else {
+                    assert(row.place == FX_Z63_MENU_PLACE_CAT_VIDEO && row.control == FX_Z63_MENU2_CONTROL_TOGGLE);
+                    assert(row.visible && row.enabled && row.value == gate);
+                }
+                r->value[0] = 11 + registered++;
+            }
             if (q->arg[2] == 512u + FX_Z63_MENU2_EVENT) {
-                if (!selected) {
+                uint32_t h; memcpy(&h,q->data,sizeof h);
+                if (h == 12 && !gate && !toggled) {
+                    FxZ63Menu2Event ev = {12u, 1u, 1u, 0u};
+                    r->bytes = sizeof ev; memcpy(r->data, &ev, sizeof ev); toggled = 1;
+                } else if (h == 11 && gate && !selected) {
                     FxZ63Menu2Event ev = {11u, 1u, 2u, 0u};
                     r->bytes = sizeof ev; memcpy(r->data, &ev, sizeof ev); selected = 1;
                 } else r->result = FX_EMPTY;
@@ -138,7 +171,7 @@ static void exercise(int stop, int invalid_status) {
     }
     assert(selected && applied == 1 && closed == 1);
 }
-int main(void) { exercise(0,0); exercise(1,0); exercise(0,1); return 0; }
+int main(void) { exercise(0,0,0); exercise(1,0,0); exercise(0,1,0); exercise(0,0,1); return 0; }
 """
 
 

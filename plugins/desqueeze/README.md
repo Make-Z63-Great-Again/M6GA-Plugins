@@ -15,7 +15,7 @@ Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:z63.menu` v1/v2、`service:z63.gate` v1、`service:camera.video.desqueeze` v1
 - 冲突插件：无
-- 倍率仅在当前会话生效，不写卡或闪存。按名称查询独立开关，Port 明确返回无此目录项时读取总开关，仍须手动选择倍率。
+- 倍率仅在当前会话生效，不写卡或闪存。若 Port 没有固定的独立开关，使用注册后分配给 `desq.gate` 的会话开关，默认关闭。总开关开启不会自动启用反挤压。
 
 ## 功能与使用
 
@@ -23,6 +23,7 @@ Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/desq.wlm`。独立构建仍生成 `desqueeze.wlm`。
 - 默认状态：关闭（`switch.default=false`，`always_keep=true`）。
+- 开关位置：设定 › 扩展功能 › 视频 › 变形反挤压。先开启，再到监看页选择倍率。
 - 菜单位置：原厂监看菜单 `0x193`（`FX_Z63_MENU_PLACE_NATIVE_MONITOR_ASSIST`）› **变形反挤压**（`native_monitor_assist`，`order: 30`）。
 - 核心策略（`include/desqueeze_policy.h` + `src/desqueeze_policy.c`）：
   - 支持倍率：关闭、`1.25x`、`1.30x`、`1.33x`、`1.50x`、`1.60x`、`1.80x`、`2.00x`（菜单当前暴露 关 / `1.33x` / `1.5x` / `2.0x` 四档选项）。
@@ -35,12 +36,14 @@ Nikon Z6III C2.01 后屏变形镜头反挤压监看的 portable WLM 插件，默
 - 清单校验：`python -B scripts/build_plugin.py desqueeze`（通过）
 - 编译产物：`python -B scripts/build_plugin.py desqueeze --compile`（通过，portable EL0，`required=0x310000`）
 - 宿主机测试：`python -B -m unittest discover -s plugins/desqueeze/tests -v`（设置 `FENESTRA_SDK_DIR` 后含菜单、倍率下发与关闭回滚模拟）。
-- 真机验证：未验证，待确认监看倍率和关闭恢复。
+- AArch64 模拟：配套 Port 下验证原厂监看页滚动选中、首尾切换、相邻行变化后重入、选择倍率和关闭恢复。模拟了绘制和底层服务环境。
+- 真机验证：未验证，待确认页眉、重启、监看倍率和关闭恢复。
 
 ## 更新日志
 
 ### 未发布
 
+- [fixed] 无固定开关时，使用本插件的会话开关。需配套包含监看页分组修复的 Port，单独更新插件无法修复光标移入时的页眉异常。
 - [compat] 配套 Port 仅对已确认的实时后屏窗口应用倍率。回放输出目标尚未核实，保留原厂尺寸，不使用实时监看状态推断回放目标。待真机复验后屏、取景器和外接输出。
 - 修复选择倍率后只更新菜单、未发送裁剪行的问题。校验返回状态和行值，失败、停用或停止时释放监看服务。
 

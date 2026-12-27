@@ -2,8 +2,7 @@
 #include "fenestra_z63_sdk.h"
 #include "desqueeze_policy.h"
 
-/* Port versions without a catalog entry still report the master in GET.value[1]. */
-#define FX_Z63_DESQUEEZE_ID 23u
+#define DESQ_GATE_ROW "desq.gate"
 
 enum {
     DS_OP_OPEN_MENU = 1, DS_OP_OPEN_GATE, DS_OP_GATE_LOOKUP, DS_OP_GATE_GET,
@@ -16,7 +15,7 @@ enum {
 typedef struct {
     FxSdkClient client;
     uint32_t owner, generation, op, stopping;
-    uint32_t gate_code, gate_on, requested_ratio, published_ratio;
+    uint32_t gate_code, session_gate, gate_on, requested_ratio, published_ratio;
     uint32_t gate_set_pending, gate_set_target, gate_persist_pending;
     uint32_t dispatch_ratio, dispatch_rows;
     uint32_t m2_handle, m2_shown_valid, m2_shown_idx, shown_enabled;
@@ -98,7 +97,7 @@ static int queue_ui_ext(const FxServiceModule *api) {
     FxZ63Menu2Row row = {0};
     row.size = (uint32_t)sizeof(row);
     row.version = FX_Z63_MENU2_VERSION;
-    copy_text(row.id, (uint32_t)sizeof(row.id), "desq.gate");
+    copy_text(row.id, (uint32_t)sizeof(row.id), DESQ_GATE_ROW);
     row.place = FX_Z63_MENU_PLACE_CAT_VIDEO;
     row.control = FX_Z63_MENU2_CONTROL_TOGGLE;
     row.order = 10;
@@ -229,10 +228,10 @@ static int submit_active(const FxServiceModule *api) {
     }
     if (!desq.m2_handle) return queue_ui_page(api);
     if (!desq.ext_handle && !desq.ext_failed) return queue_ui_ext(api);
+    if (!desq.gate_code) return 0;
     if (desq.gate_set_pending) {
         if (fx_sdk_z63_gate_set(&desq.client, api, desq.gate_binding,
-                                desq.gate_code ? desq.gate_code : FX_Z63_DESQUEEZE_ID,
-                                desq.gate_set_target) == FX_OK)
+                                desq.gate_code, desq.gate_set_target) == FX_OK)
             desq.op = DS_OP_GATE_SET;
         return 0;
     }
@@ -277,6 +276,12 @@ static int submit_active(const FxServiceModule *api) {
 static void finish_reply(const FxServiceReply *reply) {
     const FxResult result = (FxResult)reply->result;
     const uint64_t value = reply->value[0];
+    if (result == FX_STALE && desq.session_gate &&
+        (desq.op == DS_OP_M2_EXT_UPDATE || desq.op == DS_OP_M2_EXT_POLL)) {
+        desq.ext_handle = desq.gate_code = desq.gate_on = 0u;
+        desq.op = DS_OP_ACTIVE;
+        return;
+    }
     switch (desq.op) {
     case DS_OP_OPEN_MENU:
         if (result == FX_OK && value) {
@@ -291,12 +296,15 @@ static void finish_reply(const FxServiceReply *reply) {
         }
         return;
     case DS_OP_GATE_LOOKUP:
-        if (result == FX_OK && value && value <= UINT32_MAX) desq.gate_code = (uint32_t)value;
-        else if (result != FX_EMPTY) return;
+        /* Without a catalog entry the Port assigns a session gate at row registration. */
+        if (result == FX_EMPTY && !desq.ext_handle) break;
+        if (result != FX_OK || !value || value > UINT32_MAX) return;
+        desq.gate_code = (uint32_t)value;
+        desq.session_gate = desq.ext_handle != 0u;
         desq.op = DS_OP_GATE_GET;
         return;
     case DS_OP_GATE_GET:
-        desq.gate_on = result == FX_OK && reply->value[desq.gate_code ? 0 : 1] == 1u;
+        desq.gate_on = result == FX_OK && reply->value[0] == 1u;
         break;
     case DS_OP_M2_REG:
         if (result == FX_OK && value && value <= UINT32_MAX) desq.m2_handle = (uint32_t)value;
@@ -306,6 +314,10 @@ static void finish_reply(const FxServiceReply *reply) {
         if (result == FX_OK && value && value <= UINT32_MAX) desq.ext_handle = (uint32_t)value;
         else if (result != FX_BUSY) desq.ext_failed = 1u;
         desq.ext_shown_valid = 0u;
+        if (desq.ext_handle && !desq.gate_code) {
+            desq.op = DS_OP_GATE_LOOKUP;
+            return;
+        }
         break;
     case DS_OP_M2_UPDATE:
         desq.m2_shown_valid = result == FX_OK;
@@ -342,7 +354,7 @@ static void finish_reply(const FxServiceReply *reply) {
         if (result == FX_OK) {
             desq.gate_on = desq.gate_set_target;
             if (!desq.gate_on) desq.requested_ratio = FX_Z63_DESQ_OFF;
-            desq.gate_persist_pending = 1u;
+            desq.gate_persist_pending = !desq.session_gate;
         }
         break;
     case DS_OP_GATE_PERSIST:
@@ -425,11 +437,11 @@ int fenestra_module_entry(const FxModuleServices *base) {
         (void)fx_sdk_open(&desq.client, api, FX_Z63_GATE_BINDING, FX_Z63_GATE_VERSION);
         break;
     case DS_OP_GATE_LOOKUP:
-        (void)fx_sdk_z63_gate_lookup(&desq.client, api, desq.gate_binding, "desqueeze");
+        (void)fx_sdk_z63_gate_lookup(&desq.client, api, desq.gate_binding,
+                                     desq.ext_handle ? DESQ_GATE_ROW : "desqueeze");
         break;
     case DS_OP_GATE_GET:
-        (void)fx_sdk_z63_gate_get(&desq.client, api, desq.gate_binding,
-                                  desq.gate_code ? desq.gate_code : FX_Z63_DESQUEEZE_ID);
+        (void)fx_sdk_z63_gate_get(&desq.client, api, desq.gate_binding, desq.gate_code);
         break;
     case DS_OP_ACTIVE:
         return submit_active(api);
