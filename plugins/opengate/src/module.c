@@ -23,8 +23,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 60,
     .title_zh = u"Open Gate 3:2",
     .title_en = u"Open Gate 3:2",
-    .help_zh = u"开关完整 3:2 面积录像功能。",
-    .help_en = u"Toggle 3:2 open gate video.",
+    .help_zh = u"选 N-RAW 的 Fine 或 Basic，再选 3:2。",
+    .help_en = u"N-RAW Fine/Basic, then 3:2.",
 };
 
 #include <stdint.h>

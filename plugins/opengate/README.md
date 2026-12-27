@@ -1,6 +1,6 @@
-# N-RAW/H.265 开放式画幅（opengate）
+# N-RAW 开放式画幅（opengate）
 
-Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策略与运行时发布器 portable WLM 插件，默认关闭。
+Nikon Z6III C2.01 的 N-RAW 3:2 画幅插件，默认关闭。开启后仍需选择视频品质和画面尺寸。
 
 ## 维护者
 
@@ -9,7 +9,7 @@ Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 底座需包含 C2.01 的 `nraw_opengate` 设置门、完整的 108 处 OG 路由和原厂画面尺寸页修复（Core ABI 3）。最初的 Alpha 4 包不具备这些条件，仅替换此插件无法生效。
 - 依赖服务：`service:z63.opengate` v2、`service:z63.menu` v1/v2、`service:z63.gate` v1
 - 冲突插件：无（独占 `z63.opengate` 策略绑定）
 - 闪存 / NVM：不写入；不含固件地址、指针、卡 I/O 或原生几何/AF/HDR 表。
@@ -20,7 +20,9 @@ Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策�
 - 默认状态：关闭（`switch.default=false`）。
 - 菜单位置：
   - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › Open Gate 3:2`（`cat_video`，`opengate.gate`，ON/OFF 总开关）。
-  - 原厂菜单选择内容：通过 `z63.menu` v3 `IMENU_BIND` + `PAGE_HOOK(ENTER/EXIT)` 接入 **`视频拍摄菜单 › 画面尺寸/帧频 (0x118)`** 及 **`视频 i 菜单` 画面尺寸条**（与 Port `imenu_strip.c` 对齐），不再在 `0x116` 视频文件类型页另起独立开关行；`0x118` 孪生行徽章待行 ID 核实后补充。
+  - 选择 N-RAW，启用 N-RAW 档位并在「视频品质（N-RAW）」选 Fine 或 Basic。Port 收到有效压缩预算后才提供 3:2，原厂 High / Normal 会清除预算。
+  - 在「视频拍摄菜单 › 画面尺寸/帧频」或视频 i 菜单画面尺寸条选 `[FX 3:2]`。可选 6K（6048×4032）或 4K（4032×2688），均限 30/25/24p。选普通画幅退出 3:2。
+  - 50/60p、H.265 和 ProRes 422 保留原厂行为。ProRes RAW 仅有候选策略（6K 25/24p、4K 30/25/24p），没有已验证的原厂选择路径，不能套用 N-RAW 行。
 - 模块结构：
   - `include/opengate_policy.h` + `src/opengate_policy.c`：纯策略状态机（plan 选择、几何表同步与回退、N-RAW 头与 dims/sensor 规则、分类器、帧适配与 AF 映射）。
   - `include/opengate_config.h` + `src/opengate_config.c`：紧凑策略表，与 `fenestra_opengate_service.h` 中 `FxZ63OpenGatePolicy` 尺寸严格一致。
@@ -38,6 +40,7 @@ Nikon Z6III C2.01 N-RAW 4K/6K、ProRes 与 H.265 3:2 Open Gate 格式/档位策�
 
 ### 未发布
 
+- [fixed] 修正开关说明和支持范围，补测六个 N-RAW 画面尺寸与普通画幅的配对。配套 Port 负责原厂选项、录制几何和预算撤销后的回滚，尚未真机验收。
 - [fixed] 发布前检查状态应答，确认策略版本递增后才接受。忙或版本过期时保留绑定并延迟重试。
 - [compat] 仅发布 N-RAW 和 ProRes RAW 的候选帧率。6K ProRes RAW 限 25/24p，N-RAW 还需有效的压缩预算。H.265 和 ProRes 422 保持禁用，未完成真机录像验收。
 
