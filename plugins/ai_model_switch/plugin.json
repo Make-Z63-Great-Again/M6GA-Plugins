@@ -60,29 +60,20 @@
     },
     "native_menus": [
       {
-        "place": "native_page:2:0x0092",
+        "place": "native_af_row",
         "path_zh": "照片拍摄菜单 › AF 主体侦测选项 › AI 识别模型",
         "path_en": "Photo Shooting Menu > AF Subject Detection > AI AF Model",
-        "i_menu_path_zh": null,
-        "i_menu_path_en": null,
-        "control": "choice",
-        "note_zh": "通过 z63.menu v3 INSERT_ROW + PAGE_HOOK 挂载至 0x0092/0x016A/0x0266，配合 Port ai_model_bridge.c"
+        "i_menu_path_zh": "照片 i 菜单 › AF 主体侦测选项 › AI 识别模型",
+        "i_menu_path_en": "Photo i menu > AF Subject Detection > AI AF Model",
+        "control": "list"
       },
       {
-        "place": "native_page:2:0x016A",
+        "place": "native_af_row",
         "path_zh": "视频拍摄菜单 › AF 主体侦测选项 › AI 识别模型",
         "path_en": "Video Recording Menu > AF Subject Detection > AI AF Model",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
-      },
-      {
-        "place": "native_page:2:0x0266",
-        "path_zh": "自定义设定菜单 › 调用拍摄功能 › 主体侦测 › AI 识别模型",
-        "path_en": "Custom Settings > Recall shooting functions > Subject detection > AI AF model",
-        "i_menu_path_zh": null,
-        "i_menu_path_en": null,
-        "control": "choice"
+        "control": "list"
       }
     ]
   }

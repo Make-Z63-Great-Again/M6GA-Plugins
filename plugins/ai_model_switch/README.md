@@ -12,34 +12,29 @@ Nikon Z6III（C2.01）IPU 主体识别模型切换插件，默认关闭。插件
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:camera.ai.model` v1、`service:camera.plugin.callback` v1
 - 冲突插件：无
-- 闪存 / NVM：不写入；模型权重不入仓，支持放置于 `A:\FENESTRA\MODELS\` 或 `B:\FENESTRA\MODELS\`（默认优先 `A:`，遇 `FX_IO` 自动回退尝试 `B:` 与兼容文件名；若底层 Port 的 `camera.ai.model` 服务限制单盘符，需同步在 Port 侧放开 `B:\`）
+- 只使用 Port 受控读卡与 IPU 内存服务。权重和生成表仅限本地使用，不随插件源码发布。没有机身闪存或 NVM 写入。
 
 ## 功能与使用
 
-- 菜单位置（`z63.menu` v3）：
-  - `设定 › 扩展功能 › 对焦与模型 › AI 模型切换`：仅 ON/OFF 总开关（`ai_model.gate`）
-  - `照片拍摄菜单 › AF 主体侦测选项 (2:0x0092) › AI 识别模型`：`INSERT_ROW` + `PAGE_HOOK`（配合 Port `ai_model_bridge.c`）
-  - `视频拍摄菜单 › AF 主体侦测选项 (2:0x016A) › AI 识别模型`：`INSERT_ROW`
-  - `自定义设定菜单 › 调用拍摄功能 › 主体侦测 (2:0x0266) › AI 识别模型`：`INSERT_ROW`
-- `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/aimodels.wlm`。独立构建仍生成 `ai_model_switch.wlm`。
-- 功能说明：
-  - 支持人物 / 动物 / 鸟类 / 车辆 / 飞机（槽位 `754`）的版本切换与恢复原厂（鸟类支持 `V2` / `V3` / `V3_CAL` / `V4` 循环）。
-  - 盘符前缀通过 `ai_build_apply_on_drive()` / `ai_model_path_ok()` 统一处理，支持 `A:\` 与 `B:\`（大小写不敏感并归一化为大写），拒绝其他盘符及 `..` 路径逃逸。
-  - 状态文案针对 `754` 飞机槽位显示 `飞机(754) / 原厂`、`飞机(754) / 优化` 及 `飞机(754)模型不可用，保留原厂`。
-  - 真实规格表 `ai_models_layout.h` 由 `host/z63_ai_layout.py` 在本地构建时生成，不提交到本仓库；未提供时自动按 fail-closed 占位编译，拒绝执行任何 `apply`，并在界面显示中文提示 `未内置布局表，无法切换模型`。
-- 回滚：收到 `FX_Z63_CB_AI_ROLLBACK` 或切回原厂时调用 `restore_all`。
+在 `设定 › 扩展功能 › 对焦与模型` 打开 `AI 对焦模型`。总开关默认关闭。相机原有的主体列表选择侦测对象，机身没有选择模型版本的控件，因此模型选择使用同一列表内的 `AI 识别模型` 行。照片拍摄菜单和照片 i 菜单进入 AF 主体侦测选项，视频拍摄菜单进入 AF 主体侦测选项中的主体侦测。三处共用 `FX_Z63_MENU_PLACE_NATIVE_AF_ROW`，原有主体选择和返回操作保留。实际机身交互待验收。
+
+- 选择与拍摄主体对应的一项，例如 `鸟类 V10`。模型行不改机身的侦测对象。每次先恢复原厂，再尝试应用一个模型。星号标记最近一次确认的选择。选 `原厂模型`、关闭总开关或收到回滚请求时，调用 `restore_all`。恢复失败时停止切换。
+- 把和本次构建配套的文件放在同一张卡的 `FENESTRA/MODELS/` 下。优先读 A 盘，遇到 I/O 错误再尝试 B 盘。新版五文件布局仅使用原名。旧版布局还允许与校验值匹配的兼容文件名。
+- 新版五文件为 `PCNNP700.BIN`、`PCNNP740.BIN`、`BIRDFIND.BIN`、`PCNNP750.BIN` 和 `PCNNP754.BIN`。鸟类检测使用既有 V3 传输字段和本次生成的校验值。当前只接入检测阶段，不加载 `BIRDEXAM.BIN`，也不改变镜头控制或合焦判定。
+- 旧八文件布局仍支持鸟类 V2、V3、V3_CAL 和 V4。两套鸟类文件请分目录构建。缺少本地布局表的构建不显示模型选择行，并拒绝加载。独立编译产物名为 `ai_model_switch.wlm`，打包短名为 `aimodels.wlm`。使用静态目录包时须重新打包 `BOOTPKG.BIN`。
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/ai_model_switch/tests -v`（覆盖清单/README/无越界校验、合成布局表下 `ai_models_policy.c` 映射/循环/`A:` 与 `B:` 动态盘符与非法盘符或 `..` 拦截/`754` 飞机槽位提示、缺失布局表 fail-closed 与中文提示测试）
-- 构建校验：`python -B scripts/build_plugin.py ai_model_switch --compile`（通过，portable EL0，`required=0x310000`；未附带本地 `ai_models_layout.h`，按 fail-closed 占位编译）
-- 待扩展 Port / 真机验证：Nikon Z6III C2.01 上配合提供 `camera.ai.model` 的 Port 与本地生成的 `ai_models_layout.h` 验证模型检测、切换与回滚。
+- 宿主机运行 `python -B -m unittest discover -s plugins/ai_model_switch/tests -v`。设置 `FENESTRA_SDK_DIR` 后可同时验证原生列表事件、错句柄、越界、双盘回退、原厂恢复和无表拒绝。
+- 本地生成五文件布局后已通过独立编译和 QEMU 冷启动，确认仅启用本插件时开关和原生列表均已注册。五份文件经 Port 宿主机模拟内存加载、读回并恢复原厂。真机仍需验证原生交互、识别率、合焦及休眠唤醒。
 
 ## 更新日志
 
 ### 未发布
 
-- [compat] 设置 `FENESTRA_SDK_DIR`、`FENESTRA_Z63_ORIGINAL` 和 `FENESTRA_AI_MODELS_DIR` 后运行 `make -C plugins/ai_model_switch build`。配套 Port 的 `host/z63_ai_layout.py` 校验目标原件、5 个槽位和 8 个本地模型，生成表仅保留在构建目录。无表构建仍拒绝切换。
+- [added] 支持五文件布局。照片、视频和照片 i 菜单共享已校验模型列表。
+- [fixed] 按文件表映射主体和模型版本，修正原生列表使用档位序号导致的错误选择。
+- [compat] 设置 `FENESTRA_SDK_DIR`、`FENESTRA_Z63_ORIGINAL` 和 `FENESTRA_AI_MODELS_DIR` 后运行 `make -C plugins/ai_model_switch build`。配套 Port 的 `host/z63_ai_layout.py` 校验目标原件、5 个槽位和 5 或 8 个本地模型，生成表仅保留在构建目录。无表构建仍拒绝切换。
 - [fixed] 只接受 A、B 盘模型目录内的单个模型文件。新版 Port 在 APP_READY 后按请求盘符只读打开，校验第二次读取的数据，失败回退仍需真机验证。
 
 ### v0.1.1 (2026-12-26)
