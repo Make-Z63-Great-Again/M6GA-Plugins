@@ -22,9 +22,12 @@ enum {
     PORT_FONT_FILE_OPEN = 8u,
     PORT_FONT_FILE_SIZE = 9u,
     PORT_FONT_FILE_READ = 10u,
-    PORT_FONT_FILE_CLOSE = 11u
+    PORT_FONT_FILE_CLOSE = 11u,
+    PORT_FONT_MATCH = 12u
 };
 
+/* Optional read-only comparison. Reply bit i matches retained handle i + 1. */
+typedef struct { uint32_t file_size, offset; } PortFontMatch;
 typedef struct { uint32_t handle, reserved; } PortFontHandle;
 typedef struct { uint32_t bytes, reserved; } PortFontAlloc;
 typedef struct { uint32_t handle, offset, size, reserved; } PortFontChunk;

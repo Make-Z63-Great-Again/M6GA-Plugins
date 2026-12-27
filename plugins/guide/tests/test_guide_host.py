@@ -41,6 +41,21 @@ int main(void) {
     motion_event(&m, &ev);
     assert(m.reports == 1u);
 
+    /* A menu or standby blank after the last shot is not a long exposure. */
+    ev.kind = SG_EV_BLANK;
+    ev.ticks = 3200u;
+    motion_event(&m, &ev);
+    assert(!motion_long(&m));
+    ev.kind = SG_EV_EXPOSURE;
+    motion_event(&m, &ev);
+    ev.kind = SG_EV_BLANK;
+    ev.flags = SG_F_KEPT;
+    motion_event(&m, &ev);
+    assert(motion_long(&m));
+    ev.kind = SG_EV_SHOW;
+    motion_event(&m, &ev);
+    assert(!motion_long(&m));
+
     SgOverlay ov;
     memset(&ov, 0, sizeof(ov));
     assert(guide_overlay(&ov, 1024u, 682u, 0, 0, 1));

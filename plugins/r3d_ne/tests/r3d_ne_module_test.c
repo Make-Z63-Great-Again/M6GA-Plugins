@@ -19,7 +19,7 @@ static FakeMenu menu;
 static r3d_ne_status_t camera = {1u, 1u, 0u, 3u, 0u, 0u};
 static uint8_t card[FX_Z63_CARD_CONFIG_RECORD_BYTES];
 static uint32_t app_ready, card_busy, saves, early_calls, sets;
-static uint32_t recording;
+static uint32_t recording, reject_set, checked;
 static unsigned checks, failures;
 
 #define CHECK(expr)                                                       \
@@ -93,13 +93,20 @@ static void answer(void) {
         a.result = (uint32_t)FX_OK;
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FAKE_MENU_BINDING) {
         fake_menu_call(&menu, q, &a);
+        if (q->arg[2] == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE) && a.result == FX_OK) {
+            FxZ63Menu3SetValue sv;
+            memcpy(&sv, q->data, sizeof(sv));
+            checked = (uint32_t)sv.value;
+        }
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == CONFIG_BINDING) {
         config_call(q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FILES_BINDING) {
         files_call(q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == R3D_BINDING) {
         a.result = (uint32_t)FX_OK;
-        if (recording && q->arg[2] == R3D_NE_SERVICE_CLEAR) {
+        if (reject_set && q->arg[2] == R3D_NE_SERVICE_SET) {
+            a.result = (uint32_t)FX_IO;
+        } else if (recording && q->arg[2] == R3D_NE_SERVICE_CLEAR) {
             a.result = (uint32_t)FX_BUSY;
         } else if (q->arg[2] != R3D_NE_SERVICE_STATUS) {
             camera.enabled = q->arg[2] == R3D_NE_SERVICE_SET ? 1u : 0u;
@@ -127,6 +134,7 @@ static int saved(uint32_t want) {
 }
 
 static void press_m3(uint32_t kind, uint32_t opt_id) {
+    checked = kind == FX_Z63_M3_EV_MUTEX_SELECT;
     uint32_t h = menu.m3_count ? FAKE_M3_HANDLE + menu.m3_count - 1u : FAKE_M3_HANDLE;
     menu.m3_ev = (FxZ63Menu3Event){
         h, kind, 2u, FX_Z63_M3_PAGE_VIDEO_FILE, opt_id, 1u, 0u, 0u
@@ -181,6 +189,13 @@ int main(int argc, char **argv) {
     CHECK(fake_menu_press(&menu, ROW, 1u));
     run(1000u);
     CHECK(camera.enabled == 0u && menu.m3_live == 1u);
+
+    /* The native registry checks the row before the device answers SET. */
+    reject_set = 1u;
+    press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
+    run(1000u);
+    CHECK(!checked && !camera.enabled && saves == 1u && menu.m3_live == 1u);
+    reject_set = 0u;
 
     /* Native selection on 0x0116 turns R3D NE on; stock selection keeps gate on. */
     card_busy = 1u;

@@ -17,6 +17,8 @@ static uint32_t select_event, observations, stalled, frozen_frame, frame, bad_co
 static uint32_t draw_us = 100u, missed, refused, no_progress, not_shown, no_rect;
 static uint32_t m2_gate_reg, m2_gate_val, m2_gate_ev_pending, m2_gate_ev_val, m2_gate_set_calls;
 static uint32_t row_value, row_handle, fail_op;
+static FxZ63Menu3Event native_event;
+static uint32_t native_values[2];
 static FxResult failure;
 static FxResult observation_result;
 
@@ -55,10 +57,29 @@ static void dispatch(void)
         if ((subop >> 8) == 3u) {
             static uint32_t m3_next = 0x90u;
             uint32_t op3 = subop & 0xffu;
-            if (op3 == 1u) { ex.reply.value[0] = m3_next++; ex.reply.result = FX_OK; }
-            else if (op3 == 16u) { ex.reply.result = FX_EMPTY; }
-            else if (op3 == 17u) { ex.reply.result = FX_OK; }
-            else ex.reply.result = FX_EMPTY;
+            if (op3 == FX_Z63_MENU3_INSERT_ROW) {
+                FxZ63Menu3Insert ins;
+                assert(q->bytes == sizeof ins);
+                memcpy(&ins, q->data, sizeof ins);
+                assert(ins.group == 2 && (ins.page_id == 0x92 || ins.page_id == 0x266));
+                assert(ins.control == 1 && ins.cond[0].kind == FX_Z63_M3_COND_FEATURE_GATE_ON);
+                assert(ins.cond[0].target == 22 && ins.value == selected_mirror);
+                native_values[ins.page_id == 0x266] = ins.value;
+                ex.reply.value[0] = m3_next++;
+            } else if (op3 == FX_Z63_MENU3_POLL_EVENT) {
+                if (!native_event.handle) ex.reply.result = FX_EMPTY;
+                else {
+                    memcpy(ex.reply.data, &native_event, sizeof native_event);
+                    ex.reply.bytes = sizeof native_event;
+                    native_event.handle = 0;
+                }
+            } else if (op3 == FX_Z63_MENU3_SET_VALUE) {
+                FxZ63Menu3SetValue sv;
+                assert(q->bytes == sizeof sv);
+                memcpy(&sv, q->data, sizeof sv);
+                assert(sv.handle == m3_handles[0] || sv.handle == m3_handles[1]);
+                native_values[sv.handle == m3_handles[1]] = (uint32_t)sv.value;
+            } else assert(0);
             return;
         }
         uint32_t m2op = subop & 0xffu;
@@ -113,7 +134,13 @@ static void dispatch(void)
             assert(0 && "unexpected gate subop");
         }
     } else if (q->arg[0] == FX_BIND_CALL && q->arg[1] == 1) {
-        if (subop == FX_Z63_AF_OP_STATUS) {
+        if (subop == FX_Z63_AF_OP_CONFIGURE) {
+            FxZ63AfConfig cfg;
+            assert(q->bytes == sizeof cfg);
+            memcpy(&cfg, q->data, sizeof cfg);
+            assert(cfg.stock_page_id == (legacy_menu ? 0x92u : 0u));
+            assert(cfg.option_page_id == (legacy_menu ? 0x7031u : 0u));
+        } else if (subop == FX_Z63_AF_OP_STATUS) {
             memcpy(ex.reply.data, &af, sizeof(af));
             ex.reply.bytes = sizeof(af);
         } else if (subop == FX_Z63_AF_OP_NEXT_EVENT) {
@@ -219,7 +246,8 @@ static void expect_off(uint64_t *now)
 
 static void wait_pending(uint64_t *now, uint32_t wanted)
 {
-    for (unsigned i = 0; i < 400 && op != wanted; ++i) tick(now, 1);
+    /* The current reply may already have been dispatched before fail_once(). */
+    for (unsigned i = 0; i < 400 && (op != wanted || fail_op == wanted); ++i) tick(now, 1);
     assert(client.pending && op == wanted);
 }
 
@@ -430,5 +458,21 @@ int main(void)
     assert(m2_gate_set_calls == 1u && m2_gate_val == 1u);
     tick(&now, 4);
     test_menu_recovery(&now);
+    const uint32_t writes = m2_gate_set_calls;
+    af.allowed = 1;
+    native_event = (FxZ63Menu3Event){m3_handles[0], FX_Z63_M3_EV_TOGGLE, 2, 0x92, 0, 1, 0, 0};
+    native_values[0] = 1;
+    fail_once(OP_SELECT, FX_CAPABILITY);
+    tick(&now, 1400);
+    assert(!fail_op && !af.selected && !native_values[0] && !native_values[1]);
+    assert(row_value && m2_gate_val && m2_gate_set_calls == writes);
+    /* A fresh menu lease must not accept the wrong page for this handle. */
+    native_event = (FxZ63Menu3Event){m3_handles[0], FX_Z63_M3_EV_TOGGLE, 2, 0x266, 0, 1, 0, 0};
+    tick(&now, 750);
+    assert(!native_event.handle && !af.selected && m2_gate_set_calls == writes);
+    api.generation++; last_seen = 0;
+    fail_once(OP_M3_REG, FX_BUDGET);
+    tick(&now, 1300);
+    assert(!fail_op && legacy_menu && !m3_handles[0] && setup_step == 4u);
     return 0;
 }

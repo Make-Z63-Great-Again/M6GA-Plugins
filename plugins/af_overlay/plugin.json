@@ -64,20 +64,12 @@
     "native_menus": [
       {
         "place": "native_page:2:0x0092",
-        "path_zh": "照片拍摄菜单 › AF 主体侦测 › 单点主体叠加",
+        "path_zh": "照片拍摄菜单 › AF 主体侦测 › 单点 AF 主体叠加",
         "path_en": "Photo Shooting Menu > AF Subject Detection > AF Subject Box",
-        "i_menu_path_zh": null,
-        "i_menu_path_en": null,
+        "i_menu_path_zh": "i 菜单 › AF 主体侦测 › 单点 AF 主体叠加",
+        "i_menu_path_en": "i Menu > AF Subject Detection > AF Subject Box",
         "control": "toggle",
-        "note_zh": "通过 z63.menu v3 INSERT_ROW 挂载至 2:0x0092 与 2:0x016A，条件绑定功能码 22；扩展菜单仅放总开关。"
-      },
-      {
-        "place": "native_page:2:0x016A",
-        "path_zh": "视频拍摄菜单 › AF 主体侦测 › 单点主体叠加",
-        "path_en": "Video Recording Menu > AF Subject Detection > AF Subject Box",
-        "i_menu_path_zh": null,
-        "i_menu_path_en": null,
-        "control": "toggle"
+        "note_zh": "照片页 2:0x0092 和 i 页 2:0x0266 共用 AF 叠加选择。扩展开关 22 控制入口可用性。"
       }
     ]
   }

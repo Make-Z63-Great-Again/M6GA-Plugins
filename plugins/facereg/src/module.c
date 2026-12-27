@@ -8,11 +8,11 @@
  * Optional service camera.display.scene v1 (with FX_SCENE_CAP_VIEW) draws lightweight 4-corner brackets over the
  * recognized target when enabled; if absent, facereg degrades gracefully to menu/AF-priority mode.
  *
- * Rows:  "优先对焦: ..."  "登记人脸: ..."  "对象: ..."  "删除: ..."  "采集样张: ..."  "调试显示: ..."  "状态: ..."
+ * Rows:  "优先对焦: ..."  "登记人脸: ..."  "对象: ..."  "删除: ..."  "测试样张: ..."  "调试显示: ..."  "状态: ..."
  * Everything is off at first. What is kept is on the card only, in A:\FENESTRA:
- *   FACES.DAT             up to four people, 3..5 prints each (unchanged format, no picture)
+ *   FACES.DAT             up to four people, 3 new prints each (reads up to 5, no picture)
  *   FACEREG.CFG           settings with CRC-16 checksum (backward compatible with legacy 4-byte format)
- *   FACE00.PGM ..         only after "采集样张": small pictures to judge the comparison with, at most 24 and an overview
+ *   FACE00.PGM ..         only after "测试样张": small pictures to judge the comparison with, at most 24 and an overview
  * Deleting empties the file; the card may still hold old copies elsewhere. */
 #include "fxhost.h"
 #include "fenestra_z63_menu3.h"
@@ -24,7 +24,7 @@
 enum { ROW_PRIORITY, ROW_REGISTER, ROW_WHO, ROW_DELETE, ROW_SAMPLES, ROW_DEBUG, ROW_STATE, ROWS };
 enum { PICTURE = 168, HEAD = 2560,                          /* side of a cut-out; text before a sample's picture */
        CLASS_FACE = 0, CLASS_HEAD = 2, CLASS_EYE_A = 4, CLASS_EYE_B = 5,
-       LOOP_MS = 200, LEAVE_MS = 5000, REGISTER_MS = 40000, SAMPLE_MS = 2000, SAMPLES_MS = 60000,
+       LOOP_MS = 200, LEAVE_MS = 5000, REGISTER_MS = 45000, SAMPLE_MS = 2000, SAMPLES_MS = 60000,
        SAMPLES_ONCE = 8, SAMPLES_MAX = 24, OVERVIEW = 99, LEASE_MS = 1000, CONFIRM_MS = 8000, CHOOSE_MS = 3000,
        VIEW_MS = 200 };
 enum { IDLE, REGISTERING, SAMPLING };
@@ -48,8 +48,10 @@ static uint32_t work, work_ms, step_ms, taken, live, live_frame, live_ms;
 static uint32_t confirm_ms, choice, choice_ms;              /* a second press deletes; what the samples row will do */
 static const char *message;                                 /* of the last registration, sampling or deletion */
 static const char save_failed[] = "保存失败";
+static const char af_failed[] = "优先对焦不可用";
 static Person fresh;
 static uint64_t fresh_birth;
+static int32_t fresh_id;
 static PreferStatus wish;
 static uint32_t wished;
 
@@ -68,8 +70,13 @@ static FxResult ask(uint64_t service, uint32_t op, const void *data, uint32_t by
 static int see(void)
 {
     const SubjectsBuffer q = {(uintptr_t)subjects, (uint32_t)sizeof subjects, 0u};
-    if (ask(eyes_of, SUBJECTS_LOOK, &q, (uint32_t)sizeof q, &look, (uint32_t)sizeof look) != FX_OK || look.written > SUBJECTS_MAX) return live = 0;
-    if (look.frame != live_frame) { live_frame = look.frame; live_ms = fxh_ms(); live = 1; }
+    if (ask(eyes_of, SUBJECTS_LOOK, &q, (uint32_t)sizeof q, &look, (uint32_t)sizeof look) != FX_OK ||
+        !look.frame || look.written > SUBJECTS_MAX) return live = 0;
+    if (look.frame != live_frame) {
+        /* The first image after OK may still be the frozen menu frame. */
+        live = work != REGISTERING || live_frame != 0u;
+        live_frame = look.frame; live_ms = fxh_ms();
+    }
     else if (fxh_ms() - live_ms > 600u) live = 0;
     return (int)live;
 }
@@ -161,7 +168,8 @@ static int cut(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t frame, C
     const SubjectsArea q = {.address = (uintptr_t)picture, .bytes = PICTURE * PICTURE, .frame = frame, .x = x0, .y = y0,
                             .w = c->w * step, .h = c->h * step, .step = (uint32_t)step};
     SubjectsImage r;
-    return ask(eyes_of, SUBJECTS_AREA, &q, (uint32_t)sizeof q, &r, (uint32_t)sizeof r) == FX_OK && !r.torn;
+    return ask(eyes_of, SUBJECTS_AREA, &q, (uint32_t)sizeof q, &r, (uint32_t)sizeof r) == FX_OK &&
+           !r.torn && r.frame == frame && r.bytes == (uint32_t)(c->w * c->h);
 }
 /* the middle of a whole pixel in the tracking image, in 1/16 pixel of the cut-out */
 static int32_t place(int32_t v, int32_t from, int32_t step) { return ((v - from) * 16 + 8) / step - 8; }
@@ -223,7 +231,7 @@ static void load(void)
     char b[FACEREG_CFG_BYTES + 4u] = {0};
     const int n = fxh_load("FACES.DAT", &people, (uint32_t)sizeof people);
     if (n <= 0 || !people_valid(&people, (uint32_t)n)) {
-        if (n > 0) message = "登记资料不能用";
+        if (n > 0) message = "登记数据不能用";
         for (uint32_t i = 0; i < sizeof people; ++i) ((uint8_t *)&people)[i] = 0u;
     }
     const int cn = fxh_load("FACEREG.CFG", b, sizeof b);
@@ -306,17 +314,20 @@ static void show(void)
     char t[96], *o;
     fxh_rows2(ROW_PRIORITY, "优先对焦: ", priority ? "开启" : "关闭");
     o = fxh_put(t, "登记人脸: ");
-    if (work == REGISTERING) { o = fxh_put(o, "进行中 "); o = fxh_num(o, fresh.prints); o = fxh_put(o, "/"); (void)fxh_num(o, PRINTS_MAX); }
+    if (work == REGISTERING) {
+        o = fxh_put(o, !live ? "回到取景 " : fresh.prints ? "稍转头 " : "正对镜头 ");
+        o = fxh_num(o, fresh.prints); o = fxh_put(o, "/"); (void)fxh_num(o, PRINTS_MIN);
+    } else if (!people_count(&people)) (void)fxh_put(o, "按OK后回到取景");
     else { o = fxh_put(o, "已有 "); o = fxh_num(o, people_count(&people)); (void)fxh_put(o, " 人"); }
     fxh_row(ROW_REGISTER, t);
     o = fxh_put(t, "对象: ");
     if (who) (void)person_name(o, who); else (void)fxh_put(o, "全部");
     fxh_row(ROW_WHO, t);
     o = fxh_put(t, "删除: ");
-    if (confirm_ms) (void)fxh_put(o, "再按一次确认"); else if (!people_count(&people) && !samples) (void)fxh_put(o, "没有资料");
-    else if (who) (void)person_name(o, who); else (void)fxh_put(o, "全部资料");
+    if (confirm_ms) (void)fxh_put(o, "再按一次确认"); else if (!people_count(&people) && !samples) (void)fxh_put(o, "没有记录");
+    else if (who) (void)person_name(o, who); else (void)fxh_put(o, "全部记录");
     fxh_row(ROW_DELETE, t);
-    o = fxh_put(t, "采集样张: ");
+    o = fxh_put(t, "测试样张: ");
     if (work == SAMPLING) { o = fxh_put(o, "进行中 "); (void)fxh_num(o, taken); }
     else if (choice) (void)fxh_put(o, choice == 1u ? "开始, 8 张" : "删除样张");
     else { o = fxh_put(o, "已有 "); o = fxh_num(o, samples); (void)fxh_put(o, " 张"); }
@@ -329,11 +340,12 @@ static void show(void)
     fxh_row(ROW_DEBUG, t);
 
     o = fxh_put(t, "状态: ");
-    if (!eyes_of) (void)fxh_put(o, "需要新版 Port");
-    else if (work) (void)fxh_put(o, fxh_ms() - work_ms < LEAVE_MS || !live ? "请返回拍摄画面" : "请看着镜头");
+    if (!eyes_of) (void)fxh_put(o, "人脸侦测不可用, 请重试");
+    else if (work == REGISTERING) (void)fxh_put(o, message ? message : "单人正视镜头后稍转头");
+    else if (work) (void)fxh_put(o, fxh_ms() - work_ms < LEAVE_MS || !live ? "请返回拍摄画面" : "请正视镜头");
     else if (message) (void)fxh_put(o, message);
     else if (!priority) (void)fxh_put(o, people_count(&people) ? "关闭" : "还没有登记");
-    else if (wish.reason != PREFER_READY) (void)fxh_put(o, "对焦接口不可用");
+    else if (wish.reason != PREFER_READY) (void)fxh_put(o, af_failed);
     else if (!live) (void)fxh_put(o, "等待拍摄画面");
     else {
         int32_t best_sc = -1000;
@@ -343,7 +355,9 @@ static void show(void)
             o = person_name(o, label);
             if (picker.lock_occluded && best->birth == picker.lock_birth && best->id == picker.lock_id)
                 o = fxh_put(o, " 保持");
-            else if (wish.last == PREFER_OTHER_MODE) { o = fxh_put(o, " 方式 "); o = fxh_num(o, wish.mode); }   /* for the camera test */
+            else if (!wished || wish.id != best->id || wish.birth != best->birth || wish.last == PREFER_NONE ||
+                     wish.last == PREFER_GONE || wish.last == PREFER_OLD) o = fxh_put(o, " 等待对焦");
+            else if (wish.last == PREFER_OTHER_MODE) o = fxh_put(o, " 请用自动区域");
             else o = fxh_put(o, wish.last == PREFER_USERS_CHOICE ? " 手动优先" : wish.last == PREFER_NOT_OFFERED ? " 不可选" :
                              wish.last == PREFER_NOT_PEOPLE ? " 未检测人" : wish.last == PREFER_FOCUSING ? " 对焦中" : " 优先");
             if ((debug_mode & FACEREG_DBG_SCORE) && best_sc > -1000) (void)put_score(o, best_sc);
@@ -389,7 +403,11 @@ static void recognise(uint32_t now)
     const Track *best = target_lock_update(&picker, tracks, &people, who, now);
     if (best) {
         const PreferSubject q = {best->birth, best->id, LEASE_MS};
-        if (ask(wishes, PREFER_SET, &q, (uint32_t)sizeof q, &wish, (uint32_t)sizeof wish) == FX_OK) wished = 1;
+        if (ask(wishes, PREFER_SET, &q, (uint32_t)sizeof q, &wish, (uint32_t)sizeof wish) != FX_OK) {
+            release(); wish.reason = PREFER_FAILED; scene_hide();
+            return;
+        }
+        wished = 1;
         scene_draw_target(best, now);
     } else if (picker.lock_birth && picker.lock_occluded) {
         /* Briefly occluded: retain lock identity for reconnect without sending stale PREFER_SET. */
@@ -417,7 +435,6 @@ static const Subject *in_front(int need_eyes)
 static void finish(const char *what) { work = IDLE; message = what; }
 static void registered(void)
 {
-    if (fresh.prints < PRINTS_MIN) { finish("没有看清人脸"); return; }
     uint32_t to = PEOPLE_MAX, same = PEOPLE_MAX;
     int32_t best = FACE_SAME - 1;
     for (uint32_t i = 0; i < PEOPLE_MAX; ++i) {
@@ -439,19 +456,32 @@ static void registered(void)
 }
 static void register_step(uint32_t now)
 {
-    if (now - work_ms > LEAVE_MS + REGISTER_MS) { registered(); return; }
-    if (!live || now - work_ms < LEAVE_MS || (int32_t)(now - step_ms) < 0) return;
-    const Subject *s = in_front(1);
-    if (!s) return;
-    FacePrint f;
-    if (fresh_birth != s->birth) {                          /* somebody else, or lost for a moment: start again */
-        fresh = (Person){0}; fresh_birth = s->birth;
+    if (now - work_ms > REGISTER_MS) {
+        static char timeout[48];
+        (void)fxh_put(fxh_put(timeout, "未登记 "), message ? message : "请回到取景");
+        finish(timeout);
+        return;
     }
-    if (print_of(s, &f) != FACE_GOOD) return;
+    if (!live || (int32_t)(now - step_ms) < 0) return;
+    const Subject *s = in_front(1);
+    if (!s || !s->birth) {
+        message = look.written > 1u ? "请只拍一人" : in_front(0) ? "请让双眼清晰可见" : "请开启人物侦测";
+        return;
+    }
+    FacePrint f;
+    if (fresh_birth != s->birth || fresh_id != s->id) {
+        fresh = (Person){0}; fresh_birth = s->birth; fresh_id = s->id; taken = 0;
+    }
+    const uint32_t result = print_of(s, &f);
+    if (result != FACE_GOOD) {
+        message = result == FACE_SMALL ? "请移近镜头" : result == FACE_FLAT ? "请调整光线或对焦" : "请正对镜头重试";
+        return;
+    }
     const int kept = person_add(&fresh, &f);
+    message = kept < 0 ? "请保持同一人入镜" : "请稍微转头";
     if (kept < 0) { if (++taken > 6u) { taken = 0; fresh = (Person){0}; } }        /* the first one was a bad one */
     step_ms = now + 700u;
-    if (fresh.prints == PRINTS_MAX) registered();
+    if (fresh.prints >= PRINTS_MIN) registered();
 }
 
 /* ---- pictures to judge the comparison with ---- */
@@ -515,6 +545,7 @@ static void begin(uint32_t what, uint32_t now)
 {
     release(); forget();
     work = what; work_ms = now; step_ms = now; taken = 0; message = 0; fresh = (Person){0}; fresh_birth = 0;
+    if (what == REGISTERING) live = live_frame = 0;
 }
 static void delete_now(void)
 {
@@ -546,7 +577,7 @@ static void pressed(uint32_t row, uint32_t now)
     const uint32_t age = stamp - choice_ms;
     const int expired = !choice_ms || age > CHOOSE_MS;
     if (row != ROW_SAMPLES || expired) choice = choice_ms = 0;
-    if (!eyes_of) return;
+    if (!eyes_of && fxh_open_service(SUBJECTS_NAME, SUBJECTS_VERSION, &eyes_of) != FX_OK) return;
     if (work) {                                             /* any of the two rows ends it */
         if (row == ROW_REGISTER || row == ROW_SAMPLES) {
             const int sampling = work == SAMPLING;
@@ -558,13 +589,24 @@ static void pressed(uint32_t row, uint32_t now)
     message = 0;
     if (row == ROW_PRIORITY) {
         if (!people_count(&people)) { message = "请先登记人脸"; return; }
-        priority ^= 1u; forget(); save_settings();
+        if (!priority) {
+            if (!wishes) (void)fxh_open_service(PREFER_NAME, PREFER_VERSION, &wishes);
+            if (ask(wishes, PREFER_STATUS, 0, 0u, &wish, (uint32_t)sizeof wish) != FX_OK || wish.reason != PREFER_READY) {
+                message = af_failed;
+                return;
+            }
+        }
+        priority ^= 1u; forget();
+        if (!save_settings()) priority = 0;
         if (!priority) release();
-        else (void)ask(wishes, PREFER_STATUS, 0, 0u, &wish, (uint32_t)sizeof wish);
-    } else if (row == ROW_REGISTER) begin(REGISTERING, now);
-    else if (row == ROW_WHO) {
+    } else if (row == ROW_REGISTER) {
+        if (!fxh_can_write()) { message = "存储卡不可写"; return; }
+        begin(REGISTERING, now);
+    } else if (row == ROW_WHO) {
+        const uint32_t previous = who;
         do who = (who + 1u) % (PEOPLE_MAX + 1u); while (who && !people.person[who - 1u].prints);
-        release(); target_lock_reset(&picker); scene_hide(); save_settings();
+        if (!save_settings()) { who = previous; return; }
+        release(); target_lock_reset(&picker); scene_hide();
     } else if (row == ROW_DELETE) {
         if (confirm_samples) {
             if (expired || !age) { message = "已取消"; return; }
@@ -618,8 +660,8 @@ static void m3_open_rows(void) {
         m3_cstr(ins.id, FX_Z63_MENU3_ID_BYTES, k_ids[i]);
         m3_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"人脸登记");
         m3_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, u"Face registration");
-        m3_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"登记常拍人脸并优先对焦跟踪。");
-        m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Register & prioritize faces.");
+        m3_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"先登记人脸, 再开启优先对焦。");
+        m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Register, then enable face AF.");
         if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW),
                      &ins, (uint32_t)sizeof ins, &r) == FX_OK && r) {
             m3_h[i] = (uint32_t)r->value[0];
@@ -658,6 +700,8 @@ static void body(void)
         if (now_on != was_on) {
             was_on = now_on;
             if (!now_on) {
+                if (work == REGISTERING) finish("已取消");
+                choice = choice_ms = confirm_ms = 0;
                 m3_close_rows();
                 scene_hide();
                 release();
@@ -670,7 +714,10 @@ static void body(void)
         }
         const uint32_t now = fxh_ms();
         uint32_t changed = 0;
-        for (uint32_t i = 0; i < ROW_STATE; ++i) for (; presses[i] != fxh_presses(i); ++presses[i]) { pressed(i, now); changed = 1; }
+        for (uint32_t i = 0; i < ROW_STATE; ++i) {
+            if (!was_on) { presses[i] = fxh_presses(i); continue; }
+            for (; presses[i] != fxh_presses(i); ++presses[i]) { pressed(i, now); changed = 1; }
+        }
         if (confirm_ms && (now | 1u) - confirm_ms > CONFIRM_MS) { confirm_ms = 0; changed = 1; }
         if (choice_ms && (now | 1u) - choice_ms > CHOOSE_MS) {
             if (choice == 1u && samples < SAMPLES_MAX) begin(SAMPLING, now);
@@ -686,7 +733,7 @@ static void body(void)
             else { release(); forget(); }
         }
         if (message != said) { said = message; said_ms = now; }
-        if (message && message != save_failed && priority && now - said_ms > 8000u) { message = 0; changed = 1; }
+        if (!work && message && message != save_failed && priority && now - said_ms > 8000u) { message = 0; changed = 1; }
         if (changed) show();
     }
     m3_close_rows();
@@ -697,26 +744,26 @@ static void body(void)
 int fenestra_module_entry(const FxModuleServices *base)
 {
     static const char *const k_help_zh[] = {
-        "开启后合影时优先对焦登记人物。",
-        "登记当前取景画面中的人物面部。",
+        "先登记人脸。自动选择主体时优先对焦登记人物。",
+        "按OK后退出菜单, 单人正视镜头后稍转头。再按取消。",
         "选择要优先或编辑的已登记人物。",
         "删除所选人物的登记数据。",
-        "采集当前人物的额外参考样张。",
+        "仅保存测试图像, 不会登记人脸。",
         "在取景画面显示人脸识别调试信息。",
         "显示人脸登记与服务当前状态。"
     };
     static const char *const k_help_en[] = {
-        "Prioritize registered faces.",
-        "Register face in live view.",
+        "Register before enabling AF.",
+        "OK, exit menu, turn slightly.",
         "Pick registered face target.",
         "Delete selected face entry.",
-        "Capture extra face sample.",
+        "Save test images only.",
         "Show face debug overlay.",
         "Face registry status."
     };
     static const FxhConfig c = {.id = "facereg", .body = body, .rows = ROWS, .status_rows = 1u << ROW_STATE, .place = 0u,
                                 .title = "人脸登记", .title_en = "Face registration",
-        .help_zh = "登记常拍人脸并优先对焦跟踪。", .help_en = "Register & prioritize faces.",
+        .help_zh = "开启后到AF主体侦测中登记人脸。", .help_en = "Go to AF subject detection.",
         .gate_place = FXH_PLACE_FOCUS,
         .row_help_zh = k_help_zh, .row_help_en = k_help_en,
         .no_menu2_page = 1u,

@@ -40,12 +40,12 @@
   "user_stack_bytes": 4096,
   "menu": {
     "id": "facereg.menu",
-    "place": "native_af_row",
-    "order": 100,
+    "place": "native_page:2:0x0092",
+    "order": 60,
     "title_zh": "人脸登记",
     "title_en": "Face registration",
-    "help_zh": "登记常拍的人脸，合影时优先对焦该人物。",
-    "help_en": "Prioritize registered faces."
+    "help_zh": "先登记人脸, 再开启优先对焦。",
+    "help_en": "Register, then enable face AF."
   },
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "人脸登记与优先对焦",

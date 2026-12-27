@@ -83,12 +83,13 @@ static const char *file_error(int32_t e)
 }
 
 static int32_t overlay_state;            /* the dot last sent: x | y << 8 | inside << 16; -1 none */
-static void overlay(void)
+static void overlay(int visible)
 {
     static SgOverlay o;
-    const int32_t now = (motion.dot_x & 255) | (motion.dot_y & 255) << 8 | motion_inside(&motion) << 16;
+    const int32_t now = visible ? (motion.dot_x & 255) | (motion.dot_y & 255) << 8 | motion_inside(&motion) << 16 : -1;
     if (now == overlay_state) return;
-    if (!guide_overlay(&o, status.layer_width, status.layer_height, motion.dot_x, motion.dot_y, motion_inside(&motion))) return;
+    if (!visible) o.count = 0u;
+    else if (!guide_overlay(&o, status.layer_width, status.layer_height, motion.dot_x, motion.dot_y, motion_inside(&motion))) return;
     if (fxh_call(service, SG_OVERLAY, &o, (uint32_t)sizeof o, 0) == FX_OK) overlay_state = now;
 }
 
@@ -113,7 +114,6 @@ static void toggle(void)
     if (apply(BASIC) != FX_OK || !is_on()) { say(status.reason ? why() : "未能开启"); return; }
     motion_init(&motion, status.tick_hz);
     overlay_state = -1;
-    overlay();
     hold();
 }
 static void toggle_steady(void)
@@ -142,14 +142,15 @@ static int events(uint32_t wait)
         motion_event(&motion, &v.event[i]);
         if (v.event[i].kind == SG_EV_EXPOSURE) last = fxh_ms();
     }
-    overlay();
-    return motion.exposures && (fxh_ms() - last < 1500u || motion_long(&motion));
+    const int busy = motion.exposures && !motion.end && (fxh_ms() - last < 1500u || motion_long(&motion));
+    overlay(busy);
+    return busy;
 }
 
-static void save_cfg(void)
+static void save_cfg(int on)
 {
     if (fxh_stopping()) return;                           /* a switch cut short by the stop is not the user's choice */
-    char c[4] = {(char)('0' + is_on()), (char)('0' + steady_on()), '\r', '\n'};
+    char c[4] = {(char)('0' + on), (char)('0' + (on && steady_on())), '\r', '\n'};
     if (!fxh_can_write()) { if (!message[0]) say("存储卡只读"); return; }
     if (fxh_save("GUIDE.CFG", c, 4) && !message[0]) say("设置未保存");
 }
@@ -212,10 +213,11 @@ static void body(void)
     (void)fxh_rows_show();
     char c[8];
     const int n = usable ? fxh_load("GUIDE.CFG", c, sizeof c) : 0;
-    if (was_on && n >= 2 && c[0] == '1') {
-        steady = c[1] != '0';
+    if (was_on && (n == 2 || (n == 4 && c[2] == '\r' && c[3] == '\n')) &&
+        c[0] == '1' && (c[1] == '0' || c[1] == '1')) {
+        steady = c[1] == '1';
         fxh_sleep(5000u);                                 /* the stabiliser task and chip are up by then */
-        if (!fxh_stopping() && fxh_gate_enabled()) { toggle(); show(0); fxh_log_save(); }
+        if (!fxh_stopping() && fxh_gate_enabled() && !fxh_presses(0)) { toggle(); show(0); fxh_log_save(); }
     }
     uint32_t seen[3], checked = fxh_ms(), menus = checked, shots = motion.shots;
     for (uint32_t i = 0; i < 3u; ++i) seen[i] = 0u;       /* a press during the start counts */
@@ -227,6 +229,7 @@ static void body(void)
             if (!now_on) {
                 busy = 0;
                 if (usable && (is_on() || is_partly())) turn_off();
+                if (usable) save_cfg(0);
             } else if (usable && wanted && !is_on()) {
                 (void)apply(wanted);
             }
@@ -241,12 +244,12 @@ static void body(void)
             const uint32_t p = fxh_presses(i);
             if (p == seen[i]) continue;
             seen[i] = p;
-            if (!usable || !was_on) continue;
+            if (!usable || !was_on || !fxh_gate_enabled()) continue;
             if (i == 1u && !is_on()) { show("请先开启手持辅助"); continue; }
             if (i < 2u) {
                 fxh_row(3, "状态: 正在切换...");
                 if (i) toggle_steady(); else toggle();
-                save_cfg();
+                save_cfg(is_on() && fxh_gate_enabled());
             } else save();
             show(0);
             fxh_log_save();

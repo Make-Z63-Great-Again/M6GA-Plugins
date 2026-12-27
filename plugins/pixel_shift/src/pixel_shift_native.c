@@ -8,7 +8,7 @@ _Static_assert(ROWS <= FX_Z63_MENU2_LIST_CHUNK && ROWS <= 10, "one native LIST p
 enum Phase { CHECK, REGISTER, PUT, SHOW, POLL, PAUSE, DRAIN, PROGRESS, REMOVE };
 typedef struct {
     FxSdkClient client;
-    uint32_t owner, generation, handle, first;
+    uint32_t owner, generation, handle, first, initial;
     uint64_t binding, next_poll, next_progress, retry, confirm_until;
     enum Phase phase;
     PxnView shown;
@@ -92,8 +92,9 @@ static void labels(FxZ63Menu2ListChunk *chunk, const PxnView *v)
 {
     uint16_t (*s)[FX_Z63_MENU2_LIST_LABEL_UTF16] = chunk->labels;
     if (v->scanning) {
+        const uint16_t *status = v->retrying ? u"暂时不可用，正在重试" : u"正在扫描照片";
         for (unsigned i = 0; i < ROWS; ++i)
-            append(s[i], 0u, i == SCAN ? u"正在扫描照片" : u"-");
+            append(s[i], 0u, i == SCAN ? status : u"-");
         return;
     }
     unsigned pos = number(s[GROUP], append(s[GROUP], 0u, u"每组 "), v->group);
@@ -145,6 +146,7 @@ static int valid(const PxnView *v)
 static int changed(const PxnView *v)
 {
     const PxnView *s = &ui.shown;
+    if (s->scanning && v->scanning) return !s->active || s->retrying != v->retrying;
     return !s->active || s->scanning != v->scanning || s->revision != v->revision || s->count != v->count ||
            s->can_continue != v->can_continue || s->read_only != v->read_only ||
            s->group != v->group || s->mask != v->mask || s->busy != v->busy ||
@@ -242,10 +244,12 @@ static FxResult finish(const FxServiceModule *api, const PxnView *v, uint32_t *a
     case REGISTER:
         if (reply.value[0] > UINT32_MAX || fx_sdk_z63_menu2_take_register(&reply, &ui.handle) != FX_OK)
             return FX_INTEGRITY;
+        ui.initial = 1u;
         ui.phase = PUT;
         break;
     case PUT: ui.phase = SHOW; break;
     case SHOW:
+        ui.initial = 0u;
         ui.next_poll = api->time_ms;
         ui.phase = POLL;
         break;
@@ -316,17 +320,20 @@ int pxn_step(FxSdkClient *client, const FxServiceModule *api, uint64_t menu_bind
         ui.phase = REMOVE;
     } else {
         if (api->time_ms < ui.retry) return 0;
-        /* Unregistering drops the Port's list_parent. Keep the same disabled
-         * slot while the main client scans, then drain before repainting. */
-        if (v->scanning && !ui.handle) return 0;
+        /* Publish the first status page even on a slow scan. A rescan keeps
+         * the existing LIST paused until the old events have been drained. */
         if (ui.phase == SHOW) {
-            if (ui.shown.scanning) {
-                if (v->scanning) return 0;
-                ui.phase = DRAIN;
+            if (ui.shown.scanning && !ui.initial) {
+                if (!v->scanning) ui.phase = DRAIN;
+                else if (changed(v)) ui.phase = PUT;
+                else return 0;
             } else if (changed(v)) ui.phase = PUT;
         }
         if (ui.phase == POLL || ui.phase == PROGRESS) {
-            if (changed(v)) ui.phase = PAUSE;
+            if (ui.shown.scanning && v->scanning) {
+                if (!changed(v)) return 0;
+                ui.phase = PROGRESS;
+            } else if (changed(v)) ui.phase = PAUSE;
             else if (api->time_ms >= ui.next_poll) ui.phase = POLL;
             else if (running(v) && ui.shown.progress != v->progress && api->time_ms >= ui.next_progress)
                 ui.phase = PROGRESS;

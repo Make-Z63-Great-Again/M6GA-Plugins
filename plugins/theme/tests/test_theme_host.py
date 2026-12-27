@@ -29,6 +29,7 @@ typedef int32_t FxResult;
 #define FX_TIMEOUT 7
 #define FX_INTERRUPTED 13
 #define FX_CAPABILITY 3
+#define FX_BUDGET 4
 
 typedef struct {
     uint32_t result;
@@ -369,6 +370,16 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data, uint32_t byte
     }
     if (binding == 100u) {
         if (op == g_font_fail_op) { g_reply.result = FX_IO; return FX_IO; }
+        if (op == PORT_FONT_MATCH) {
+            const PortFontMatch *m = (const PortFontMatch *)data;
+            uint32_t n = bytes - (uint32_t)sizeof(*m);
+            assert(n && n <= PORT_FONT_CHUNK_MAX && m->offset + n <= m->file_size);
+            if (!g_font_free_busy) return FX_ARGUMENT; /* Older Port. */
+            if (g_font_bytes_written == m->file_size &&
+                !memcmp(g_font_shadow + m->offset, m + 1, n))
+                g_reply.value[0] = 1u << (g_font_alloc_next - 2u);
+            return FX_OK;
+        }
         if (op == PORT_FONT_STATUS) {
             PortFontStatus st = {g_font_active, g_font_cache_count, g_font_handle, g_font_active_size};
             memcpy(g_reply.data, &st, sizeof(st));
@@ -379,6 +390,7 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data, uint32_t byte
             const PortFontAlloc *req = (const PortFontAlloc *)data;
             assert(bytes == sizeof(*req));
             assert(req->bytes == g_hif_size);
+            if (g_font_free_busy && g_font_alloc_next > 2u) return FX_BUDGET;
             g_reply.value[0] = g_font_alloc_next++;
             g_font_bytes_written = 0u;
             return FX_OK;
@@ -643,6 +655,36 @@ static void test_zh_font_send_edge_cases(void) {
     assert(zh_font_apply(ZH_FONT_REL_PATH) == ZHF_ERR_NO_SERVICE);
 }
 
+static void test_retained_font_toggle(void) {
+    reset_env();
+    make_valid_hif(1100u, 0u);
+    g_sleep_limit = 1u;
+    g_font_free_busy = 1u;
+    g_font_cache_count = 1u;
+    for (unsigned i = 0; i < 6; ++i) {
+        toggle_zh_font(0u, 1u);
+        assert(zh_on && zh_published_by_us && g_font_active);
+        assert(!strcmp(g_rows[4], "字体: 已加载"));
+        toggle_zh_font(0u, 0u);
+        assert(!zh_on && !g_font_active && !g_hif_open);
+    }
+    assert(g_font_alloc_next == 2u && g_font_write_calls == 3u);
+    /* Same header and length, different last byte: the old font must not be reused. */
+    g_hif_data[g_hif_size - 1u] ^= 1u;
+    assert(zh_font_apply(ZH_FONT_REL_PATH) == ZHF_OK);
+    assert(g_font_alloc_next == 3u && g_font_write_calls == 6u);
+    assert(zh_font_restore() == ZHF_OK);
+    g_hif_data[g_hif_size - 1u] ^= 2u;
+    assert(zh_font_apply(ZH_FONT_REL_PATH) == ZHF_ERR_ALLOC);
+    assert(!g_font_active && !g_hif_open);
+    g_font_free_busy = 0u;
+    g_font_fail_op = PORT_FONT_ALLOC;
+    assert(zh_font_apply(ZH_FONT_REL_PATH) == ZHF_ERR_INVALID);
+    g_font_fail_op = UINT32_MAX;
+    assert(zh_font_apply(ZH_FONT_REL_PATH) == ZHF_OK);
+    assert(zh_font_restore() == ZHF_OK);
+}
+
 static void test_legacy_cfg_preserves_autoload(void) {
     reset_env();
     g_sleep_limit = 1u;
@@ -841,6 +883,7 @@ static void test_short_records_and_missing_font(void) {
 int main(void) {
     test_hif_policy();
     test_zh_font_send_edge_cases();
+    test_retained_font_toggle();
     test_legacy_cfg_preserves_autoload();
     test_boot_order_and_resequencing();
     test_stop_rollback_and_degradation();

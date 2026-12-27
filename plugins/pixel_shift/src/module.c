@@ -787,7 +787,8 @@ static int native_menu(const FxServiceModule *api)
         .active = px.gate_on && !px.stopping, .busy = px.busy || px.probe.phase,
         .progress = px.progress_staged, .result = px.last_result, .state = px.merge_state,
         .revision = px.revision, .can_continue = px.can_continue, .read_only = !px.io_ready,
-        .scanning = px.requested_action == PXM_ACTION_RESCAN || !px.scanned || !px.status_valid
+        .scanning = px.requested_action == PXM_ACTION_RESCAN || !px.scanned || !px.status_valid,
+        .retrying = api->time_ms < px.retry_at
     };
     px.native_pending = (uint32_t)pxn_step(&px.client, api, m2.menu_binding, &view, &value);
     if (value) queue_action(value, 1);
@@ -844,7 +845,15 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (native_menu(api)) return 0;
         return stop_step(api);
     }
-    if (mm2_step(&m2, &px.client, api, &k_m2_spec)) return 0;
+    uint32_t was_on = m2.gate_value;
+    int menu_pending = mm2_step(&m2, &px.client, api, &k_m2_spec);
+    /* A switch click can complete between a gate check and its queued scan/status. */
+    if (was_on && !m2.gate_value && px.gate_on) {
+        clear_local_state();
+        px.retry_at = 0u;
+        px.op = px.pixel_binding ? PX_OP_CLOSE_PIXEL : PX_OP_GATE_GET;
+    }
+    if (menu_pending) return 0;
     if (native_menu(api)) return 0;
     if (px.cancelled) abort_run(FX_INTERRUPTED);
     if (api->time_ms < px.retry_at)

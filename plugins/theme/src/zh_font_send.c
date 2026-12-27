@@ -60,6 +60,28 @@ int32_t zh_font_query(ZhFontInfo *info)
     return ZHF_OK;
 }
 
+/* FREE can refuse a cached font. Reuse only a block matching the entire file. */
+static int32_t reuse_font(int fd, uint32_t file_size)
+{
+    const FxServiceReply *r = 0;
+    struct { PortFontMatch hdr; uint8_t data[PORT_FONT_CHUNK_MAX]; } pkt;
+    uint32_t matches = UINT32_MAX;
+    if (fxh_seek(fd, 0) != 0) return ZHF_ERR_READ;
+    for (uint32_t off = 0u; off < file_size; off += PORT_FONT_CHUNK_MAX) {
+        uint32_t n = file_size - off;
+        if (n > PORT_FONT_CHUNK_MAX) n = PORT_FONT_CHUNK_MAX;
+        if (!read_exact(fd, pkt.data, n)) return ZHF_ERR_READ;
+        pkt.hdr = (PortFontMatch){file_size, off};
+        FxResult e = font_call(PORT_FONT_MATCH, &pkt, (uint32_t)sizeof pkt.hdr + n, &r);
+        if (e == FX_ARGUMENT || e == FX_CAPABILITY) return ZHF_OK; /* Older Port. */
+        if (e != FX_OK || !r) return ZHF_ERR_INVALID;
+        matches &= (uint32_t)r->value[0];
+        if (!matches) return ZHF_OK;
+    }
+    PortFontHandle req = {.handle = 1u + (uint32_t)__builtin_ctz(matches)};
+    return font_call(PORT_FONT_PUBLISH, &req, sizeof req, &r) == FX_OK ? ZHF_REUSED_CACHE : ZHF_ERR_INVALID;
+}
+
 int32_t zh_font_apply(const char *path)
 {
     ZhFontInfo info;
@@ -110,11 +132,15 @@ int32_t zh_font_apply(const char *path)
         goto out;
     }
 
+    if (info.cache_count) {
+        err = reuse_font(fd, file_size);
+        if (err != ZHF_OK) goto out;
+    }
     const FxServiceReply *r = 0;
     PortFontAlloc alloc_req = {.bytes = file_size, .reserved = 0u};
     FxResult e = font_call(PORT_FONT_ALLOC, &alloc_req, (uint32_t)sizeof alloc_req, &r);
     if (e != FX_OK || !r || !r->value[0]) {
-        err = ZHF_ERR_ALLOC;
+        err = e == FX_BUDGET ? ZHF_ERR_ALLOC : ZHF_ERR_INVALID;
         goto out;
     }
     handle = (uint32_t)r->value[0];

@@ -36,7 +36,7 @@
   "switch": {
     "id": "pixel_shift",
     "card_stem": "pixshift",
-    "name_zh": "像素变化合成",
+    "name_zh": "像素位移合成",
     "description": "在润饰页选择像素位移组并合成线性 DNG（默认关闭）",
     "default": false,
     "group": "photo"

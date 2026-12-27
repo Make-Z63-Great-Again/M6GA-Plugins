@@ -152,9 +152,13 @@ static int card_ready(void)
     }
     const FxServiceReply *r;
     FxFileInfo info = {0};
-    if (card_call(FX_FILE_QUERY, 0, 0u, &r) == FX_OK && r->bytes >= sizeof info)
+    const FxResult query = card_call(FX_FILE_QUERY, 0, 0u, &r);
+    if (query == FX_OK && r->bytes >= sizeof info)
         for (uint32_t i = 0; i < sizeof info; ++i) ((uint8_t *)&info)[i] = r->data[i];
     card_ops = info.operations ? info.operations : 1u << FX_FILE_OPEN | 1u << FX_FILE_READ | 1u << FX_FILE_CLOSE;
+    /* z63.file v1 implements directory operations but rejects QUERY. */
+    if (only_read && query == FX_ARGUMENT)
+        card_ops |= 1u << FX_FILE_DIRECTORY_OPEN | 1u << FX_FILE_DIRECTORY_NEXT | 1u << FX_FILE_DIRECTORY_CLOSE;
     if (only_read) card_ops &= ~(1u << FX_FILE_WRITE | 1u << FX_FILE_WRITE_MODULE | 1u << FX_FILE_RENAME);
     card_chunk = info.max_chunk && info.max_chunk <= FX_SERVICE_BYTES ? info.max_chunk : 512u;
     card_wide = can(FX_FILE_OPEN_EXT) && !only_read;
