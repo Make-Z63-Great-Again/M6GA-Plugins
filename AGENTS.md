@@ -28,13 +28,15 @@
 2. [CONTRIBUTING.md](CONTRIBUTING.md)：**仓库规范**（准入门槛、一插件一目录、零冲突 PR、`plugin.json` v2、`README.md` 五个必填章节、更新日志与独立发版流程）。
 3. [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)：新插件模板（`m6ga.plugin/v2` + 原厂菜单写法 + 标准 `## 更新日志`）。
 4. [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)：官网下载器与本地桌面下载器对接契约（`m6ga.release/v2`、`m6ga.changelog/v1`、`sha256`、`yanked`）。
-5. [schemas/](schemas/)：`plugin.schema.json`、`release.schema.json`、`changelog.schema.json`。
-6. [.github/pull_request_template.md](.github/pull_request_template.md)：PR 提交前自查清单。
-7. [.github/CODEOWNERS](.github/CODEOWNERS)：根目录治理文件与已合入 `main` 插件的维护者归属。
-8. [Makefile](Makefile)、[scripts/build_plugin.py](scripts/build_plugin.py) 与 [.github/workflows/release-plugin.yml](.github/workflows/release-plugin.yml)：实际执行的校验、编译、更新日志解析、单插件独立发布与增量目录更新逻辑。
-9. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[LICENSE](LICENSE)：许可证与摄影用途额外许可。
+5. [docs/MENU_V3_GUIDE.md](docs/MENU_V3_GUIDE.md)：`z63.menu` v3 原生菜单抽象原语插件接入规范与最佳实践。
+6. [docs/PLUGIN_LIFECYCLE.md](docs/PLUGIN_LIFECYCLE.md)：插件分级与按需加载设计规范（阶段 A 已实现、阶段 B 试点、阶段 C/D 设计规范与验收契约）。
+7. [schemas/](schemas/)：`plugin.schema.json`、`release.schema.json`、`changelog.schema.json`。
+8. [.github/pull_request_template.md](.github/pull_request_template.md)：PR 提交前自查清单。
+9. [.github/CODEOWNERS](.github/CODEOWNERS)：根目录治理文件与已合入 `main` 插件的维护者归属。
+10. [Makefile](Makefile)、[scripts/build_plugin.py](scripts/build_plugin.py) 与 [.github/workflows/release-plugin.yml](.github/workflows/release-plugin.yml)：实际执行的校验、编译、更新日志解析、单插件独立发布与增量目录更新逻辑。
+11. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[LICENSE](LICENSE)：许可证与摄影用途额外许可。
 
-> 若涉及与底座的 ABI / 服务接口对齐，还需同步阅读配套仓库 `M6GA-Fenestra` 的 `AGENTS.md` 与 `docs/dev/MODULE-SERVICES.md`。
+> 若涉及与底座的 ABI / 服务接口对齐，还需同步阅读配套仓库 `M6GA-Fenestra` 的 `AGENTS.md`、`docs/dev/MODULE-SERVICES.md` 与 `docs/dev/MENU-V3-NATIVE-PRIMITIVES.md`。
 
 ---
 
