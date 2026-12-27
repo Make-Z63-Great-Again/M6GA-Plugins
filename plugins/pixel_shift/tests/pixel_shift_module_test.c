@@ -284,7 +284,6 @@ static void press(uint32_t item) {
     uint32_t h = fake_menu_handle(&menu, "pxshift.retouch");
     CHECK(h && fake_menu_row(&menu, h)->enabled);
     CHECK(fake_menu_press(&menu, "pxshift.retouch", item));
-    menu.press_kind = 1u; /* confirmed native list item */
     run(650u);
     CHECK(!menu.press_ready);
 }
@@ -307,6 +306,28 @@ static void check_merge(void) {
     he_stream_fixture(encoded);
     run(4000u);
     CHECK(menu.live_count == 2u && menu.list_sets);
+    CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
+    /* Keep the open list across a same-size scan, including an armed save. */
+    uint32_t handle = menu.open_list, before = scans;
+    select_four();
+    scanning = 1u;
+    press(2u);
+    CHECK(scans == before + 1u && menu.open_list == handle);
+    CHECK(!fake_menu_press(&menu, "pxshift.retouch", 4u));
+    CHECK(!fake_menu_press(&menu, "pxshift.retouch", 5u));
+    scanning = 0u;
+    /* The scan has finished, but the first status reply has not been taken.
+     * Even a generic action in this window must not select a new frame. */
+    before = statuses;
+    for (unsigned i = 0; i < 100 && before == statuses; ++i) run(step_ms);
+    CHECK(statuses == before + 1u);
+    before = selections;
+    act(16u);
+    CHECK(selections == before);
+    CHECK(menu.open_list == handle && fake_menu_handle(&menu, "pxshift.retouch") == handle);
+    if (failures) return;
+    press(4u);
+    CHECK(!runs && !completed_inputs);
     select_four();
     CHECK(!runs);
     press(4u);
@@ -334,6 +355,7 @@ static void check_merge(void) {
         exchange = (FxServiceExchange){0};
         frames = 4u << preference;
         run(5500u);
+        CHECK(fake_menu_enter_list(&menu, "pxshift.retouch"));
         for (unsigned i = 0; i < frames; ++i) {
             if (i && !(i % 4u)) press(9u);
             press(5u + i % 4u);

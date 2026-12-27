@@ -128,6 +128,10 @@ int main(void)
     settle();
     assert(client.sequence == 17);
     api.capabilities |= FX_SDK_BINDING;
+    view.scanning = 1;
+    settle();
+    assert(!live && client.sequence == 17);
+    view.scanning = 0;
     client.pending = 17;
     uint32_t action = 0;
     assert(!pxn_step(&client, &api, binding, &view, &action) && client.sequence == 17);
@@ -190,6 +194,46 @@ int main(void)
     assert(equal(list.labels[3], u"仅可浏览"));
     view.read_only = 0;
     settle();
+    /* A rescan can arrive while the old confirmation reply is in flight.
+     * Discard it and the rest of the old queue before reusing this LIST. */
+    pick(3, 0);
+    press(4);
+    api.time_ms += 200;
+    assert(!tick());
+    press(5);
+    press(2);
+    press(3);
+    press(4);
+    view.scanning = 1;
+    view.frames = NULL;
+    settle();
+    assert(live && !enabled && !clicks && equal(list.labels[2], u"正在扫描照片"));
+    assert(equal(list.labels[4], u"-") && equal(list.labels[5], u"-"));
+    uint32_t paused = client.sequence;
+    api.time_ms += 1000u;
+    settle();
+    assert(client.sequence == paused); /* the scan owns the exchange */
+    view.frames = frames;
+    view.scanning = 0;
+    ++view.revision;
+    settle();
+    assert(enabled && equal(list.labels[3], u"开始合成"));
+    pick(4, 0);
+    /* A busy disable can outlast a short scan. Late clicks still belong to
+     * the old revision even if the new group size and mask are identical. */
+    pick(3, 0);
+    pick(2, 4);
+    view.scanning = 1;
+    fail_op = FX_Z63_MENU2_UPDATE;
+    settle();
+    press(4);
+    press(5);
+    view.scanning = 0;
+    ++view.revision;
+    api.time_ms += 600;
+    settle();
+    assert(live && enabled && !clicks && equal(list.labels[3], u"开始合成"));
+    pick(4, 0);
     /* A queued double press is never a confirmation of freshly painted labels. */
     press(3);
     pick(4, 0);
@@ -280,6 +324,9 @@ int main(void)
     assert(enabled);
     pick(5, 0);
     pick(2, 4);
+    view.scanning = 1;
+    settle();
+    assert(live && !enabled);
     view.active = 0;
     settle();
     assert(!live);

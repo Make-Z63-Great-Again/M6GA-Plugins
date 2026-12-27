@@ -761,7 +761,7 @@ static int stop_step(const FxServiceModule *api)
 
 static void queue_action(uint32_t value, int confirmed)
 {
-    if (px.stopping || px.stopped || !px.gate_on || !px.scanned) return;
+    if (px.stopping || px.stopped || !px.gate_on || !px.scanned || !px.status_valid) return;
     if (px.transfer || px.probe.phase || px.run_active) {
         if (value == PXN_CANCEL && (px.transfer || px.probe.phase)) px.cancelled = 1u;
         return;
@@ -780,10 +780,15 @@ static void queue_action(uint32_t value, int confirmed)
 static int native_menu(const FxServiceModule *api)
 {
     uint32_t value = 0u;
-    PxnView view = {px.frames, px.frame_count, px.group_size, px.selected_mask,
-                    px.gate_on && px.scanned && px.status_valid && !px.stopping,
-                    px.busy || px.probe.phase, px.progress_staged, px.last_result,
-                    px.merge_state, px.revision, px.can_continue, !px.io_ready};
+    /* Block old clicks as soon as a scan is requested, including the wait
+     * for a fresh status before starting it and after the last entry. */
+    PxnView view = {
+        .frames = px.frames, .count = px.frame_count, .group = px.group_size, .mask = px.selected_mask,
+        .active = px.gate_on && !px.stopping, .busy = px.busy || px.probe.phase,
+        .progress = px.progress_staged, .result = px.last_result, .state = px.merge_state,
+        .revision = px.revision, .can_continue = px.can_continue, .read_only = !px.io_ready,
+        .scanning = px.requested_action == PXM_ACTION_RESCAN || !px.scanned || !px.status_valid
+    };
     px.native_pending = (uint32_t)pxn_step(&px.client, api, m2.menu_binding, &view, &value);
     if (value) queue_action(value, 1);
     return px.native_pending != 0u;
