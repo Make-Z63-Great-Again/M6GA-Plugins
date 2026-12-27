@@ -11,14 +11,16 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 - 机型 / 固件：Nikon Z6III C2.01
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - 依赖服务：`service:camera.video.color` v2、`service:camera.video.tone` v1、`service:camera.video.photo_log` v1、`service:camera.video.log_display` v2、`service:camera.card.config` v1、`service:z63.file` v1、`service:z63.menu`、`service:z63.gate` v1
-- 配套底座的 `z63.file` 尚未提供目录枚举，自定义 LUT 列表与实际载入待验证。
+- 自定义 LUT 文件列表需要 Alpha 5 的只读目录枚举，旧底座可能无法列出文件。
 - 冲突插件：无
 - 闪存 / NVM：不写入；配置为 `A:\FENESTRA\LUT.CFG`（FXLUT3 248 B，兼容迁移 FXLUT1/FXLUT2）
 
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/videocol.wlm`。独立构建仍生成 `video_color_lut.wlm`。
-- LUT 文件放置：`FENESTRA/LUTS/`（如 `LUTS\SLOG3\*.cube`、`LUTS\LOG3G10\*.cube`），支持 17/33/65 点 `.cube`（65 点原地降采样到 33 点）。
+- 把 17、33 或 65 点 `.cube` 放到 `FENESTRA/LUTS/` 下对应的 `NLOG`、`SLOG3` 或 `LOG3G10` 目录。插件在内存中使用 17³ 网格。
+- 打开原厂 View Assist 后，未选外部 LUT 或关闭外部 LUT 时，S-Log3 和 Log3G10 各用自己的内置还原表。当前接口只接收一套显示参数，后屏与取景器共用旧版后屏校准。独立取景图标仍依赖底座支持。
+- 测试外部 LUT 时先选“仅预览”。“创意”先解码再应用效果，“直通”直接输入 Log 码值。新配置中 Log3G10 默认直通，已有设置保留。预览用曲线和矩阵近似，录制只应用中性轴曲线，无法完整记录三维颜色变化。
 - 菜单位置（`z63.menu` v3 原生绑定 + v2 兼容行）：
   - `设定 › 扩展功能 › 视频 › 视频色彩 LUT`：仅 ON/OFF 总开关（`videocol.gate`）
   - `视频拍摄菜单 › 色调模式 (2:0x0117)`：通过 `MUTEX_OPTION` 与原厂 `N-Log` 并列显示 `S-Log3` / `Log3G10`（受总开关门控并实时同步选中态；当前 `video_color_svc.c` 仅对 H.265 10-bit 启用自定义曲线，ProRes 保持原厂 SDR/N-Log）
@@ -48,6 +50,7 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 
 ### 未发布
 
+- [fixed] 恢复两种自定义 Log 的内置预览还原，修正仅预览时创意与直通处理相同的问题。即使底座拒绝挂载 LUT 子页，仍接收已注册的原生 Log 选择事件。
 - [compat] 配套 Alpha 5 文件服务补齐只读目录枚举。APP_READY 后只列当前 Log 目录，默认关闭时仅列 N-Log 候选文件，首次选择前不加载曲线文件。旧底座仍缺枚举能力。
 - [fixed] 每次最多检查 256 个目录项，保留最多 64 个可打开的文件名。超限、读取或关闭出错均丢弃本次列表。颜色事务须回读同一代的已提交状态，失败则恢复原厂。尚待真机核对监看与实录输出。
 

@@ -328,12 +328,31 @@ static uint32_t va_neutral_q16(const vcl_lut3d_state *lut, uint16_t u)
     return ((uint32_t)rgb[0] + rgb[1] + rgb[2] + 1u) / 3u;
 }
 
+/* The public service accepts one profile for both displays. Use the legacy
+ * rear monitor calibration, with the stock curve A and curve B knot spacing. */
+static const struct {
+    int16_t matrix[9];
+    uint16_t curve_b[33];
+} builtin_preview[2] = {
+    { /* S-Log3 */
+        {1743, -736, 18, -188, 1377, -166, 8, -316, 1332},
+        {0, 0, 0, 0, 0, 0, 0, 1, 1, 9, 97,
+         277, 423, 651, 843, 1241, 1640, 2425, 3289, 4861, 5978, 6640,
+         7092, 7395, 7608, 7759, 7872, 7931, 8131, 8140, 8140, 8140, 8140},
+    },
+    { /* Log3G10 */
+        {2030, -922, -84, -182, 1536, -330, -104, -548, 1676},
+        {0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 96,
+         316, 542, 900, 1230, 1882, 2518, 3826, 4972, 6360, 7078, 7484,
+         7724, 7876, 7972, 8038, 8084, 8116, 8140, 8158, 8170, 8182, 8190},
+    },
+};
+
 int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                         uint32_t log_type, uint32_t kind, int tone_recorded,
                         uint8_t out[VCL_VA_RECORD_BYTES])
 {
-    (void)kind;
-    if (!out || log_type >= VCL_LOG_COUNT)
+    if (!out || log_type >= VCL_LOG_COUNT || kind >= VCL_LUT3D_KIND_COUNT)
         return 0;
     for (uint32_t i = 0u; i < VCL_VA_RECORD_BYTES; ++i)
         out[i] = 0u;
@@ -343,6 +362,11 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
     uint32_t inv = 32768u - w;
     int active = lut && vcl_lut3d_active(lut);
 
+    int builtin = !active && log_type != VCL_LOG_NLOG;
+    int creative = active && !tone_recorded && kind == VCL_LUT3D_KIND_CREATIVE;
+    uint16_t decode[33];
+    if (creative && !vcl_log_decode_curve33(log_type, decode))
+        return 0;
     uint16_t cb_lut[33];
     for (uint32_t i = 0u; i < 33u; ++i) {
         uint16_t q = 0u;
@@ -442,6 +466,8 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                           ident * (int64_t)inv;
             int64_t v = num >= 0 ? (num + 16384) / 32768
                                  : -((-num + 16384) / 32768);
+            if (builtin)
+                v = builtin_preview[log_type - 1u].matrix[o * 3u + c];
             if (v < -2047)
                 v = -2047;
             if (v > 2047)
@@ -452,8 +478,12 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
     va_put32(out + 20u, 1u);
 
     uint8_t *ca = out + 0x18u;
-    for (uint32_t i = 0u; i < 33u; ++i)
-        va_put16(ca + 2u * i, vcl_va_curve_a_srgb[i]);
+    /* Creative cubes expect decoded input. Recorded tone must not be applied twice. */
+    for (uint32_t i = 0u; i < 33u; ++i) {
+        uint16_t q = creative ?
+            (uint16_t)va_eval_ca_q13((uint32_t)decode[i] << 3) : vcl_va_curve_a_srgb[i];
+        va_put16(ca + 2u * i, q);
+    }
     for (uint32_t i = 0u; i < 31u; ++i)
         va_put16(ca + 0x42u + 2u * i, vcl_va_curve_a_c2[i]);
 
@@ -468,7 +498,7 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                 mixed = 0x2000u;
             q = (uint16_t)mixed;
         }
-        va_put16(cb + 2u * i, q);
+        va_put16(cb + 2u * i, builtin ? builtin_preview[log_type - 1u].curve_b[i] : q);
     }
     for (uint32_t i = 0u; i < 31u; ++i)
         va_put16(cb + 0x42u + 2u * i, vcl_va_curve_b_c2[i]);

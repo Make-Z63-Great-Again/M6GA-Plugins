@@ -1057,7 +1057,8 @@ static void test_va_record_builder(void)
                         8192u,
                     };
                     for (uint32_t i = 0u; i < 33u; ++i) {
-                        CHECK(rec_get16(rec + 0x18u + 2u * i) == k_srgb_ca[i]);
+                        if (kinds[ki] == VCL_LUT3D_KIND_PASSTHROUGH || (cases & 1u))
+                            CHECK(rec_get16(rec + 0x18u + 2u * i) == k_srgb_ca[i]);
                     }
 
                     /* curve_b is bounded Q13 (synthetic cubes may lift black). */
@@ -1153,10 +1154,24 @@ static void test_va_tone_once(void)
     vcl_lut3d_state st;
     uint8_t rec[VCL_VA_RECORD_BYTES];
     vcl_lut3d_init(&st);
+    CHECK(load_cube_into(&st, 17u, CUBE_IDENTITY) == 0);
+    for (uint32_t log = VCL_LOG_SLOG3; log <= VCL_LOG_LOG3G10; ++log) {
+        uint16_t decode[33];
+        CHECK(vcl_log_decode_curve33(log, decode));
+        CHECK(vcl_va_build_record(NULL, 25u, log, VCL_LUT3D_KIND_PASSTHROUGH, 0, rec));
+        CHECK(rec_get16(rec + 2u) == (log == VCL_LOG_SLOG3 ? 1743u : 2030u));
+        CHECK(rec_get16(rec + 0x98u + 32u) == (log == VCL_LOG_SLOG3 ? 1640u : 2518u));
+        CHECK(vcl_va_build_record(&st, 100u, log, VCL_LUT3D_KIND_CREATIVE, 0, rec));
+        for (unsigned i = 0; i <= 32; ++i) {
+            double u = i / 32.0, in[3] = {u, u, u}, out[3] = {0};
+            show_va(rec, in, out);
+            CHECK(fabs(out[0] - decode[i] / 8192.0) < 0.005);
+        }
+    }
     CHECK(load_cube_into(&st, 33u, CUBE_TONE) == 0);
     for (int recorded = 0; recorded < 2; ++recorded) {
         CHECK(vcl_va_build_record(&st, 100u, VCL_LOG_SLOG3,
-                                  VCL_LUT3D_KIND_CREATIVE, recorded, rec) == 1);
+                                  VCL_LUT3D_KIND_PASSTHROUGH, recorded, rec) == 1);
         int close = 1;
         for (uint32_t i = 5u; i <= 45u; ++i) {
             double code = (double)i / 50.0, want = tone_formula(code);
