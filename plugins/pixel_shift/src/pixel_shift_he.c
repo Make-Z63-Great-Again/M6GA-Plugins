@@ -112,7 +112,7 @@ static int group(bits *data, bits *sign, uint32_t depth, uint32_t gtli,
 
 /* One GCLI history per packet, except that both direct Yh rows share one.
  * A slice resets entropy prediction only, never the vertical filter. */
-static int packet(pxs_he_workspace *w, uint32_t k, const uint8_t *p,
+static int packet(pxs_he_state *w, uint32_t k, const uint8_t *p,
                   uint32_t size, line dst)
 {
     static const uint8_t slot[] = {0, 6, 12, 13, 19, 21, 12, 23};
@@ -184,9 +184,8 @@ static void horizontal(line a, uint32_t step)
     }
 }
 
-static int decode_precinct(pxs_he_workspace *w, uint32_t n)
+static int decode_precinct(pxs_he_state *w, const uint8_t *p, uint32_t n)
 {
-    const uint8_t *p = w->input;
     uint32_t i = w->precinct, cur = (i % 2u) * 2u, prev = cur ^ 2u;
     for (uint32_t k = 0; k < 8; ++k) {
         int32_t *dst = w->cell[cur + k / 4u][k % 4u];
@@ -237,7 +236,7 @@ static int32_t green(line *above, line *cur, uint32_t x, uint32_t r, int32_t y)
     return y - ((cur[CB][x] + above[CB][x] + cur[CR][x] + cur[CR][r]) >> 3);
 }
 
-static int emit_row(pxs_he_workspace *w)
+static int emit_row(pxs_he_state *w, uint16_t *samples)
 {
     uint32_t i = w->row / 2u;
     w->phase = ROW;
@@ -246,8 +245,8 @@ static int emit_row(pxs_he_workspace *w)
         for (uint32_t x = 0; x < W; ++x) {
             uint32_t r = x + 1u < W ? x + 1u : x;
             int32_t blue = ((w->green1[x] + w->green0[x] + w->green1[r] + cur[YL][x]) >> 2) + cur[CB][x];
-            w->samples[2u*x] = inverse_curve(w->green1[x]);
-            w->samples[2u*x + 1u] = inverse_curve(blue);
+            samples[2u*x] = inverse_curve(w->green1[x]);
+            samples[2u*x + 1u] = inverse_curve(blue);
             w->green0[x] = cur[YL][x];
         }
         return PXS_HE_ROW;
@@ -268,8 +267,8 @@ static int emit_row(pxs_he_workspace *w)
         int32_t g1 = ((sum + (x ? left_sum : sum)) >> 2) + cur[YH][x]
                    - ((cur[CB][l] + cur[CB][x] + cur[CR][x] + below[CR][x]) >> 3);
         int32_t red = ((g1 + g0 + w->green0[l] + (i ? w->green1[x] : g1)) >> 2) + cur[CR][x];
-        w->samples[2u*x] = inverse_curve(red);
-        w->samples[2u*x + 1u] = inverse_curve(g0);
+        samples[2u*x] = inverse_curve(red);
+        samples[2u*x + 1u] = inverse_curve(g0);
         left_sum = sum;
         w->green1[x] = g1;
         /* The consumed luma line can now carry the next row's upper green. */
@@ -278,9 +277,9 @@ static int emit_row(pxs_he_workspace *w)
     return PXS_HE_ROW;
 }
 
-static int request(pxs_he_workspace *w, uint32_t phase, uint32_t n)
+static int request(pxs_he_state *w, uint32_t phase, uint32_t n)
 {
-    if (!n || n > sizeof(w->input) || n > w->end - w->offset) return PXS_HE_INVALID;
+    if (!n || n > PXS_HE_MAX_BODY || n > w->end - w->offset) return PXS_HE_INVALID;
     w->phase = phase;
     w->need = n;
     w->used = 0;
@@ -288,12 +287,12 @@ static int request(pxs_he_workspace *w, uint32_t phase, uint32_t n)
     return PXS_HE_MORE;
 }
 
-static int prefix(pxs_he_workspace *w)
+static int prefix(pxs_he_state *w)
 {
     return request(w, PREFIX, w->precinct % 16u ? 12u : 18u);
 }
 
-int pxs_he_start(pxs_he_workspace *w, const pxs_nef_frame *frame)
+int pxs_he_begin(pxs_he_state *w, const pxs_nef_frame *frame)
 {
     if (!w) return PXS_HE_INVALID;
     w->phase = 0;
@@ -305,25 +304,48 @@ int pxs_he_start(pxs_he_workspace *w, const pxs_nef_frame *frame)
     return request(w, HEADER, sizeof(profile));
 }
 
-int pxs_he_feed(pxs_he_workspace *w, const uint8_t *data, uint32_t bytes)
+int pxs_he_start(pxs_he_workspace *w, const pxs_nef_frame *frame)
+{
+    return w ? pxs_he_begin(&w->state, frame) : PXS_HE_INVALID;
+}
+
+int pxs_he_advance(pxs_he_workspace *w)
+{
+    return w ? pxs_he_next(&w->state, w->samples) : PXS_HE_INVALID;
+}
+
+int pxs_he_feed(pxs_he_workspace *stream, const uint8_t *data, uint32_t bytes)
+{
+    if (!stream) return PXS_HE_INVALID;
+    pxs_he_state *w = &stream->state;
+    if (!data || w->phase < HEADER || w->phase > BODY || bytes != w->bytes) {
+        w->phase = 0;
+        return PXS_HE_INVALID;
+    }
+    memcpy(stream->input + w->used, data, bytes);
+    if (w->used + bytes < w->need) {
+        w->used += bytes;
+        w->offset += bytes;
+        uint32_t left = w->need - w->used;
+        w->bytes = left < PXS_NEF_CHUNK ? left : PXS_NEF_CHUNK;
+        return PXS_HE_MORE;
+    }
+    return pxs_he_block(w, stream->input, w->need, stream->samples);
+}
+
+int pxs_he_block(pxs_he_state *w, const uint8_t *p, uint32_t bytes, uint16_t *samples)
 {
     if (!w) return PXS_HE_INVALID;
     uint32_t phase = w->phase;
     w->phase = 0;
-    if (!data || phase < HEADER || phase > BODY || bytes != w->bytes) return PXS_HE_INVALID;
-    memcpy(w->input + w->used, data, bytes);
-    w->offset += bytes;
-    w->used += bytes;
-    if (w->used < w->need) {
-        uint32_t left = w->need - w->used;
-        w->bytes = left < PXS_NEF_CHUNK ? left : PXS_NEF_CHUNK;
-        w->phase = phase;
-        return PXS_HE_MORE;
-    }
-    const uint8_t *p = w->input;
+    if (!p || !samples || phase < HEADER || phase > BODY ||
+        !bytes || bytes != w->need || bytes > PXS_HE_MAX_BODY || w->used >= bytes ||
+        bytes - w->used > w->end - w->offset) return PXS_HE_INVALID;
+    /* Earlier chunks already advanced the absolute file offset. */
+    w->offset += bytes - w->used;
     int last = w->precinct + 1u == PRECINCTS;
     if (phase == HEADER) {
-        if (!pxs_he_header_valid(p, w->used, w->end - w->offset + w->used)) return PXS_HE_INVALID;
+        if (!pxs_he_header_valid(p, bytes, w->end - w->offset + bytes)) return PXS_HE_INVALID;
         return prefix(w);
     }
     if (phase == PREFIX) {
@@ -341,19 +363,19 @@ int pxs_he_feed(pxs_he_workspace *w, const uint8_t *data, uint32_t bytes)
         return request(w, BODY, n + (last ? 2u : 0u));
     }
     uint32_t n = w->need - (last ? 2u : 0u);
-    if ((last && be16(p + n) != 0xff11) || !decode_precinct(w, n)) return PXS_HE_INVALID;
+    if ((last && be16(p + n) != 0xff11) || !decode_precinct(w, p, n)) return PXS_HE_INVALID;
     ++w->precinct;
-    return w->precinct == 1 ? prefix(w) : emit_row(w);
+    return w->precinct == 1 ? prefix(w) : emit_row(w, samples);
 }
 
-int pxs_he_advance(pxs_he_workspace *w)
+int pxs_he_next(pxs_he_state *w, uint16_t *samples)
 {
     if (!w) return PXS_HE_INVALID;
     uint32_t phase = w->phase;
     w->phase = 0;
-    if (phase != ROW) return PXS_HE_INVALID;
+    if (phase != ROW || !samples) return PXS_HE_INVALID;
     ++w->row;
     if (w->row == PXS_HE_HEIGHT) return PXS_HE_DONE;
-    if (w->precinct == PRECINCTS || w->row % 4u) return emit_row(w);
+    if (w->precinct == PRECINCTS || w->row % 4u) return emit_row(w, samples);
     return prefix(w);
 }

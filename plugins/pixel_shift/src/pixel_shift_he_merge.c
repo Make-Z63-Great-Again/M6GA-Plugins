@@ -25,11 +25,11 @@ static int advance(HeGroup *g, uint32_t index, uint32_t target)
     while (*rc == PXS_HE_MORE || *rc == PXS_HE_ROW) {
         if (cancelled(g)) return -1;
         if (*rc == PXS_HE_ROW) {
-            if (w->row >= target) return w->row == target ? 0 : -1;
+            if (w->state.row >= target) return w->state.row == target ? 0 : -1;
             *rc = pxs_he_advance(w);
         } else {
-            if (g->input->read(g->input->ctx, g->file[index], w->offset, g->chunk, w->bytes)) return -1;
-            *rc = pxs_he_feed(w, g->chunk, w->bytes);
+            if (g->input->read(g->input->ctx, g->file[index], w->state.offset, g->chunk, w->state.bytes)) return -1;
+            *rc = pxs_he_feed(w, g->chunk, w->state.bytes);
         }
     }
     return *rc == PXS_HE_DONE && target == PXS_HE_HEIGHT ? 0 : -1;

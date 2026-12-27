@@ -9,10 +9,10 @@
 #endif
 #include "pixel_shift_dng.h"
 
-enum { LINES = 4u, MAX_WIDTH = 2u * PXS_HE_WIDTH, BLOCK_MAX = 16384u + 18u };
+enum { LINES = 4u, MAX_WIDTH = 2u * PXS_HE_WIDTH, BLOCK_MAX = PXS_HE_MAX_BODY + 18u };
 typedef struct {
     uint16_t carry[3][PXS_HE_WIDTH];
-    pxs_he_workspace he;
+    pxs_he_state he;
 } Stream;
 /* At each four-row boundary only the newly decoded cell pair is live.
  * Keep it in cell[0..1] while suspended. Never transfer input or pointers. */
@@ -112,44 +112,49 @@ static uint32_t input_window(Input *src)
     return left < n ? left : n;
 }
 
+/* Only the last three rows survive a band. Consume them before reuse. */
+static uint16_t *carry(uint32_t row)
+{
+    return run.stream.carry[row % 3u];
+}
+
 static FxResult decode_slice(Input *src)
 {
-    pxs_he_workspace *h = &run.stream.he;
+    pxs_he_state *h = &run.stream.he;
     int rc;
     if (!src->rows) {
         pxs_nef_frame f = {.width = PXS_HE_WIDTH, .height = PXS_HE_HEIGHT,
                            .strip = src->strip, .length = src->length};
-        rc = pxs_he_start(h, &f);
+        rc = pxs_he_begin(h, &f);
     } else {
         if (h->row != src->rows - (src->rows < PXS_HE_HEIGHT ? 1u : 0u) ||
             h->offset != src->next || h->end != src->strip + src->length)
             return FX_INTEGRITY;
         if (src->rows & 4u) memcpy(h->cell + 2, h->cell, 2u * sizeof(h->cell[0]));
-        for (uint32_t j = 0; j < 3u; ++j) add_row(run.stream.carry[j], src->rows - 3u + j);
+        for (uint32_t y = src->rows - 3u; y < src->rows; ++y) add_row(carry(y), y);
         if (src->rows == run.wanted) return FX_OK;
-        rc = pxs_he_advance(h);
+        rc = pxs_he_next(h, carry(src->rows));
     }
     uint32_t used = 0;
     for (;;) {
         if (rc == PXS_HE_MORE) {
-            if (h->offset != src->next + used || !h->bytes || h->bytes > run.window - used)
+            if (h->offset != src->next + used || !h->need || h->need > run.window - used)
                 return FX_INTEGRITY;
-            uint32_t n = h->bytes;
-            rc = pxs_he_feed(h, run.data + used, n);
+            uint32_t n = h->need;
+            rc = pxs_he_block(h, run.data + used, n, carry(src->rows));
             used += n;
         } else if (rc == PXS_HE_ROW) {
             if (h->row != src->rows || h->row >= run.wanted) return FX_INTEGRITY;
-            add_row(h->samples, h->row);
+            add_row(carry(src->rows), h->row);
             ++src->rows;
-            if (src->rows + 3u > run.wanted)
-                memcpy(run.stream.carry[src->rows + 2u - run.wanted], h->samples, sizeof(h->samples));
             if (src->rows == run.wanted) break;
-            rc = pxs_he_advance(h);
+            rc = pxs_he_next(h, carry(src->rows));
         } else return FX_INTEGRITY;
     }
     src->next += used;
     if (src->rows == PXS_HE_HEIGHT) {
-        if (src->next != src->strip + src->length || pxs_he_advance(h) != PXS_HE_DONE) return FX_INTEGRITY;
+        if (src->next != src->strip + src->length ||
+            pxs_he_next(h, carry(src->rows)) != PXS_HE_DONE) return FX_INTEGRITY;
     } else if (src->rows & 4u) memcpy(h->cell, h->cell + 2, 2u * sizeof(h->cell[0]));
     return FX_OK;
 }
