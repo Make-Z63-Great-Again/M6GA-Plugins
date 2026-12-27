@@ -24,6 +24,7 @@
   "feature_id": "af_subject_overlay",
   "requires": [
     "service:z63.menu",
+    "service:z63.gate",
     "service:camera.af.subject_overlay"
   ],
   "provides": [],
@@ -68,7 +69,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "toggle",
-        "note_zh": "照片单点 AF 下可读取原厂主体与热状态。扩展开关尚未接通，扩展采集缺少性能和带宽实测。"
+        "note_zh": "照片单点 AF 下已采集原厂四路温度采样与 AF 模式区域；扩展开关经 z63.menu v2 与功能码 22 接通，扩展采集仍缺性能和带宽实测。"
       }
     ]
   }

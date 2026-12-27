@@ -809,6 +809,25 @@ static void test_row_after_preparation(void) {
     assert(end == last);
 }
 
+static void test_press_blocked_without_evidence(void) {
+    reset_env();
+    g_h265_st.available = 0u;
+    g_h265_st.unverified = RWHQ_UNVERIFIED_SESSION;
+    g_prores_st.ready = 0u;
+    g_prores_st.reason = FX_CAPABILITY;
+    g_sleep_limit = g_press_steps = 1u;
+    g_press_step[0][0] = 1u;
+    g_press_step[0][1] = 1u;
+    body();
+    assert(set[H265] == 0u && set[PRORES] == 0u);
+    assert(used[H265] == 0u && used[PRORES] == 0u);
+    assert(failed[H265] == FX_CAPABILITY && failed[PRORES] == FX_CAPABILITY);
+    assert(g_h265_set_calls == 0 && g_prores_set_calls == 0 && g_save_attempts == 0);
+    assert(strcmp(g_rows[0], "H.265 码率: 100%, 原厂") == 0);
+    assert(strcmp(g_rows[1], "ProRes 422: HQ, 原厂") == 0);
+    assert(strcmp(g_rows[2], "状态: H.265 用不了") == 0);
+}
+
 int main(void) {
     test_config_is_one_record();
     test_save_failures_and_unavailable_card();
@@ -823,6 +842,7 @@ int main(void) {
     test_press_stale_retry_and_save();
     test_busy_defers_until_recording_ends();
     test_cfg_restore_keeps_class_and_missing_port();
+    test_press_blocked_without_evidence();
     printf("VIDRATE HOST TESTS PASS\n");
     return 0;
 }

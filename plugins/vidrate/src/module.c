@@ -237,6 +237,13 @@ static void body(void)
             const uint32_t p = fxh_presses(k), n = p - presses[k];
             if (!n) continue;
             presses[k] = p;
+            if (!used[k] && !clearing[k] && (!look(k) || !available(k))) {
+                /* Without verified hardware evidence, keep stock rate locked. */
+                set[k] = 0u;
+                if (!failed[k]) failed[k] = FX_CAPABILITY;
+                changed |= 1u << k;
+                continue;
+            }
             set[k] = (set[k] + n) % limit[k];
             apply(k);
             changed |= 1u << k;

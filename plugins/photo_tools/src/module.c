@@ -421,7 +421,8 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
         break;
     case PT_NROW_239:
     case PT_NROW_XPAN:
-        *vis = (photo.status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ? 1u : 0u;
+        *vis = ((photo.status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) &&
+                (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
         *val = photo.selected_custom ==
                        (idx == PT_NROW_239 ? (uint32_t)PT_IMAGE_AREA_239
                                            : (uint32_t)PT_IMAGE_AREA_6524) ? 1u : 0u;
