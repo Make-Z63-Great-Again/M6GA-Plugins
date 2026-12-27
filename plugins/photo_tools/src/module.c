@@ -4,6 +4,7 @@
 #include "photo_tools_protocol.h"
 #include "xmp_meta_core.h"
 #include "m6ga_menu2_toggle.h"
+#include "fenestra_z63_menu3.h"
 
 static M6gaMenu2Toggle m2;
 static const M6gaMenu2Spec k_m2_spec = {
@@ -113,6 +114,10 @@ enum {
     PT_PH_NROW_REG_REPLY,
     PT_PH_NROW_UPD_REPLY,
     PT_PH_NROW_EVENT_REPLY,
+    PT_PH_M3_REG_REPLY,
+    PT_PH_M3_UNREG_REPLY,
+    PT_PH_M3_SET_VAL_REPLY,
+    PT_PH_M3_EVENT_REPLY,
 };
 
 /* What the plugin is waiting for in PT_PH_APPLY_REPLY. */
@@ -197,6 +202,15 @@ typedef struct {
     uint32_t stop_nrow_idx;
     uint64_t next_nrow_poll_at;
     uint64_t nrow_retry_at;
+    uint32_t m3_wide_h[2];
+    uint32_t m3_badge_h;
+    uint32_t m3_disabled;
+    uint32_t m3_synced_custom;
+    uint32_t m3_sync_step;
+    uint32_t m3_op_idx;
+    uint32_t stop_m3_idx;
+    uint64_t m3_retry_at;
+    uint64_t m3_poll_at;
     PhotoStatus status;
 } PhotoRuntime;
 
@@ -401,6 +415,245 @@ static int submit_status(const FxServiceModule *api)
         PT_PH_STATUS_REPLY);
 }
 
+static int pt_m3_active(void)
+{
+    return !photo.m3_disabled && photo.m3_wide_h[0] && photo.m3_wide_h[1] &&
+           photo.m3_badge_h;
+}
+
+static int pt_m3_wide_wanted(void)
+{
+    return photo.gate_on && photo.status_valid &&
+           (photo.status.flags & FX_Z63_PT_F_ADMITTED) &&
+           (photo.status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) &&
+           (photo.status.flags & FX_Z63_PT_F_PREIMAGE) &&
+           photo.status.stock_area == FX_Z63_PHOTO_TOOLS_AREA_FX;
+}
+
+static void pt_m3_copy_u16(uint16_t *dst, uint32_t cap, const uint16_t *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = 0u;
+}
+
+static void pt_m3_copy_str(char *dst, uint32_t cap, const char *src)
+{
+    uint32_t i = 0u;
+    while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; }
+    while (i < cap) dst[i++] = '\0';
+}
+
+static uint32_t *pt_m3_slot(uint32_t idx)
+{
+    if (idx == 0u) return &photo.m3_wide_h[0];
+    if (idx == 1u) return &photo.m3_wide_h[1];
+    return &photo.m3_badge_h;
+}
+
+static int submit_m3_reg(const FxServiceModule *api, uint32_t idx)
+{
+    photo.m3_op_idx = idx;
+    if (idx < 2u) {
+        FxZ63Menu3Mutex m = {0};
+        m.size = (uint32_t)sizeof(m);
+        m.version = FX_Z63_MENU3_VERSION;
+        m.group = 2u;
+        m.page_id = FX_Z63_M3_PAGE_PHOTO_AREA;
+        m.group_key = 1u;
+        m.option_id = idx == 0u ? FX_Z63_M3_ROW_PHOTO_AREA_239
+                                : FX_Z63_M3_ROW_PHOTO_AREA_6524;
+        m.anchor_row_id = FX_Z63_M3_ROW_PHOTO_AREA_169;
+        m.flags = FX_Z63_M3_FLAG_KEEP_GATE | FX_Z63_M3_FLAG_POS_AFTER;
+        m.order = idx == 0u ? 10 : 20;
+        pt_m3_copy_str(m.id, FX_Z63_MENU3_ID_BYTES,
+                       idx == 0u ? "phototls.m3.239" : "phototls.m3.xpan");
+        pt_m3_copy_str(m.badge, FX_Z63_MENU3_BADGE_BYTES,
+                       idx == 0u ? "2.39:1" : "65:24");
+        pt_m3_copy_u16(m.title_zh, FX_Z63_MENU3_TITLE_UTF16,
+                       idx == 0u ? u"2.39:1 宽幅" : u"65:24 超宽幅");
+        pt_m3_copy_u16(m.title_en, FX_Z63_MENU3_TITLE_UTF16,
+                       idx == 0u ? u"2.39:1 Wide" : u"65:24 XPan");
+        pt_m3_copy_u16(m.help_zh, FX_Z63_MENU3_HELP_UTF16,
+                       idx == 0u ? u"启用 2.39:1 宽银幕裁剪比例。"
+                                 : u"启用 65:24 超宽全景裁剪比例。");
+        pt_m3_copy_u16(m.help_en, FX_Z63_MENU3_HELP_UTF16,
+                       idx == 0u ? u"Use 2.39:1 wide crop."
+                                 : u"Use 65:24 panorama crop.");
+        m.cond[0].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
+        m.cond[0].target = PT_CATALOG_FEATURE_ID;
+        m.cond[1].kind = FX_Z63_M3_COND_PHOTO_AREA_EQ;
+        m.cond[1].value = FX_Z63_PHOTO_TOOLS_AREA_FX;
+        return stage_wait(api,
+            fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
+                            photo.menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION), 0u,
+                            &m, (uint32_t)sizeof(m)),
+            PT_PH_M3_REG_REPLY);
+    }
+    FxZ63Menu3Badge b = {0};
+    b.size = (uint32_t)sizeof(b);
+    b.version = FX_Z63_MENU3_VERSION;
+    b.group = 2u;
+    b.page_id = FX_Z63_M3_PAGE_PHOTO_AREA_ROOT;
+    b.row_id = FX_Z63_M3_ROW_PHOTO_AREA_ENTRY;
+    b.handle = photo.m3_wide_h[0];
+    b.cond[0].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
+    b.cond[0].target = PT_CATALOG_FEATURE_ID;
+    b.cond[1].kind = FX_Z63_M3_COND_PHOTO_AREA_EQ;
+    b.cond[1].value = FX_Z63_PHOTO_TOOLS_AREA_FX;
+    return stage_wait(api,
+        fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
+                        photo.menu_binding,
+                        FX_Z63_M3_CMD(FX_Z63_MENU3_BADGE_BIND), 0u,
+                        &b, (uint32_t)sizeof(b)),
+        PT_PH_M3_REG_REPLY);
+}
+
+static int submit_m3_unreg(const FxServiceModule *api, uint32_t idx)
+{
+    uint32_t h = *pt_m3_slot(idx);
+    photo.m3_op_idx = idx;
+    return stage_wait(api,
+        fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
+                        photo.menu_binding,
+                        FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
+                        &h, (uint32_t)sizeof(h)),
+        PT_PH_M3_UNREG_REPLY);
+}
+
+static int m3_sync_step(const FxServiceModule *api)
+{
+    if (!photo.menu_binding || photo.m3_disabled || api->time_ms < photo.m3_retry_at)
+        return 0;
+    int wanted = pt_m3_wide_wanted();
+    if (!photo.gate_on || (photo.status_valid && !wanted)) {
+        for (int i = 2; i >= 0; --i) {
+            if (*pt_m3_slot((uint32_t)i)) {
+                photo.m3_synced_custom = UINT32_MAX;
+                photo.m3_sync_step = 0u;
+                (void)submit_m3_unreg(api, (uint32_t)i);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (!wanted)
+        return 0;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        if (!*pt_m3_slot(i)) {
+            (void)submit_m3_reg(api, i);
+            return 1;
+        }
+    }
+    if (photo.m3_synced_custom != photo.selected_custom) {
+        uint32_t step = photo.m3_sync_step ? 1u : 0u;
+        uint32_t expect = step == 0u ? (uint32_t)PT_IMAGE_AREA_239
+                                     : (uint32_t)PT_IMAGE_AREA_6524;
+        FxZ63Menu3SetValue sv = {
+            photo.m3_wide_h[step],
+            photo.selected_custom == expect ? 1 : 0,
+        };
+        (void)stage_wait(api,
+            fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
+                            photo.menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
+                            &sv, (uint32_t)sizeof(sv)),
+            PT_PH_M3_SET_VAL_REPLY);
+        return 1;
+    }
+    return 0;
+}
+
+static int m3_poll_step(const FxServiceModule *api)
+{
+    if (!photo.menu_binding || photo.m3_disabled || !photo.gate_on ||
+        (!photo.m3_wide_h[0] && !photo.m3_wide_h[1]) ||
+        api->time_ms < photo.m3_poll_at)
+        return 0;
+    FxResult r = fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
+                                 photo.menu_binding,
+                                 FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
+                                 0, 0u);
+    if (r == FX_OK)
+        photo.m3_poll_at = later(api, PT_POLL_MS);
+    return stage_wait(api, r, PT_PH_M3_EVENT_REPLY);
+}
+
+static int finish_m3_reg(const FxServiceModule *api, const FxServiceReply *reply)
+{
+    FxResult result = (FxResult)reply->result;
+    if (result == FX_OK && reply->value[0] != 0u &&
+        reply->value[0] <= UINT32_MAX && photo.m3_op_idx < 3u) {
+        *pt_m3_slot(photo.m3_op_idx) = (uint32_t)reply->value[0];
+        photo.m3_synced_custom = UINT32_MAX;
+        photo.m3_sync_step = 0u;
+    } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
+        photo.m3_disabled = 1u;
+    } else {
+        photo.m3_retry_at = later(api, PT_RETRY_MS);
+    }
+    return 0;
+}
+
+static int finish_m3_unreg(const FxServiceModule *api, const FxServiceReply *reply)
+{
+    FxResult result = (FxResult)reply->result;
+    if (result == FX_OK || result == FX_STALE) {
+        if (photo.m3_op_idx < 3u) *pt_m3_slot(photo.m3_op_idx) = 0u;
+        photo.m3_synced_custom = UINT32_MAX;
+        photo.m3_sync_step = 0u;
+    } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
+        if (photo.m3_op_idx < 3u) *pt_m3_slot(photo.m3_op_idx) = 0u;
+        photo.m3_disabled = 1u;
+    } else {
+        photo.m3_retry_at = later(api, PT_RETRY_MS);
+    }
+    return 0;
+}
+
+static int finish_m3_set_val(const FxServiceModule *api, const FxServiceReply *reply)
+{
+    FxResult result = (FxResult)reply->result;
+    if (result == FX_OK) {
+        if (photo.m3_sync_step == 0u) {
+            photo.m3_sync_step = 1u;
+        } else {
+            photo.m3_sync_step = 0u;
+            photo.m3_synced_custom = photo.selected_custom;
+        }
+    } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
+        photo.m3_disabled = 1u;
+    } else {
+        photo.m3_retry_at = later(api, PT_RETRY_MS);
+    }
+    return 0;
+}
+
+static int finish_m3_event(const FxServiceModule *api, const FxServiceReply *reply)
+{
+    if (reply->result != FX_OK || reply->bytes != (uint32_t)sizeof(FxZ63Menu3Event))
+        return 0;
+    FxZ63Menu3Event ev;
+    memcpy(&ev, reply->data, sizeof(ev));
+    if (ev.page_id != FX_Z63_M3_PAGE_PHOTO_AREA)
+        return 0;
+    uint32_t act = 0u;
+    if (ev.kind == FX_Z63_M3_EV_MUTEX_SELECT) {
+        if (ev.row_or_option == FX_Z63_M3_ROW_PHOTO_AREA_239) act = PT_ACTION_WIDE_239;
+        else if (ev.row_or_option == FX_Z63_M3_ROW_PHOTO_AREA_6524) act = PT_ACTION_WIDE_6524;
+    } else if (ev.kind == FX_Z63_M3_EV_STOCK_SELECT) {
+        act = PT_ACTION_WIDE_OFF;
+    }
+    if (act) {
+        photo.pending_action = act;
+        photo.apply_attempts = 0u;
+        photo.status_valid = 0u;
+        photo.next_gate_at = api->time_ms;
+    }
+    return 0;
+}
+
 static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
 {
     *vis = 0u;
@@ -423,6 +676,8 @@ static void pt_nrow_desired(uint32_t idx, uint32_t *vis, uint32_t *val)
     }
     case PT_NROW_239:
     case PT_NROW_XPAN:
+        if (pt_m3_active())
+            break;
         *vis = ((photo.status.flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) &&
                 (photo.status.flags & FX_Z63_PT_F_PREIMAGE)) ? 1u : 0u;
         *val = photo.selected_custom ==
@@ -1305,6 +1560,8 @@ static int finish_restore(const FxServiceModule *api,
         photo.sdr_heif = 0u;
         photo.raw_uncropped = 0u;
         photo.selected_custom = 0u;
+        photo.m3_synced_custom = UINT32_MAX;
+        photo.m3_sync_step = 0u;
         photo.xmp_phase = PT_XMP_IDLE;
         photo.report_dirty = 0u;
         photo.dirty = 0u;
@@ -1435,6 +1692,14 @@ static int finish_normal_reply(const FxServiceModule *api,
         return finish_nrow_upd(api, reply);
     case PT_PH_NROW_EVENT_REPLY:
         return finish_nrow_event(api, reply);
+    case PT_PH_M3_REG_REPLY:
+        return finish_m3_reg(api, reply);
+    case PT_PH_M3_UNREG_REPLY:
+        return finish_m3_unreg(api, reply);
+    case PT_PH_M3_SET_VAL_REPLY:
+        return finish_m3_set_val(api, reply);
+    case PT_PH_M3_EVENT_REPLY:
+        return finish_m3_event(api, reply);
     default:
         if (result == FX_OK)
             return 0;
@@ -1488,6 +1753,8 @@ static int active_step(const FxServiceModule *api)
     }
 
     if (!photo.gate_on) {
+        if (m3_sync_step(api))
+            return 0;
         if (nrow_sync_step(api))
             return 0;
         if (photo.stock_menu_pending && photo.menu_handle)
@@ -1522,6 +1789,8 @@ static int active_step(const FxServiceModule *api)
         if (photo.xmp_phase != PT_XMP_IDLE)
             return submit_xmp_step(api);
     }
+    if (m3_sync_step(api))
+        return 0;
     if (nrow_sync_step(api))
         return 0;
 
@@ -1537,7 +1806,9 @@ static int active_step(const FxServiceModule *api)
         return submit_gate_get(api);
     if (api->time_ms >= photo.next_status_at)
         return submit_status(api);
-    if (nrow_poll_step(api))
+    if (nrow_poll_step(api) || photo.client.pending)
+        return 0;
+    if (m3_poll_step(api))
         return 0;
     return 0;
 }
@@ -1685,6 +1956,24 @@ static int stop_step(const FxServiceModule *api)
             photo.stop_op = PT_ST_OP_UNREGISTER;
             continue;
         case PT_ST_OP_UNREGISTER:
+            while (photo.stop_m3_idx < 3u &&
+                   !*pt_m3_slot(2u - photo.stop_m3_idx))
+                photo.stop_m3_idx++;
+            if (photo.menu_binding && photo.stop_m3_idx < 3u) {
+                uint32_t h = *pt_m3_slot(2u - photo.stop_m3_idx);
+                *pt_m3_slot(2u - photo.stop_m3_idx) = 0u;
+                photo.stop_m3_idx++;
+                photo.stop_attempts++;
+                result = fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
+                                         photo.menu_binding,
+                                         FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER),
+                                         0u, &h, (uint32_t)sizeof(h));
+                if (result == FX_OK) {
+                    photo.stop_inflight = PT_ST_OP_HIDE;
+                    return 0;
+                }
+                continue;
+            }
             while (photo.stop_nrow_idx < PT_NROW_COUNT &&
                    !photo.nrow_handles[photo.stop_nrow_idx])
                 photo.stop_nrow_idx++;
@@ -1853,6 +2142,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         photo.generation = api->generation;
         photo.phase = PT_PH_ACTIVE;
         photo.stop_op = PT_ST_OP_RESTORE;
+        photo.m3_synced_custom = UINT32_MAX;
     }
     if (api->event == FX_EVENT_STOP)
         start_stop();
