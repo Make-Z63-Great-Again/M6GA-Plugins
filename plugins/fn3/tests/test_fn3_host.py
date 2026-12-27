@@ -54,8 +54,8 @@ class Fn3HostTests(unittest.TestCase):
         menus = manifest["menus"]
         self.assertEqual(menus["extensions_switch"]["control"], "toggle")
         self.assertEqual([(r["place"], r["control"]) for r in menus["native_menus"]], [
-            ("native_page:2:0x01e5", "status"), ("native_page:2:0x01ee", "status"),
-            ("native_page:2:0x0211", "status"),
+            ("native_page:2:0x01e5", "list"), ("native_page:2:0x01ee", "list"),
+            ("native_page:2:0x0211", "list"),
         ])
         for req in manifest["requires"]:
             self.assertTrue(req.startswith("service:"), req)

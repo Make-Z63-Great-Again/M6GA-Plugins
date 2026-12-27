@@ -55,10 +55,11 @@ static inline FxResult fx_sdk_z63_callback_detach(FxSdkClient *c,const FxService
 /* Opaque input contract identifier. A v1 binding alone does not imply
  * support. A legacy Port returns only the size and must stay inactive. */
 #define FX_Z63_FN3_INPUT_ROUTE_V1 UINT32_C(0x67928301)
+#define FX_Z63_FN3_PICKER_V1 1u
 enum { FX_Z63_FN3_SET_REPORT=6u,
        FX_Z63_FN3_CFG_LOAD=7u, FX_Z63_FN3_CFG_STORE=8u,
        FX_Z63_FN3_SETTINGS_GET=9u, FX_Z63_FN3_SETTINGS_SET=10u,
-       FX_Z63_FN3_PUBLISH_STATUS=11u, FX_Z63_FN3_REPORT_SIZE=12u };
+       FX_Z63_FN3_PUBLISH_STATUS=11u, FX_Z63_FN3_REPORT_SIZE=12u, FX_Z63_FN3_ASSIGN=15u };
 typedef struct { uint32_t key,value; } FxZ63Fn3Setting;
 typedef struct { uint32_t enabled,latch,reserved[2]; } FxZ63Fn3ReportState;
 typedef struct {
@@ -128,14 +129,23 @@ static inline int fx_sdk_z63_fn3_input_supported(const FxServiceReply *reply) {
     (UINT32_C(0x80000000) | (((uint32_t)(group) & 0xffu) << 16) | ((uint32_t)(page_id) & 0xffffu))
 enum {
     FX_Z63_MENU2_CONTROL_TOGGLE = 1u,
-    FX_Z63_MENU2_CONTROL_STATUS = 4u
+    FX_Z63_MENU2_CONTROL_STATUS = 4u,
+    FX_Z63_MENU2_CONTROL_LIST = 7u
 };
 enum {
     FX_Z63_MENU2_REGISTER = 0u,
     FX_Z63_MENU2_UPDATE = 1u,
     FX_Z63_MENU2_UNREGISTER = 2u,
-    FX_Z63_MENU2_EVENT = 4u
+    FX_Z63_MENU2_EVENT = 4u,
+    FX_Z63_MENU2_LIST_SET = 5u
 };
+#define FX_Z63_MENU2_LIST_LABEL_UTF16 24u
+#define FX_Z63_MENU2_LIST_CHUNK 12u
+typedef struct {
+    uint32_t handle, total, offset, count, selected, reserved;
+    uint16_t labels[FX_Z63_MENU2_LIST_CHUNK][FX_Z63_MENU2_LIST_LABEL_UTF16];
+} FxZ63Menu2ListChunk;
+_Static_assert(sizeof(FxZ63Menu2ListChunk) == 600u, "Z63 menu2 list ABI");
 typedef struct {
     uint32_t size, version;
     char id[FX_Z63_MENU2_ID_BYTES];
