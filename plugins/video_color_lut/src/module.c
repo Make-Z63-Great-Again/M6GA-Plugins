@@ -25,8 +25,9 @@
 
 #define VCL_LUT_READ_CHUNK \
     (FX_SERVICE_BYTES - (uint32_t)sizeof(FxFileRequest))
-#define VCL_LUT_BULK_BYTES 16384u
+#define VCL_LUT_BULK_BYTES 32768u
 #define VCL_MENU_RETRY_MS 1000u
+#define VCL_MENU_POLL_MS 25u
 #define VCL_FEATURE_CODE 14u
 
 _Static_assert(FX_Z63_TONE_KEY_FILE_TYPE == VCL_LOG_FILE_TYPE_KEY,
@@ -172,6 +173,13 @@ enum {
 };
 
 typedef struct {
+    char name[VCL_CFG_NAME_MAX];
+    uint32_t size, route, strength, kind;
+    uint16_t curve[229];
+    uint8_t record[VCL_VA_RECORD_BYTES];
+} VclLutPlan;
+
+typedef struct {
     FxSdkClient client;
     uint32_t owner;
     uint32_t generation;
@@ -203,9 +211,9 @@ typedef struct {
     uint32_t resume_wait;    /* the camera is not on N-Log; look again at resume_at */
     uint64_t resume_at;
     uint32_t lut_load_done;
-    uint32_t lut_cached_valid;
-    uint32_t lut_cached_log;
-    char lut_cached_name[VCL_CFG_NAME_MAX];
+    VclLutPlan plans[VCL_LOG_COUNT];
+    uint32_t grid_log;
+    uint32_t queued_log;
     uint32_t file_kind;
     uint32_t cleanup_retry;
     uint64_t cleanup_retry_at;
@@ -240,7 +248,6 @@ typedef struct {
     char curve_name[FX_Z63_VIDEO_COLOR_NAME_BYTES];
     const uint16_t *curve;
     vcl_lut3d_parser parser;
-    vcl_lut3d_state lut;
     vcl_va_state va;
     uint64_t menu_binding;
     uint64_t gate_binding;
@@ -359,7 +366,7 @@ typedef struct {
 
 static VclRuntime vcl;
 static uint8_t s_lut_read_buf[VCL_LUT_BULK_BYTES];
-static uint16_t vcl_resampled[229];
+static vcl_lut3d_state grid;
 static int accept_log_choice(uint32_t wanted);
 static void handle_ui_command(const FxServiceModule *api,
                               const FxZ63VideoColorCommand *cmd);
@@ -585,7 +592,7 @@ static void ui_fill_view(FxZ63VideoColorView *view)
     zero_bytes(view, (uint32_t)sizeof(*view));
     view->flags = (vcl.legacy_gate_on ? FX_Z63_VIDEO_COLOR_VIEW_ACTIVE : 0u) |
                   (vcl.legacy_gate_on ? FX_Z63_VIDEO_COLOR_VIEW_GATE : 0u) |
-                  (vcl.lut_ready && vcl_lut3d_active(&vcl.lut) ?
+                  (vcl.lut_ready ?
                    FX_Z63_VIDEO_COLOR_VIEW_LUT_READY : 0u);
     if (vcl.ui_scan_done)
         view->flags |= FX_Z63_VIDEO_COLOR_VIEW_SCAN_DONE;
@@ -621,8 +628,8 @@ static void ui_fill_view(FxZ63VideoColorView *view)
         vcl.cfg_state.route : VCL_LUT3D_ROUTE_DEFAULT;
     view->lut_photo_log = vcl.cfg_valid ? ((vcl.cfg_state.flags >> 3) & 1u) : 0u;
     view->lut_error = (uint32_t)vcl.ui_lut_error;
-    view->lut_active = vcl.lut_ready && vcl_lut3d_active(&vcl.lut) ? 1u : 0u;
-    view->lut_size = vcl_lut3d_size(&vcl.lut);
+    view->lut_active = vcl.lut_ready ? 1u : 0u;
+    view->lut_size = view->lut_active ? vcl.plans[vcl.requested_type].size : 0u;
     view->supported_logs = ui_supported_logs();
     view->format_type = vcl.file_type;
     view->curve_type = vcl.curve_active ? vcl.curve_type : VCL_LOG_NLOG;
@@ -673,7 +680,7 @@ static FxResult submit_photo_publish(const FxServiceModule *api)
     if (!vcl.photo_binding)
         return FX_CAPABILITY;
     cache.enable = vcl.cfg_valid && ((vcl.cfg_state.flags >> 3) & 1u) &&
-                   vcl.lut_ready && vcl_lut3d_active(&vcl.lut) &&
+                   vcl.lut_ready &&
                    (vcl.cfg_state.route == VCL_VA_MODE_MONITOR ||
                     vcl.cfg_state.route == VCL_VA_MODE_BOTH) &&
                    vcl.va_read_ok && vcl.va_mode == VCL_VA_ON;
@@ -741,6 +748,8 @@ static int is_cleanup_step(uint32_t step)
 static void reset_runtime(const FxServiceModule *api)
 {
     zero_bytes(&vcl, (uint32_t)sizeof(vcl));
+    grid.active = VCL_LUT3D_INACTIVE;
+    vcl.grid_log = vcl.queued_log = VCL_LOG_COUNT;
     vcl.owner = api->owner;
     vcl.generation = api->generation;
     vcl.requested_type = VCL_LOG_NLOG;
@@ -750,7 +759,6 @@ static void reset_runtime(const FxServiceModule *api)
     vcl.stock_tone_target = UINT32_MAX;
     vcl.step = VCL_STEP_OPEN_COLOR;
     vcl.lut_bulk_ok = 1u;
-    vcl_lut3d_init(&vcl.lut);
     for (uint32_t i = 0u; i < VCL_LOG_COUNT; ++i) {
         vcl.ui_file_idx[i] = VCL_LUT3D_FILE_OFF;
         vcl.ui_slots[i] = VCL_LUT3D_OFF;
@@ -873,6 +881,13 @@ static int build_lut_path(const char *name)
     return 1;
 }
 
+static int plan_matches(const VclLutPlan *plan)
+{
+    return plan->size && plan->route == vcl.cfg_state.route &&
+           plan->strength == vcl.cfg_state.strength &&
+           plan->kind == ((lut_kind_mask() >> vcl.requested_type) & 1u);
+}
+
 static int compile_curve_plan(void)
 {
     vcl.has_curve = 0u;
@@ -910,12 +925,16 @@ static int compile_curve_plan(void)
     char selected_name[VCL_CFG_NAME_MAX];
     int lut_requested = cfg_name_for_type(selected_name) &&
                         build_lut_path(selected_name);
-    int lut_ok = vcl.lut_ready && vcl_lut3d_active(&vcl.lut);
+    VclLutPlan *plan = &vcl.plans[vcl.requested_type];
+    int cached = vcl.lut_ready && plan_matches(plan);
+    int lut_ok = cached || (vcl.lut_ready && vcl.grid_log == vcl.requested_type &&
+                            vcl_lut3d_active(&grid));
     int derived = 0;
+    if (lut_ok && !cached)
+        plan->size = 0u;
     if (lut_ok && burn) {
-        if (!vcl_lut3d_resample_curve229_q15(&vcl.lut, strength,
-                                             vcl_log_curve_base(vcl.requested_type),
-                                             vcl_resampled)) {
+        if (!cached && !vcl_lut3d_resample_curve229_q15(
+                &grid, strength, vcl_log_curve_base(vcl.requested_type), plan->curve)) {
             vcl.ui_lut_error = VCL_LUT3D_ERR_INSTALL;
             vcl.plan_failed = 1u;
             vcl.log_error = VCL_LOG_ERR_INSTALL;
@@ -964,7 +983,7 @@ static int compile_curve_plan(void)
     if (need_custom) {
         vcl_log_curve_choice choice;
         if (!vcl_log_curve_select(curve_type,
-                                  derived ? vcl_resampled : NULL,
+                                  derived ? plan->curve : NULL,
                                   derived ? "3D LUT" : NULL, &choice) ||
             !choice.custom || !choice.curve) {
             vcl.ui_lut_error = VCL_LUT3D_ERR_INSTALL;
@@ -999,9 +1018,10 @@ static int compile_curve_plan(void)
             return 0;
         }
         uint32_t kind = vcl_va_effective_kind(&vcl.va, vcl.requested_type);
-        if (!vcl_va_build_record(vcl.va_active ? &vcl.lut : NULL, strength,
-                                 vcl.requested_type,
-                                 kind, derived, vcl.va_record)) {
+        if (cached && vcl.va_active) {
+            copy_bytes(vcl.va_record, plan->record, VCL_VA_RECORD_BYTES);
+        } else if (!vcl_va_build_record(vcl.va_active ? &grid : NULL, strength,
+                                        vcl.requested_type, kind, derived, vcl.va_record)) {
             vcl.ui_lut_error = VCL_LUT3D_ERR_INSTALL;
             vcl.plan_failed = 1u;
             vcl.log_error = VCL_LOG_ERR_INSTALL;
@@ -1023,6 +1043,14 @@ static int compile_curve_plan(void)
         vcl.plan_stock = 1u;
         vcl.log_error = VCL_LOG_ERR_NONE;
         return 0;
+    }
+    if (lut_ok && !cached) {
+        if (vcl.va_active)
+            copy_bytes(plan->record, vcl.va_record, VCL_VA_RECORD_BYTES);
+        plan->route = route;
+        plan->strength = strength;
+        plan->kind = (lut_kind_mask() >> vcl.requested_type) & 1u;
+        plan->size = vcl_lut3d_size(&grid);
     }
     vcl.log_error = VCL_LOG_ERR_NONE;
     return 1;
@@ -1164,22 +1192,28 @@ static void cfg_done(void)
 static void begin_lut_or_compile(void)
 {
     char name[VCL_CFG_NAME_MAX];
+    if (vcl.requested_type >= VCL_LOG_COUNT) {
+        vcl.step = VCL_STEP_COMPILE;
+        return;
+    }
     int has_lut = cfg_name_for_type(name) && build_lut_path(name);
     if (vcl.ui_scan_log != vcl.requested_type || !vcl.ui_scan_done) {
-        vcl.ui_scan_log = vcl.requested_type < VCL_LOG_COUNT ?
-            vcl.requested_type : VCL_LOG_NLOG;
+        vcl.ui_scan_log = vcl.requested_type;
         vcl.ui_scan_done = 0u;
         vcl.ui_scan_wanted = 1u;
         vcl.ui_page = 0u;
         vcl_lut_scan_reset(&vcl.scan);
     }
+    /* Only the derived tables are retained per Log. The large grid is shared. */
+    VclLutPlan *plan = &vcl.plans[vcl.requested_type];
+    int reusable = has_lut && ui_name_equal(plan->name, name) &&
+        (plan_matches(plan) || (vcl.grid_log == vcl.requested_type && vcl_lut3d_active(&grid)));
+    if (vcl.lut_ready && !reusable) {
+        vcl.lut_ready = 0u;
+        vcl.lut_load_done = 0u;
+    }
     if (has_lut && !vcl.lut_ready && !vcl.lut_load_done) {
-        /* Reuse the already-parsed 17^3 LUT in RAM when switching back to
-         * the same Log + .cube file (0 ms, no SD card re-read/re-parse). */
-        if (vcl.lut_cached_valid &&
-            vcl.lut_cached_log == vcl.requested_type &&
-            ui_name_equal(vcl.lut_cached_name, name) &&
-            vcl_lut3d_active(&vcl.lut)) {
+        if (reusable) {
             vcl.lut_ready = 1u;
             vcl.lut_load_done = 1u;
             vcl.lut_load_pending = 0u;
@@ -1187,6 +1221,8 @@ static void begin_lut_or_compile(void)
             vcl.step = VCL_STEP_COMPILE;
             return;
         }
+        plan->size = 0u;
+        plan->name[0] = 0;
         uint32_t route = vcl.cfg_valid ? vcl.cfg_state.route :
                                          VCL_LUT3D_ROUTE_DEFAULT;
         int burn = (route == VCL_VA_MODE_BURN ||
@@ -1206,7 +1242,6 @@ static void begin_lut_or_compile(void)
         }
         /* Burn/Both route: bulk-read the configured .cube directly via
          * FX_FILE_READ_MODULE without waiting for the 32-file dir scan. */
-        vcl.lut_cached_valid = 0u;
         vcl.lut_failed = 0u;
         vcl.lut_bytes_read = 0u;
         vcl.lut_bulk_in_flight = 0u;
@@ -1365,10 +1400,10 @@ static void apply_lut_file_index(uint32_t idx)
     vcl.lut_load_pending = 0u;
     vcl.lut_bg_loading = 0u;
     vcl.lut_load_done = 0u;
-    vcl.lut_cached_valid = 0u;
+    vcl.plans[vcl.requested_type].size = 0u;
+    vcl.plans[vcl.requested_type].name[0] = 0;
     vcl.lut_bytes_read = 0u;
     vcl.lut_bulk_in_flight = 0u;
-    vcl_lut3d_clear(&vcl.lut);
     vcl.ui_lut_error = 0;
     vcl.ui_save_wanted = 1u;
     vcl.ui_publish_retry = 0u;
@@ -1673,15 +1708,13 @@ static int accept_log_choice(uint32_t wanted)
     vcl.ui_dirty = 1u;
     if (switching || !wanted_armed) {
         drop_pending_lut();     /* it named a file in the other Log's list */
-        /* Preserve the parsed 17^3 RAM cache across Log switches so returning
-         * to the same Log + .cube skips SD card read and re-parse entirely. */
         vcl.lut_ready = 0u;
         vcl.lut_load_pending = 0u;
         vcl.lut_bg_loading = 0u;
         vcl.lut_load_done = 0u;
         vcl.lut_bytes_read = 0u;
         vcl.lut_bulk_in_flight = 0u;
-        if (!vcl.ui_save_wanted) {      /* unsaved choices stay in RAM */
+        if (!vcl.ui_save_wanted && (!vcl.cfg_valid || vcl.cfg_legacy || vcl.cfg_write_blocked)) {
             vcl.cfg_valid = 0u;
             vcl.cfg_read = 0u;
             vcl.cfg_legacy = 0u;
@@ -1707,6 +1740,13 @@ static int accept_log_choice(uint32_t wanted)
     return 1;
 }
 
+static void invalidate_luts(void)
+{
+    vcl.lut_ready = vcl.lut_load_done = 0u;
+    zero_bytes(vcl.plans, sizeof(vcl.plans));
+    vcl_lut3d_clear(&grid);
+}
+
 static void ui_reset_all_state(void)
 {
     vcl.requested_type = VCL_LOG_NLOG;
@@ -1717,15 +1757,12 @@ static void ui_reset_all_state(void)
     vcl.cfg_read = 0u;
     vcl.cfg_legacy = 0u;
     vcl.cfg_migrate = 0u;
-    vcl.lut_ready = 0u;
+    invalidate_luts();
     vcl.lut_failed = 0u;
     vcl.lut_load_pending = 0u;
     vcl.lut_bg_loading = 0u;
-    vcl.lut_load_done = 0u;
-    vcl.lut_cached_valid = 0u;
     vcl.lut_bytes_read = 0u;
     vcl.lut_bulk_in_flight = 0u;
-    vcl_lut3d_clear(&vcl.lut);
     vcl.ui_page = 0u;
     vcl.ui_scan_done = 0u;
     vcl.ui_scan_log = VCL_LOG_NLOG;
@@ -1896,6 +1933,7 @@ static void handle_ui_command(const FxServiceModule *api,
         vcl.ui_dirty = 1u;
         break;
     case FX_Z63_VIDEO_COLOR_UI_BOOT:
+        invalidate_luts();
         if (vcl.legacy_gate_on) {
             vcl.cfg_valid = 0u;
             vcl.cfg_read = 0u;
@@ -2031,7 +2069,7 @@ static void handle_menu_reply(const FxServiceModule *api,
                 vcl.diag_dirty = 1u;
             vcl.gate_value_ready = 1u;
             vcl.menu_detect_done = 1u;
-            vcl.gate_poll_at = api->time_ms + 250u;
+            vcl.gate_poll_at = api->time_ms + VCL_MENU_POLL_MS;
             if (now_on && !vcl.legacy_gate_on) {
                 vcl.resumed = vcl.resume_wait = 0u;
                 vcl.legacy_gate_on = 1u;
@@ -2105,7 +2143,7 @@ static void handle_menu_reply(const FxServiceModule *api,
         FxZ63Menu2Event event;
         FxResult taken = fx_sdk_z63_menu2_take_event(reply, &event);
         if (taken == FX_EMPTY) {
-            vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.gate_poll_at = api->time_ms + VCL_MENU_POLL_MS;
             vcl.ui_poll_due = 1u;
             vcl.menu_phase = VCL_MENU_IDLE;
             vcl.step = VCL_STEP_IDLE;
@@ -2164,7 +2202,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.menu_va_registered = 0u;
             vcl.menu_va_handle = 0u;
         } else if (taken == FX_EMPTY) {
-            vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.gate_poll_at = api->time_ms + VCL_MENU_POLL_MS;
             vcl.ui_poll_due = 1u;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
@@ -2246,7 +2284,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.menu_gate_registered = 0u;
             vcl.menu_gate_handle = 0u;
         } else if (taken == FX_EMPTY) {
-            vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.gate_poll_at = api->time_ms + VCL_MENU_POLL_MS;
             vcl.ui_poll_due = 1u;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
@@ -2350,7 +2388,7 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.menu_sub_reg_mask &= ~(1u << which);
             vcl.menu_sub_handles[which] = 0u;
         } else if (taken == FX_EMPTY) {
-            vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.gate_poll_at = api->time_ms + VCL_MENU_POLL_MS;
             vcl.ui_poll_due = 1u;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
@@ -2470,8 +2508,11 @@ static void handle_menu_reply(const FxServiceModule *api,
                 if (ev.row_or_option == FX_Z63_M3_TONE_HV_SLOG3) want = VCL_LOG_SLOG3;
                 else if (ev.row_or_option == FX_Z63_M3_TONE_HV_LOG3G10) want = VCL_LOG_LOG3G10;
             } else if (ev.page_id == FX_Z63_M3_PAGE_VIDEO_TONE &&
-                       ev.kind == FX_Z63_M3_EV_STOCK_SELECT) {
-                want = VCL_LOG_NLOG; /* KEEP_GATE */
+                       ev.kind == FX_Z63_M3_EV_STOCK_SELECT &&
+                       (ev.row_or_option == FX_Z63_M3_ROW_H265_NLOG ||
+                        ev.row_or_option == FX_Z63_M3_ROW_PRORES_NLOG)) {
+                /* SDR and HLG arrive separately with their actual stock tone. */
+                want = VCL_LOG_NLOG;
             }
             if (want < VCL_LOG_COUNT) {
                 if (want != VCL_LOG_NLOG && !vcl.legacy_gate_on) {
@@ -2482,7 +2523,7 @@ static void handle_menu_reply(const FxServiceModule *api,
                 vcl.diag_dirty = 1u;
             }
         } else if (result == FX_EMPTY) {
-            vcl.gate_poll_at = api->time_ms + 100u;
+            vcl.gate_poll_at = api->time_ms + VCL_MENU_POLL_MS;
             vcl.ui_poll_due = 1u;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
@@ -2797,8 +2838,15 @@ static void run_menu_tail(const FxServiceModule *api)
         return;
     }
     {
+        /* Interleave native Log picks with the existing round-robin controls. */
         uint32_t slot = vcl.menu_sub_poll_idx;
-        vcl.menu_sub_poll_idx = (slot + 1u) % (4u + VCL_SUB_COUNT);
+        if (vcl.m3_handles[0] || vcl.m3_handles[1]) {
+            vcl.menu_sub_poll_idx = (slot + 1u) % (2u * (3u + VCL_SUB_COUNT));
+            slot = (slot & 1u) ? 1u + slot / 2u : 0u;
+        } else {
+            slot %= 4u + VCL_SUB_COUNT;
+            vcl.menu_sub_poll_idx = (slot + 1u) % (4u + VCL_SUB_COUNT);
+        }
         if (slot == 1u && vcl.menu_va_handle) {
             if (fx_sdk_z63_menu2_event(&vcl.client, api, vcl.menu_binding,
                                        vcl.menu_va_handle) == FX_OK) {
@@ -3271,7 +3319,8 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
             vcl.lut_failed = 0u;
             vcl.lut_bytes_read = 0u;
             vcl.lut_bulk_in_flight = 0u;
-            vcl_lut3d_parse_begin(&vcl.parser, &vcl.lut);
+            vcl.grid_log = vcl.requested_type;
+            vcl_lut3d_parse_begin(&vcl.parser, &grid);
             vcl.step = VCL_STEP_LUT_READ;
         } else {
             vcl.lut_ready = 0u;
@@ -3368,23 +3417,19 @@ static void handle_reply(const FxServiceModule *api, FxServiceReply *reply)
                 char cname[VCL_CFG_NAME_MAX];
                 vcl.lut_ready = 1u;
                 if (cfg_name_for_type(cname)) {
-                    vcl.lut_cached_valid = 1u;
-                    vcl.lut_cached_log = vcl.requested_type;
-                    text_copy(vcl.lut_cached_name, VCL_CFG_NAME_MAX, cname);
+                    text_copy(vcl.plans[vcl.requested_type].name, VCL_CFG_NAME_MAX, cname);
                 }
                 if (vcl.ui_lut_error == VCL_LUT3D_ERR_IO ||
                     vcl.ui_lut_error == VCL_LUT3D_ERR_FORMAT)
                     vcl.ui_lut_error = 0;
             } else {
-                vcl.lut_cached_valid = 0u;
-                vcl_lut3d_clear(&vcl.lut);
+                vcl_lut3d_clear(&grid);
                 if (vcl.ui_lut_error == 0)
                     vcl.ui_lut_error = VCL_LUT3D_ERR_FORMAT;
                 note_diag(VCL_STEP_LUT_CLOSE, vcl.ui_lut_error, 0);
             }
         } else {
-            vcl.lut_cached_valid = 0u;
-            vcl_lut3d_clear(&vcl.lut);
+            vcl_lut3d_clear(&grid);
         }
         vcl.ui_dirty = 1u;
         vcl.diag_dirty = 1u;
@@ -3704,7 +3749,8 @@ static void finish_cleanup(void)
     vcl.lut_bytes_read = 0u;
     vcl.lut_bulk_in_flight = 0u;
     vcl.cfg_only = 0u;
-    if (!vcl.ui_save_wanted) {
+    if (!vcl.ui_save_wanted && (!vcl.cycle_requested || !vcl.legacy_gate_on ||
+        !vcl.cfg_valid || vcl.cfg_legacy || vcl.cfg_write_blocked || vcl.gate_off_after_cleanup)) {
         vcl.cfg_valid = 0u;
         vcl.cfg_read = 0u;
         vcl.cfg_legacy = 0u;
@@ -3712,8 +3758,7 @@ static void finish_cleanup(void)
     }
     if (vcl.stopping || !vcl.legacy_gate_on || !vcl.cycle_requested ||
         vcl.gate_off_after_cleanup) {
-        vcl.lut_cached_valid = 0u;
-        vcl_lut3d_clear(&vcl.lut);
+        invalidate_luts();
     }
     if (vcl.stopping) {
         vcl.stopped = 1u;
@@ -3832,7 +3877,7 @@ int fenestra_module_entry(const FxModuleServices *base)
             vcl.force_restore = 1u;
     } else if (!vcl.stopping && api->event == FX_EVENT_ACTION &&
                api->event_value < VCL_LOG_COUNT) {
-        (void)accept_log_choice(api->event_value);
+        vcl.queued_log = api->event_value;
     }
     if (vcl.stopped)
         return 0;
@@ -3901,7 +3946,7 @@ int fenestra_module_entry(const FxModuleServices *base)
             !vcl.menu_update_pending && !vcl.menu_va_update_pending &&
             !vcl.menu_persist_pending && !vcl.ui_save_wanted &&
             !vcl.menu_file_list_dirty && !vcl.menu_sub_upd_mask &&
-            !vcl.ui_dirty && !vcl.ui_poll_due &&
+            !vcl.ui_dirty && !vcl.ui_poll_due && vcl.queued_log == VCL_LOG_COUNT &&
             vcl.step == VCL_STEP_IDLE)
             return 0;
         if (!vcl.ready && api->time_ms < vcl.setup_retry_at)
@@ -3921,6 +3966,11 @@ int fenestra_module_entry(const FxModuleServices *base)
         (void)run_cleanup(api);
         return 0;
     }
+    /* Keep a file read and its commit bound to one Log until the transaction ends. */
+    if (vcl.queued_log < VCL_LOG_COUNT && vcl.step == VCL_STEP_IDLE) {
+        (void)accept_log_choice(vcl.queued_log);
+        vcl.queued_log = VCL_LOG_COUNT;
+    }
     /* Declare menu rows FIRST so S-Log3/Log3G10 and View Assist appear even
      * if one of the 6 runtime services is delayed or failing. Not in the middle
      * of an apply cycle, which would start over. */
@@ -3933,7 +3983,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (vcl.client.pending)
             return 0;
     }
-    if (vcl.color_binding &&
+    if (vcl.color_binding && !vcl.cycle_requested &&
         (!vcl.ready || vcl.step == VCL_STEP_IDLE) &&
         (vcl.diag_dirty ||
          (vcl.ready && api->time_ms >= vcl.diag_last_ms + 1000u))) {
@@ -4088,7 +4138,7 @@ int fenestra_module_entry(const FxModuleServices *base)
         }
     }
     if (api->time_ms >= vcl.gate_poll_at) {
-        vcl.gate_poll_at = api->time_ms + 100u;
+        vcl.gate_poll_at = api->time_ms + VCL_MENU_POLL_MS;
         run_menu_tail(api);
         if (vcl.client.pending)
             return 0;

@@ -64,18 +64,16 @@ enum {
 /* Returns bytes read, 0 at EOF, or a negative error. */
 typedef int (*vcl_lut3d_read_fn)(void *ctx, uint8_t *dst, uint32_t cap);
 
-#define VCL_LUT3D_MAX_SIZE 17u
+#define VCL_LUT3D_MAX_SIZE 33u
 #define VCL_LUT3D_MAX_ENTRIES (VCL_LUT3D_MAX_SIZE * VCL_LUT3D_MAX_SIZE * VCL_LUT3D_MAX_SIZE)
 #define VCL_LUT3D_INACTIVE UINT32_MAX
 #define VCL_LUT3D_LINE_MAX 256u
 
-/* Single-buffered 17^3 LUT state (~28.8 KiB instead of 421 KiB double-buffered
- * 33^3 so the plugin fits well inside the Z6III worker heap budget). 33- and
- * 65-point .cube files are uniformly downsampled to 17^3 while parsing. */
+/* One working grid. Keep 17 and 33 intact and decimate 65 to 33. */
 typedef struct {
     uint16_t table[1][VCL_LUT3D_MAX_ENTRIES * 3u];
     uint32_t active; /* 0 when valid, or VCL_LUT3D_INACTIVE */
-    uint32_t size;   /* 17 */
+    uint32_t size;   /* 17 or 33 */
     uint64_t generation;
 } vcl_lut3d_state;
 
@@ -119,7 +117,7 @@ int vcl_lut3d_parse_feed(vcl_lut3d_parser *parser, const uint8_t *data,
 int vcl_lut3d_parse_finish(vcl_lut3d_parser *parser, uint32_t *out_size);
 
 /* Streams a .cube file from a caller-provided reader (z63.file READ in the
- * real port) into the inactive buffer. Accepts 17/33/65 grids; 65 is sampled
+ * real port) into the working buffer. Accepts 17/33/65 grids; 65 is sampled
  * down to 33 on the fly. Returns 0, or VCL_LUT3D_ERR_*. */
 int vcl_lut3d_parse_stream(vcl_lut3d_state *st, vcl_lut3d_read_fn read,
                            void *ctx, uint32_t *out_size);
@@ -131,6 +129,18 @@ int vcl_lut3d_sample_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
 /* Blend the LUT result with identity RGB using a strength percentage. */
 int vcl_lut3d_sample_mix_q16(const vcl_lut3d_state *st, uint16_t r, uint16_t g,
                              uint16_t b, uint32_t strength, uint16_t out[3]);
+/* Full-range RGB16 in the cube's input space, before any 1D burn or View Assist.
+ * Hold the grid fixed and reserve a separate scratch span for both consumers. */
+typedef struct {
+    const uint16_t *monitor;
+    const uint16_t *record;
+} vcl_lut3d_outputs;
+
+int vcl_lut3d_render_rgb16(const vcl_lut3d_state *st, uint64_t generation,
+                           uint32_t route, uint32_t strength,
+                           const uint16_t *src, uint32_t pixels,
+                           uint16_t *scratch, uint32_t capacity_pixels,
+                           vcl_lut3d_outputs *out);
 /* Resample the active LUT along the neutral axis to a 229-point Q15 curve. */
 int vcl_lut3d_resample_curve229_q15(const vcl_lut3d_state *st, uint32_t strength,
                                     const uint16_t base[229],

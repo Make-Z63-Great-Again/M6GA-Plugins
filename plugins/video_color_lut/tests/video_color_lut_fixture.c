@@ -33,6 +33,7 @@ enum {
     CUBE_GRAY_CONST = 2,
     CUBE_LINEAR_R = 3,
     CUBE_TONE = 4,
+    CUBE_PATCH = 5,
 };
 
 typedef struct {
@@ -105,7 +106,9 @@ static char *build_cube(uint32_t size, int mode, size_t *out_len)
                 double gv = (double)g / (double)denom;
                 double bv = (double)b / (double)denom;
                 double o0 = rv, o1 = gv, o2 = bv;
-                if (mode == CUBE_SWAP_RB) {
+                if (mode == CUBE_PATCH && r == denom / 32u && g == 0 && b == denom) {
+                    o0 = 1.0;
+                } else if (mode == CUBE_SWAP_RB) {
                     o0 = bv;
                     o1 = gv;
                     o2 = rv;
@@ -239,6 +242,24 @@ static void test_cube_parse_and_sample(void)
     /* Channel-swap cube exercises corner ordering and interpolation. */
     CHECK(parse_cube_file(17u, CUBE_SWAP_RB, &size) == 0);
     CHECK(vcl_lut3d_generation(&g_lut) == 2u);
+    const uint16_t src[] = {65535, 0, 0, 0, 0, 65535};
+    const uint16_t swapped[] = {0, 0, 65535, 65535, 0, 0};
+    uint16_t scratch[7] = {0, 0, 0, 0, 0, 0, 1234};
+    vcl_lut3d_outputs out;
+    uint64_t epoch = vcl_lut3d_generation(&g_lut);
+    for (uint32_t route = 0; route < VCL_VA_MODE_COUNT; ++route) {
+        CHECK(vcl_lut3d_render_rgb16(&g_lut, epoch, route, 100, src, 2, scratch, 2, &out));
+        CHECK(!memcmp(out.monitor, (route & VCL_VA_MODE_MONITOR) ? swapped : src, sizeof(src)));
+        CHECK(!memcmp(out.record, (route & VCL_VA_MODE_BURN) ? swapped : src, sizeof(src)));
+        CHECK(scratch[6] == 1234);
+    }
+    CHECK(vcl_lut3d_render_rgb16(&g_lut, epoch, VCL_VA_MODE_BOTH, 50, src, 2, scratch, 2, &out));
+    CHECK(out.monitor == out.record && out.record[0] == 32768 && out.record[2] == 32768);
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch - 1, 3, 100, src, 2, scratch, 2, &out));
+    CHECK(!out.monitor && !out.record);
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch, 3, 100, src, 2, scratch, 1, &out));
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch, 3, 100, scratch, 2, scratch + 1, 2, &out));
+    CHECK(!vcl_lut3d_render_rgb16(&g_lut, epoch, 4, 100, src, 2, scratch, 2, &out));
     CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 0u, 0u, rgb) &&
           rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 65535u);
     CHECK(vcl_lut3d_sample_q16(&g_lut, 0u, 65535u, 0u, rgb) &&
@@ -269,16 +290,21 @@ static void test_cube_parse_and_sample(void)
     CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 0u, 0u, rgb) &&
           rgb[0] == 65535u && rgb[1] == 65535u && rgb[2] == 65535u);
 
-    /* 33^3 accepted and uniformly downsampled to the 17^3 single buffer. */
+    /* An off-axis node absent from a 17^3 grid must survive both input sizes. */
+    for (uint32_t n = 33u; n <= 65u; n += 32u) {
+        CHECK(parse_cube_file(n, CUBE_PATCH, &size) == 0);
+        CHECK(vcl_lut3d_sample_q16(&g_lut, 2048u, 0u, 65535u, rgb));
+        CHECK(rgb[0] > 65530u && rgb[1] == 0u && rgb[2] == 65535u);
+    }
     CHECK(parse_cube_file(33u, CUBE_IDENTITY, &size) == 0);
-    CHECK(size == 17u && vcl_lut3d_size(&g_lut) == 17u);
+    CHECK(size == 33u && vcl_lut3d_size(&g_lut) == 33u);
     CHECK(vcl_lut3d_sample_q16(&g_lut, 30000u, 40000u, 50000u, rgb) &&
           near_u16(rgb[0], 30000u, 2) && near_u16(rgb[1], 40000u, 2) &&
           near_u16(rgb[2], 50000u, 2));
 
-    /* 65^3 downsampled in place to 17^3. */
+    /* 65^3 downsampled in place to 33^3. */
     CHECK(parse_cube_file(65u, CUBE_IDENTITY, &size) == 0);
-    CHECK(size == 17u && vcl_lut3d_size(&g_lut) == 17u);
+    CHECK(size == 33u && vcl_lut3d_size(&g_lut) == 33u);
     CHECK(vcl_lut3d_sample_q16(&g_lut, 0u, 0u, 0u, rgb) &&
           rgb[0] == 0u && rgb[1] == 0u && rgb[2] == 0u);
     CHECK(vcl_lut3d_sample_q16(&g_lut, 65535u, 65535u, 65535u, rgb) &&

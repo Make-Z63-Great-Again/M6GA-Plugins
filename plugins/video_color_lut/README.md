@@ -18,7 +18,8 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/videocol.wlm`。独立构建仍生成 `video_color_lut.wlm`。
-- 把 17、33 或 65 点 `.cube` 放到 `FENESTRA/LUTS/` 下对应的 `NLOG`、`SLOG3` 或 `LOG3G10` 目录。插件在内存中使用 17³ 网格。
+- 把 17、33 或 65 点 `.cube` 放到 `FENESTRA/LUTS/` 下对应的 `NLOG`、`SLOG3` 或 `LOG3G10` 目录。17³、33³ 保留原网格，65³ 等距采样到 33³。
+- 每种 Log 分别缓存曲线和预览参数。更换同名文件后需重新选择文件或重启才能重新读取。首次加载大文件时仍需等待读卡和解析。
 - 打开原厂 View Assist 后，未选外部 LUT 或关闭外部 LUT 时，S-Log3 和 Log3G10 各用自己的内置还原表。当前接口只接收一套显示参数，后屏与取景器共用旧版后屏校准。独立取景图标仍依赖底座支持。
 - 测试外部 LUT 时先选“仅预览”。“创意”先解码再应用效果，“直通”直接输入 Log 码值。新配置中 Log3G10 默认直通，已有设置保留。预览用曲线和矩阵近似，录制只应用中性轴曲线，无法完整记录三维颜色变化。
 - 菜单位置（`z63.menu` v3 原生绑定 + v2 兼容行）：
@@ -42,7 +43,9 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/video_color_lut/tests -v`（通过，5/5：清单/README 校验、`video_color_lut_fixture.c`、`video_color_lut_menu_v2_test.c`、`video_color_lut_module_contract_test.c`、`video_color_lut_startup_resilience_test.c`）
+- 宿主机运行 `python -B -m unittest discover -s plugins/video_color_lut/tests -v`。完整的六项测试需要带 10 位 libx265 的 FFmpeg。
+- `test_rgb16_video_routes` 用 33³ 测试表把纯红映射成黄色，检查品红、青色和中灰保持不变。覆盖关闭、仅监看、仅录制、双路四种输出，再对 10 位 H.265 无损编码逐帧解码比对。
+- 逐像素接口只处理已经转换到 LUT 输入空间的 RGB16 数据。调用方必须在整帧内保持网格不变，两个消费者读完后才能复用暂存区。C2.01 当前 Port 未向插件提供取景和编码前的像素，机内仍使用原有预览拟合与录制曲线。
 - 构建校验：`python -B scripts/build_plugin.py video_color_lut --compile`（通过，portable EL0，`required=0x350000`）
 - 待 Port / 真机验证：需在含 `camera.video.color/tone/photo_log/log_display` 服务的扩展 Port 与 Nikon Z6III C2.01 真机上验证 `DIAG.TXT` 菜单槽位、View Assist 管线顺序、`.cube` 预览与录制链路。
 
@@ -50,6 +53,9 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 
 ### 未发布
 
+- [added] 增加 RGB16 逐像素四面体插值、双路输出及宿主机编码验证。机身实时帧接入待验证，未启用。
+- [fixed] 加快原厂色调选择的轮询。切换 Log 时按目录、文件名、强度、类型和路线复用结果，避免读到一半更换绑定。配套 Port 在照片模式停用视频曲线、监看表和取景图标。
+- [changed] 共用一个最高 33³ 的解析缓冲。外部 LUT 预览矩阵拟合使用 9³ 个候选颜色点，保留 Q13 精度。录制端仍只接收 229 点中性轴曲线。
 - [fixed] 恢复两种自定义 Log 的内置预览还原，修正仅预览时创意与直通处理相同的问题。即使底座拒绝挂载 LUT 子页，仍接收已注册的原生 Log 选择事件。
 - [compat] 配套 Alpha 5 文件服务补齐只读目录枚举。APP_READY 后只列当前 Log 目录，默认关闭时仅列 N-Log 候选文件，首次选择前不加载曲线文件。旧底座仍缺枚举能力。
 - [fixed] 每次最多检查 256 个目录项，保留最多 64 个可打开的文件名。超限、读取或关闭出错均丢弃本次列表。颜色事务须回读同一代的已提交状态，失败则恢复原厂。尚待真机核对监看与实录输出。

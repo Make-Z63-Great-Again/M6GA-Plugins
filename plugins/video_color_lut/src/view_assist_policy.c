@@ -390,22 +390,23 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
         {0, 0, 1024},
     };
     if (active) {
-        static const uint16_t grid[5] = {
-            13107u, 22937u, 32768u, 42598u, 52428u,
+        static const uint16_t grid[] = {
+            13107u, 18022u, 22937u, 27852u, 32768u,
+            37683u, 42598u, 47513u, 52428u,
         };
         int64_t xtx[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
         int64_t xtz[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
         uint32_t samples = 0u;
         /* What the display stage receives for each grid code. */
-        int64_t seen[5];
-        for (uint32_t i = 0u; i < 5u; ++i)
-            seen[i] = (int64_t)(va_eval_ca_q13(tone_recorded ?
-                          va_neutral_q16(lut, grid[i]) : grid[i]) >> 5);
-        for (uint32_t ri = 0u; ri < 5u; ++ri) {
+        enum { N = sizeof(grid) / sizeof(grid[0]) };
+        int64_t seen[N];
+        for (uint32_t i = 0u; i < N; ++i)
+            seen[i] = va_eval_ca_q13(tone_recorded ? va_neutral_q16(lut, grid[i]) : grid[i]);
+        for (uint32_t ri = 0u; ri < N; ++ri) {
             int64_t xr = seen[ri];
-            for (uint32_t gi = 0u; gi < 5u; ++gi) {
+            for (uint32_t gi = 0u; gi < N; ++gi) {
                 int64_t xg = seen[gi];
-                for (uint32_t bi = 0u; bi < 5u; ++bi) {
+                for (uint32_t bi = 0u; bi < N; ++bi) {
                     uint16_t rgb[3] = {0u, 0u, 0u};
                     if (!vcl_lut3d_sample_q16(lut, grid[ri], grid[gi],
                                               grid[bi], rgb))
@@ -426,9 +427,9 @@ int vcl_va_build_record(const vcl_lut3d_state *lut, uint32_t strength,
                         xr, xg, seen[bi],
                     };
                     int64_t z[3] = {
-                        (int64_t)(va_inv_cb_q13(cb_lut, yq[0]) >> 5),
-                        (int64_t)(va_inv_cb_q13(cb_lut, yq[1]) >> 5),
-                        (int64_t)(va_inv_cb_q13(cb_lut, yq[2]) >> 5),
+                        va_inv_cb_q13(cb_lut, yq[0]),
+                        va_inv_cb_q13(cb_lut, yq[1]),
+                        va_inv_cb_q13(cb_lut, yq[2]),
                     };
                     for (uint32_t i = 0u; i < 3u; ++i) {
                         for (uint32_t j = 0u; j < 3u; ++j)
