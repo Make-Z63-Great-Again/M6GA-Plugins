@@ -23,7 +23,7 @@
   "conflicts": [],
   "switch": {
     "id": "burst_c40",
-    "name_zh": "C40 连拍",
+    "name_zh": "C40 连拍状态",
     "description": "在释放模式中查看独立 C40 的可用状态，保留所有原厂档位",
     "default": false,
     "group": "capture"
@@ -32,8 +32,8 @@
     "id": "burstc40.page",
     "place": "native_release",
     "order": 6,
-    "title_zh": "C40 连拍",
-    "title_en": "C40 Burst",
+    "title_zh": "C40 连拍状态",
+    "title_en": "C40 Burst Status",
     "help_zh": "查看每秒40张连拍是否可用。",
     "help_en": "Check if C40 is available."
   },
@@ -48,7 +48,12 @@
   "description_en": "Show independent C40 burst availability between C30 and C60 in the Release Mode menu.",
   "category": "photo",
   "menus": {
-    "extensions_switch": null,
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片拍摄 › C40 连拍状态",
+      "path_en": "Setup > Extensions > Photo > C40 Burst Status",
+      "control": "toggle"
+    },
     "native_menus": [
       {
         "place": "native_release",

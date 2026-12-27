@@ -103,6 +103,8 @@ class BurstC40HostTests(unittest.TestCase):
         self.assertEqual(manifest["menu"]["id"], "burstc40.page")
         self.assertNotIn("C60", manifest["menu"]["help_zh"])
         self.assertEqual(manifest["switch"]["default"], False)
+        self.assertEqual(manifest["menus"]["extensions_switch"]["control"], "toggle")
+        self.assertEqual(manifest["menus"]["native_menus"][0]["control"], "status")
         self.assertEqual(manifest["includes"], ["include"])
         for req in manifest["requires"]:
             self.assertTrue(req.startswith("service:"), f"missing service: prefix on {req}")
