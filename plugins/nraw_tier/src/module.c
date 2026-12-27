@@ -344,10 +344,14 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
                 m3_sync_dirty = 1u;
             observed_tier = st.observed_tier;
             if (pending_apply) {
-                if (observed_tier == applied_target) config_restore = 0u;
-                if (observed_tier == applied_target && saved_tier != observed_tier) {
-                    saved_tier = observed_tier;
-                    config_dirty = config_loaded = 1u;
+                /* A stock selection or gate-off may supersede SET while STATUS is busy. */
+                if (observed_tier == applied_target && ext_enabled &&
+                    (!config_restore || saved_tier == applied_target)) {
+                    config_restore = 0u;
+                    if (saved_tier != observed_tier) {
+                        saved_tier = observed_tier;
+                        config_dirty = config_loaded = 1u;
+                    }
                 }
                 pending_apply = 0u;
                 m3_sync_dirty = 1u;
