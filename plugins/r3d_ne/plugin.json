@@ -66,7 +66,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 直接接入 0x116 预留行 0x31E1，与原厂格式互斥且切回原厂时保留总开关 (KEEP_GATE)"
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 直接接入 0x116 预留行 0x31E1；总开关开仅显入口不强切格式，关则注销并在已启用时恢复原厂，切回原厂格式保留总开关 (KEEP_GATE)"
       }
     ]
   }

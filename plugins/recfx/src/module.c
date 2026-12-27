@@ -224,12 +224,25 @@ static void m3_cstr(char *dst, uint32_t cap, const char *src) {
 static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0u;
 }
+static void apply_off(void)
+{
+    if (port) {
+        const RecordSet q = {0u, 0u, 0u, 0u};
+        (void)ask(RECORD_SET, &q, (uint32_t)sizeof q, &now, (uint32_t)sizeof now);
+    }
+    if (filter_port) {
+        (void)ask_on(filter_port, AUDIO_FILTER_CLEAR, 0, 0u, 0, 0u, &filter_failed);
+        (void)filter_status();
+    }
+}
+
 static void m3_open_rows(void) {
-    if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
+    if (!m3_port && fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
     static const uint32_t k_pages[2] = {0x016Du, 0x016Eu};
     static const char *const k_ids[2] = {"recfx.in", "recfx.sens"};
     const FxServiceReply *r = 0;
     for (uint32_t i = 0u; i < 2u; ++i) {
+        if (m3_h[i]) continue;
         FxZ63Menu3Insert ins;
         m3_zero(&ins, (uint32_t)sizeof ins);
         ins.size = (uint32_t)sizeof ins;
@@ -246,9 +259,7 @@ static void m3_open_rows(void) {
         m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Audio channel, filter & gain.");
         if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW),
                      &ins, (uint32_t)sizeof ins, &r) == FX_OK && r) {
-            uint32_t h = 0u;
-            for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
-            m3_h[i] = h;
+            m3_h[i] = (uint32_t)r->value[0];
         }
     }
 }
@@ -267,17 +278,33 @@ static void body(void)
 {
     if (!fxh_wait_ui(180000u)) return;
     load();
-    apply();
-    apply_filter();
+    int was_on = fxh_gate_enabled();
+    if (was_on) {
+        apply();
+        apply_filter();
+    }
     write_log();
     show();
     (void)fxh_rows_show();
-    m3_open_rows();
+    if (was_on) m3_open_rows();
     uint32_t presses[ITEMS], logged = now.takes;
     for (uint32_t i = 0; i < ITEMS; ++i) presses[i] = fxh_presses(i);
     while (!fxh_stopping()) {
-        const uint32_t rec_on = set[0] || set[1] || set[2];
-        const uint32_t filt_on = (filter_port && (set[3] || filter_failed || filter_now.active)) || retryable(filter_failed);
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            if (!now_on) {
+                m3_close_rows();
+                apply_off();
+            } else {
+                apply();
+                apply_filter();
+                m3_open_rows();
+            }
+            show();
+        }
+        const uint32_t rec_on = was_on && (set[0] || set[1] || set[2]);
+        const uint32_t filt_on = was_on && ((filter_port && (set[3] || filter_failed || filter_now.active)) || retryable(filter_failed));
         const uint32_t on = rec_on || filt_on;
         fxh_sleep(on ? 500u : 200u);
         uint32_t rec_changed = 0u, filt_changed = 0u;
@@ -290,12 +317,14 @@ static void body(void)
             else filt_changed = 1u;
         }
         if (rec_changed || filt_changed) {
-            if (rec_changed) apply();
-            if (filt_changed) apply_filter();
+            if (was_on && rec_changed) apply();
+            if (was_on && filt_changed) apply_filter();
             show();
-            if (port && !failed && save() != 0 && !filter_failed) fxh_row(4, "状态: 设置未保存");
+            if (was_on ? (port && !failed && save() != 0 && !filter_failed) : (save() != 0))
+                fxh_row(4, "状态: 设置未保存");
             continue;
         }
+        if (!was_on) continue;
         uint32_t dirty = 0u;
         if (retryable(failed)) {
             const uint32_t previous_error = failed;

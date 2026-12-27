@@ -600,11 +600,12 @@ static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0u;
 }
 static void m3_open_rows(void) {
-    if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
+    if (!m3_port && fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
     static const uint32_t k_pages[2] = {0x0092u, 0x016Au};
     static const char *const k_ids[2] = {"facereg.p92", "facereg.p16a"};
     const FxServiceReply *r = 0;
     for (uint32_t i = 0u; i < 2u; ++i) {
+        if (m3_h[i]) continue;
         FxZ63Menu3Insert ins;
         m3_zero(&ins, (uint32_t)sizeof ins);
         ins.size = (uint32_t)sizeof ins;
@@ -621,9 +622,7 @@ static void m3_open_rows(void) {
         m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Register & prioritize faces.");
         if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW),
                      &ins, (uint32_t)sizeof ins, &r) == FX_OK && r) {
-            uint32_t h = 0u;
-            for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
-            m3_h[i] = h;
+            m3_h[i] = (uint32_t)r->value[0];
         }
     }
 }
@@ -645,15 +644,30 @@ static void body(void)
     (void)fxh_open_service(SUBJECTS_NAME, SUBJECTS_VERSION, &eyes_of);
     (void)fxh_open_service(PREFER_NAME, PREFER_VERSION, &wishes);
     if (ask(wishes, PREFER_STATUS, 0, 0u, &wish, (uint32_t)sizeof wish) != FX_OK) wish.reason = PREFER_FAILED;
-    if (debug_mode & FACEREG_DBG_BOX) scene_prepare();
+    int was_on = fxh_gate_enabled();
+    if (was_on && (debug_mode & FACEREG_DBG_BOX)) scene_prepare();
     show();
     (void)fxh_rows_show();
-    m3_open_rows();
+    if (was_on) m3_open_rows();
     uint32_t presses[ROWS], last = fxh_ms(), said_ms = 0;
     const char *said = 0;
     for (uint32_t i = 0; i < ROWS; ++i) presses[i] = fxh_presses(i);
     while (!fxh_stopping()) {
         fxh_sleep(work || priority ? 100u : 200u);
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            if (!now_on) {
+                m3_close_rows();
+                scene_hide();
+                release();
+                forget();
+            } else {
+                if (debug_mode & FACEREG_DBG_BOX) scene_prepare();
+                m3_open_rows();
+            }
+            show();
+        }
         const uint32_t now = fxh_ms();
         uint32_t changed = 0;
         for (uint32_t i = 0; i < ROW_STATE; ++i) for (; presses[i] != fxh_presses(i); ++presses[i]) { pressed(i, now); changed = 1; }
@@ -663,7 +677,7 @@ static void body(void)
             else if (choice == 2u) message = "已取消";
             choice = choice_ms = 0; changed = 1;
         }
-        if ((work || priority) && now - last >= LOOP_MS) {
+        if (was_on && (work || priority) && now - last >= LOOP_MS) {
             last = now; changed = 1;
             (void)see();
             if (work == REGISTERING) register_step(now);

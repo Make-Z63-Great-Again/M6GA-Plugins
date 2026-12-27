@@ -12,7 +12,7 @@ enum { ROW_MENU, ROW_ON, ROW_FRAME, ROW_CROSS, ROW_AUTO_VERT, ROW_GATE, ROWS };
 enum {
     OP_NONE, OP_OPEN_MENU, OP_OPEN_GATE, OP_OPEN_CONFIG, OP_OPEN_SCENE, OP_OPEN_ORIENT, OP_CLOSE_ORIENT,
     OP_LOOKUP, OP_GATE_GET, OP_LOAD, OP_REGISTER, OP_LIST, OP_PRESS, OP_GATE_SET, OP_GATE_KEEP,
-    OP_SAVE, OP_UPDATE, OP_UPDATE_GATE, OP_CAPS, OP_VIEW, OP_ORIENT, OP_SUBMIT, OP_HIDE
+    OP_SAVE, OP_UPDATE, OP_UPDATE_GATE, OP_UPDATE_MENU, OP_CAPS, OP_VIEW, OP_ORIENT, OP_SUBMIT, OP_HIDE
 };
 
 typedef struct {
@@ -21,7 +21,7 @@ typedef struct {
     uint64_t menu, gate, config, scene, orient;
     uint64_t retry_at, view_at, press_at, gate_at, save_at, orient_at, orient_retry_at, scene_retry_at;
     uint32_t feature, gate_known, on, want_on, set_gate, keep_gate;
-    uint32_t loaded, save, listed, rows, handle[ROWS], press, show_on, show_gate;
+    uint32_t loaded, save, listed, rows, handle[ROWS], press, show_on, show_gate, show_menu;
     uint32_t able, refused;             /* the scene service can do what this needs; or it said no for good */
     uint32_t posture;                   /* POSTURE_... from optional camera.video.orientation (read-only) */
     ComposeSettings set;
@@ -67,33 +67,38 @@ static uint32_t row_value(uint32_t row)
          : row == ROW_AUTO_VERT ? s.set.auto_vertical
          : 0u;
 }
+/* next() submits the list only after the row registrations complete. */
+static union {
+    FxZ63Menu2Row row;
+    FxZ63Menu2ListChunk list;
+} menu_req;
+
 static FxResult register_row(const FxServiceModule *api, uint32_t i)
 {
-    static FxZ63Menu2Row row;
-    for (uint32_t k = 0u; k < sizeof row; ++k) ((uint8_t *)&row)[k] = 0u;
-    row.size = (uint32_t)sizeof row;
-    row.version = FX_Z63_MENU2_VERSION;
-    for (uint32_t k = 0u; k + 1u < FX_Z63_MENU2_ID_BYTES && row_text[i].id[k]; ++k) row.id[k] = row_text[i].id[k];
-    row.place = row_text[i].place;
-    row.control = row_text[i].control;
-    row.order = i == ROW_GATE ? 10 : i ? (int32_t)(10u * i) : 25;
-    copy16(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, row_text[i].zh);
-    copy16(row.title_en, FX_Z63_MENU2_TEXT_UTF16, row_text[i].en);
-    copy16(row.help_zh, FX_Z63_MENU2_HELP_UTF16, row_text[i].help_zh);
-    copy16(row.help_en, FX_Z63_MENU2_HELP_UTF16, row_text[i].help_en);
-    row.value = row_value(i);
-    row.visible = row.enabled = 1u;
-    return fx_sdk_z63_menu2_register(&s.client, api, s.menu, &row);
+    for (uint32_t k = 0u; k < sizeof menu_req.row; ++k) ((uint8_t *)&menu_req.row)[k] = 0u;
+    menu_req.row.size = (uint32_t)sizeof menu_req.row;
+    menu_req.row.version = FX_Z63_MENU2_VERSION;
+    for (uint32_t k = 0u; k + 1u < FX_Z63_MENU2_ID_BYTES && row_text[i].id[k]; ++k) menu_req.row.id[k] = row_text[i].id[k];
+    menu_req.row.place = row_text[i].place;
+    menu_req.row.control = row_text[i].control;
+    menu_req.row.order = i == ROW_GATE ? 10 : i ? (int32_t)(10u * i) : 25;
+    copy16(menu_req.row.title_zh, FX_Z63_MENU2_TEXT_UTF16, row_text[i].zh);
+    copy16(menu_req.row.title_en, FX_Z63_MENU2_TEXT_UTF16, row_text[i].en);
+    copy16(menu_req.row.help_zh, FX_Z63_MENU2_HELP_UTF16, row_text[i].help_zh);
+    copy16(menu_req.row.help_en, FX_Z63_MENU2_HELP_UTF16, row_text[i].help_en);
+    menu_req.row.value = row_value(i);
+    menu_req.row.visible = i == ROW_MENU ? (s.on ? 1u : 0u) : 1u;
+    menu_req.row.enabled = 1u;
+    return fx_sdk_z63_menu2_register(&s.client, api, s.menu, &menu_req.row);
 }
 static FxResult set_list(const FxServiceModule *api)
 {
-    static FxZ63Menu2ListChunk list;
-    for (uint32_t k = 0u; k < sizeof list; ++k) ((uint8_t *)&list)[k] = 0u;
-    list.handle = s.handle[ROW_FRAME];
-    list.total = list.count = COMPOSE_FRAMES;
-    list.selected = s.set.frame;
-    for (uint32_t i = 0u; i < COMPOSE_FRAMES; ++i) copy16(list.labels[i], FX_Z63_MENU2_LIST_LABEL_UTF16, frame_name[i]);
-    return fx_sdk_z63_menu2_list_set(&s.client, api, s.menu, &list);
+    for (uint32_t k = 0u; k < sizeof menu_req.list; ++k) ((uint8_t *)&menu_req.list)[k] = 0u;
+    menu_req.list.handle = s.handle[ROW_FRAME];
+    menu_req.list.total = menu_req.list.count = COMPOSE_FRAMES;
+    menu_req.list.selected = s.set.frame;
+    for (uint32_t i = 0u; i < COMPOSE_FRAMES; ++i) copy16(menu_req.list.labels[i], FX_Z63_MENU2_LIST_LABEL_UTF16, frame_name[i]);
+    return fx_sdk_z63_menu2_list_set(&s.client, api, s.menu, &menu_req.list);
 }
 static void pressed(const FxZ63Menu2Event *e)
 {
@@ -130,6 +135,7 @@ static int same(const ComposeArea *a, const ComposeArea *b) { return a->x == b->
 static void ask(uint32_t op, FxResult sent) { s.op = sent == FX_OK ? op : OP_NONE; }
 static void next(const FxServiceModule *api)
 {
+    static FxZ63CardConfigRecord record; /* One pending read or write per client. */
     const uint64_t now = api->time_ms;
     if (now < s.retry_at) return;
     if (!s.menu) ask(OP_OPEN_MENU, fx_sdk_open(&s.client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION));
@@ -138,7 +144,6 @@ static void next(const FxServiceModule *api)
     else if (!s.feature) ask(OP_LOOKUP, fx_sdk_z63_gate_lookup(&s.client, api, s.gate, FEATURE_ID));
     else if (!s.gate_known) ask(OP_GATE_GET, fx_sdk_z63_gate_get(&s.client, api, s.gate, s.feature));
     else if (!s.loaded) {
-        static FxZ63CardConfigRecord record;
         ask(OP_LOAD, fx_sdk_z63_plugin_config_read(&s.client, api, s.config, &record));
     } else if (s.rows < ROWS) ask(OP_REGISTER, register_row(api, s.rows));
     else if (!s.listed) ask(OP_LIST, set_list(api));
@@ -153,6 +158,10 @@ static void next(const FxServiceModule *api)
         FxZ63Menu2Update u = {0};
         u.handle = s.handle[ROW_GATE]; u.value = s.on ? 1u : 0u; u.visible = 1u; u.enabled = 1u;
         ask(OP_UPDATE_GATE, fx_sdk_z63_menu2_update(&s.client, api, s.menu, &u));
+    } else if (s.show_menu) {
+        FxZ63Menu2Update u = {0};
+        u.handle = s.handle[ROW_MENU]; u.visible = s.on ? 1u : 0u; u.enabled = 1u;
+        ask(OP_UPDATE_MENU, fx_sdk_z63_menu2_update(&s.client, api, s.menu, &u));
     } else if (s.keep_gate) ask(OP_GATE_KEEP, fx_sdk_z63_gate_persist(&s.client, api, s.gate));
     else if ((!s.on || !s.set.auto_vertical) && s.orient)
         ask(OP_CLOSE_ORIENT, fx_sdk_platform(&s.client, api, FX_BIND_CLOSE, s.orient, 0u, 0u, 0, 0u));
@@ -166,7 +175,6 @@ static void next(const FxServiceModule *api)
     else if (s.on && s.able && s.live && (s.redraw || !s.drawn || !same(&s.area, &s.drawn_area))) ask(OP_SUBMIT, submit(api));
     else if (s.on && s.able && now >= s.view_at) ask(OP_VIEW, fx_sdk_scene_view(&s.client, api, s.scene));
     else if (s.save && now >= s.save_at) {
-        static FxZ63CardConfigRecord record;
         for (uint32_t i = 0u; i < sizeof record; ++i) ((uint8_t *)&record)[i] = 0u;
         record.path = FX_Z63_CARD_CONFIG_PATH_PLUGIN;
         record.bytes = FX_Z63_CARD_CONFIG_RECORD_BYTES;
@@ -240,7 +248,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         s.gate_known = 1u;
         if (s.on != (r->value[0] == 1u)) {
             s.on = r->value[0] == 1u;
-            s.show_on = s.show_gate = s.rows == ROWS;
+            s.show_on = s.show_gate = s.show_menu = s.rows == ROWS;
             s.live = s.refused = 0u;
             if (!s.on) s.posture = POSTURE_UNKNOWN;
         }
@@ -274,7 +282,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
     }
     case OP_GATE_SET:
         s.set_gate = 0u;
-        s.show_on = s.show_gate = 1u;   /* the rows show what is in effect, also after a refusal */
+        s.show_on = s.show_gate = s.show_menu = 1u;   /* the rows show what is in effect, also after a refusal */
         if (e == FX_OK) {
             s.on = s.want_on;
             s.keep_gate = 1u;
@@ -285,6 +293,7 @@ static void answered(const FxServiceModule *api, FxServiceReply *r)
         break;
     case OP_UPDATE: s.show_on = 0u; break;
     case OP_UPDATE_GATE: s.show_gate = 0u; break;
+    case OP_UPDATE_MENU: s.show_menu = 0u; break;
     case OP_GATE_KEEP: s.keep_gate = 0u; break;
     case OP_SAVE:                       /* refused while a video is recorded: again until it is on the card */
         if (e == FX_OK) s.save = 0u; else s.save_at = later;

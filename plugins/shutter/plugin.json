@@ -70,7 +70,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "list",
-        "note_zh": "前 5 项保持原厂 Type A–E，其后自动列出 FENESTRA/SHUTTER_SOUND/ 下的 WAV 文件及播放方式"
+        "note_zh": "0x02F1 前 5 项保持原厂 Type A–E，其后列出 FENESTRA/SHUTTER_SOUND/ 下的 WAV 文件；0x02EF 调节播放方式与状态；关闭扩展总开关时清空 WAV 并还原空列表"
       }
     ]
   },

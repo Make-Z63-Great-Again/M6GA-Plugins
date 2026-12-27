@@ -76,7 +76,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "由 Port video_native_pages.c 直接在 0x117 色调模式中与原厂 N-Log 并列显示，按右键进入 LUT 设置子页"
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 直接在 0x117 色调模式中与原厂 N-Log 并列显示，按右键进入 LUT 设置子页，受总开关门控"
       },
       {
         "place": "native_video_tone",
@@ -85,7 +85,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "subpage",
-        "note_zh": "包含 3D LUT 文件、强度、类型、路线与照片联动 5 个子项"
+        "note_zh": "包含 3D LUT 文件、强度、类型、路线与照片联动 5 个子项；v3 ATTACH_SUBPAGE 成功后自动隐藏 0x117 底部重复行，仅通过右键进入"
       },
       {
         "place": "native_monitor_assist",
@@ -93,7 +93,8 @@
         "path_en": "Custom Settings > Monitor > View Assist",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice"
+        "control": "choice",
+        "note_zh": "受总开关门控，关闭总开关时自动隐藏"
       }
     ]
   }

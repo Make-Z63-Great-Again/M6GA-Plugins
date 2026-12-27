@@ -35,6 +35,7 @@ typedef int32_t FxResult;
 typedef struct {
     uint32_t result;
     uint32_t bytes;
+    uint64_t value[4];
     uint8_t data[1024];
 } FxServiceReply;
 
@@ -859,7 +860,31 @@ static void test_lut_disabled_equivalence(void) {
     free(src_y); free(src_c); free(ref_y); free(ref_c); free(rcnt); free(wcnt);
 }
 
+static void test_blur_capacity_and_weights(void) {
+    static PfxWork k;
+    PfxImage im = {.h = PFX_MIN};
+    PfxSet mist = {.mist = 1u};
+    for (im.w = PFX_MIN; im.w <= PFX_MAX; im.w += 2u) {
+        assert(pfx_begin(&k, &im, &mist, PFX_TOP));
+        assert(k.level[PFX_LEVELS - 1u].mid[2] + k.level[PFX_LEVELS - 1u].cap ==
+               k.cells + sizeof k.cells / sizeof k.cells[0]);
+    }
+    im.w = PFX_MAX;
+    PfxSet mini = {.mini = 1u};
+    assert(pfx_begin(&k, &im, &mini, PFX_RIGHT));
+    for (uint32_t i = 0; i < im.w; ++i) {
+        float d = ((float)i + 0.5f) / (float)im.w - 0.5f;
+        d = ((d < 0 ? -d : d) - 0.08f) / 0.24f;
+        d = d < 0 ? 0 : d > 1 ? 1 : d;
+        uint32_t t = (uint32_t)(d * 768.0f + 0.5f);
+        uint32_t step = t == 768u ? 2u : t >> 8;
+        assert((k.blur[i] >> 9) == step);
+        assert((k.blur[i] & 511u) == t - 256u * step);
+    }
+}
+
 int main(void) {
+    test_blur_capacity_and_weights();
     test_abi_and_metadata();
     test_cfg_codec_and_corruption();
     test_cube_domain_and_haze_reads();

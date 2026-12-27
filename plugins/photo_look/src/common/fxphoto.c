@@ -217,7 +217,7 @@ static void write_log(void)
 }
 
 static uint64_t m3_port;
-static uint32_t m3_h[2]; /* 0: INSERT_ROW subpage on 2:0x002D; 1: LIST_EXTEND PICTURE_CTRL */
+static uint32_t m3_h[1]; /* 0: INSERT_ROW subpage on 2:0x0056 (Picture Control) */
 
 static void m3_zero(void *p, uint32_t n) { for (uint32_t i = 0u; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
 static void m3_cstr(char *dst, uint32_t cap, const char *src) {
@@ -227,73 +227,33 @@ static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0u;
 }
 static void m3_open_rows(void) {
-    if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
+    if (m3_h[0]) return;
+    if (!m3_port && fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) { m3_port = 0u; return; }
     const FxServiceReply *r = 0;
     FxZ63Menu3Insert ins;
     m3_zero(&ins, (uint32_t)sizeof ins);
     ins.size = (uint32_t)sizeof ins;
     ins.version = FX_Z63_MENU3_VERSION;
     ins.group = 2u;
-    ins.page_id = 0x002Du;
+    ins.page_id = FX_Z63_M3_PAGE_PHOTO_PICTURE_CTRL;
     ins.position = FX_Z63_M3_POS_APPEND;
     ins.control = 5u; /* SUBPAGE -> photo_look OWN_PAGE */
     ins.order = 50;
-    m3_cstr(ins.id, FX_Z63_MENU3_ID_BYTES, "photolook.p2d");
+    m3_cstr(ins.id, FX_Z63_MENU3_ID_BYTES, "photolook.pc");
     m3_u16(ins.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"照片风格");
     m3_u16(ins.title_en, FX_Z63_MENU3_TITLE_UTF16, u"Photo look");
     m3_u16(ins.help_zh, FX_Z63_MENU3_HELP_UTF16, u"套用预设色调、3D LUT 与柔焦。");
     m3_u16(ins.help_en, FX_Z63_MENU3_HELP_UTF16, u"Apply color looks & 3D LUT.");
     if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW),
                  &ins, (uint32_t)sizeof ins, &r) == FX_OK && r) {
-        uint32_t h = 0u;
-        for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
-        m3_h[0] = h;
+        m3_h[0] = (uint32_t)r->value[0];
     }
-    static const uint16_t *const k_pc_names[8] = {
-        u"关闭", u"沉稳", u"鲜艳", u"柔和", u"负片", u"电影", u"琥珀", u"黑白"
-    };
-    FxZ63Menu3ListExtend le;
-    m3_zero(&le, (uint32_t)sizeof le);
-    le.size = (uint32_t)sizeof le;
-    le.version = FX_Z63_MENU3_VERSION;
-    le.target_kind = FX_Z63_M3_LIST_PICTURE_CTRL;
-    le.group = 2u;
-    le.page_id = 0x002Du;
-    le.total = 8u;
-    le.count = 8u;
-    le.selected = (m->rows > 3u && fxp_set[3] < 8u) ? fxp_set[3] : 0u;
-    for (uint32_t i = 0u; i < 8u; ++i) {
-        m3_u16(le.labels[i], FX_Z63_MENU3_LIST_LABEL_UTF16, k_pc_names[i]);
-        le.values[i] = i;
-    }
-    if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_LIST_EXTEND),
-                 &le, (uint32_t)sizeof le, &r) == FX_OK && r) {
-        uint32_t h = 0u;
-        for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
-        m3_h[1] = h;
-    }
-}
-static int m3_poll_pick(void) {
-    if (!m3_port || !m3_h[1]) return 0;
-    const FxServiceReply *r = 0;
-    if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0, 0u, &r) != FX_OK ||
-        !r || r->bytes != sizeof(FxZ63Menu3Event)) return 0;
-    FxZ63Menu3Event ev;
-    for (uint32_t i = 0u; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = r->data[i];
-    if (ev.kind == FX_Z63_M3_EV_LIST_PICK && m->rows > 3u && ev.value < m->count(3u)) {
-        fxp_set[3] = ev.value;
-        if (m->pressed) m->pressed(3u);
-        return 1;
-    }
-    return 0;
 }
 static void m3_close_rows(void) {
-    for (uint32_t i = 0u; i < 2u; ++i) {
-        if (m3_port && m3_h[i]) {
-            uint32_t h = m3_h[i];
-            (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), &h, 4u, 0);
-            m3_h[i] = 0u;
-        }
+    if (m3_port && m3_h[0]) {
+        uint32_t h = m3_h[0];
+        (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), &h, 4u, 0);
+        m3_h[0] = 0u;
     }
     m3_port = 0u;
 }
@@ -305,17 +265,31 @@ void fxp_main(const FxpModule *module)
     (void)service(&finish_service, FX_PHOTO_FINISH_BINDING);
     load();
     int memory = m->apply() != 0;
-    use(memory && m->on());
+    int was_on = fxh_gate_enabled();
+    use(memory && m->on() && was_on);
     write_log();
     show(memory);
     (void)fxh_rows_show();
-    m3_open_rows();
+    if (was_on) m3_open_rows();
     uint32_t presses[FXP_ROWS], shown = seen, logged = seen, quiet = fxh_ms();
     for (uint32_t i = 0; i < m->rows; ++i) presses[i] = fxh_presses(i);
     while (!fxh_stopping()) {
         fxh_sleep(50u);
-        pictures();
-        uint32_t changed = (uint32_t)m3_poll_pick();
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            if (!now_on) {
+                m3_close_rows();
+                use(0);
+            } else {
+                memory = m->apply() != 0;
+                use(memory && m->on());
+                m3_open_rows();
+            }
+            show(memory);
+        }
+        if (was_on) pictures();
+        uint32_t changed = 0u;
         for (uint32_t i = 0; i < m->rows; ++i) {
             uint32_t p = fxh_presses(i), n = p - presses[i], c = m->count(i);
             if (!n) continue;
@@ -328,11 +302,11 @@ void fxp_main(const FxpModule *module)
         if (changed) {
             show(memory);
             memory = m->apply() != 0;
-            use(memory && m->on());
+            use(memory && m->on() && was_on);
             save();
             show(memory);
         }
-        if (registered == FX_BUSY && memory && m->on()) {
+        if (registered == FX_BUSY && memory && m->on() && was_on) {
             use(1);
             if (registered != FX_BUSY) show(memory);
         }

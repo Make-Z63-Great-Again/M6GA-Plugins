@@ -72,7 +72,8 @@ static void body(void)
     if (!fxh_wait_ui(180000u)) return;
     uint32_t mode = saved_mode();
     (void)fxh_open_service(ORIENTATION_NAME, ORIENTATION_VERSION, &port);
-    int ok = port && set_mode(mode);
+    int was_on = fxh_gate_enabled();
+    int ok = port && set_mode(was_on ? mode : ORIENTATION_OFF);
     fxh_log_num("port ", port != 0u);
     fxh_log_num("reason ", now.reason);
     fxh_log_num("mode ", now.direction);
@@ -86,20 +87,26 @@ static void body(void)
     }; /* OFF -> AUTO -> CW90 -> CCW90 -> 180 -> OFF */
     uint32_t seen = fxh_presses(0u);
     while (!fxh_stopping()) {
-        fxh_sleep(mode == ORIENTATION_AUTO ? 500u : 200u);
+        fxh_sleep(was_on && mode == ORIENTATION_AUTO ? 500u : 200u);
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            ok = port && set_mode(now_on ? mode : ORIENTATION_OFF);
+            show(mode, ok);
+        }
         const uint32_t p = fxh_presses(0u);
         if (p == seen) {
             const uint32_t was = now.posture;
-            if (ok && mode == ORIENTATION_AUTO && ask(ORIENTATION_STATUS, 0, 0u) == FX_OK && now.posture != was)
+            if (was_on && ok && mode == ORIENTATION_AUTO && ask(ORIENTATION_STATUS, 0, 0u) == FX_OK && now.posture != was)
                 show(mode, ok);
             continue;
         }
         for (; seen != p; ++seen) mode = next[mode];
-        ok = port && set_mode(mode);
+        ok = port && (was_on ? set_mode(mode) : 1);
         show(mode, ok);
         fxh_sleep(0u);
         const char c[3] = {(char)('0' + mode), '\r', '\n'};
-        if (ok && fxh_save("VORIENT.CFG", c, 3u) != 0) fxh_row(1u, "状态: 已生效, 未保存");
+        if ((!was_on || ok) && fxh_save("VORIENT.CFG", c, 3u) != 0) fxh_row(1u, "状态: 已生效, 未保存");
     }
 }
 

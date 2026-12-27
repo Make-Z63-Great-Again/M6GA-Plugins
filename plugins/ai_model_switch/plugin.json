@@ -8,6 +8,7 @@
   "maintainers": [
     "@Ran-ying"
   ],
+  "optimize": "z",
   "entry": "src/module.c",
   "sources": [
     "src/ai_models_policy.c"
@@ -77,8 +78,8 @@
       },
       {
         "place": "native_page:2:0x0266",
-        "path_zh": "拍摄主体快速选择 › AI 识别模型",
-        "path_en": "Subject Quick Select > AI AF Model",
+        "path_zh": "自定义设定菜单 › 调用拍摄功能 › 主体侦测 › AI 识别模型",
+        "path_en": "Custom Settings > Recall shooting functions > Subject detection > AI AF model",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice"

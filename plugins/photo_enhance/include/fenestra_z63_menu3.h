@@ -114,16 +114,24 @@ enum { FX_Z63_M3_IMENU_PHOTO = 1u, FX_Z63_M3_IMENU_VIDEO = 2u, FX_Z63_M3_IMENU_P
 #define FX_Z63_M3_HOOK_ENTER (1u << 0)
 #define FX_Z63_M3_HOOK_EXIT  (1u << 1)
 
-#define FX_Z63_M3_FLAG_EXCLUSIVE (1u << 0)
-#define FX_Z63_M3_FLAG_KEEP_GATE (1u << 1)
-#define FX_Z63_M3_FLAG_CLEAR     (1u << 2)
+#define FX_Z63_M3_FLAG_EXCLUSIVE  (1u << 0)
+#define FX_Z63_M3_FLAG_KEEP_GATE  (1u << 1)
+#define FX_Z63_M3_FLAG_CLEAR      (1u << 2)
+#define FX_Z63_M3_FLAG_POS_BEFORE (1u << 3)
+#define FX_Z63_M3_FLAG_POS_AFTER  (1u << 4)
+#define FX_Z63_M3_FLAG_NO_BACK    (1u << 5)
 
 /* Verified Z6III C2.01 native video page/row IDs shared with video_native_pages. */
+#define FX_Z63_M3_PAGE_VIDEO_ROOT   0x10au
 #define FX_Z63_M3_PAGE_VIDEO_FILE   0x116u
 #define FX_Z63_M3_PAGE_VIDEO_TONE   0x117u
 #define FX_Z63_M3_PAGE_VIDEO_FRAME  0x118u
+#define FX_Z63_M3_PAGE_VIDEO_NRAW_QUALITY 0x119u
+#define FX_Z63_M3_ROW_NRAW_QUALITY  0x31b5u
 #define FX_Z63_M3_ROW_NRAW_A        0x3184u
 #define FX_Z63_M3_ROW_NRAW_B        0x3185u
+#define FX_Z63_M3_ROW_NRAW_HIGH     0x31b6u
+#define FX_Z63_M3_ROW_NRAW_NORMAL   0x31b7u
 #define FX_Z63_M3_ROW_PRORES_HQ     0x31b9u
 #define FX_Z63_M3_ROW_H265_10       0x31bau
 #define FX_Z63_M3_ROW_PRORES_NLOG   0x30fcu
@@ -132,10 +140,22 @@ enum { FX_Z63_M3_IMENU_PHOTO = 1u, FX_Z63_M3_IMENU_VIDEO = 2u, FX_Z63_M3_IMENU_P
 #define FX_Z63_M3_ROW_NRAW_B_NLOG   0x3189u
 #define FX_Z63_M3_FILE_GRADE_BASE   11821u
 #define FX_Z63_M3_FILE_SINGLE_ID    0x31e1u
+#define FX_Z63_M3_ROW_NRAW_FINE     0x31e2u
+#define FX_Z63_M3_ROW_NRAW_BASIC    0x31e3u
 #define FX_Z63_M3_TONE_PR_SLOG3     11824u
 #define FX_Z63_M3_TONE_PR_LOG3G10   11825u
 #define FX_Z63_M3_TONE_HV_SLOG3     11826u
 #define FX_Z63_M3_TONE_HV_LOG3G10   11828u
+
+/* Verified Z6III C2.01 native photo page/row IDs (semantic IDs only). */
+#define FX_Z63_M3_PAGE_PHOTO_AREA_ROOT    0x002bu
+#define FX_Z63_M3_PAGE_PHOTO_AREA         0x002cu
+#define FX_Z63_M3_PAGE_PHOTO_TONE         0x002du
+#define FX_Z63_M3_PAGE_PHOTO_PICTURE_CTRL 0x0056u
+#define FX_Z63_M3_ROW_PHOTO_AREA_ENTRY    0x2a27u
+#define FX_Z63_M3_ROW_PHOTO_AREA_169      0x2ccfu
+#define FX_Z63_M3_ROW_PHOTO_AREA_239      0x7f70u
+#define FX_Z63_M3_ROW_PHOTO_AREA_6524     0x7f71u
 
 enum {
     FX_Z63_M3_EV_NONE = 0u,
@@ -170,7 +190,7 @@ typedef struct {
     uint16_t title_zh[FX_Z63_MENU3_TITLE_UTF16], title_en[FX_Z63_MENU3_TITLE_UTF16];
     uint16_t help_zh[FX_Z63_MENU3_HELP_UTF16], help_en[FX_Z63_MENU3_HELP_UTF16];
     FxZ63Menu3Cond cond[FX_Z63_MENU3_COND_MAX];
-    uint32_t reserved;
+    uint32_t anchor_row_id;
 } FxZ63Menu3Mutex;
 typedef struct {
     uint32_t size, version, group, page_id, anchor_row_id, position, control;

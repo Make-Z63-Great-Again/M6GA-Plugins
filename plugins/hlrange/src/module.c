@@ -123,9 +123,7 @@ static void m3_sync(int32_t extra) {
             m3_u16(sl.title_en, FX_Z63_MENU3_TITLE_UTF16, u"Highlight EV");
             if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_VALUE_SLIDER),
                          &sl, (uint32_t)sizeof sl, &r) == FX_OK && r) {
-                uint32_t h = 0u;
-                for (uint32_t b = 0u; b < 4u && b < r->bytes; ++b) h |= (uint32_t)r->data[b] << (8u * b);
-                m3_h[i] = h ? h : 1u;
+                m3_h[i] = (uint32_t)r->value[0];
             }
         } else {
             FxZ63Menu3SetValue sv = {m3_h[i], extra};
@@ -164,9 +162,10 @@ static void body(void)
     if (!fxh_wait_ui(180000u)) return;
     int32_t extra = load();
     (void)fxh_open_service(HIGHLIGHT_NAME, HIGHLIGHT_VERSION, &port);
-    int ok = port && set(extra);
+    int was_on = fxh_gate_enabled();
+    int ok = port && set(was_on ? extra : 0);
     int saved = 1;
-    if (!ok) extra = 0;
+    if (!ok && was_on) extra = 0;
     fxh_log_num("port ", port != 0u);
     fxh_log_num("reason ", now.reason);
     fxh_log_num("sixths ", (uint64_t)(extra < 0 ? -extra : extra));
@@ -174,14 +173,26 @@ static void body(void)
     fxh_log_save();
     show(extra, ok, saved);
     (void)fxh_rows_show();
-    m3_sync(extra);
+    if (was_on) m3_sync(extra);
     uint32_t seen[ROWS], looked = fxh_ms();
     for (uint32_t r = 0; r < ROWS; ++r) seen[r] = fxh_presses(r);
     while (!fxh_stopping()) {
         fxh_sleep(200u);
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            if (!now_on) {
+                m3_close();
+                if (port) (void)set(0);
+            } else {
+                ok = port && set(extra);
+                m3_sync(extra);
+            }
+            show(extra, ok, saved);
+        }
         const int32_t was = extra;
         int32_t sl_v = extra;
-        if (m3_poll(&sl_v)) extra = sl_v;
+        if (was_on && m3_poll(&sl_v)) extra = sl_v;
         for (uint32_t r = ROW_LESS; r <= ROW_ZERO; ++r)
             for (const uint32_t p = fxh_presses(r); seen[r] != p; ++seen[r]) {
                 if (r == ROW_ZERO) extra = 0;
@@ -189,12 +200,16 @@ static void body(void)
                 else if (r == ROW_MORE && extra < FURTHEST) extra += STEP;
             }
         if (extra != was) {
-            ok = port && set(extra);
-            if (ok) saved = save(extra);
-            else extra = was;
-            m3_sync(extra);
+            if (was_on) {
+                ok = port && set(extra);
+                if (ok) saved = save(extra);
+                else extra = was;
+                m3_sync(extra);
+            } else {
+                saved = save(extra);
+            }
             show(extra, ok, saved);
-        } else if (ok && fxh_ms() - looked >= 1000u) {
+        } else if (was_on && ok && fxh_ms() - looked >= 1000u) {
             const HighlightStatus old = now;
             looked = fxh_ms();
             if (ask(HIGHLIGHT_STATUS, 0, 0u) && (old.camera != now.camera || old.total != now.total ||

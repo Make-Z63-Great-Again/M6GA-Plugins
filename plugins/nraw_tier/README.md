@@ -19,7 +19,7 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/nrawtier.wlm`。独立构建仍生成 `nraw_tier.wlm`。
 - 菜单位置：
   - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › N-RAW 画质`（`cat_video`，`nrawtier.gate`，ON/OFF 总开关）。
-  - 原厂菜单选择内容：通过 `z63.menu` v3 `MUTEX_OPTION` 直接挂入原厂 **`视频拍摄菜单 › 视频品质（N-RAW）`（`2:0x0119`）**，通过锚点插入保持 **`高品质 (High) → Fine → 标准 (Normal) → Basic`** 原厂顺序；克隆原厂单选行样式与返回事件表，点击即选并立即返回上级菜单，同时以原厂黄框标注当前选中项（无 `[已选]` 文字后缀），切回原厂项保留总开关（`KEEP_GATE`）。并通过联动 `BADGE_BIND` 在父页 **`视频拍摄菜单 › 视频品质（N-RAW）`（`2:0x010a` 行 `0x31b5`）** 右侧实时显示 `Fine` / `Basic`（选回原厂时自动恢复 `HIGH` / `NORM`）。
+  - 原厂菜单选择内容：通过 `z63.menu` v3 `MUTEX_OPTION` 直接挂入原厂 **`视频拍摄菜单 › 视频品质（N-RAW）`（`2:0x0119`）**，通过锚点插入保持 **`高品质 → 精细 → 标准 → 基本`**（英文界面 `High → Fine → Normal → Basic`）原厂顺序；克隆原厂单选行样式与返回事件表，点击即选并立即返回上级菜单，同时以原厂黄框标注当前选中项（无 `[已选]` 文字后缀），切回原厂项保留总开关（`KEEP_GATE`）。并通过联动 `BADGE_BIND` 在父页 **`视频拍摄菜单 › 视频品质（N-RAW）`（`2:0x010a` 行 `0x31b5`）** 右侧实时显示 `Fine` / `Basic`（选回原厂时自动恢复 `HIGH` / `NORM`）。
 - 运行时行为：
   - 打开 `camera.video.codec_nraw` v2，先读 72 B STATUS，再以 `expected_revision` 发送 396 B `FxZ63NrawPolicySet`（完整参数由插件持有，Port 不保存第二份策略表）。
   - 选择档位后发送 v2 SET，选「默认」发送 CLEAR。只读或忙时不自动重放选择，空闲后需重新选择。停用时清除策略并关闭绑定。
@@ -39,6 +39,7 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
 
 ### 未发布
 
+- [fixed] `2:0x0119` 子页中文选项改为 `高品质 → 精细 → 标准 → 基本`（英文界面保持 `High → Fine → Normal → Basic`），父页 `2:0x010a` 行 `0x31b5` 右侧徽章保持 ASCII 短标 `Fine` / `Basic`。
 - [fixed] `2:0x0119` 档位顺序调整为 `High → Fine → Normal → Basic`，继承原厂单选样式、黄框选中态与点击即返回行为（移除 `[已选]` 文字后缀），并在 `2:0x010a` 行 `0x31b5` 右侧联动实时显示 `Fine` / `Basic`（选回原厂恢复 `HIGH` / `NORM`）。
 - [fixed] 核对服务绑定的持有者、代次和阶段，SET 或 CLEAR 后须回读递增的版本和匹配的档位。收到有效帧报告时复算映射、限幅标志和对齐字节数。
 - [compat] 档位表示当前会话的策略。6060×4040 的 High 超出 6,753,792 字节上限，按 Fine 索引 1 估算 6,120,960 字节，剩余时长行也使用索引 1。宿主结果不代表真机录速或剩余时长精度。

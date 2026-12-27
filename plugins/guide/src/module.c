@@ -207,20 +207,32 @@ static void body(void)
     motion_init(&motion, 0u);
     const int usable = find_service();
     if (!usable) say("需要新版 Port");
+    int was_on = fxh_gate_enabled();
     show(0);
     (void)fxh_rows_show();
     char c[8];
     const int n = usable ? fxh_load("GUIDE.CFG", c, sizeof c) : 0;
-    if (n >= 2 && c[0] == '1') {
+    if (was_on && n >= 2 && c[0] == '1') {
         steady = c[1] != '0';
         fxh_sleep(5000u);                                 /* the stabiliser task and chip are up by then */
-        if (!fxh_stopping()) { toggle(); show(0); fxh_log_save(); }
+        if (!fxh_stopping() && fxh_gate_enabled()) { toggle(); show(0); fxh_log_save(); }
     }
     uint32_t seen[3], checked = fxh_ms(), menus = checked, shots = motion.shots;
     for (uint32_t i = 0; i < 3u; ++i) seen[i] = 0u;       /* a press during the start counts */
     int busy = 0;
     while (!fxh_stopping()) {
-        busy = usable && is_on() ? events(busy ? SG_WAIT_MAX : 0u) : 0;
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            if (!now_on) {
+                busy = 0;
+                if (usable && (is_on() || is_partly())) turn_off();
+            } else if (usable && wanted && !is_on()) {
+                (void)apply(wanted);
+            }
+            show(0);
+        }
+        busy = was_on && usable && is_on() ? events(busy ? SG_WAIT_MAX : 0u) : 0;
         if (busy && fxh_ms() - menus < 1000u) continue;   /* the dot comes first; the menu is hardly open now */
         fxh_sleep(busy ? 1u : 100u);
         menus = fxh_ms();
@@ -229,7 +241,7 @@ static void body(void)
             const uint32_t p = fxh_presses(i);
             if (p == seen[i]) continue;
             seen[i] = p;
-            if (!usable) continue;
+            if (!usable || !was_on) continue;
             if (i == 1u && !is_on()) { show("请先开启手持辅助"); continue; }
             if (i < 2u) {
                 fxh_row(3, "状态: 正在切换...");
@@ -239,7 +251,7 @@ static void body(void)
             show(0);
             fxh_log_save();
         }
-        if (is_on() && !busy && fxh_ms() - checked >= 60000u) {   /* did the chip load its own values again? */
+        if (was_on && is_on() && !busy && fxh_ms() - checked >= 60000u) {   /* did the chip load its own values again? */
             checked = fxh_ms();
             const SgConfigure q = {.settings = wanted};
             (void)fxh_call(service, SG_CONFIGURE, &q, (uint32_t)sizeof q, 0);

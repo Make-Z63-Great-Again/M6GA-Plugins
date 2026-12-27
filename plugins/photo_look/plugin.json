@@ -51,7 +51,7 @@
   "user_stack_bytes": 8192,
   "menu": {
     "id": "photo_look.menu",
-    "place": "native_page:2:0x002d",
+    "place": "native_page:2:0x0056",
     "order": 100,
     "title_zh": "照片风格",
     "title_en": "Photo look",
@@ -73,13 +73,13 @@
     },
     "native_menus": [
       {
-        "place": "native_page:2:0x002d",
-        "path_zh": "照片拍摄菜单 › 设定优化校准 / 色调 › 照片风格",
-        "path_en": "Photo Shooting Menu > Picture Control > Photo Look",
+        "place": "native_page:2:0x0056",
+        "path_zh": "照片拍摄菜单 › 设定优化校准 › 照片风格",
+        "path_en": "Photo Shooting Menu > Set Picture Control > Photo Look",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "subpage",
-        "note_zh": "通过 z63.menu v3 INSERT_ROW 挂载子页，并通过 LIST_EXTEND (PICTURE_CTRL) 注册 8 项风格预设"
+        "note_zh": "通过 z63.menu v3 INSERT_ROW 将照片风格子页挂载至原厂设定优化校准（2:0x0056），扩展功能仅保留总开关"
       }
     ]
   }

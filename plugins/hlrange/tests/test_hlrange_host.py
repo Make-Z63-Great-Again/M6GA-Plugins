@@ -28,6 +28,7 @@ typedef int32_t FxResult;
 typedef struct {
     uint32_t result;
     uint32_t bytes;
+    uint64_t value[4];
     uint8_t data[1024];
 } FxServiceReply;
 
@@ -88,6 +89,7 @@ int fxh_save(const char *path, const void *buf, uint32_t len);
 void fxh_row(uint32_t row, const char *utf8);
 int fxh_rows_show(void);
 uint32_t fxh_presses(uint32_t row);
+int fxh_gate_enabled(void);
 void fxh_log_num(const char *text, uint64_t value);
 void fxh_log_save(void);
 char *fxh_put(char *o, const char *s);
@@ -210,6 +212,7 @@ int fxh_save(const char *path, const void *buf, uint32_t len) {
 void fxh_row(uint32_t row, const char *utf8) { snprintf(g_rows[row], sizeof(g_rows[row]), "%s", utf8); }
 int fxh_rows_show(void) { return 1; }
 uint32_t fxh_presses(uint32_t row) { return g_press[row]; }
+int fxh_gate_enabled(void) { return 1; }
 void fxh_log_num(const char *text, uint64_t value) { (void)text; (void)value; }
 void fxh_log_save(void) {}
 char *fxh_put(char *o, const char *s) { while (*s) *o++ = *s++; *o = 0; return o; }

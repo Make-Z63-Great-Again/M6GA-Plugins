@@ -6,6 +6,7 @@
 #include "photo_tools_policy.h"
 #include "photo_tools_protocol.h"
 #include "xmp_meta_core.h"
+#include "fenestra_z63_menu3.h"
 #include <stddef.h>
 
 #include <stdio.h>
@@ -57,6 +58,10 @@ static void xmp_clear(void)
 }
 static uint32_t bad_requests, closed_tools, closed_menu, closed_gate;
 static uint32_t sdr_update_busy;
+static uint32_t m3_enabled, m3_next_h, m3_live, m3_mutex_regs, m3_badge_regs;
+static uint32_t m3_unregs, m3_set_vals, m3_val[2], m3_h[3];
+static FxZ63Menu3Event m3_ev;
+static uint32_t m3_ev_ready;
 static FxResult tools_status_result, tone_result, area_result, restore_result;
 static FxResult report_result, routeb_result, xmp_result;
 
@@ -101,6 +106,12 @@ static void reset_module(uint32_t gate_on)
     memset(xmp_packet, 0, sizeof(xmp_packet));
     closed_tools = closed_menu = closed_gate = 0u;
     sdr_update_busy = 0u;
+    m3_enabled = m3_live = m3_mutex_regs = m3_badge_regs = 0u;
+    m3_unregs = m3_set_vals = m3_ev_ready = 0u;
+    m3_next_h = 0x80u;
+    memset(m3_val, 0, sizeof(m3_val));
+    memset(m3_h, 0, sizeof(m3_h));
+    memset(&m3_ev, 0, sizeof(m3_ev));
     tools_status_result = tone_result = area_result = FX_OK;
     restore_result = report_result = routeb_result = xmp_result = FX_OK;
 }
@@ -292,8 +303,85 @@ static void respond_gate(const FxServiceRequest *request, FxServiceReply *reply)
 
 static void respond_menu(const FxServiceRequest *request, FxServiceReply *reply)
 {
+    uint32_t cmd = (uint32_t)request->arg[2];
+    if ((cmd >> 8) == FX_Z63_MENU3_VERSION) {
+        uint32_t op3 = cmd & 0xffu;
+        if (!m3_enabled) {
+            reply->result = FX_ARGUMENT;
+            return;
+        }
+        if (op3 == FX_Z63_MENU3_MUTEX_OPTION && request->bytes == sizeof(FxZ63Menu3Mutex)) {
+            uint32_t h = m3_next_h++;
+            FxZ63Menu3Mutex mx;
+            memcpy(&mx, request->data, sizeof(mx));
+            int slot = !m3_h[0] ? 0 : (!m3_h[1] ? 1 : -1);
+            if (mx.page_id == FX_Z63_M3_PAGE_PHOTO_AREA &&
+                mx.anchor_row_id == FX_Z63_M3_ROW_PHOTO_AREA_169 &&
+                slot >= 0) {
+                m3_h[slot] = h;
+                m3_mutex_regs++;
+                m3_live++;
+                reply->value[0] = h;
+                reply->result = FX_OK;
+                return;
+            }
+            reply->result = FX_ARGUMENT;
+            ++bad_requests;
+            return;
+        }
+        if (op3 == FX_Z63_MENU3_BADGE_BIND && request->bytes == sizeof(FxZ63Menu3Badge)) {
+            uint32_t h = m3_next_h++;
+            FxZ63Menu3Badge bd;
+            memcpy(&bd, request->data, sizeof(bd));
+            if (bd.page_id == FX_Z63_M3_PAGE_PHOTO_AREA_ROOT &&
+                bd.row_id == FX_Z63_M3_ROW_PHOTO_AREA_ENTRY &&
+                bd.handle == m3_h[0]) {
+                m3_h[2] = h;
+                m3_badge_regs++;
+                m3_live++;
+                reply->value[0] = h;
+                reply->result = FX_OK;
+                return;
+            }
+            reply->result = FX_ARGUMENT;
+            ++bad_requests;
+            return;
+        }
+        if (op3 == FX_Z63_MENU3_UNREGISTER && request->bytes == 4u) {
+            uint32_t h = 0u;
+            memcpy(&h, request->data, 4u);
+            for (uint32_t i = 0u; i < 3u; ++i) {
+                if (m3_h[i] == h) { m3_h[i] = 0u; m3_live--; m3_unregs++; }
+            }
+            reply->result = FX_OK;
+            return;
+        }
+        if (op3 == FX_Z63_MENU3_SET_VALUE && request->bytes == sizeof(FxZ63Menu3SetValue)) {
+            FxZ63Menu3SetValue sv;
+            memcpy(&sv, request->data, sizeof(sv));
+            m3_set_vals++;
+            if (sv.handle == m3_h[0]) m3_val[0] = (uint32_t)sv.value;
+            else if (sv.handle == m3_h[1]) m3_val[1] = (uint32_t)sv.value;
+            reply->result = FX_OK;
+            return;
+        }
+        if (op3 == FX_Z63_MENU3_POLL_EVENT) {
+            if (m3_ev_ready) {
+                memcpy(reply->data, &m3_ev, sizeof(m3_ev));
+                reply->bytes = (uint32_t)sizeof(m3_ev);
+                m3_ev_ready = 0u;
+                reply->result = FX_OK;
+            } else {
+                reply->result = FX_EMPTY;
+            }
+            return;
+        }
+        reply->result = FX_ARGUMENT;
+        ++bad_requests;
+        return;
+    }
     /* The low byte is the operation, the rest marks the v2 interface. */
-    uint32_t op = (uint32_t)request->arg[2] & 0xffu;
+    uint32_t op = cmd & 0xffu;
     uint32_t handle = 0u;
     if (op == FX_Z63_MENU2_REGISTER) {
         FxZ63Menu2Row item;
@@ -970,6 +1058,51 @@ static void test_stop(void)
     check(exchange.request.sequence == sequence, "a stopped plugin is silent");
 }
 
+static void test_menu3_wide(void)
+{
+    reset_module(1u);
+    m3_enabled = 1u;
+    run_ms(4000u);
+    check(m3_mutex_regs == 2u && m3_badge_regs == 1u && m3_live == 3u,
+          "menu v3 registers 2 wide mutex options and 1 badge bind");
+    check(!shown("phototls.239") && !shown("phototls.xpan") &&
+              shown("phototls.sdr") && shown("phototls.raw"),
+          "v2 wide rows hide while v3 is active and v2 SDR/RAW stay intact");
+    uint32_t sv0 = m3_set_vals;
+    run_ms(1000u);
+    check(m3_set_vals == sv0 && m3_val[0] == 0u && m3_val[1] == 0u,
+          "v3 SET_VALUE sync is idempotent when selection is unchanged");
+    m3_ev = (FxZ63Menu3Event){m3_h[0], FX_Z63_M3_EV_MUTEX_SELECT, 2u,
+                              FX_Z63_M3_PAGE_PHOTO_AREA,
+                              FX_Z63_M3_ROW_PHOTO_AREA_239, 1u, 0u, 0u};
+    m3_ev_ready = 1u;
+    run_ms(3000u);
+    if (!(last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239 &&
+          m3_val[0] == 1u && m3_val[1] == 0u)) {
+        printf("DBG custom=%u routeb=%u m3_val=%u,%u set_vals=%u ev_ready=%u bad=%u\n",
+               last_report_custom, last_routeb.selector, m3_val[0], m3_val[1],
+               m3_set_vals, m3_ev_ready, bad_requests);
+    }
+    check(last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239 &&
+              m3_val[0] == 1u && m3_val[1] == 0u,
+          "v3 mutex select activates 2.39:1 and syncs checked state");
+    m3_ev = (FxZ63Menu3Event){m3_h[0], FX_Z63_M3_EV_STOCK_SELECT, 2u,
+                              FX_Z63_M3_PAGE_PHOTO_AREA, 0x2c5bu, 0u, 0u, 0u};
+    m3_ev_ready = 1u;
+    run_ms(1500u);
+    check(last_routeb.selector == 0u && m3_val[0] == 0u && m3_val[1] == 0u,
+          "v3 stock select withdraws wide crop and clears checked state");
+    press("phototls.gate", 0u);
+    run_ms(1500u);
+    check(m3_live == 0u && m3_unregs == 3u,
+          "switching off unregisters all 3 v3 bindings");
+    press("phototls.gate", 1u);
+    run_ms(2000u);
+    check(m3_live == 3u, "switching back on restores v3 bindings");
+    stop_now();
+    check(m3_live == 0u, "stop unregisters all 3 v3 bindings");
+}
+
 int main(void)
 {
     test_capability_and_default_off();
@@ -982,6 +1115,7 @@ int main(void)
     test_refusals();
     test_switch_off();
     test_stop();
+    test_menu3_wide();
     check(bad_requests == 0u, "every request was well formed and in sequence");
     printf("SUMMARY %u/%u passed\n", checks - failures, checks);
     return failures == 0u ? 0 : 1;

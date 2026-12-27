@@ -61,21 +61,21 @@
     "native_menus": [
       {
         "place": "native_photo_area",
-        "path_zh": "照片拍摄菜单 › 影像区域",
-        "path_en": "Photo Shooting Menu > Image Area",
+        "path_zh": "照片拍摄菜单 › 影像区域 › 选择影像区域",
+        "path_en": "Photo Shooting Menu > Image Area > Choose image area",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice",
-        "note_zh": "仅在设置画幅与实际画幅均为 FX 且宽幅路由已核实时显示 2.39:1 与 65:24 宽幅"
+        "control": "radio",
+        "note_zh": "仅在设置画幅与实际画幅均为 FX 且宽幅路由已核实时，通过 z63.menu v3 在 16:9 后插入 2.39:1 与 65:24 宽幅原厂单选行并绑定影像区域父页徽章；旧 Port 自动回退 v2"
       },
       {
         "place": "native_photo_image",
-        "path_zh": "照片拍摄菜单 › 图像品质",
-        "path_en": "Photo Shooting Menu > Image Quality",
+        "path_zh": "照片拍摄菜单 › 影像区域 › RAW 保留完整画幅",
+        "path_en": "Photo Shooting Menu > Image Area > RAW uncropped",
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
-        "control": "choice",
-        "note_zh": "RAW 保留完整画幅行仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（配套 Alpha 5 在实际与设置画幅均为 FX 且路由已核实时提供）"
+        "control": "toggle",
+        "note_zh": "挂载于 native_photo_image（2:0x002B 影像区域）；仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（配套 Alpha 5 在实际与设置画幅均为 FX 且路由已核实时提供）"
       },
       {
         "place": "native_photo_tone",

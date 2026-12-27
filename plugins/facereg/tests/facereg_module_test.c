@@ -45,6 +45,7 @@ int fxh_stopping(void) { return tick >= 2; }
 uint32_t fxh_ms(void) { return tick == 2 ? 4000 : 100; }
 void fxh_sleep(uint32_t ms) { (void)ms; ++tick; }
 uint32_t fxh_presses(uint32_t row) { return tick && row == ROW_SAMPLES ? taps : 0; }
+int fxh_gate_enabled(void) { return 1; }
 int fxh_entry(const FxModuleServices *b, const FxhConfig *c) { (void)b; (void)c; return 0; }
 FxResult fxh_open_service(const char *n, uint32_t v, uint64_t *b) { (void)n; *b = v; return FX_OK; }
 FxResult fxh_call(uint64_t b, uint32_t op, const void *d, uint32_t n, const FxServiceReply **r)
