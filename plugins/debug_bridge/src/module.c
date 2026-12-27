@@ -47,14 +47,14 @@ enum {
     PENDING_BK_READ, PENDING_BK_CLOSE, PENDING_STAT_OPEN, PENDING_STAT_DIGEST,
     PENDING_STAT_CLOSE, PENDING_READ_OPEN, PENDING_READ_SEEK, PENDING_READ_DATA,
     PENDING_READ_CLOSE, PENDING_WB_OPEN, PENDING_WC_WRITE, PENDING_WC_DIGEST,
-    PENDING_WC_CLOSE_TMP, PENDING_WC_RENAME, PENDING_WC_AUDIT_OPEN,
-    PENDING_WC_AUDIT_WRITE, PENDING_WC_AUDIT_CLOSE, PENDING_WA_CLOSE,
-    PENDING_WA_UNLINK, PENDING_DEL_STAT, PENDING_DEL_BK_DIR, PENDING_DEL_MKDIR,
-    PENDING_DEL_SRC_OPEN, PENDING_DEL_BAK_OPEN, PENDING_DEL_COPY_READ,
-    PENDING_DEL_COPY_WRITE, PENDING_DEL_SRC_CLOSE, PENDING_DEL_BAK_CLOSE,
-    PENDING_DEL_TXT_OPEN, PENDING_DEL_TXT_WRITE, PENDING_DEL_TXT_CLOSE,
-    PENDING_DEL_UNLINK, PENDING_DEL_AUDIT_OPEN, PENDING_DEL_AUDIT_WRITE,
-    PENDING_DEL_AUDIT_CLOSE, PENDING_DEL_FAIL_CLOSE_DST,
+    PENDING_WC_CLOSE_TMP, PENDING_WC_RENAME, PENDING_AUD_RD_OPEN,
+    PENDING_AUD_RD_READ, PENDING_AUD_RD_CLOSE, PENDING_AUD_WR_OPEN,
+    PENDING_AUD_WR_WRITE, PENDING_AUD_WR_CLOSE, PENDING_AUD_RENAME,
+    PENDING_WA_CLOSE, PENDING_WA_UNLINK, PENDING_DEL_STAT, PENDING_DEL_BK_DIR,
+    PENDING_DEL_MKDIR, PENDING_DEL_SRC_OPEN, PENDING_DEL_BAK_OPEN,
+    PENDING_DEL_COPY_READ, PENDING_DEL_COPY_WRITE, PENDING_DEL_SRC_CLOSE,
+    PENDING_DEL_BAK_CLOSE, PENDING_DEL_TXT_OPEN, PENDING_DEL_TXT_WRITE,
+    PENDING_DEL_TXT_CLOSE, PENDING_DEL_UNLINK, PENDING_DEL_FAIL_CLOSE_DST,
     PENDING_DEL_FAIL_CLOSE_SRC, PENDING_DEL_FAIL_UNLINK_TXT,
     PENDING_DEL_FAIL_UNLINK_BAK, PENDING_DD_OPEN, PENDING_DD_WRITE,
     PENDING_DD_CLOSE, PENDING_DD_RENAME, PENDING_FC_STAT, PENDING_FC_OPEN,
@@ -121,6 +121,8 @@ static char wr_tmp[FX_Z63_DEBUG_FS_PATH_MAX];
 static FxZ63DebugFsStat wr_stat_out;
 static char wr_audit_line[96];
 static uint32_t wr_audit_len, wr_audit_h;
+static uint8_t audit_buf[4096];
+static uint32_t audit_len, audit_pos, audit_kind;
 
 /* Read-only handle cache (reuses open handle across sequential streaming reads). */
 static uint32_t rd_cache_h, rd_cache_size_valid, rd_cache_last_ms;
@@ -832,8 +834,67 @@ static void reset_transfer(void) {
     wr_active = wr_handle = job_active = job_need_commit = response_bytes = 0u;
     del_src_h = del_dst_h = del_seq = del_max_seq = del_err = 0u;
     del_bak_created = del_txt_created = 0u;
+    audit_len = audit_pos = audit_kind = wr_audit_h = 0u;
     rd_cache_clear();
     memset(cache, 0, sizeof(cache));
+}
+
+/* Atomic read-append-write-rename avoids relying on Z6III DBG_OPEN_WRITE append flags. */
+static void audit_finish(void) {
+    uint32_t kind = audit_kind;
+    audit_kind = audit_len = audit_pos = wr_audit_h = 0u;
+    if (kind == 1u) {
+        finish_ok((const uint8_t *)&wr_stat_out, (uint32_t)sizeof(wr_stat_out));
+    } else if (kind == 2u) {
+        FxZ63DebugFlagResult res = {1u, 1u, 1u, 0u};
+        finish_ok((const uint8_t *)&res, (uint32_t)sizeof(res));
+    }
+}
+
+static void audit_begin_write(const FxServiceModule *api) {
+    uint32_t skip = 0u;
+    if (audit_pos) {
+        while (skip < audit_len && audit_buf[skip] != '\n') ++skip;
+        skip = skip < audit_len ? skip + 1u : audit_len;
+    }
+    if (skip) {
+        audit_len -= skip;
+        if (audit_len) memmove(audit_buf, audit_buf + skip, audit_len);
+    }
+    if (audit_len + wr_audit_len > sizeof(audit_buf)) { audit_finish(); return; }
+    memcpy(audit_buf + audit_len, wr_audit_line, wr_audit_len);
+    audit_len += wr_audit_len;
+    audit_pos = 0u;
+    if (call_io(api, PENDING_AUD_WR_OPEN, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_CREATE, 0u, 0u,
+                "AUDIT.NEW", 9u) != FX_OK)
+        audit_finish();
+}
+
+static void audit_write_next(const FxServiceModule *api) {
+    if (audit_pos >= audit_len) {
+        uint32_t h = wr_audit_h; wr_audit_h = 0u;
+        if (call_io(api, PENDING_AUD_WR_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, h, 0u, 0u, 0, 0u) != FX_OK)
+            audit_finish();
+        return;
+    }
+    uint32_t rem = audit_len - audit_pos;
+    uint32_t n = rem > FX_Z63_DEBUG_RAW_IO_MAX ? FX_Z63_DEBUG_RAW_IO_MAX : rem;
+    op_actual = n;
+    if (call_io(api, PENDING_AUD_WR_WRITE, FX_Z63_DBG_IO_FS_WRITE, wr_audit_h, 0u, 0u,
+                audit_buf + audit_pos, n) != FX_OK) {
+        uint32_t h = wr_audit_h; wr_audit_h = 0u;
+        audit_pos = UINT32_MAX;
+        if (call_io(api, PENDING_AUD_WR_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, h, 0u, 0u, 0, 0u) != FX_OK)
+            audit_finish();
+    }
+}
+
+static void audit_start(const FxServiceModule *api, uint32_t kind) {
+    audit_kind = kind; audit_len = 0u; audit_pos = 0u; wr_audit_h = 0u;
+    if (!wr_audit_len || wr_audit_len > sizeof(audit_buf)) { audit_finish(); return; }
+    if (call_io(api, PENDING_AUD_RD_OPEN, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_READ, 0u, 0u,
+                "AUDIT.LOG", 9u) != FX_OK)
+        audit_finish();
 }
 
 static void dispatch_job(const FxServiceModule *api, const FxZ63DebugControlPtpRequest *req) {
@@ -1106,21 +1167,93 @@ static void handle_reply(const FxServiceModule *api) {
     }
     case PENDING_WC_RENAME:
         build_audit_line((uint32_t)api->time_ms, "write_commit", wr_target, st);
-        if (st == FX_Z63_DEBUG_OK)
-            (void)call_io(api, PENDING_WC_AUDIT_OPEN, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_APPEND, 0u, 0u, "AUDIT.LOG", 9u);
+        if (st == FX_Z63_DEBUG_OK) audit_start(api, 1u);
         else finish_err(st);
         break;
-    case PENDING_WC_AUDIT_OPEN:
+    case PENDING_AUD_RD_OPEN:
         if (st == FX_Z63_DEBUG_OK && rep.bytes == 4u) {
             wr_audit_h = get32(rep.data);
-            (void)call_io(api, PENDING_WC_AUDIT_WRITE, FX_Z63_DBG_IO_FS_WRITE, wr_audit_h, 0u, 0u, wr_audit_line, wr_audit_len);
-        } else finish_ok((const uint8_t *)&wr_stat_out, (uint32_t)sizeof(wr_stat_out));
+            if (call_io(api, PENDING_AUD_RD_READ, FX_Z63_DBG_IO_FS_READ, wr_audit_h,
+                        FX_Z63_DEBUG_RAW_IO_MAX, 0u, 0, 0u) != FX_OK) {
+                uint32_t h = wr_audit_h; wr_audit_h = 0u; audit_pos = 2u;
+                if (call_io(api, PENDING_AUD_RD_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, h, 0u, 0u, 0, 0u) != FX_OK)
+                    audit_finish();
+            }
+        } else if (st == FX_Z63_DEBUG_NOT_FOUND) {
+            audit_begin_write(api);
+        } else {
+            audit_finish();
+        }
         break;
-    case PENDING_WC_AUDIT_WRITE:
-        (void)call_io(api, PENDING_WC_AUDIT_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, wr_audit_h, 0u, 0u, 0, 0u);
+    case PENDING_AUD_RD_READ:
+        if (st != FX_Z63_DEBUG_OK || rep.bytes > FX_Z63_DEBUG_RAW_IO_MAX) {
+            uint32_t h = wr_audit_h; wr_audit_h = 0u; audit_pos = 2u;
+            if (call_io(api, PENDING_AUD_RD_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, h, 0u, 0u, 0, 0u) != FX_OK)
+                audit_finish();
+        } else if (!rep.bytes) {
+            uint32_t h = wr_audit_h; wr_audit_h = 0u;
+            if (call_io(api, PENDING_AUD_RD_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, h, 0u, 0u, 0, 0u) != FX_OK)
+                audit_finish();
+        } else {
+            uint32_t keep_max = (uint32_t)sizeof(audit_buf) - wr_audit_len;
+            if (audit_len + rep.bytes > keep_max) {
+                uint32_t drop = audit_len + rep.bytes - keep_max;
+                if (drop >= audit_len) {
+                    uint32_t take = rep.bytes > keep_max ? keep_max : rep.bytes;
+                    memcpy(audit_buf, rep.data + (rep.bytes - take), take);
+                    audit_len = take;
+                } else {
+                    audit_len -= drop;
+                    memmove(audit_buf, audit_buf + drop, audit_len);
+                    memcpy(audit_buf + audit_len, rep.data, rep.bytes);
+                    audit_len += rep.bytes;
+                }
+                audit_pos = 1u;
+            } else {
+                memcpy(audit_buf + audit_len, rep.data, rep.bytes);
+                audit_len += rep.bytes;
+            }
+            if (call_io(api, PENDING_AUD_RD_READ, FX_Z63_DBG_IO_FS_READ, wr_audit_h,
+                        FX_Z63_DEBUG_RAW_IO_MAX, 0u, 0, 0u) != FX_OK) {
+                uint32_t h = wr_audit_h; wr_audit_h = 0u; audit_pos = 2u;
+                if (call_io(api, PENDING_AUD_RD_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, h, 0u, 0u, 0, 0u) != FX_OK)
+                    audit_finish();
+            }
+        }
         break;
-    case PENDING_WC_AUDIT_CLOSE:
-        finish_ok((const uint8_t *)&wr_stat_out, (uint32_t)sizeof(wr_stat_out));
+    case PENDING_AUD_RD_CLOSE:
+        if (st != FX_Z63_DEBUG_OK || audit_pos == 2u) audit_finish();
+        else audit_begin_write(api);
+        break;
+    case PENDING_AUD_WR_OPEN:
+        if (st == FX_Z63_DEBUG_OK && rep.bytes == 4u) {
+            wr_audit_h = get32(rep.data);
+            audit_write_next(api);
+        } else audit_finish();
+        break;
+    case PENDING_AUD_WR_WRITE:
+        if (st != FX_Z63_DEBUG_OK) {
+            uint32_t h = wr_audit_h; wr_audit_h = 0u;
+            audit_pos = UINT32_MAX;
+            if (call_io(api, PENDING_AUD_WR_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, h, 0u, 0u, 0, 0u) != FX_OK)
+                audit_finish();
+        } else {
+            audit_pos += op_actual;
+            audit_write_next(api);
+        }
+        break;
+    case PENDING_AUD_WR_CLOSE:
+        if (st == FX_Z63_DEBUG_OK && audit_pos != UINT32_MAX) {
+            if (call_io(api, PENDING_AUD_RENAME, FX_Z63_DBG_IO_FS_RENAME, 9u, 0u, 0u,
+                        "AUDIT.NEWAUDIT.LOG", 18u) != FX_OK)
+                audit_finish();
+        } else if (call_io(api, PENDING_AUD_RENAME, FX_Z63_DBG_IO_FS_UNLINK, 0u, 0u, 0u,
+                           "AUDIT.NEW", 9u) != FX_OK) {
+            audit_finish();
+        }
+        break;
+    case PENDING_AUD_RENAME:
+        audit_finish();
         break;
     case PENDING_WA_CLOSE:
         wr_active = 0u;
@@ -1234,26 +1367,9 @@ static void handle_reply(const FxServiceModule *api) {
         if (st == FX_Z63_DEBUG_OK) {
             del_bak_created = del_txt_created = 0u;
             build_audit_line((uint32_t)api->time_ms, "delete", op_path, FX_Z63_DEBUG_OK);
-            (void)call_io(api, PENDING_DEL_AUDIT_OPEN, FX_Z63_DBG_IO_FS_OPEN, FX_Z63_FS_MODE_APPEND, 0u, 0u, "AUDIT.LOG", 9u);
+            audit_start(api, 2u);
         } else del_fail(api, st);
         break;
-    case PENDING_DEL_AUDIT_OPEN:
-        if (st == FX_Z63_DEBUG_OK && rep.bytes == 4u) {
-            wr_audit_h = get32(rep.data);
-            (void)call_io(api, PENDING_DEL_AUDIT_WRITE, FX_Z63_DBG_IO_FS_WRITE, wr_audit_h, 0u, 0u, wr_audit_line, wr_audit_len);
-        } else {
-            FxZ63DebugFlagResult res = {1u, 1u, 1u, 0u};
-            finish_ok((const uint8_t *)&res, (uint32_t)sizeof(res));
-        }
-        break;
-    case PENDING_DEL_AUDIT_WRITE:
-        (void)call_io(api, PENDING_DEL_AUDIT_CLOSE, FX_Z63_DBG_IO_FS_CLOSE, wr_audit_h, 0u, 0u, 0, 0u);
-        break;
-    case PENDING_DEL_AUDIT_CLOSE: {
-        FxZ63DebugFlagResult res = {1u, 1u, 1u, 0u};
-        finish_ok((const uint8_t *)&res, (uint32_t)sizeof(res));
-        break;
-    }
     case PENDING_DEL_FAIL_CLOSE_DST:
     case PENDING_DEL_FAIL_CLOSE_SRC:
     case PENDING_DEL_FAIL_UNLINK_TXT:

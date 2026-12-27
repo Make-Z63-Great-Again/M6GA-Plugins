@@ -4,7 +4,7 @@
 
 typedef struct {
     char name[64];
-    uint8_t data[2048];
+    uint8_t data[8192];
     uint32_t size;
     int used, is_dir;
 } MockFile;
@@ -86,8 +86,8 @@ static void mock_exec_io(const FxZ63DebugControlCall *c, FxServiceReply *rep) {
     } else if (c->command == FX_Z63_DBG_IO_FS_MKDIR) {
         (void)mf_alloc(rel, 1);
     } else if (c->command == FX_Z63_DBG_IO_FS_OPEN) {
-        int i = (c->arg0 == FX_Z63_FS_MODE_CREATE || c->arg0 == FX_Z63_FS_MODE_APPEND)
-            ? mf_alloc(rel, 0) : mf_find(rel);
+        assert(c->arg0 != FX_Z63_FS_MODE_APPEND);
+        int i = c->arg0 == FX_Z63_FS_MODE_CREATE ? mf_alloc(rel, 0) : mf_find(rel);
         if (i < 0 || g_files[i].is_dir) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
         if (c->arg0 == FX_Z63_FS_MODE_CREATE) g_files[i].size = 0u;
         uint32_t h = 0u;
@@ -95,7 +95,7 @@ static void mock_exec_io(const FxZ63DebugControlCall *c, FxServiceReply *rep) {
             if (g_fd_file[s] < 0) { h = s; break; }
         assert(h != 0u);
         g_fd_file[h] = i;
-        g_fd_pos[h] = (c->arg0 == FX_Z63_FS_MODE_APPEND) ? (int)g_files[i].size : 0;
+        g_fd_pos[h] = 0;
         put32(rep->data, h); rep->bytes = 4u;
     } else if (c->command == FX_Z63_DBG_IO_FS_READ) {
         uint32_t h = c->arg0; assert(h >= 1u && h <= FX_Z63_DEBUG_FS_HANDLES && g_fd_file[h] >= 0);
@@ -123,6 +123,17 @@ static void mock_exec_io(const FxZ63DebugControlCall *c, FxServiceReply *rep) {
         int i = mf_find(rel);
         if (i < 0) rep->value[0] = FX_Z63_DEBUG_NOT_FOUND;
         else g_files[i].used = 0;
+    } else if (c->command == FX_Z63_DBG_IO_FS_RENAME) {
+        char src[FX_Z63_DEBUG_FS_PATH_MAX], dst[FX_Z63_DEBUG_FS_PATH_MAX];
+        assert(c->arg0 > 0u && c->arg0 < c->bytes && c->arg0 < sizeof(src) &&
+               c->bytes - c->arg0 < sizeof(dst));
+        memcpy(src, c->payload, c->arg0); src[c->arg0] = '\0';
+        memcpy(dst, c->payload + c->arg0, c->bytes - c->arg0); dst[c->bytes - c->arg0] = '\0';
+        int si = mf_find(src);
+        if (si < 0) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
+        int di = mf_find(dst);
+        if (di >= 0 && di != si) g_files[di].used = 0;
+        tcopy(g_files[si].name, sizeof(g_files[si].name), dst);
     } else {
         assert(0 && "unexpected mock IO cmd");
     }
@@ -140,7 +151,7 @@ static void drive_job(const uint8_t *frame, uint32_t frame_bytes, uint32_t req_i
     pr.session = 1u; pr.generation = 1u; pr.request_id = req_id; pr.frame_bytes = frame_bytes;
     memcpy(pr.frame, frame, frame_bytes);
     dispatch_job(&api, &pr);
-    for (unsigned step = 0u; step < 64u; ++step) {
+    for (unsigned step = 0u; step < 128u; ++step) {
         if (job_need_commit && !client.pending) {
             assert(fenestra_module_entry(&api.base) == 0);
         }
@@ -279,11 +290,62 @@ static void test_delete_backup_failure_keeps_target(void) {
     assert(mf_find("BACKUP/00000001.BAK") < 0 && mf_find("BACKUP/00000001.TXT") < 0);
     assert_no_open_fds();
 }
+static void test_audit_appends_and_trims_without_truncating(void) {
+    reset_module_state(); mf_reset();
+    const char *prev = "123 op=write_commit path=OLD.TXT result=0\n";
+    int ai = mf_alloc("AUDIT.LOG", 0);
+    memcpy(g_files[ai].data, prev, slen(prev));
+    g_files[ai].size = slen(prev);
+    int ti = mf_alloc("NEW.TXT", 0);
+    memcpy(g_files[ti].data, "x", 1u); g_files[ti].size = 1u;
+    uint8_t frame[DBG_HEADER + 16];
+    make_fdbg(frame, FX_Z63_DEBUG_FS_DELETE, 1u, 0u, 7u, "NEW.TXT", 7u);
+    drive_job(frame, DBG_HEADER + 7u, 1u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(mf_find("AUDIT.NEW") < 0);
+    ai = mf_find("AUDIT.LOG"); assert(ai >= 0);
+    char audit[4200];
+    assert(g_files[ai].size < sizeof(audit));
+    memcpy(audit, g_files[ai].data, g_files[ai].size); audit[g_files[ai].size] = '\0';
+    const char *p1 = strstr(audit, prev);
+    const char *p2 = strstr(audit, "op=delete path=NEW.TXT result=0\n");
+    assert(p1 == audit && p2 != 0 && p2 > p1);
+    assert_no_open_fds();
+
+    reset_module_state(); mf_reset();
+    ai = mf_alloc("AUDIT.LOG", 0);
+    const uint32_t line_len = 40u;
+    for (uint32_t i = 0u; i < 102u; ++i) {
+        char line[48];
+        line[0] = (char)('0' + (i / 100u) % 10u);
+        line[1] = (char)('0' + (i / 10u) % 10u);
+        line[2] = (char)('0' + i % 10u);
+        memcpy(line + 3u, " op=write_commit path=A.TXT result=0\n", 37u);
+        memcpy(g_files[ai].data + i * line_len, line, line_len);
+    }
+    g_files[ai].size = 102u * line_len; /* 4080 B */
+    ti = mf_alloc("TRIM.TXT", 0);
+    memcpy(g_files[ti].data, "y", 1u); g_files[ti].size = 1u;
+    make_fdbg(frame, FX_Z63_DEBUG_FS_DELETE, 2u, 0u, 8u, "TRIM.TXT", 8u);
+    drive_job(frame, DBG_HEADER + 8u, 2u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(mf_find("AUDIT.NEW") < 0);
+    ai = mf_find("AUDIT.LOG"); assert(ai >= 0);
+    assert(g_files[ai].size <= sizeof(audit_buf));
+    memcpy(audit, g_files[ai].data, g_files[ai].size); audit[g_files[ai].size] = '\0';
+    assert(memcmp(audit, "001 op=write_commit path=A.TXT result=0\n", 40u) == 0);
+    const char *tail = "op=delete path=TRIM.TXT result=0\n";
+    uint32_t tail_len = slen(tail);
+    assert(g_files[ai].size > tail_len &&
+           memcmp(audit + g_files[ai].size - tail_len, tail, tail_len) == 0);
+    assert_no_open_fds();
+}
 int main(void) {
     test_rejects_incompatible_service();
     test_logs_qii_header();
     test_delete_missing_file();
     test_delete_existing_backs_up_and_audits();
     test_delete_backup_failure_keeps_target();
+    test_audit_appends_and_trims_without_truncating();
     return 0;
 }
