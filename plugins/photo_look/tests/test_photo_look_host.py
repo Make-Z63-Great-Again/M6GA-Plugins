@@ -596,6 +596,20 @@ static void test_band_pipeline_single_pass(void) {
     free(src_y); free(src_c); free(ref_y); free(ref_c); free(rcnt); free(wcnt);
 }
 
+static void test_lut_last_node(void) {
+    _Static_assert(sizeof(LutTable) == (3u * LUT_NODES(33u) + 1u) * sizeof(int16_t), "one SIMD guard");
+    memset(&g_lut_table, 0, sizeof g_lut_table);
+    int16_t *last = g_lut_table.at + LUT_VALUES - 3u;
+    last[0] = 256; last[1] = -32000; last[2] = 32000;
+    for (unsigned swap = 0; swap < 2; ++swap) {
+        last[3] = swap ? INT16_MIN : INT16_MAX; /* ignored SIMD lane */
+        uint8_t y[] = {255, 255}, c[] = {255, 255};
+        lut_rows(&g_lut_table, y, c, 2, 2, 2, 1, swap);
+        assert(y[0] == 4 && y[1] == 4); /* 7/8 * 256 Q6 rounds up from 3.5 */
+        assert(c[swap] == 0 && c[1 - swap] == 255);
+    }
+}
+
 static void test_scratch_union_and_65_lut_reload(void) {
     _Static_assert(LUT_SIZE_MAX == 65u && LUT_GRID == 33u, "retain input and output grids");
     _Static_assert(sizeof PL_WINDOW == 48u * 6048u * 2u && sizeof g_scratch.load <= sizeof PL_WINDOW,
@@ -893,6 +907,7 @@ int main(void) {
     test_3stage_pipeline_ring_equivalence(PL_MAX_W, 259u);
     test_3stage_pipeline_ring_equivalence(PFX_MAX, 271u);
     test_band_pipeline_single_pass();
+    test_lut_last_node();
     test_scratch_union_and_65_lut_reload();
     test_lut_failure_and_recovery();
     test_lut_disabled_equivalence();
