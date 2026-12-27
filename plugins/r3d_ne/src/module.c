@@ -56,6 +56,8 @@ static uint64_t card_binding;
 static uint64_t menu_binding;
 static uint32_t m3_mutex_handle;
 static uint32_t m3_unsupported;
+static uint32_t m3_badge_handle;
+static uint32_t m3_badge_done;
 static uint32_t m3_synced_val = 2u;
 static uint32_t m2_ext_handle;
 static uint32_t m2_ext_done;
@@ -156,6 +158,29 @@ static void copy_u16_r3d(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     while (i < cap) dst[i++] = 0u;
 }
 
+static int submit_m3_unregister(const FxServiceModule *api, uint32_t kind)
+{
+    uint32_t handle = m3_badge_handle ? m3_badge_handle : m3_mutex_handle;
+    return submit_result(
+        fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                        FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
+                        &handle, (uint32_t)sizeof(handle)), kind);
+}
+
+static void finish_m3_unregister(const FxServiceReply *reply)
+{
+    if (reply->result != FX_OK && reply->result != FX_STALE &&
+        reply->result != FX_ARGUMENT && reply->result != FX_CAPABILITY)
+        return;
+    if (m3_badge_handle) {
+        m3_badge_handle = 0u;
+    } else {
+        m3_mutex_handle = 0u;
+        m3_badge_done = 0u;
+        m3_synced_val = 2u;
+    }
+}
+
 static int submit_ui_put(const FxServiceModule *api)
 {
     if (!menu_binding) {
@@ -164,13 +189,9 @@ static int submit_ui_put(const FxServiceModule *api)
             fx_sdk_open(&client, api, FX_Z63_MENU_BINDING, FX_Z63_MENU_VERSION),
             WAIT_UI_PUT);
     }
-    if (!gate_enabled && m3_mutex_handle) {
+    if (!gate_enabled && (m3_badge_handle || m3_mutex_handle)) {
         ui_stage = 5u;
-        return submit_result(
-            fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
-                            FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
-                            &m3_mutex_handle, (uint32_t)sizeof(m3_mutex_handle)),
-            WAIT_UI_PUT);
+        return submit_m3_unregister(api, WAIT_UI_PUT);
     }
     if (gate_enabled && !m3_mutex_handle && !m3_unsupported) {
         ui_stage = 1u;
@@ -184,15 +205,30 @@ static int submit_ui_put(const FxServiceModule *api)
         mx.flags = FX_Z63_M3_FLAG_KEEP_GATE;
         mx.order = 50;
         copy_text(mx.id, sizeof(mx.id), "r3d_ne.mode");
-        copy_text(mx.badge, sizeof(mx.badge), "R3D");
+        copy_text(mx.badge, sizeof(mx.badge), "R3D NE");
         copy_u16_r3d(mx.title_zh, FX_Z63_MENU3_TITLE_UTF16, k_r3d_title_zh);
         copy_u16_r3d(mx.title_en, FX_Z63_MENU3_TITLE_UTF16, k_r3d_title_en);
-        copy_u16_r3d(mx.help_zh, FX_Z63_MENU3_HELP_UTF16, u"切换 R3D NE；选原厂格式恢复默认。");
-        copy_u16_r3d(mx.help_en, FX_Z63_MENU3_HELP_UTF16, u"Select R3D NE video format.");
+        copy_u16_r3d(mx.help_zh, FX_Z63_MENU3_HELP_UTF16, u"R3D NE 在视频品质(N-RAW)选高品质或标准。");
+        copy_u16_r3d(mx.help_en, FX_Z63_MENU3_HELP_UTF16, u"R3D NE: N-RAW High or Normal");
         return submit_result(
             fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
                             FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION), 0u,
                             &mx, (uint32_t)sizeof(mx)),
+            WAIT_UI_PUT);
+    }
+    if (gate_enabled && m3_mutex_handle && !m3_badge_done) {
+        ui_stage = 6u;
+        FxZ63Menu3Badge badge = {0};
+        badge.size = (uint32_t)sizeof(badge);
+        badge.version = FX_Z63_MENU3_VERSION;
+        badge.group = 2u;
+        badge.page_id = FX_Z63_M3_PAGE_VIDEO_ROOT;
+        badge.row_id = 0x31b8u;
+        badge.handle = m3_mutex_handle;
+        return submit_result(
+            fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_BADGE_BIND), 0u,
+                            &badge, (uint32_t)sizeof(badge)),
             WAIT_UI_PUT);
     }
     if (!m2_ext_handle && !m2_ext_done) {
@@ -443,7 +479,7 @@ static FxResult handle_status_reply(const FxServiceReply *reply)
         if (!app_ready && (status.flags & R3D_NE_FLAG_READY)) mark_app_ready_from_status();
         status_revision = status.revision;
         status_mode = status.mode_id;
-        current_enabled = status.enabled ? 1u : 0u;
+        current_enabled = r3d_ne_status_enabled(&status) ? 1u : 0u;
         have_status = 1u;
         if (job == STATUS_JOB_PICK) {
             if (current_enabled && (status.flags & R3D_NE_FLAG_READY)) {
@@ -459,7 +495,7 @@ static FxResult handle_status_reply(const FxServiceReply *reply)
         }
         if (job == STATUS_JOB_VERIFY) {
             busy_attempts = 0u;
-            if (r3d_ne_apply_verified(status.enabled, action_target)) {
+            if (action_target ? current_enabled : status.enabled == 0u) {
                 if (action_restore) {
                     set_text(action_target ? "已恢复 R3D NE" : "已恢复默认");
                     action_restore = 0u;
@@ -507,13 +543,14 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             return FX_OK;
         }
         if (ui_stage == 5u) {
-            if (reply->result == FX_OK || reply->result == FX_STALE ||
-                reply->result == FX_ARGUMENT || reply->result == FX_CAPABILITY) {
-                m3_mutex_handle = 0u;
-                m3_synced_val = 2u;
-                ui_stage = 3u;
-                ui_dirty = 1u;
-            }
+            finish_m3_unregister(reply);
+            ui_dirty = 1u;
+            return FX_OK;
+        }
+        if (ui_stage == 6u) {
+            if (reply->result == FX_OK) m3_badge_handle = (uint32_t)reply->value[0];
+            m3_badge_done = 1u;
+            ui_dirty = 1u;
             return FX_OK;
         }
         if (reply->result != FX_OK) {
@@ -553,7 +590,7 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         } else if (reply->result == FX_OK && reply->bytes == sizeof(FxZ63Menu3Event)) {
             const uint8_t *d = reply->data;
             uint32_t eh = read_u32_le(d), ek = read_u32_le(d + 4u);
-            uint32_t ro = read_u32_le(d + 16u), ev = read_u32_le(d + 20u);
+            uint32_t ro = read_u32_le(d + 16u);
             if (eh == m3_mutex_handle && ek == FX_Z63_M3_EV_MUTEX_SELECT &&
                 ro == FX_Z63_M3_FILE_SINGLE_ID && gate_enabled) {
                 /* Menu3 has already changed the check mark, even if SET later fails. */
@@ -565,21 +602,17 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
                 return handle_ui_event(&event);
             }
             if (eh == m3_mutex_handle && ek == FX_Z63_M3_EV_STOCK_SELECT) {
-                (void)ev; /* KEEP_GATE: return to stock format without disabling gate */
                 m3_synced_val = 0u;
                 ui_dirty = 1u;
-                if (!config_load_done) {
-                    /* A stock pick supersedes even a card read deferred by BUSY. */
-                    config_load_pending = 0u;
-                    config_load_done = 1u;
-                    action_target = 0u;
-                    action_pending = 1u;
-                    action_restore = 0u;
-                    busy_attempts = 0u;
-                    return FX_OK;
-                }
-                FxUiEvent event = {.control = R3D_UI_SWITCH_ID, .event = FX_INPUT_CHANGE, .value = 0u};
-                return handle_ui_event(&event);
+                /* The Port may already have cleared R3D, including on a 6-to-6 pick. */
+                config_load_pending = 0u;
+                config_load_done = 1u;
+                config_save_pending = 0u;
+                action_target = 0u;
+                action_pending = 1u;
+                action_restore = 0u;
+                busy_attempts = 0u;
+                return FX_OK;
             }
         } else if (m2_ext_handle && reply->result == FX_OK && reply->bytes == sizeof(FxZ63Menu2Event)) {
             const uint8_t *data = reply->data;
@@ -749,8 +782,7 @@ static FxResult handle_stop_reply(const FxServiceModule *api, uint32_t kind,
         return FX_OK;
     }
     if (kind == WAIT_STOP_M3_UNREG) {
-        m3_mutex_handle = 0u;
-        m3_synced_val = 2u;
+        finish_m3_unregister(reply);
         return FX_OK;
     }
     if (kind == WAIT_STOP_CLOSE) {
@@ -783,6 +815,12 @@ static void capture_pending_for_stop(uint32_t kind,
 {
     if (reply->result != FX_OK) return;
     switch (kind) {
+    case WAIT_UI_PUT:
+        if (ui_stage == 0u) menu_binding = reply->value[0];
+        if (ui_stage == 1u) m3_mutex_handle = (uint32_t)reply->value[0];
+        if (ui_stage == 5u) finish_m3_unregister(reply);
+        if (ui_stage == 6u) m3_badge_handle = (uint32_t)reply->value[0];
+        break;
     case WAIT_R3D_OPEN:
         if (reply->value[0]) r3d_binding = reply->value[0];
         break;
@@ -805,12 +843,8 @@ static FxResult drive_stop(const FxServiceModule *api)
             return (FxResult)submit_stop_clear(api);
         }
     }
-    if (menu_binding && m3_mutex_handle) {
-        return (FxResult)submit_result(
-            fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
-                            FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
-                            &m3_mutex_handle, (uint32_t)sizeof(m3_mutex_handle)),
-            WAIT_STOP_M3_UNREG);
+    if (menu_binding && (m3_badge_handle || m3_mutex_handle)) {
+        return (FxResult)submit_m3_unregister(api, WAIT_STOP_M3_UNREG);
     }
     if (card_binding) {
         return (FxResult)submit_stop_binding_close(

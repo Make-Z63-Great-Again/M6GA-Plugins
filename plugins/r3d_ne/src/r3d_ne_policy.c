@@ -22,125 +22,15 @@ static uint32_t config_checksum(uint32_t value0, uint32_t value1)
     return R3D_NE_CONFIG_MAGIC ^ 1u ^ value0 ^ value1 ^ UINT32_C(0xa5c35a3c);
 }
 
-r3d_ne_tenc_action_t r3d_ne_tenc_action(uint32_t format)
-{
-    if (format == R3D_NE_FILE_TYPE_NEV) return R3D_NE_TENC_R3D_RETURN_2;
-    if (format == R3D_NE_FILE_TYPE_NRAW) return R3D_NE_TENC_NRAW_CONTINUE;
-    return R3D_NE_TENC_STOCK_FALLBACK;
-}
-
-uint32_t r3d_ne_ne_name_selector(uint32_t format, uint32_t stock_selector)
-{
-    return format == R3D_NE_FILE_TYPE_NEV ? R3D_NE_DCF_TYPE_R3D : stock_selector;
-}
-
-uint32_t r3d_ne_ne_flag_selector(uint32_t format, uint32_t stock_flag)
-{
-    return format == R3D_NE_FILE_TYPE_NEV ? 1u : stock_flag;
-}
-
-r3d_ne_dcf_action_t r3d_ne_dcf_action(uint32_t dcf_type)
-{
-    if (dcf_type == R3D_NE_DCF_TYPE_R3D) return R3D_NE_DCF_NAME_R3D;
-    if (dcf_type > R3D_NE_DCF_TYPE_STOCK_MAX) return R3D_NE_DCF_NAME_STOCK_JOIN;
-    return R3D_NE_DCF_NAME_NONE;
-}
-
-r3d_ne_service_route_t r3d_ne_service_route(uint32_t selector)
-{
-    if (selector == 3u) return R3D_NE_SVC_THREE_PATH;
-    if (selector == 0u) return R3D_NE_SVC_ZERO_PATH;
-    return R3D_NE_SVC_STOCK;
-}
-
-uint32_t r3d_ne_container_rewrite(uint32_t selector, uint32_t stock_value)
-{
-    return selector == 5u ? 0x17u : stock_value;
-}
-
-int r3d_ne_select_nr3d_template(uint32_t mode)
-{
-    return mode == 3u ? 1 : 0;
-}
-
-r3d_ne_fourcc_t r3d_ne_fourcc_kind(const uint8_t tag[4])
-{
-    if (!tag) return R3D_NE_FOURCC_OTHER;
-    if (tag[0] == 'N' && tag[1] == 'R' && tag[2] == 'A' && tag[3] == 'W')
-        return R3D_NE_FOURCC_NRAW;
-    if (tag[0] == 'N' && tag[1] == 'R' && tag[2] == '3' && tag[3] == 'D')
-        return R3D_NE_FOURCC_NR3D;
-    return R3D_NE_FOURCC_OTHER;
-}
-
-int r3d_ne_rewrite_template_magic(uint8_t *template_bytes, size_t bytes)
-{
-    if (!template_bytes || bytes < 8u) return -1;
-    const uint8_t *magic = template_bytes + 4u;
-    if (magic[0] != 'N' || magic[1] != 'R' ||
-        magic[2] != 'A' || magic[3] != 'W') return -1;
-    template_bytes[6] = (uint8_t)'3';
-    template_bytes[7] = (uint8_t)'D';
-    return 0;
-}
-
-r3d_ne_state_t r3d_ne_classify_state(const r3d_ne_observation_t *obs)
-{
-    if (!obs) return R3D_NE_STATE_FOREIGN;
-    if (obs->sites_all_stock && obs->sites_all_target) return R3D_NE_STATE_FOREIGN;
-    if (!obs->sites_all_stock && !obs->sites_all_target) return R3D_NE_STATE_FOREIGN;
-    if (obs->sites_all_stock)
-        return obs->cave_all_zero ? R3D_NE_STATE_STOCK : R3D_NE_STATE_CAVE;
-    return obs->cave_all_expected ? R3D_NE_STATE_ARMED : R3D_NE_STATE_FOREIGN;
-}
-
-r3d_ne_plan_t r3d_ne_apply_plan(const r3d_ne_observation_t *obs, int enable)
-{
-    if (!obs) return R3D_NE_PLAN_REFUSE;
-    if (obs->sites_all_stock && obs->sites_all_target) return R3D_NE_PLAN_REFUSE;
-    if (!obs->sites_all_stock && !obs->sites_all_target) return R3D_NE_PLAN_REFUSE;
-
-    if (enable) {
-        if (obs->sites_all_stock && obs->cave_all_zero)
-            return R3D_NE_PLAN_ENABLE;
-        return R3D_NE_PLAN_REFUSE;
-    }
-
-    if (obs->sites_all_stock && obs->cave_all_zero) return R3D_NE_PLAN_NOOP;
-    /* Never wipe a cave image that is neither zero nor the expected image. */
-    if (!obs->cave_all_zero && !obs->cave_all_expected) return R3D_NE_PLAN_REFUSE;
-    return R3D_NE_PLAN_DISABLE;
-}
-
 int r3d_ne_mode_usable(uint32_t mode_id)
 {
-    return mode_id <= R3D_NE_FILE_TYPE_NEV;
+    return mode_id <= R3D_NE_FILE_TYPE_NRAW;
 }
 
-void r3d_ne_fill_status(r3d_ne_status_t *out, uint32_t revision,
-                        r3d_ne_state_t state, uint32_t file_type,
-                        uint32_t last_result)
+int r3d_ne_status_enabled(const r3d_ne_status_t *status)
 {
-    if (!out) return;
-    out->revision = revision;
-    out->state = state == R3D_NE_STATE_FOREIGN ? 0u : 1u;
-    out->enabled = state == R3D_NE_STATE_ARMED && file_type == R3D_NE_FILE_TYPE_NEV;
-    out->mode_id = file_type;
-    out->last_result = last_result;
-    out->flags = state == R3D_NE_STATE_STOCK ? 1u : 0u;
-}
-
-void r3d_ne_fill_clear_status(r3d_ne_status_t *out, uint32_t revision,
-                              r3d_ne_state_t state, int armed,
-                              uint32_t restored_type, uint32_t last_result)
-{
-    if (!out) return;
-    out->revision = revision;
-    out->state = state == R3D_NE_STATE_FOREIGN ? 0u : 1u;
-    out->enabled = 0u;
-    out->mode_id = armed ? R3D_NE_FILE_TYPE_NEV : restored_type;
-    out->last_result = last_result;
-    out->flags = state == R3D_NE_STATE_STOCK ? 1u : 0u;
+    return status && (status->flags & R3D_NE_FLAG_READY) && status->state == R3D_NE_STATE_ARMED &&
+           status->enabled == 1u && status->mode_id == R3D_NE_FILE_TYPE_NRAW;
 }
 
 r3d_ne_result_t r3d_ne_clear_result(int gate_state_error, int gate_failed)
@@ -153,19 +43,13 @@ r3d_ne_result_t r3d_ne_clear_result(int gate_state_error, int gate_failed)
 r3d_ne_result_t r3d_ne_set_check(const r3d_ne_set_t *set, uint32_t bytes,
                                  uint32_t revision, int item51_busy, int armed)
 {
-    if (!set || bytes != sizeof(r3d_ne_set_t)) return R3D_NE_RESULT_ARGUMENT;
+    if (!set || bytes != sizeof(r3d_ne_set_t) || set->flags || set->enabled > 1u) return R3D_NE_RESULT_ARGUMENT;
     if (set->expected_revision != revision || !set->enabled ||
-        set->mode_selector != R3D_NE_FILE_TYPE_NEV)
+        set->mode_selector != R3D_NE_REQUEST_SELECT)
         return R3D_NE_RESULT_STALE;
     if (item51_busy) return R3D_NE_RESULT_BUSY;
     if (!armed) return R3D_NE_RESULT_CAPABILITY;
     return R3D_NE_RESULT_OK;
-}
-
-r3d_ne_result_t r3d_ne_set_verify(int write_ok, uint32_t readback,
-                                  uint32_t expected)
-{
-    return write_ok && readback == expected ? R3D_NE_RESULT_OK : R3D_NE_RESULT_IO;
 }
 
 int r3d_ne_open_should_retry(r3d_ne_result_t result, uint32_t binding_value)
@@ -179,10 +63,10 @@ r3d_ne_action_t r3d_ne_plan_action(int enable, uint32_t revision,
     if (!enable) return R3D_NE_ACTION_CLEAR;
     if (!set) return R3D_NE_ACTION_NONE;
     if (!r3d_ne_mode_usable(mode_id)) return R3D_NE_ACTION_INVALID_MODE;
-    /* STATUS reports the current file type. SET always requests NEV. */
+    /* STATUS reports the current file type. SET uses the logical R3D selector. */
     set->expected_revision = revision;
     set->enabled = 1u;
-    set->mode_selector = R3D_NE_FILE_TYPE_NEV;
+    set->mode_selector = R3D_NE_REQUEST_SELECT;
     set->flags = 0u;
     return R3D_NE_ACTION_SET;
 }
@@ -214,11 +98,6 @@ int r3d_ne_retry_busy(uint32_t *attempts)
     if (!attempts || *attempts >= R3D_NE_BUSY_RETRY_LIMIT) return 0;
     ++*attempts;
     return 1;
-}
-
-int r3d_ne_apply_verified(uint32_t observed_enabled, uint32_t target_enabled)
-{
-    return (observed_enabled ? 1u : 0u) == target_enabled ? 1 : 0;
 }
 
 void r3d_ne_config_encode(uint32_t value0, uint32_t value1,

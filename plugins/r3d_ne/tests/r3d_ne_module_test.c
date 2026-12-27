@@ -21,6 +21,8 @@ static uint8_t card[FX_Z63_CARD_CONFIG_RECORD_BYTES];
 static uint32_t app_ready, card_busy, saves, early_calls, sets;
 static uint32_t recording, reject_set, checked;
 static uint32_t busy_pick, busy_verify;
+static uint32_t restored_type, legacy_set;
+static uint32_t reject_badge, rejected_badges;
 static unsigned checks, failures;
 
 #define CHECK(expr)                                                       \
@@ -93,7 +95,12 @@ static void answer(void) {
     } else if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_CLOSE) {
         a.result = (uint32_t)FX_OK;
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FAKE_MENU_BINDING) {
-        fake_menu_call(&menu, q, &a);
+        if (reject_badge && q->arg[2] == FX_Z63_M3_CMD(FX_Z63_MENU3_BADGE_BIND)) {
+            ++rejected_badges;
+            a.result = (uint32_t)FX_CAPABILITY;
+        } else {
+            fake_menu_call(&menu, q, &a);
+        }
         if (q->arg[2] == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE) && a.result == FX_OK) {
             FxZ63Menu3SetValue sv;
             memcpy(&sv, q->data, sizeof(sv));
@@ -113,10 +120,23 @@ static void answer(void) {
         } else if (recording && q->arg[2] == R3D_NE_SERVICE_CLEAR) {
             a.result = (uint32_t)FX_BUSY;
         } else if (q->arg[2] != R3D_NE_SERVICE_STATUS) {
-            camera.enabled = q->arg[2] == R3D_NE_SERVICE_SET ? 1u : 0u;
+            if (q->arg[2] == R3D_NE_SERVICE_SET) {
+                r3d_ne_set_t set;
+                CHECK(q->bytes == sizeof(set));
+                memcpy(&set, q->data, sizeof(set));
+                CHECK(set.mode_selector == R3D_NE_REQUEST_SELECT && set.enabled == 1u &&
+                      set.expected_revision == camera.revision && set.flags == 0u);
+                restored_type = camera.mode_id;
+                camera.mode_id = legacy_set ? 7u : R3D_NE_FILE_TYPE_NRAW;
+                camera.enabled = 1u;
+            } else if (camera.enabled) {
+                camera.mode_id = restored_type;
+                camera.enabled = 0u;
+            }
             ++camera.revision;
             ++sets;
         }
+        camera.state = camera.enabled ? R3D_NE_STATE_ARMED : 0u;
         camera.flags = app_ready ? 2u : 0u;
         memcpy(a.data, &camera, sizeof(camera));
         a.bytes = (uint32_t)sizeof(camera);
@@ -137,11 +157,17 @@ static int saved(uint32_t want) {
     return r3d_ne_config_decode(card, &value, &unused) && value == want;
 }
 
+static uint32_t mutex_handle(void) {
+    for (uint32_t i = 0u; i < menu.m3_count; ++i)
+        if (menu.m3_used[i] && menu.m3_op[i] == FX_Z63_MENU3_MUTEX_OPTION)
+            return FAKE_M3_HANDLE + i;
+    return 0u;
+}
+
 static void press_m3(uint32_t kind, uint32_t opt_id) {
     checked = kind == FX_Z63_M3_EV_MUTEX_SELECT;
-    uint32_t h = menu.m3_count ? FAKE_M3_HANDLE + menu.m3_count - 1u : FAKE_M3_HANDLE;
     menu.m3_ev = (FxZ63Menu3Event){
-        h, kind, 2u, FX_Z63_M3_PAGE_VIDEO_FILE, opt_id, 1u, 0u, 0u
+        mutex_handle(), kind, 2u, FX_Z63_M3_PAGE_VIDEO_FILE, opt_id, 1u, 0u, 0u
     };
     menu.m3_ev_ready = 1u;
 }
@@ -153,20 +179,35 @@ int main(int argc, char **argv) {
     api.exchange = &exchange;
     api.time_ms = 1000u;
     api.capabilities = FX_SDK_QUERY | FX_SDK_FILES | FX_SDK_MENU | FX_SDK_BINDING;
+    reject_badge = argc > 1 && strcmp(argv[1], "early-action") == 0;
 
     /* The last session left it on. Nothing touches the card before the camera
      * is ready, and a busy card is read later. */
     r3d_ne_config_encode(1u, 0u, card);
     run(3000u);
     CHECK(early_calls == 0u && camera.enabled == 0u);
+    if (reject_badge) {
+        CHECK(rejected_badges == 1u && menu.m3_live == 1u && mutex_handle());
+    } else {
+        CHECK(menu.m3_live == 2u && menu.m3_badges == 1u &&
+              menu.m3_last_badge.group == 2u &&
+              menu.m3_last_badge.page_id == FX_Z63_M3_PAGE_VIDEO_ROOT &&
+              menu.m3_last_badge.row_id == 0x31b8u &&
+              menu.m3_last_badge.handle == mutex_handle() &&
+              strcmp(menu.m3_last_mutex.badge, "R3D NE") == 0);
+        CHECK(fake_menu_fits(menu.m3_last_mutex.help_zh, FX_Z63_MENU3_HELP_UTF16, 30u) &&
+              fake_menu_fits(menu.m3_last_mutex.help_en, FX_Z63_MENU3_HELP_UTF16, 30u));
+    }
     if (argc > 1 && strcmp(argv[1], "stock-before-load") == 0) {
+        camera.mode_id = R3D_NE_FILE_TYPE_NRAW;
         app_ready = card_busy = 1u;
         run(3000u);
-        press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0u);
+        press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0x3184u);
         run(500u);
         card_busy = 0u;
         run(3000u);
-        CHECK(!camera.enabled && saves == 1u && saved(0u));
+        CHECK(!camera.enabled && camera.mode_id == R3D_NE_FILE_TYPE_NRAW &&
+              saves == 1u && saved(0u));
         return failures ? 1 : 0;
     }
     if (argc > 1) {
@@ -199,21 +240,22 @@ int main(int argc, char **argv) {
     recording = 1u;
     CHECK(fake_menu_press(&menu, ROW, 0u));
     run(3000u);
-    CHECK(camera.enabled == 1u && saves == 0u && menu.m3_live == 0u && menu.m3_unregs == 1u);
+    CHECK(camera.enabled == 1u && saves == 0u && menu.m3_live == 0u && menu.m3_unregs == 2u);
     recording = 0u;
     run(2000u);
     CHECK(camera.enabled == 0u && saves == 1u && saved(0u));
 
-    /* Turning the extensions toggle back on only restores the 0x0116 entry. */
+    /* Turning the gate back on restores the entry and badge without selecting R3D. */
     CHECK(fake_menu_press(&menu, ROW, 1u));
     run(1000u);
-    CHECK(camera.enabled == 0u && menu.m3_live == 1u);
+    CHECK(camera.enabled == 0u && menu.m3_live == 2u && menu.m3_badges == 2u &&
+          menu.m3_last_badge.handle == mutex_handle());
 
     /* The native registry checks the row before the device answers SET. */
     reject_set = 1u;
     press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
     run(1000u);
-    CHECK(!checked && !camera.enabled && saves == 1u && menu.m3_live == 1u);
+    CHECK(!checked && !camera.enabled && saves == 1u && menu.m3_live == 2u);
     reject_set = 0u;
 
     /* Native selection on 0x0116 turns R3D NE on; stock selection keeps gate on. */
@@ -223,7 +265,7 @@ int main(int argc, char **argv) {
     CHECK(camera.enabled == 1u && saves == 1u);
     press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0u);
     run(3000u);
-    CHECK(camera.enabled == 0u && menu.m3_live == 1u);
+    CHECK(camera.enabled == 0u && menu.m3_live == 2u);
     press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
     run(3000u);
     card_busy = 0u;
@@ -250,6 +292,27 @@ int main(int argc, char **argv) {
     run(1000u);
     CHECK(!busy_pick && !busy_verify && camera.enabled && checked);
     CHECK(sets == before_sets + 1u && saves == before_saves + 1u && saved(1u));
+
+    /* Port deselects R3D before delivering a confirmed same-type N-RAW pick. */
+    CHECK(camera.mode_id == R3D_NE_FILE_TYPE_NRAW);
+    camera.enabled = 0u;
+    ++camera.revision;
+    press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0x3184u);
+    run(1000u);
+    CHECK(!checked && !camera.enabled && camera.mode_id == R3D_NE_FILE_TYPE_NRAW &&
+          saved(0u));
+
+    /* A v1 service returning legacy format 7 cannot confirm or save SET. */
+    legacy_set = 1u;
+    before_saves = saves;
+    press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
+    run(1000u);
+    CHECK(camera.enabled && camera.mode_id == 7u && !checked &&
+          saves == before_saves && saved(0u));
+
+    api.event = FX_EVENT_STOP;
+    run(1000u);
+    CHECK(!camera.enabled && menu.m3_live == 0u && menu.m3_unregs == 4u);
 
     printf("%s r3d_ne module: %u checks, %u failures\n",
            failures ? "FAIL" : "PASS", checks, failures);

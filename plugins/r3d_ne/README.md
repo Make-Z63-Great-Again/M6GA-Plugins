@@ -1,6 +1,6 @@
 # R3D NE（r3d_ne）
 
-Nikon Z6III C2.01 的 R3D NE 格式与命名策略便携 WLM 插件；默认关闭（`switch.default=false`）。仅迁移业务决策（不含固件地址、汇编或 cave 原语）。
+Nikon Z6III C2.01 的 R3D NE 格式便携 WLM 插件，默认关闭（`switch.default=false`）。WLM 管理菜单选择和配置，配套 Port 负责录制。
 
 ## 维护者
 
@@ -9,9 +9,9 @@ Nikon Z6III C2.01 的 R3D NE 格式与命名策略便携 WLM 插件；默认关�
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 最低底座 ABI：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。录制需配套包含 R3D NE 原厂 N-RAW 路径的 Port。
 - 依赖服务：`service:camera.video.r3d_ne` v1、`service:camera.card.config` v1、`service:z63.menu`
-- 冲突插件：无（实际站点占用与 cave 冲突由 Port 服务拒绝）
+- 冲突插件：无（录制路由异常时 Port 服务拒绝启用）
 - 闪存 / NVM：不写入；Alpha 5 功能分支按模块文件名保存配置，保留旧编号文件但不自动读取。首次升级或改用不同文件名后，请重新确认开关。配置记录格式（开头 20 B，magic `0x52334431`，version 1，`value0` 仅接受 0/1）
 
 ## 功能与使用
@@ -19,28 +19,27 @@ Nikon Z6III C2.01 的 R3D NE 格式与命名策略便携 WLM 插件；默认关�
 - 插件放置：`FENESTRA/PLUGINS/r3d_ne.wlm`
 - 菜单位置：
   - 扩展功能菜单（仅开关）：`设定 › 扩展功能 › 视频 › R3D NE`（`cat_video`，`r3d_ne.gate`，ON/OFF 总开关；开启仅注册 `0x116` 互斥入口而不强切当前录制格式，关闭则注销入口并在已启用时发送 `CLEAR` 恢复原厂）。
-  - 原厂菜单选择内容：通过 `z63.menu` v3 `MUTEX_OPTION` 直接接入 **`视频拍摄菜单 › 视频文件类型 (0x116)`** 的预留互斥行 `0x31E1`（`R3D NE`），与原厂格式互斥；选择其他原厂格式自动恢复默认且保留总开关（`KEEP_GATE`）。
+  - 原厂菜单选择内容：通过 `z63.menu` v3 `MUTEX_OPTION` 接入 **`视频拍摄菜单 › 视频文件类型 (0x116)`** 的互斥行 `0x31E1`（`R3D NE`）。选中后，父页同一视频文件类型行（`0x31B8`）显示 `R3D NE`。明确选回 N-RAW 或其他原厂格式会取消已保存或待恢复的 R3D NE 偏好，总开关保持开启。
+  - 录制品质沿用原厂 **`视频拍摄菜单 › 视频品质（N-RAW）`** 的高品质或标准选项，R3D NE 与 N-RAW 共享该偏好。
 - 启动时等待底座状态的 `READY` 标志。真实菜单操作优先于旧配置，不以文件服务绑定成功推断就绪。
-- 选择前和应用后的状态查询遇忙时，最多重试 16 次查询。只有写入器就绪且实际文件类型为 7 时才确认开启。当前服务不提供 R3D 独立码率档位。
-- 策略模块（`include/r3d_ne_policy.h` / `src/r3d_ne_policy.c`，纯 C11）：
-  - Hook 决策：TENC fmt 7/6、NEV 命名与 DCF 选择器 13（`R3D`）、selector 3/0、container selector 5 → `0x17`、mode 3 → `NR3D` 模板、FourCC 与模板魔数改写。
-  - 状态机：按 26 个站点与 cave 分类为 FOREIGN/STOCK/CAVE/ARMED，fail-closed 规划 enable/disable。
-  - 服务校验与重试：SET 校验顺序（参数 → STALE → BUSY → CAPABILITY）、CLEAR 错误映射、`FX_BUSY` 重试严格限制 16 次。
+- 选择前和应用后的状态查询遇忙时最多重试 16 次。服务 v1 的 SET 仍使用逻辑请求号 7。只有 Port 确认已启用并报告原厂文件类型 6 时，插件才确认并保存 R3D NE。
+- 配套 Port 走原厂 N-RAW 的 RAW 录像请求，为本次 R3D NE 录制使用专属 `.R3D` 文件路径及 `NR3D` 视频轨道样本描述。真机生成的文件、解码兼容性和录制稳定性待验证。
 - 停用与回滚：关闭开关或 `FX_EVENT_STOP` 时向 `camera.video.r3d_ne` 发送 CLEAR 恢复原厂状态。
 
 ## 测试记录
 
 - 宿主机测试：`python -B -m unittest discover -s plugins/r3d_ne/tests -v`（通过，3/3：清单/README 校验、`r3d_ne_policy_test.c`、`r3d_ne_module_test.c`）
 - 构建校验：`python -B scripts/build_plugin.py r3d_ne --compile`（通过，portable EL0，`required=0x350000`）
-- 待 Port / 真机验证：需在含 `camera.video.r3d_ne` v1 服务的扩展 Port 与 Nikon Z6III C2.01 真机上验证菜单切换、配置恢复与实际 R3D NE 录制链路。
+- 待真机验证：在 Nikon Z6III C2.01 上验证菜单切换、两档品质、配置恢复、实际 `.R3D` 文件及兼容性。
 
 ## 更新日志
 
 ### 未发布
 
+- [fixed] 使用原厂 N-RAW 录像路径。服务报告格式 6 且选中已确认才保存 R3D NE，旧端报告格式 7 时保持未选中。
+- [added] 原厂视频文件类型父页显示 R3D NE。品质沿用原厂 N-RAW 高品质和标准，重选 N-RAW 会清除 R3D NE 偏好。
 - [fixed] 原厂菜单先应用格式、后送达选择事件时，插件按最新状态回读保存选择，避免下次启动恢复旧格式。
 - [fixed] 原厂文件类型为 0 时，允许选择 R3D NE 并在下次启动时恢复已保存的选择。宿主测试覆盖选择、保存和恢复。真机菜单及录制文件仍待复验。
-- [compat] 当前 `camera.video.r3d_ne` v1 只提供格式状态、启用和恢复。R3D 码率选择与回读仍需配套 Port 提供原生接口；Alpha 5 报告的 MOV/N-Log 文件不满足 R3D 录制验收条件。
 - [fixed] 切回原厂视频格式后再次选择 R3D NE 时，先读取机身当前状态，避免旧缓存吞掉第一次选择。待真机复验。
 - [fixed] 视频文件类型切换被拒绝时，按实际格式恢复勾选。配套 Port 从插件读取 R3D NE 标题和帮助，原厂格式确认后才退出 R3D NE。
 - [fixed] 仅在底座确认 APP_READY 后访问配置。提前操作会跳过旧配置，录制忙时每 500 毫秒重试关闭，回读确认后才保存。
