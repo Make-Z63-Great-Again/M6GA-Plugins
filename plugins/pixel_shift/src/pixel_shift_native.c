@@ -8,7 +8,7 @@ _Static_assert(ROWS <= FX_Z63_MENU2_LIST_CHUNK && ROWS <= 10, "one native LIST p
 enum Phase { CHECK, REGISTER, PUT, SHOW, POLL, PAUSE, DRAIN, PROGRESS, REMOVE };
 typedef struct {
     FxSdkClient client;
-    uint32_t owner, generation, handle, first, initial;
+    uint32_t owner, generation, handle, first, initial, renew_ack;
     uint64_t binding, next_poll, next_progress, retry, confirm_until;
     enum Phase phase;
     PxnView shown;
@@ -57,6 +57,12 @@ static const uint16_t *failure(uint32_t result)
 static int running(const PxnView *v)
 {
     return v->busy || v->state == PXS_MERGE_RUNNING;
+}
+
+static int can_stop(const PxnView *v)
+{
+    return v->stop_ready && !v->scanning && !running(v) && !ui.confirm_until &&
+           (!v->mask || v->state == PXS_MERGE_DONE);
 }
 
 static int ready(const PxnView *v)
@@ -150,7 +156,7 @@ static int changed(const PxnView *v)
     return !s->active || s->scanning != v->scanning || s->revision != v->revision || s->count != v->count ||
            s->can_continue != v->can_continue || s->read_only != v->read_only ||
            s->group != v->group || s->mask != v->mask || s->busy != v->busy ||
-           s->result != v->result || s->state != v->state;
+           s->result != v->result || s->state != v->state || can_stop(s) != can_stop(v);
 }
 
 static uint32_t click(const PxnView *v, uint32_t item, uint64_t now)
@@ -209,7 +215,8 @@ static FxResult submit(const FxServiceModule *api, const PxnView *v)
     }
     case SHOW:
     case PAUSE: {
-        const FxZ63Menu2Update change = {.handle = ui.handle, .visible = 1u, .enabled = ui.phase == SHOW};
+        const FxZ63Menu2Update change = {.handle = ui.handle, .visible = 1u, .enabled = ui.phase == SHOW,
+            .value = ui.phase == SHOW && can_stop(v) ? Z63_PIXEL_IDLE_ACK : 0u};
         return fx_sdk_z63_menu2_update(c, api, ui.binding, &change);
     }
     case POLL:
@@ -232,6 +239,7 @@ static FxResult finish(const FxServiceModule *api, const PxnView *v, uint32_t *a
     rc = (FxResult)reply.result;
     if ((ui.phase == POLL || ui.phase == DRAIN) && rc == FX_EMPTY) {
         if (ui.phase == DRAIN) ui.phase = PUT;
+        else if (ui.renew_ack) ui.phase = SHOW;
         else ui.next_poll = api->time_ms + 150u;
         return FX_OK;
     }
@@ -250,6 +258,7 @@ static FxResult finish(const FxServiceModule *api, const PxnView *v, uint32_t *a
     case PUT: ui.phase = SHOW; break;
     case SHOW:
         ui.initial = 0u;
+        ui.renew_ack = 0u;
         ui.next_poll = api->time_ms;
         ui.phase = POLL;
         break;
@@ -268,6 +277,11 @@ static FxResult finish(const FxServiceModule *api, const PxnView *v, uint32_t *a
             if (*action) {
                 ui.confirm_until = 0u;
                 ui.phase = PAUSE;
+            }
+            /* A no-op consumed the ACK. Poll through queued presses before renewing it. */
+            if (ui.phase == POLL && can_stop(v)) {
+                ui.renew_ack = 1u;
+                ui.next_poll = api->time_ms;
             }
         }
         break;

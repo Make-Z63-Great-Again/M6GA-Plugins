@@ -777,7 +777,11 @@ static int native_menu(const FxServiceModule *api)
         .progress = px.progress_staged, .result = px.last_result, .state = px.merge_state,
         .revision = px.revision, .can_continue = px.can_continue, .read_only = !px.io_ready,
         .scanning = px.requested_action == PXM_ACTION_RESCAN || px.scanning || !px.status_valid,
-        .retrying = api->time_ms < px.retry_at
+        .retrying = api->time_ms < px.retry_at,
+        /* Abort clears busy before the service has closed the output. */
+        .stop_ready = px.pixel_binding && px.status_valid && !px.requested_action && !px.confirmed &&
+                      !px.cancelled && !px.transfer && !px.run_active &&
+                      (px.op == PX_OP_GATE_GET || px.op == PX_OP_STATUS)
     };
     px.native_pending = (uint32_t)pxn_step(&px.client, api, m2.menu_binding, &view, &value);
     if (value) queue_action(value, 1);
@@ -809,8 +813,15 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (api->event == FX_EVENT_STOP) {
         if (!px.stopped && !px.stopping) begin_stop();
     } else if (api->event == FX_EVENT_ACTION) queue_action(api->event_value, 0);
-    if (px.stopped)
+    if (px.stopped) {
+        /* Drain STOP and earlier notifications only after the last close. */
+        if (api->event == FX_EVENT_STOP) {
+            FxServiceReply reply;
+            if (!px.client.pending || fx_sdk_take(&px.client, api, &reply) == FX_OK)
+                (void)fx_sdk_submit(&px.client, api, FX_S_EVENT, 0, 0, 0u);
+        }
         return 0;
+    }
     if (mm2_waiting(&m2, api) || pxn_waiting(api))
         return 0;
     if (px.client.pending) {

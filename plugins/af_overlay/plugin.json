@@ -1,6 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "af_overlay",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "afoverly",
   "version": "0.2.0",
   "kind": "portable",

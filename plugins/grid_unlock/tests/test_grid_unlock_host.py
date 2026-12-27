@@ -307,7 +307,8 @@ static void test_switch_before_poll_then_disable_and_reenable(void) {
     g_inject_at_sleep = 1u;
     g_inject_photo = 1u; /* 4x4 */
     g_inject_video = 7u; /* 16:9 */
-    g_sleep_limit = g_press_total = 3u;
+    g_press_total = 3u;
+    g_sleep_limit = 4u; /* leave one tick before STOP so the re-enable press is handled while active */
     g_press_seq[1] = g_press_seq[2] = 1u;
     FxModuleServices base = {1u};
     assert(fenestra_module_entry(&base) == 0);

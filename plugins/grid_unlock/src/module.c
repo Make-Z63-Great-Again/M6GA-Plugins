@@ -36,7 +36,8 @@ static int apply_unlock(int enable, uint32_t photo, uint32_t video)
     FxResult e = FX_OK;
     if (ask(GRID_SET_UNLOCK, &q, (uint32_t)sizeof q, &e)) {
         unsupported_port = 0;
-        return now.unlocked == (enable ? 1u : 0u);
+        return now.reason == GRID_READY && now.unlocked == q.enable &&
+               (!enable || (now.photo < GRID_COUNT && now.video < GRID_COUNT));
     }
     if (e == FX_ARGUMENT) {
         unsupported_port = 1;
@@ -81,7 +82,8 @@ static void save_cfg(int enabled, uint32_t photo, uint32_t video)
         '\r',
         '\n'
     };
-    (void)fxh_save("GRID.CFG", c, (uint32_t)sizeof c);
+    if (!fxh_stopping() && fxh_save("GRID.CFG", c, (uint32_t)sizeof c) != 0)
+        fxh_row(1, "状态: 已生效, 未保存");
 }
 
 static void show(int enabled, int ok)
@@ -103,8 +105,8 @@ static void body(void)
     (void)fxh_open_service(GRID_NAME, GRID_VERSION, &port);
     int ok = port && apply_unlock(enabled, saved_photo, saved_video);
     if (ok && enabled) {
-        if (now.photo < GRID_COUNT) saved_photo = now.photo;
-        if (now.video < GRID_COUNT) saved_video = now.video;
+        saved_photo = now.photo;
+        saved_video = now.video;
     }
     fxh_log_num("port ", port != 0u);
     fxh_log_num("reason ", now.reason);
@@ -119,9 +121,12 @@ static void body(void)
     uint32_t poll_ticks = 0u;
     while (!fxh_stopping()) {
         fxh_sleep(200u);
+        if (fxh_stopping()) break;
         const uint32_t p = fxh_presses(0);
-        /* Disabling clears both Port selections, including changes since the last poll. */
-        if (port && ok && enabled && (p != seen || ++poll_ticks >= 5u)) {
+        const int toggle = ((p - seen) & 1u) != 0u;
+        seen = p;
+        /* Disable clears both selectors. Capture a final stock change before that. */
+        if (ok && enabled && (toggle || ++poll_ticks >= 5u)) {
             poll_ticks = 0u;
             if (ask(GRID_STATUS, 0, 0u, 0) &&
                 now.reason == GRID_READY &&
@@ -131,22 +136,20 @@ static void body(void)
                 (now.photo != saved_photo || now.video != saved_video)) {
                 saved_photo = now.photo;
                 saved_video = now.video;
-                if (p == seen) save_cfg(enabled, saved_photo, saved_video);
+                if (!toggle) save_cfg(enabled, saved_photo, saved_video);
             }
         }
-        if (p != seen) {
-            if (((p - seen) & 1u) != 0u) enabled = !enabled;
-            seen = p;
-            ok = port && apply_unlock(enabled, saved_photo, saved_video);
-            if (ok && enabled) {
-                if (now.photo < GRID_COUNT) saved_photo = now.photo;
-                if (now.video < GRID_COUNT) saved_video = now.video;
-            }
-            show(enabled, ok);
-            fxh_sleep(0u);
-            save_cfg(enabled, saved_photo, saved_video);
-            poll_ticks = 0u;
+        if (!toggle) continue;
+        enabled = !enabled;
+        ok = port && apply_unlock(enabled, saved_photo, saved_video);
+        if (ok && enabled) {
+            saved_photo = now.photo;
+            saved_video = now.video;
         }
+        show(enabled, ok);
+        fxh_sleep(0u);
+        if (ok) save_cfg(enabled, saved_photo, saved_video);
+        poll_ticks = 0u;
     }
     if (port && !unsupported_port)
         (void)apply_unlock(0, GRID_OFF, GRID_OFF);

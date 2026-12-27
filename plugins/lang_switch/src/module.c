@@ -41,7 +41,7 @@ static int apply_preset(uint32_t idx)
     const uint32_t p = presets[idx % 6u];
     const LanguageSet q = {p, 0u};
     const FxResult e = ask(LANG_SET, &q, (uint32_t)sizeof q);
-    if (e == FX_OK && now.preset == p && now.reason == LANG_READY)
+    if (e == FX_OK && now.preset == p && now.reason == LANG_READY && now.unlocked == 1u && !now.reserved)
         return 1;
     if (ask(LANG_STATUS, 0, 0u) != FX_OK) now.reason = LANG_FAILED;
     return 0;
@@ -53,7 +53,7 @@ static int apply_custom(uint32_t prop, uint32_t locale, int *fallback_used)
     if (fallback_used) *fallback_used = 0;
     const FxResult e = ask(LANG_SET_CUSTOM, &q, (uint32_t)sizeof q);
     if (e == FX_OK && now.preset == LANG_PRESET_CUSTOM && now.reason == LANG_READY &&
-        now.prop == prop && now.locale == locale) return 1;
+        now.unlocked == 1u && !now.reserved && now.prop == prop && now.locale == locale) return 1;
     if (e == FX_ARGUMENT) {
         if (fallback_used) *fallback_used = 1;
         return apply_preset(1u);
@@ -67,7 +67,8 @@ static int apply_state(int enabled, int has_custom, uint32_t prop, uint32_t loca
 {
     if (fallback_used) *fallback_used = 0;
     if (!enabled)
-        return ask(LANG_RESTORE, 0, 0u) == FX_OK;
+        return ask(LANG_RESTORE, 0, 0u) == FX_OK && now.reason == LANG_READY &&
+               !now.unlocked && now.preset == LANG_PRESET_OFF && !now.reserved;
     if (has_custom)
         return apply_custom(prop, locale, fallback_used);
     if (legacy_idx >= 2u && legacy_idx <= 5u)
@@ -212,10 +213,31 @@ static void body(void)
     uint32_t poll_ticks = 0u;
     while (!fxh_stopping()) {
         fxh_sleep(200u);
+        if (fxh_stopping()) break;
         const uint32_t p = fxh_presses(0);
-        if (p != seen) {
-            if (((p - seen) & 1u) != 0u) enabled = !enabled;
-            seen = p;
+        const int toggle = ((p - seen) & 1u) != 0u;
+        seen = p;
+        /* LANG_RESTORE replaces the pair that the stock menu just selected. */
+        if (ok && enabled && (toggle || ++poll_ticks >= 5u)) {
+            poll_ticks = 0u;
+            if (ask(LANG_STATUS, 0, 0u) == FX_OK && !fxh_stopping() &&
+                now.reason == LANG_READY && !now.reserved && now.unlocked == 1u &&
+                now.prop <= 0x3fu && now.locale <= 0x3fu &&
+                (now.prop != tracked_prop || now.locale != tracked_locale)) {
+                tracked_prop = custom_prop = now.prop;
+                tracked_locale = custom_locale = now.locale;
+                has_custom = 1;
+                legacy_idx = 1u;
+                if (!toggle) {
+                    if (save_cfg(enabled, legacy_idx, has_custom, custom_prop, custom_locale) == 0)
+                        show(enabled, 1, 1);
+                    else fxh_row(1, "状态: 已生效, 未保存");
+                    fxh_sleep(0u);
+                }
+            }
+        }
+        if (toggle) {
+            enabled = !enabled;
             if (port) {
                 ok = apply_state(enabled, has_custom, custom_prop, custom_locale, legacy_idx, &fallback_used);
                 if (fallback_used) has_custom = 0;
@@ -228,30 +250,9 @@ static void body(void)
             }
             show(enabled, ok, has_custom);
             fxh_sleep(0u);
-            if (ok && save_cfg(enabled, legacy_idx, has_custom, custom_prop, custom_locale) != 0)
+            if (ok && !fxh_stopping() && save_cfg(enabled, legacy_idx, has_custom, custom_prop, custom_locale) != 0)
                 fxh_row(1, "状态: 已生效, 未保存");
             poll_ticks = 0u;
-            continue;
-        }
-        if (port && ok && enabled && ++poll_ticks >= 5u) {
-            poll_ticks = 0u;
-            if (ask(LANG_STATUS, 0, 0u) == FX_OK &&
-                now.reason == LANG_READY &&
-                now.unlocked == 1u &&
-                now.prop <= 0x3fu &&
-                now.locale <= 0x3fu &&
-                (now.prop != tracked_prop || now.locale != tracked_locale)) {
-                tracked_prop = custom_prop = now.prop;
-                tracked_locale = custom_locale = now.locale;
-                has_custom = 1;
-                legacy_idx = 1u;
-                if (save_cfg(enabled, legacy_idx, has_custom, custom_prop, custom_locale) == 0)
-                    show(enabled, 1, 1);
-                else {
-                    fxh_row(1, "状态: 已生效, 未保存");
-                }
-                fxh_sleep(0u);
-            }
         }
     }
     if (port)

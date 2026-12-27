@@ -8,8 +8,11 @@ typedef struct PxnView {
     const pxs_frame *frames;
     uint32_t count, group, mask, active, busy, progress, result, state, revision, can_continue, read_only;
     /* Show only status until a complete scan and fresh service status arrive. */
-    uint32_t scanning, retrying;
+    uint32_t scanning, retrying, stop_ready;
 } PxnView;
+
+/* Private pxshift.retouch UPDATE.value, shared with the C2.01 menu projection. */
+#define Z63_PIXEL_IDLE_ACK UINT32_C(0x50584944)
 
 /* Raw menu value, distinct from the decoded PXM_ACTION_RESCAN. */
 #define PXN_CANCEL 5u

@@ -125,7 +125,16 @@ class RepoSpecTests(unittest.TestCase):
                 bp.stage_plugins(root / "out", {pid: {"card_stem": "dup"} for pid in ("one", "two")})
 
     def test_lifecycle_allowlist_and_build_manifest(self) -> None:
-        for pid, trigger in (("pixel_shift", "native_menu"), ("debug_bridge", "dev_usb")):
+        schema = bp.load_json(ROOT / "schemas/plugin.schema.json")
+        rules = schema["dependentSchemas"]["lifecycle"]["oneOf"]
+        scene = {"mode": "on_demand", "triggers": ["scene"]}
+        scene_ids = [pid for rule in rules if rule["properties"]["lifecycle"]["const"] == scene
+                     for pid in rule["properties"]["id"]["enum"]]
+        self.assertEqual(len(set(scene_ids)), 20)
+        triggers = dict.fromkeys(scene_ids, "scene")
+        triggers.update(pixel_shift="native_menu", debug_bridge="dev_usb")
+        self.assertEqual(bp.LIFECYCLE_TRIGGERS, triggers)
+        for pid, trigger in triggers.items():
             plugin = ROOT / "plugins" / pid
             manifest = bp.validate_manifest(plugin)
             bp.validate_readme(plugin, manifest)
@@ -136,9 +145,18 @@ class RepoSpecTests(unittest.TestCase):
                 bp.write_json(path, {})
                 bp.add_menu_fields(path, manifest)
                 self.assertEqual(bp.load_json(path)["lifecycle"], expected)
-        for name, value in (("demo", expected), ("pixel_shift", expected), ("debug_bridge", None),
-                            ("debug_bridge", dict(expected, idle=0)), ("debug_bridge", dict(expected, triggers=[])),
-                            ("debug_bridge", dict(expected, mode="once"))):
+        for pid in ("grid_unlock", "lang_switch", "hlrange", "theme"):
+            self.assertNotIn("lifecycle", bp.validate_manifest(ROOT / "plugins" / pid))
+
+    def test_reject_unreviewed_or_mismatched_lifecycle(self) -> None:
+        usb = {"mode": "on_demand", "triggers": ["dev_usb"]}
+        scene = {"mode": "on_demand", "triggers": ["scene"]}
+        for name, value in (("demo", usb), ("pixel_shift", usb), ("debug_bridge", None),
+                            ("debug_bridge", dict(usb, idle=0)), ("debug_bridge", dict(usb, triggers=[])),
+                            ("debug_bridge", dict(usb, mode="once")), ("pixel_shift", scene),
+                            ("theme", scene), ("demo", scene), ("photo_look", usb),
+                            ("guide", dict(scene, mode="boot_oneshot")), ("shutter", dict(scene, idle=0)),
+                            ("af_overlay", dict(scene, triggers=["scene", "native_menu"]))):
             with self.subTest(name=name, value=value), tempfile.TemporaryDirectory() as tmp:
                 plugin = write_demo_plugin(Path(tmp), name, card_stem="demo", lifecycle=value)
                 with self.assertRaisesRegex(SystemExit, "lifecycle"):

@@ -148,8 +148,8 @@ int lut_color(const LutFile *f, const float in[3], float out[3])
     return 1;
 }
 
-static int16_t q6(float v) { v = v * 64.0f; v = v < -32000.0f ? -32000.0f : v > 32000.0f ? 32000.0f : v; return (int16_t)(v < 0.0f ? v - 0.5f : v + 0.5f); }
 enum { SY = 3, SR = SY * LUT_GRID, SB = SR * LUT_GRID };
+static int16_t q6(float v) { v = v * 64.0f; v = v < -32000.0f ? -32000.0f : v > 32000.0f ? 32000.0f : v; return (int16_t)(v < 0.0f ? v - 0.5f : v + 0.5f); }
 uint32_t lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb)
 {
     if (!valid_domain(f)) return 0; /* partial windows can arrive before lut_end validates the final domain */

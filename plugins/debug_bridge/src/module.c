@@ -1289,7 +1289,13 @@ int fenestra_module_entry(const FxModuleServices *base) {
     const FxServiceModule *api = (const FxServiceModule *)base;
     const uint32_t req = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange || (api->capabilities & req) != req) return 2;
-    if (api->event == FX_EVENT_STOP) { reset_transfer(); enabled = ui_action = 0u; return 0; }
+    if (api->event == FX_EVENT_STOP) {
+        reset_transfer(); enabled = ui_action = 0u;
+        FxServiceReply reply;
+        if (!client.pending || fx_sdk_take(&client, api, &reply) == FX_OK)
+            (void)fx_sdk_submit(&client, api, FX_S_EVENT, 0, 0, 0u);
+        return 0;
+    }
     if (client.pending) { handle_reply(api); return 0; }
     if (no_service) {
         if (ui_dirty && api->time_ms >= next_ui_at) submit_ui(api);

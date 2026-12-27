@@ -22,8 +22,8 @@ static HighlightStatus now = {.reason = HIGHLIGHT_FAILED};
 
 static int ask(uint32_t op, const void *data, uint32_t bytes)
 {
-    const FxServiceReply *r;
-    if (fxh_call(port, op, data, bytes, &r) != FX_OK || r->bytes != sizeof now) return 0;
+    const FxServiceReply *r = 0;
+    if (fxh_call(port, op, data, bytes, &r) != FX_OK || !r || r->bytes != sizeof now) return 0;
     for (uint32_t i = 0; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
     return 1;
 }
@@ -87,48 +87,30 @@ static uint64_t m3_port;
 static uint32_t m3_h[2]; /* 0: photo metering 2:0x007D, 1: video metering 2:0x0164 */
 static int m3_tried;
 
-static void m3_zero(void *p, uint32_t n) { for (uint32_t i = 0u; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
-static void m3_cstr(char *dst, uint32_t cap, const char *src) {
-    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0;
-}
-static void m3_u16(uint16_t *dst, uint32_t cap, const uint16_t *src) {
-    uint32_t i = 0u; while (i + 1u < cap && src && src[i]) { dst[i] = src[i]; ++i; } dst[i] = 0u;
-}
+static const uint32_t m3_pages[2] = {0x007Du, 0x0164u};
+
 static void m3_sync(int32_t extra) {
+    if (fxh_stopping()) return;
     if (!m3_port && !m3_tried) {
         m3_tried = 1;
         if (fxh_open_service("z63.menu", 1u, &m3_port) != FX_OK) m3_port = 0u;
     }
-    if (!m3_port || fxh_stopping()) return;
-    static const uint32_t k_pages[2] = {0x007Du, 0x0164u};
-    static const char *const k_ids[2] = {"hlrange.ev", "hlrange.ev.vid"};
-    const FxServiceReply *r = 0;
-    for (uint32_t i = 0u; i < 2u; ++i) {
-        if (!m3_h[i]) {
-            FxZ63Menu3Slider sl;
-            m3_zero(&sl, (uint32_t)sizeof sl);
-            sl.size = (uint32_t)sizeof sl;
-            sl.version = FX_Z63_MENU3_VERSION;
-            sl.group = 2u;
-            sl.page_id = k_pages[i];
-            sl.position = FX_Z63_M3_POS_APPEND;
-            sl.order = 40;
-            sl.min_val = -FURTHEST;
-            sl.max_val = FURTHEST;
-            sl.step = STEP;
-            sl.value = extra;
-            m3_cstr(sl.id, FX_Z63_MENU3_ID_BYTES, k_ids[i]);
-            m3_u16(sl.unit, FX_Z63_MENU3_UNIT_UTF16, u"1/6EV");
-            m3_u16(sl.title_zh, FX_Z63_MENU3_TITLE_UTF16, u"高光测光扩展");
-            m3_u16(sl.title_en, FX_Z63_MENU3_TITLE_UTF16, u"Highlight EV");
-            if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_VALUE_SLIDER),
-                         &sl, (uint32_t)sizeof sl, &r) == FX_OK && r) {
-                m3_h[i] = (uint32_t)r->value[0];
-            }
-        } else {
-            FxZ63Menu3SetValue sv = {m3_h[i], extra};
-            (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), &sv, (uint32_t)sizeof sv, 0);
-        }
+    if (!m3_port) return;
+    /* Re-register by token and id. SET_VALUE queues a second slider event for each mirror. */
+    static const char ids[2][FX_Z63_MENU3_ID_BYTES] = {"hlrange.ev", "hlrange.ev.vid"};
+    FxZ63Menu3Slider sl = {
+        .size = sizeof sl, .version = FX_Z63_MENU3_VERSION, .group = 2u,
+        .position = FX_Z63_M3_POS_APPEND, .order = 40,
+        .min_val = -FURTHEST, .max_val = FURTHEST, .step = STEP, .value = extra,
+        .unit = u"1/6EV", .title_zh = u"高光测光扩展", .title_en = u"Highlight EV"
+    };
+    for (uint32_t i = 0u; i < 2u && !fxh_stopping(); ++i) {
+        const FxServiceReply *r = 0;
+        sl.page_id = m3_pages[i];
+        for (uint32_t j = 0; j < sizeof sl.id; ++j) sl.id[j] = ids[i][j];
+        if (fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_VALUE_SLIDER),
+                     &sl, (uint32_t)sizeof sl, &r) == FX_OK && r && r->value[0] <= UINT32_MAX)
+            m3_h[i] = (uint32_t)r->value[0];
     }
 }
 static int m3_poll(int32_t *extra_out) {
@@ -138,11 +120,11 @@ static int m3_poll(int32_t *extra_out) {
         !r || r->bytes != sizeof(FxZ63Menu3Event)) return 0;
     FxZ63Menu3Event ev;
     for (uint32_t i = 0u; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = r->data[i];
-    if (ev.kind != FX_Z63_M3_EV_SLIDER_CHANGE) return 0;
-    int32_t v = (int32_t)ev.value;
-    if (v < -FURTHEST) v = -FURTHEST;
-    if (v > FURTHEST) v = FURTHEST;
-    v = (v / STEP) * STEP;
+    if (ev.kind != FX_Z63_M3_EV_SLIDER_CHANGE || !ev.handle || ev.group != 2u || ev.reserved) return 0;
+    const uint32_t i = ev.handle == m3_h[0] ? 0u : 1u;
+    if (ev.handle != m3_h[i] || ev.page_id != m3_pages[i]) return 0;
+    const int32_t v = (int32_t)ev.value;
+    if (v < -FURTHEST || v > FURTHEST || v % STEP) return 0;
     *extra_out = v;
     return 1;
 }
@@ -178,21 +160,26 @@ static void body(void)
     for (uint32_t r = 0; r < ROWS; ++r) seen[r] = fxh_presses(r);
     while (!fxh_stopping()) {
         fxh_sleep(200u);
+        if (fxh_stopping()) break;
         int now_on = fxh_gate_enabled();
         if (now_on != was_on) {
             was_on = now_on;
             if (!now_on) {
+                ok = port && set(0);
                 m3_close();
-                if (port) (void)set(0);
             } else {
                 ok = port && set(extra);
                 m3_sync(extra);
             }
             show(extra, ok, saved);
         }
+        if (!was_on) {
+            for (uint32_t r = ROW_LESS; r <= ROW_ZERO; ++r) seen[r] = fxh_presses(r);
+            continue;
+        }
         const int32_t was = extra;
-        int32_t sl_v = extra;
-        if (was_on && m3_poll(&sl_v)) extra = sl_v;
+        (void)m3_poll(&extra);
+        if (fxh_stopping()) break;
         for (uint32_t r = ROW_LESS; r <= ROW_ZERO; ++r)
             for (const uint32_t p = fxh_presses(r); seen[r] != p; ++seen[r]) {
                 if (r == ROW_ZERO) extra = 0;
@@ -200,16 +187,13 @@ static void body(void)
                 else if (r == ROW_MORE && extra < FURTHEST) extra += STEP;
             }
         if (extra != was) {
-            if (was_on) {
-                ok = port && set(extra);
-                if (ok) saved = save(extra);
-                else extra = was;
-                m3_sync(extra);
-            } else {
-                saved = save(extra);
-            }
+            ok = port && set(extra);
+            if (fxh_stopping()) break;
+            if (ok) saved = save(extra);
+            else extra = was;
+            m3_sync(extra);
             show(extra, ok, saved);
-        } else if (was_on && ok && fxh_ms() - looked >= 1000u) {
+        } else if (ok && fxh_ms() - looked >= 1000u) {
             const HighlightStatus old = now;
             looked = fxh_ms();
             if (ask(HIGHLIGHT_STATUS, 0, 0u) && (old.camera != now.camera || old.total != now.total ||

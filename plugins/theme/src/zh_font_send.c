@@ -8,6 +8,7 @@
 #include "zh_font_policy.h"
 
 static uint64_t font_service;
+static uint32_t published_handle;
 
 static FxResult font_open_svc(void)
 {
@@ -21,6 +22,7 @@ static FxResult font_call(uint32_t op, const void *data, uint32_t bytes, const F
 {
     if (font_open_svc() != FX_OK) return FX_CAPABILITY;
     for (uint32_t t = 0u;; ++t) {
+        if (op == PORT_FONT_PUBLISH && fxh_stopping()) return FX_INTERRUPTED;
         FxResult r = fxh_call(font_service, op, data, bytes, reply);
         if (r != FX_BUSY || t >= 20u || fxh_stopping()) return r;
         fxh_sleep(50u);
@@ -184,6 +186,7 @@ int32_t zh_font_apply(const char *path)
         err = ZHF_ERR_READ;
         goto out;
     }
+    published_handle = handle;
     handle = 0u;
 
 out:
@@ -202,10 +205,13 @@ int32_t zh_font_restore(void)
     if (q != ZHF_OK) return q;
     if (info.handle == UINT32_MAX) return ZHF_ERR_OTHER;
     if (!info.handle) return ZHF_OK;
+    /* RESTORE v1 affects the active table, even if another publisher replaced ours. */
+    if (fxh_stopping() && info.handle != published_handle) return ZHF_ERR_OTHER;
     const FxServiceReply *r = 0;
     PortFontHandle hreq = {.handle = info.handle, .reserved = 0u};
     FxResult e = font_call(PORT_FONT_RESTORE, &hreq, (uint32_t)sizeof hreq, &r);
     if (e != FX_OK) return ZHF_ERR_CORRUPT;
+    published_handle = 0u;
     /* Safe to try freeing once; Port returns FX_BUSY immediately when firmware font cache pins the block. */
     (void)fxh_call(font_service, PORT_FONT_FREE, &hreq, (uint32_t)sizeof hreq, &r);
     return ZHF_OK;
