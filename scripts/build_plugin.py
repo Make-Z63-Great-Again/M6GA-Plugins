@@ -140,7 +140,7 @@ def resolve_plugin_relpath(plugin_dir: Path, rel: str, label: str) -> Path:
     return resolved
 
 
-# Temporarily exempted while paused C40 work is in progress.
+# Legacy C40 manifests have no toggle and cannot be staged in a static catalog.
 EXTENSIONS_SWITCH_EXEMPT = {"burst_c40"}
 
 
@@ -1033,7 +1033,7 @@ def main() -> int:
     parser.add_argument("--yank-reason", default=None, help="reason for yanking a release pointer")
     parser.add_argument("--stage", type=Path, help="stage compiled files under a local FENESTRA directory")
     parser.add_argument("--static-gates", action="store_true",
-                        help="with --stage, pair short-name WLMs with host manifests and omit burst_c40")
+                        help="with --stage, pair short-name WLMs with host manifests for static toggles")
     args = parser.parse_args()
     if args.static_gates and not args.stage:
         parser.error("--static-gates requires --stage")
@@ -1104,20 +1104,20 @@ def main() -> int:
         plugin_dirs.append(ROOT / "plugins" / pid)
     if not plugin_dirs:
         plugin_dirs = discover_plugin_dirs(ROOT / "plugins")
-    if args.static_gates:
-        plugin_dirs = [p for p in plugin_dirs if p.name not in EXTENSIONS_SWITCH_EXEMPT]
-
     manifests = {}
     for plugin_dir in plugin_dirs:
         manifest = validate_manifest(plugin_dir)
         validate_readme(plugin_dir, manifest)
+        if (args.static_gates and plugin_dir.name in EXTENSIONS_SWITCH_EXEMPT
+                and manifest.get("menus", {}).get("extensions_switch") is None):
+            continue
         manifests[plugin_dir.name] = manifest
     print(f"build: manifest and README validation ok for {sorted(manifests)}")
 
     if args.compile:
         sdk_dir = validate_sdk_dir()
-        for plugin_dir in plugin_dirs:
-            status = compile_plugin(sdk_dir, plugin_dir, manifests[plugin_dir.name])
+        for pid, manifest in manifests.items():
+            status = compile_plugin(sdk_dir, ROOT / "plugins" / pid, manifest)
             if status:
                 return status
     if args.stage:
