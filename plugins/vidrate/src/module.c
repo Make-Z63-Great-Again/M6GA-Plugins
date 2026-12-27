@@ -205,7 +205,7 @@ static void show(void)
     else if (failed[kind]) fxh_row(2, kind == H265 ? "状态: H.265 用不了" : "状态: ProRes 用不了");
     else if (set[H265] && !h265.available) fxh_row(2, "状态: H.265 用不了");   /* locked in this Port, or no route */
     else if (set[PRORES] && !prores.ready) fxh_row(2, "状态: ProRes 用不了");
-    else if (!used[H265] && !used[PRORES]) fxh_row(2, "状态: 关闭, 原厂码率");
+    else if (!used[H265] && !used[PRORES]) fxh_row(2, "状态: 原厂码率");
     else if (used[H265] && h265.row_result == RWHQ_ROW_KEEPS_CLASS) fxh_row(2, "状态: 此格式仍为原厂");
     else if (prores.recording) fxh_rows2(2, "状态: ", phase[prores.recording & 3u]);
     else fxh_row(2, "状态: 等待录像");
@@ -311,7 +311,7 @@ static void run_enabled(void)
             if (!n || !(allowed & (1u << k))) continue;
             if (!used[k] && !clearing[k] && (!look(k) || !available(k))) {
                 if (failed[k] == FX_BUSY) continue; /* Leave the press pending until STATUS answers. */
-                /* Without verified hardware evidence, keep stock rate locked. */
+                /* Ignore queued clicks after the Port withdraws a capability. */
                 set[k] = 0u;
                 if (!failed[k]) failed[k] = FX_CAPABILITY;
             } else {
@@ -421,6 +421,6 @@ int fenestra_module_entry(const FxModuleServices *base)
 {
     static const FxhConfig c = {.id = "vidrate", .body = body, .gate_place = FXH_PLACE_VIDEO,
         .title = "录像码率", .title_en = "Movie data rate",
-        .help_zh = "查看录像目标值，当前仅使用原厂档位。", .help_en = "View stock video targets."};
+        .help_zh = "在视频文件类型中调 H.265 和 ProRes 422。", .help_en = "Set H.265 or ProRes 422 rate."};
     return fxh_entry(base, &c);
 }
