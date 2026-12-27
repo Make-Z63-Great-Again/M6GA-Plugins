@@ -21,9 +21,9 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 - LUT 文件放置：`FENESTRA/LUTS/`（如 `LUTS\SLOG3\*.cube`、`LUTS\LOG3G10\*.cube`），支持 17/33/65 点 `.cube`（65 点原地降采样到 33 点）。
 - 菜单位置（`z63.menu` v3 原生绑定 + v2 兼容行）：
   - `设定 › 扩展功能 › 视频 › 视频色彩 LUT`：仅 ON/OFF 总开关（`videocol.gate`）
-  - `视频拍摄菜单 › 色调模式 (2:0x0117)`：通过 `MUTEX_OPTION` 与原厂 `N-Log` 并列显示 `S-Log3` / `Log3G10`（当前 `video_color_svc.c` 仅对 H.265 10-bit 启用自定义曲线，ProRes 保持原厂 SDR/N-Log）
-  - `视频拍摄菜单 › 色调模式 › N-Log / S-Log3 / Log3G10` 按右键：通过 `ATTACH_SUBPAGE` 挂载 `OWN_PAGE` LUT 文件列表、强度、类型、路线与照片联动（兼容 `videocol.lut`）
-  - 原厂监视器 View Assist 页（`native_monitor_assist`，`videocol.va`）：4 选 1 预览模式
+  - `视频拍摄菜单 › 色调模式 (2:0x0117)`：通过 `MUTEX_OPTION` 与原厂 `N-Log` 并列显示 `S-Log3` / `Log3G10`（受总开关门控并实时同步选中态；当前 `video_color_svc.c` 仅对 H.265 10-bit 启用自定义曲线，ProRes 保持原厂 SDR/N-Log）
+  - `视频拍摄菜单 › 色调模式 › N-Log / S-Log3 / Log3G10` 按右键：通过 `ATTACH_SUBPAGE` 挂载 `OWN_PAGE` LUT 文件列表、强度、类型、路线与照片联动；v3 全部注册成功后自动隐藏 `0x0117` 底部重复的 `videocol.lut` 行（老 Port 自动回退显示）
+  - 原厂监视器 View Assist 页（`native_monitor_assist`，`videocol.va`）：4 选 1 预览模式（受总开关门控，关闭开关时隐藏）
 - 注意事项：
   - 机身菜单字体缺「监」字，菜单文案使用「预览」。
   - 录制路线曲线按场景亮度排列（`out[i] = LUT(base[i])`）；“预览+录制”时 View Assist 记录仅补颜色。

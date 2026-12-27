@@ -167,6 +167,8 @@ enum {
     VCL_MENU_EVENT_SUB,
     VCL_MENU_M3_OP,
     VCL_MENU_M3_EVENT,
+    VCL_MENU_UPDATE_LUT,
+    VCL_MENU_M3_SET_VAL,
 };
 
 typedef struct {
@@ -310,7 +312,10 @@ typedef struct {
     uint32_t curve_active;
     uint32_t menu_va_handle;
     uint32_t menu_va_registered;
+    uint32_t menu_lut_handle;
     uint32_t menu_lut_registered;
+    uint32_t menu_lut_update_pending;
+    uint32_t menu_lut_shown;
     uint32_t menu_gate_handle;
     uint32_t menu_gate_registered;
     uint32_t menu_gate_update_pending;
@@ -329,6 +334,9 @@ typedef struct {
     uint32_t m3_disabled;
     uint32_t m3_handles[5];
     uint32_t m3_poll_turn;
+    uint32_t m3_synced_log;
+    uint32_t m3_sync_step;
+    uint32_t m3_sync_valid;
     uint64_t m3_retry_at;
     uint32_t diag_step;
     int32_t diag_err;
@@ -1661,6 +1669,7 @@ static int accept_log_choice(uint32_t wanted)
     vcl.armed = wanted_armed;
     vcl.ui_log_selected = 1u;
     vcl.menu_value = wanted;
+    vcl.m3_sync_valid = 0u;
     vcl.ui_dirty = 1u;
     if (switching || !wanted_armed) {
         drop_pending_lut();     /* it named a file in the other Log's list */
@@ -1946,6 +1955,9 @@ static void gate_off_cleanup(const FxServiceModule *api)
     vcl.gate_set_pending = 0u;
     vcl.menu_persist_pending = 0u;
     vcl.menu_value = VCL_LOG_NLOG;
+    vcl.menu_va_update_pending = 1u;
+    vcl.menu_lut_update_pending = 1u;
+    vcl.m3_sync_valid = 0u;
     vcl.menu_phase = VCL_MENU_IDLE;
     vcl.cycle_requested = 0u;
     vcl.ui_save_wanted = 0u;
@@ -2024,11 +2036,17 @@ static void handle_menu_reply(const FxServiceModule *api,
                 vcl.resumed = vcl.resume_wait = 0u;
                 vcl.legacy_gate_on = 1u;
                 vcl.menu_gate_update_pending = 1u;
+                vcl.menu_va_update_pending = 1u;
+                vcl.menu_lut_update_pending = 1u;
+                vcl.m3_sync_valid = 0u;
                 vcl.menu_value = vcl.requested_type < VCL_LOG_COUNT
                     ? vcl.requested_type : VCL_LOG_NLOG;
                 vcl.ui_dirty = 1u;
             } else if (!now_on && vcl.legacy_gate_on) {
                 vcl.menu_gate_update_pending = 1u;
+                vcl.menu_va_update_pending = 1u;
+                vcl.menu_lut_update_pending = 1u;
+                vcl.m3_sync_valid = 0u;
                 gate_off_cleanup(api);
             } else {
                 vcl.legacy_gate_on = now_on;
@@ -2165,7 +2183,10 @@ static void handle_menu_reply(const FxServiceModule *api,
     case VCL_MENU_REGISTER_LUT: {
         uint32_t handle = 0u;
         if (fx_sdk_z63_menu2_take_register(reply, &handle) == FX_OK) {
+            vcl.menu_lut_handle = handle;
             vcl.menu_lut_registered = 1u;
+            vcl.menu_lut_update_pending = 1u;
+            vcl.menu_lut_shown = 2u;
             vcl.diag_dirty = 1u;
             note_menu_err(0);
             vcl.menu_phase = VCL_MENU_IDLE;
@@ -2175,6 +2196,17 @@ static void handle_menu_reply(const FxServiceModule *api,
         }
         break;
     }
+    case VCL_MENU_UPDATE_LUT:
+        vcl.menu_lut_update_pending = 0u;
+        if (result == FX_OK) {
+            vcl.menu_lut_shown = (!vcl.m3_disabled && vcl.m3_reg_mask == 0x1fu) ? 0u : (vcl.legacy_gate_on ? 1u : 0u);
+        } else if (result == FX_STALE || result == FX_CAPABILITY) {
+            vcl.menu_lut_registered = 0u;
+            vcl.menu_lut_handle = 0u;
+        }
+        vcl.menu_phase = VCL_MENU_IDLE;
+        vcl.step = VCL_STEP_IDLE;
+        break;
     case VCL_MENU_REGISTER_GATE: {
         uint32_t handle = 0u;
         if (fx_sdk_z63_menu2_take_register(reply, &handle) == FX_OK) {
@@ -2330,6 +2362,9 @@ static void handle_menu_reply(const FxServiceModule *api,
             vcl.gate_set_pending = 0u;
             vcl.legacy_gate_on = vcl.gate_target;
             vcl.menu_gate_update_pending = 1u;
+            vcl.menu_va_update_pending = 1u;
+            vcl.menu_lut_update_pending = 1u;
+            vcl.m3_sync_valid = 0u;
             vcl.menu_value = vcl.legacy_gate_on ? vcl.requested_type :
                                                   VCL_LOG_NLOG;
             vcl.menu_persist_pending = 1u;
@@ -2396,10 +2431,30 @@ static void handle_menu_reply(const FxServiceModule *api,
         if (result == FX_OK && vcl.m3_active < 5u) {
             vcl.m3_handles[vcl.m3_active] = (uint32_t)reply->value[0];
             vcl.m3_reg_mask |= 1u << vcl.m3_active;
+            if (vcl.m3_reg_mask == 0x1fu) vcl.menu_lut_update_pending = 1u;
+            vcl.m3_sync_valid = 0u;
         } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
             vcl.m3_disabled = 1u;
+            vcl.menu_lut_update_pending = 1u;
         } else {
             vcl.m3_retry_at = api->time_ms + 2000u;
+        }
+        vcl.menu_phase = VCL_MENU_IDLE;
+        vcl.step = VCL_STEP_IDLE;
+        break;
+    case VCL_MENU_M3_SET_VAL:
+        if (result == FX_OK) {
+            if (vcl.m3_sync_step == 0u) vcl.m3_sync_step = 1u;
+            else {
+                vcl.m3_sync_step = 0u;
+                vcl.m3_synced_log = vcl.legacy_gate_on ? vcl.requested_type : VCL_LOG_NLOG;
+                vcl.m3_sync_valid = 1u;
+            }
+        } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
+            vcl.m3_disabled = 1u;
+            vcl.menu_lut_update_pending = 1u;
+        } else {
+            vcl.m3_retry_at = api->time_ms + 1000u;
         }
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
@@ -2471,6 +2526,7 @@ static void run_menu_tail(const FxServiceModule *api)
     if (menu_row_due(api, 1u)) {
         FxZ63Menu2Row row;
         vcl_menu_fill_va(&row, vcl.menu_va_value);
+        row.visible = vcl.legacy_gate_on ? 1u : 0u;
         if (fx_sdk_z63_menu2_register(&vcl.client, api, vcl.menu_binding,
                                       &row) == FX_OK) {
             vcl.menu_phase = VCL_MENU_REGISTER_VA;
@@ -2588,6 +2644,10 @@ static void run_menu_tail(const FxServiceModule *api)
                 mx.title_zh[k] = mx.title_en[k] = k_nm[i][k];
             mx.cond[0].kind = FX_Z63_M3_COND_VIDEO_FILE_TYPE_EQ;
             mx.cond[0].value = 3u; /* H.265 10-bit only per video_color_svc.c */
+            if (vcl.gate_code) {
+                mx.cond[1].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
+                mx.cond[1].target = vcl.gate_code;
+            }
             if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL, vcl.menu_binding,
                                 FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION), 0u,
                                 &mx, (uint32_t)sizeof(mx)) == FX_OK) {
@@ -2608,6 +2668,10 @@ static void run_menu_tail(const FxServiceModule *api)
             sp.stock_row_id = k_att[i - 2u];
             sp.target_kind = FX_Z63_M3_TARGET_OWN_PAGE;
             sp.target_handle = vcl.menu_sub_handles[0];
+            if (vcl.gate_code) {
+                sp.cond[0].kind = FX_Z63_M3_COND_FEATURE_GATE_ON;
+                sp.cond[0].target = vcl.gate_code;
+            }
             if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL, vcl.menu_binding,
                                 FX_Z63_M3_CMD(FX_Z63_MENU3_ATTACH_SUBPAGE), 0u,
                                 &sp, (uint32_t)sizeof(sp)) == FX_OK) {
@@ -2624,8 +2688,44 @@ static void run_menu_tail(const FxServiceModule *api)
         vcl.menu_update_pending = 0u;
     if (!vcl.menu_va_registered)
         vcl.menu_va_update_pending = 0u;
+    if (!vcl.menu_lut_registered)
+        vcl.menu_lut_update_pending = 0u;
     if (!vcl.menu_gate_registered)
         vcl.menu_gate_update_pending = 0u;
+    if (!vcl.m3_disabled && vcl.m3_handles[0] && vcl.m3_handles[1] &&
+        api->time_ms >= vcl.m3_retry_at) {
+        uint32_t want_log = vcl.legacy_gate_on ? vcl.requested_type : VCL_LOG_NLOG;
+        if (!vcl.m3_sync_valid || vcl.m3_synced_log != want_log) {
+            uint32_t h = vcl.m3_handles[vcl.m3_sync_step ? 1u : 0u];
+            int32_t v = vcl.m3_sync_step ? (want_log == VCL_LOG_LOG3G10 ? 1 : 0)
+                                         : (want_log == VCL_LOG_SLOG3 ? 1 : 0);
+            FxZ63Menu3SetValue sv = {h, v};
+            if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL, vcl.menu_binding,
+                                FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
+                                &sv, (uint32_t)sizeof(sv)) == FX_OK) {
+                vcl.menu_phase = VCL_MENU_M3_SET_VAL;
+                vcl.step = VCL_STEP_MENU_WAIT;
+                return;
+            }
+            vcl.m3_retry_at = api->time_ms + 1000u;
+        }
+    }
+    if (vcl.menu_lut_update_pending && vcl.menu_lut_handle &&
+        (vcl.m3_disabled || vcl.m3_reg_mask == 0x1fu)) {
+        uint32_t want_vis = (!vcl.m3_disabled && vcl.m3_reg_mask == 0x1fu) ? 0u : (vcl.legacy_gate_on ? 1u : 0u);
+        FxZ63Menu2Update change;
+        for (uint32_t b = 0u; b < sizeof(change); ++b) ((uint8_t *)&change)[b] = 0u;
+        change.handle = vcl.menu_lut_handle;
+        change.visible = want_vis;
+        change.enabled = 1u;
+        if (fx_sdk_z63_menu2_update(&vcl.client, api, vcl.menu_binding, &change) == FX_OK) {
+            vcl.menu_phase = VCL_MENU_UPDATE_LUT;
+            vcl.step = VCL_STEP_MENU_WAIT;
+            return;
+        }
+        vcl.menu_retry_at = api->time_ms + 500u;
+        return;
+    }
     vcl.menu_sub_upd_mask &= vcl.menu_sub_reg_mask;
     if (!vcl.menu_sub_handles[VCL_SUB_FILE])
         vcl.menu_file_list_dirty = 0u;
@@ -2649,6 +2749,7 @@ static void run_menu_tail(const FxServiceModule *api)
     if (vcl.menu_va_update_pending && vcl.menu_va_handle) {
         FxZ63Menu2Update change;
         vcl_menu_update_va(&change, vcl.menu_va_handle, vcl.menu_va_value);
+        change.visible = vcl.legacy_gate_on ? 1u : 0u;
         if (fx_sdk_z63_menu2_update(&vcl.client, api, vcl.menu_binding,
                                     &change) == FX_OK) {
             vcl.menu_phase = VCL_MENU_UPDATE_VA;

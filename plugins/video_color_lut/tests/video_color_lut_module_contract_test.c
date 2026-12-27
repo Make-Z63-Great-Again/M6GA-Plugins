@@ -1107,12 +1107,22 @@ int main(void)
     gate_on = 0u;
     drive(100u);
     {
+        uint32_t va_h = fake_menu_handle(&menu, "videocol.va");
+        uint32_t lut_h = fake_menu_handle(&menu, "videocol.lut");
+        check(va_h && fake_menu_row(&menu, va_h)->visible == 0u,
+              "videocol.va hides when the switch is off");
+        check(lut_h && fake_menu_row(&menu, lut_h)->visible == 0u,
+              "videocol.lut stays hidden when v3 succeeded and switch is off");
         uint32_t writes = config_write_calls, lists = menu.list_sets;
         check(fake_menu_press(&menu, "videocol.file", 1u),
               "file row is there while the switch is off");
         drive(100u);
         gate_on = 1u;
         drive(200u);
+        check(fake_menu_row(&menu, va_h)->visible == 1u,
+              "videocol.va shows when the switch is back on");
+        check(fake_menu_row(&menu, lut_h)->visible == 0u,
+              "videocol.lut stays hidden when v3 5 items are active");
         check(config_write_calls == writes && menu.list_sets > lists,
               "a file choice with the switch off changes nothing");
     }

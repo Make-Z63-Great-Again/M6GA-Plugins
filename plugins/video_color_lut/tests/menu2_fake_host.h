@@ -79,7 +79,7 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
             reply->result = (uint32_t)FX_OK;
             return;
         }
-        if (op3 == 15u) { reply->result = (uint32_t)FX_OK; return; }
+        if (op3 == 15u || op3 == 17u) { reply->result = (uint32_t)FX_OK; return; }
         reply->result = (uint32_t)FX_EMPTY;
         return;
     }
