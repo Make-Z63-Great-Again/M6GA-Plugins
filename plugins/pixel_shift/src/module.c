@@ -74,7 +74,7 @@ typedef struct {
     FxSdkClient client;
     uint32_t owner, generation;
     uint32_t op, ready, stopping, stopped;
-    uint32_t gate_on, need_scan, scanned, status_valid;
+    uint32_t gate_on, scanning, status_valid;
     uint32_t revision, native_pending, io_ready, confirmed, transfer, cancelled;
     uint64_t gate_binding, pixel_binding;
 
@@ -195,8 +195,17 @@ static void settle(void)
     px.op = PX_OP_GATE_GET;
 }
 
+static void discard_frames(void)
+{
+    px.scanning = px.continue_scan = px.can_continue = 0u;
+    px.raw_count = px.frame_count = px.selected_mask = 0u;
+    ++px.revision;
+}
+
 static void fail_to_stock(const FxServiceModule *api)
 {
+    /* A failed scan invalidates the selection. Only another click can retry. */
+    if (px.scanning) discard_frames();
     px.status_valid = px.run_active = px.busy = px.requested_action = px.confirmed = 0u;
     px.retry_at = api->time_ms + PX_RETRY_MS;
     px.op = PX_OP_ACTIVE;
@@ -214,9 +223,7 @@ static void clear_local_state(void)
     clear_probe();
     px.can_continue = px.continue_scan = 0u;
     px.confirmed = px.cancelled = px.io_ready = px.transfer = 0u;
-    px.gate_on = 0u;
-    px.need_scan = 0u;
-    px.scanned = 0u;
+    px.gate_on = px.scanning = 0u;
     px.status_valid = 0u;
     px.frame_count = 0u;
     px.raw_count = 0u;
@@ -250,6 +257,7 @@ static int finish_scan(void)
 {
     /* Keep the service index with the path; the card is not in name order. */
     if (!pxs_sort_frames(px.frames, px.raw_count)) return 0;
+    px.scanning = 0u;
     px.frame_count = px.raw_count;
     px.selected_mask = 0u;
     {
@@ -258,8 +266,6 @@ static int finish_scan(void)
             px.group_size = preferred_group;
     }
     ++px.revision;
-    px.scanned = 1u;
-    px.need_scan = 0u;
     px.merge_state = PXS_MERGE_IDLE;
     px.last_result = 0u;
     px.busy = 0u;
@@ -289,8 +295,7 @@ static void reject_input(const FxServiceModule *api, FxResult result)
     px.merge_state = PXS_MERGE_FAILED;
     px.confirmed = 0u;
     if (result == FX_INTERRUPTED || result == FX_IO || result == FX_CLOSE || result == FX_STATE) {
-        px.need_scan = 1u;
-        px.scanned = px.selected_mask = 0u;
+        discard_frames();
         fail_to_stock(api);
         return;
     }
@@ -363,7 +368,7 @@ static void execute_action(const FxServiceModule *api)
     uint32_t index = px.requested_index;
     px.requested_action = 0u;
     px.requested_index = UINT32_MAX;
-    if (!action || !px.gate_on || !px.scanned || px.busy || px.run_active) {
+    if (!action || !px.gate_on || px.scanning || px.busy || px.run_active) {
         settle();
         return;
     }
@@ -386,8 +391,7 @@ static void execute_action(const FxServiceModule *api)
             settle();
             return;
         }
-        px.need_scan = 1u;
-        px.scanned = 0u;
+        px.scanning = 1u;
         px.status_valid = 0u;
         px.selected_mask = 0u;
         px.merge_state = PXS_MERGE_IDLE;
@@ -433,8 +437,6 @@ static void finish_scan_reply(const FxServiceModule *api,
                               const FxServiceReply *reply)
 {
     if (reply->result != (uint32_t)FX_OK) {
-        px.need_scan = 1u;
-        px.scanned = 0u;
         fail_to_stock(api);
         return;
     }
@@ -471,8 +473,6 @@ static void finish_scan_reply(const FxServiceModule *api,
     }
     return;
 invalid:
-    px.need_scan = 1u;
-    px.scanned = 0u;
     fail_to_stock(api);
 }
 
@@ -527,9 +527,7 @@ static void finish_reply(const FxServiceModule *api,
                 fail_to_stock(api);
             break;
         }
-        if (px.need_scan)
-            px.op = PX_OP_SCAN_BEGIN;
-        else if (!px.scanned)
+        if (px.scanning)
             px.op = PX_OP_SCAN_NEXT;
         else if (px.probe.phase)
             px.op = PX_OP_READ;
@@ -541,12 +539,10 @@ static void finish_reply(const FxServiceModule *api,
     case PX_OP_OPEN_PIXEL:
         if (result == FX_OK && reply->value[0]) {
             px.pixel_binding = reply->value[0];
-            px.scanned = 0u;
-            px.raw_count = 0u;
-            px.frame_count = 0u;
-            px.need_scan = 1u;
+            /* Publish an empty selection until the user chooses Scan. */
+            px.raw_count = px.frame_count = px.selected_mask = 0u;
             px.status_valid = 0u;
-            px.op = PX_OP_SCAN_BEGIN;
+            px.op = PX_OP_STATUS;
         } else {
             fail_to_stock(api);
         }
@@ -566,11 +562,9 @@ static void finish_reply(const FxServiceModule *api,
             }
             px.preferred_raw = px.continue_scan ? UINT32_MAX : begin.preferred_raw;
             px.continue_scan = 0u;
-            px.need_scan = 0u;
             px.raw_count = 0u;
             px.frame_count = 0u;
             px.selected_mask = 0u;
-            px.scanned = 0u;
             px.op = PX_OP_SCAN_NEXT;
         } else {
             px.continue_scan = 0u;
@@ -585,11 +579,6 @@ static void finish_reply(const FxServiceModule *api,
         if (result != FX_OK || !decode_status(reply, &status) ||
             !apply_status(&status)) {
             fail_to_stock(api);
-            break;
-        }
-        if (!px.scanned) {
-            px.need_scan = 1u;
-            px.op = PX_OP_SCAN_BEGIN;
             break;
         }
         px.io_ready = status.runner_present && reply->value[0] == FX_Z63_PIXEL_SHIFT_IO &&
@@ -761,7 +750,7 @@ static int stop_step(const FxServiceModule *api)
 
 static void queue_action(uint32_t value, int confirmed)
 {
-    if (px.stopping || px.stopped || !px.gate_on || !px.scanned || !px.status_valid) return;
+    if (px.stopping || px.stopped || !px.gate_on || px.scanning || !px.status_valid) return;
     if (px.transfer || px.probe.phase || px.run_active) {
         if (value == PXN_CANCEL && (px.transfer || px.probe.phase)) px.cancelled = 1u;
         return;
@@ -787,7 +776,7 @@ static int native_menu(const FxServiceModule *api)
         .active = px.gate_on && !px.stopping, .busy = px.busy || px.probe.phase,
         .progress = px.progress_staged, .result = px.last_result, .state = px.merge_state,
         .revision = px.revision, .can_continue = px.can_continue, .read_only = !px.io_ready,
-        .scanning = px.requested_action == PXM_ACTION_RESCAN || !px.scanned || !px.status_valid,
+        .scanning = px.requested_action == PXM_ACTION_RESCAN || px.scanning || !px.status_valid,
         .retrying = api->time_ms < px.retry_at
     };
     px.native_pending = (uint32_t)pxn_step(&px.client, api, m2.menu_binding, &view, &value);

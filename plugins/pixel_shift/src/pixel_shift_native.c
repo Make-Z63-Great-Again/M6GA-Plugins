@@ -109,9 +109,9 @@ static void labels(FxZ63Menu2ListChunk *chunk, const PxnView *v)
     } else {
         append(s[CLEAR], 0u, u"清空选择");
         append(s[SCAN], 0u, more(v) && pxs_selected_count(v->mask) == 1u
-               ? u"从所选照片开始扫描" : u"重新扫描");
+               ? u"从所选照片开始扫描" : v->count ? u"重新扫描" : u"扫描照片");
         append(s[START], 0u, v->read_only ? u"仅可浏览" : ui.confirm_until ? u"取消确认" : ready(v) ? u"开始合成" : u"请先选好照片");
-        const uint16_t *status = v->count ? u"选择照片后开始合成" : u"没有可用的照片";
+        const uint16_t *status = v->count ? u"选择照片后开始合成" : u"请选择扫描照片";
         if (v->read_only) status = u"当前不支持合成";
         else if (ui.confirm_until) status = u"确认合成并保存";
         else if (v->state == PXS_MERGE_CANCELLED) status = u"已取消合成";

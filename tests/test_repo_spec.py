@@ -124,6 +124,26 @@ class RepoSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "unique"):
                 bp.stage_plugins(root / "out", {pid: {"card_stem": "dup"} for pid in ("one", "two")})
 
+    def test_lifecycle_allowlist_and_build_manifest(self) -> None:
+        for pid, trigger in (("pixel_shift", "native_menu"), ("debug_bridge", "dev_usb")):
+            plugin = ROOT / "plugins" / pid
+            manifest = bp.validate_manifest(plugin)
+            bp.validate_readme(plugin, manifest)
+            expected = {"mode": "on_demand", "triggers": [trigger]}
+            self.assertEqual(manifest["lifecycle"], expected)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "built.json"
+                bp.write_json(path, {})
+                bp.add_menu_fields(path, manifest)
+                self.assertEqual(bp.load_json(path)["lifecycle"], expected)
+        for name, value in (("demo", expected), ("pixel_shift", expected), ("debug_bridge", None),
+                            ("debug_bridge", dict(expected, idle=0)), ("debug_bridge", dict(expected, triggers=[])),
+                            ("debug_bridge", dict(expected, mode="once"))):
+            with self.subTest(name=name, value=value), tempfile.TemporaryDirectory() as tmp:
+                plugin = write_demo_plugin(Path(tmp), name, card_stem="demo", lifecycle=value)
+                with self.assertRaisesRegex(SystemExit, "lifecycle"):
+                    bp.validate_manifest(plugin)
+
     def test_static_stage_pairs_short_names_with_matching_build_manifests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(bp, "ROOT", Path(tmp)):
             root = Path(tmp)
@@ -148,7 +168,7 @@ class RepoSpecTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "manifest"):
                 bp.stage_plugins(dest, selected, static_gates=True)
             for bad in ({"package_id": "other"}, {"card_stem": "old"}, {"file": "old.wlm"},
-                        {"version": "0.0.1"}, {"feature_id": "other"}, {"sha256": "0" * 64},
+                        {"lifecycle": {}}, {"version": "0.0.1"}, {"feature_id": "other"}, {"sha256": "0" * 64},
                         {"switch": {"id": "stale", "default": False}}, {"menus": {}}):
                 bp.write_json(source, {**built, **bad})
                 with self.subTest(bad=bad), self.assertRaises(SystemExit):

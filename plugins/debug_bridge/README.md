@@ -22,6 +22,8 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/dbgbrdg.wlm`。独立构建仍生成 `debug_bridge.wlm`。
 - 菜单项：`Debug bridge` 页面（状态查询、启用/停用 USB 调试、模式说明）
 
+按需包中，开机已启用调试桥后，还需本次开启开发模式、USB 调试端点可用，并由主机完成 FXP2 HELLO。仅插线不会加载。开关不授予写权限。断线后旧会话失效，任务暂停，重连必须重新握手。镜像和栈保留到重启。
+
 ## 测试记录
 
 - 宿主机测试：`python -B -m unittest discover -s plugins/debug_bridge/tests -v`（通过，3/3：清单/README/无越界/`period_ms=8`/`optimize=2` 校验、`camera.debug.control` v2 ABI 静态断言）
@@ -30,6 +32,10 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 - 待扩展 Port / 真机验证：完整 `card-port` 链接出包、QEMU 冷启与 USB/IP 联调、真机 PTP 写卡吞吐实测与菜单控制。
 
 ## 更新日志
+
+### 未发布
+
+- [added] 声明按需启动条件（本次已授权开发模式且 USB 数据会话建立）。仅配套底座以 `--static-gates --on-demand` 打包时启用，暂不支持卸载，待真机验证。
 
 ### v0.3.1 (2026-12-26)
 
