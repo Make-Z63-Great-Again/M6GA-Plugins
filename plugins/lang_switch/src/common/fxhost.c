@@ -13,7 +13,7 @@
 #ifndef FXH_LOG_BYTES
 #define FXH_LOG_BYTES 4096u
 #endif
-#define FILES_MAX 40u
+#define FILES_MAX 2u /* One active file plus a spare for nested I/O. */
 #define BUSY_TRIES 200u
 #define MENU_TRIES 50u                   /* 5 s for the menu service to answer */
 

@@ -347,6 +347,8 @@ static void build_m3_ai_row(FxZ63Menu3Insert *ins, uint32_t page_id, const char 
 
 static int main_step(const FxServiceModule *api)
 {
+    /* AI_CALL completes the gate registration before any native insert. */
+    static union { FxZ63Menu2Row m2_row; FxZ63Menu3Insert m3_ins; } request;
     AI_TAKE();
     AI_START(g.main_line)
     g.m2_ext_on = 1u;
@@ -371,11 +373,10 @@ static int main_step(const FxServiceModule *api)
                         FX_Z63_MENU_VERSION));
     if (g.reply.result == FX_OK && g.reply.value[0]) {
         g.menu_binding = g.reply.value[0];
-        static FxZ63Menu2Row m2_row;
-        build_m2_gate(&m2_row);
+        build_m2_gate(&request.m2_row);
         AI_CALL(g.main_line,
                 fx_sdk_z63_menu2_register(&g.client, api, g.menu_binding,
-                                          &m2_row));
+                                          &request.m2_row));
         if (g.reply.result == FX_OK && g.reply.value[0])
             g.m2_ext_handle = (uint32_t)g.reply.value[0];
 
@@ -384,12 +385,11 @@ static int main_step(const FxServiceModule *api)
         static const uint32_t k_ai_pages[3] = {0x0092u, 0x016Au, 0x0266u};
         static const char *const k_ai_ids[3] = {"ai_model.p92", "ai_model.p16a", "ai_model.p266"};
         for (g.m3_idx = 0u; g.m3_idx < 3u; ++g.m3_idx) {
-            static FxZ63Menu3Insert m3_ins;
-            build_m3_ai_row(&m3_ins, k_ai_pages[g.m3_idx], k_ai_ids[g.m3_idx]);
+            build_m3_ai_row(&request.m3_ins, k_ai_pages[g.m3_idx], k_ai_ids[g.m3_idx]);
             AI_CALL(g.main_line,
                     fx_sdk_platform(&g.client, api, FX_BIND_CALL, g.menu_binding,
                                     FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW), 0u,
-                                    &m3_ins, (uint32_t)sizeof(m3_ins)));
+                                    &request.m3_ins, (uint32_t)sizeof(request.m3_ins)));
             if (g.reply.result == FX_OK && g.reply.value[0])
                 g.m3_handles[g.m3_idx] = (uint32_t)g.reply.value[0];
         }
