@@ -218,6 +218,11 @@ class FaceregHostTests(unittest.TestCase):
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "facereg")
         self.assertFalse(manifest["switch"]["default"])
+        menus = manifest["menus"]
+        self.assertEqual(menus["extensions_switch"]["control"], "toggle")
+        self.assertEqual(manifest["menu"]["place"], menus["native_menus"][0]["place"])
+        self.assertEqual([m["place"] for m in menus["native_menus"]],
+                         ["native_page:2:0x0092", "native_page:2:0x016A"])
         self.assertIn("service:camera.af.subjects", manifest["requires"])
         self.assertIn("service:camera.af.prefer", manifest["requires"])
         self.assertNotIn("service:camera.display.scene", manifest["requires"])
@@ -243,7 +248,7 @@ class FaceregHostTests(unittest.TestCase):
                 sdk_hdr.read_text(encoding="utf-8"),
             )
 
-    def test_sample_confirmation_and_failures(self) -> None:
+    def test_registration_feedback_and_sample_confirmation(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")
         sdk = Path(os.environ.get("FENESTRA_SDK_DIR", "")) / "include"
         if not cc or not (sdk / "fenestra_sdk.h").is_file():
