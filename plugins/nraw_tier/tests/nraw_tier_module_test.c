@@ -10,7 +10,8 @@
 static FxZ63Menu3Event m3_ev;
 static uint32_t m3_ev_ready;
 static uint32_t m3_active_opt;
-static uint32_t m3_set_val_calls;
+static unsigned finishes, drains, extension;
+static uint32_t m3_set_val_calls, sync_busy, unregister_busy, reject_badge, launch_on;
 
 static uint32_t revision = 1u, tier = NRAW_TIER_NONE;
 static uint32_t sets, sets_ok, clears, stale_ack, wrong_generation;
@@ -104,6 +105,22 @@ static FxResult read_result = FX_OK;
 static void answer_v3(void) {
     const FxServiceRequest *request = &exchange.request;
     if (request->sequence == exchange.reply.sequence) return;
+    if (request->operation == FX_S_LIFECYCLE || request->operation == FX_S_EVENT) {
+        FxServiceReply r = {.sequence=request->sequence, .result=FX_OK};
+        CHECK(api.event == FX_EVENT_STOP && !request->bytes && !menu.live_count && !menu.m3_live);
+        CHECK(menu_closes == menu_opens && (service_open != FX_OK || service_closes == service_opens));
+        if (request->operation == FX_S_LIFECYCLE) {
+            CHECK(request->arg[0] == FX_LIFE_FINISH && finishes < 2u);
+            if (!finishes++) r.result = FX_BUSY;
+            else if (extension) r.result = FX_STATE;
+        } else {
+            CHECK(extension && finishes == 2u && drains < 2u);
+            if (!drains++) r.value[0] = FX_EVENT_STOP;
+            else r.result = FX_EMPTY;
+        }
+        exchange.reply = r;
+        return;
+    }
     if ((request->arg[0] == FX_BIND_OPEN && !strcmp((const char *)request->data, FX_Z63_CARD_CONFIG_BINDING)) ||
         (request->arg[0] != FX_BIND_OPEN && request->arg[1] == 0x3741u)) {
         FxServiceReply r = {.sequence=request->sequence, .result=FX_OK};
@@ -126,6 +143,17 @@ static void answer_v3(void) {
         request->arg[1] == FAKE_MENU_BINDING && !menu_closes &&
         ((uint32_t)request->arg[2] >> 8) == FX_Z63_MENU3_VERSION) {
         uint32_t mop = (uint32_t)request->arg[2] & 0xffu;
+        if ((sync_busy && mop == FX_Z63_MENU3_SET_VALUE) ||
+            (unregister_busy && mop == FX_Z63_MENU3_UNREGISTER)) {
+            if (mop == FX_Z63_MENU3_SET_VALUE) --sync_busy;
+            else --unregister_busy;
+            exchange.reply = (FxServiceReply){.sequence=request->sequence, .result=FX_BUSY};
+            return;
+        }
+        if (reject_badge && mop == FX_Z63_MENU3_BADGE_BIND) {
+            exchange.reply = (FxServiceReply){.sequence=request->sequence, .result=FX_CAPABILITY};
+            return;
+        }
         if (mop == FX_Z63_MENU3_POLL_EVENT) {
             FxServiceReply reply;
             memset(&reply, 0, sizeof(reply));
@@ -161,6 +189,12 @@ static void answer_v3(void) {
         }
     }
     answer(SERVICE, VERSION);
+    /* The loader only queues an explicit ON when a newly registered row is OFF. */
+    if (launch_on && request->arg[1] == FAKE_MENU_BINDING &&
+        request->arg[2] == 512u + FX_Z63_MENU2_REGISTER && !shown("nrawtier.gate")) {
+        CHECK(fake_menu_press(&menu, "nrawtier.gate", 1u));
+        launch_on = 0u;
+    }
 }
 
 static void run_v3(uint32_t ticks) {
@@ -227,6 +261,7 @@ static void mode_select(void) {
     CHECK(menu.live_count == 0u && menu.m3_live == 0u);
     CHECK(menu_closes == 1u && service_closes == 1u && clear_after_close == 0u);
     CHECK(menu.bad_requests == 0u && clears == 1u);
+    CHECK(finishes == 2u && !drains);
 }
 
 static void mode_stock_busy(void) {
@@ -248,6 +283,8 @@ static void mode_stock_busy(void) {
 static void mode_refused(void) {
     boot();
     set_result = FX_BUSY;
+    sync_busy = 2u;
+    m3_active_opt = FX_Z63_M3_ROW_NRAW_FINE; /* optimistic native mark */
     queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE + 0u, FX_Z63_M3_ROW_NRAW_FINE);
     run_v3(60u);
     CHECK(sets == 1u && tier == NRAW_TIER_NONE && m3_active_opt == 0u);
@@ -313,9 +350,11 @@ static void mode_rebind(void) {
     queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE + 1u, FX_Z63_M3_ROW_NRAW_BASIC);
     for (unsigned i = 0; i < 40 && !sets_ok; ++i) run_v3(1u);
     CHECK(tier == NRAW_TIER_BASIC);
+    extension = 1u;
     api.event = FX_EVENT_STOP;
     run_v3(40u);
     CHECK(clears == 1u && service_closes == 2u && tier == NRAW_TIER_NONE);
+    CHECK(finishes == 2u && drains == 2u);
 }
 
 static void mode_verify(void) {
@@ -361,7 +400,24 @@ int main(int argc, char **argv) {
     api.generation = 3u;
     CHECK(fenestra_module_entry(&api.base) == (int)FX_CAPABILITY);
     api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
-    if (!strcmp(argv[1], "lateoff")) {
+    if (!strcmp(argv[1], "launch")) {
+        launch_on = 1u;
+        config = (FxZ63CardConfigRecord){.path=FX_Z63_CARD_CONFIG_PATH_PLUGIN,
+            .bytes=FX_Z63_CARD_CONFIG_RECORD_BYTES, .record={'N','R','T',1,0,255,255,0}};
+        run_v3(150u);
+        CHECK(!launch_on && shown("nrawtier.gate") == 1u && menu.m3_live == 3u);
+        CHECK(!sets && !clears && config.record[4] == 1u);
+        unregister_busy = 2u;
+        CHECK(fake_menu_press(&menu, "nrawtier.gate", 0u));
+        run_v3(150u);
+        CHECK(!menu.m3_live && !unregister_busy && config.record[4] == 0u);
+    } else if (!strcmp(argv[1], "partial")) {
+        reject_badge = 1u;
+        config = (FxZ63CardConfigRecord){.path=FX_Z63_CARD_CONFIG_PATH_PLUGIN,
+            .bytes=FX_Z63_CARD_CONFIG_RECORD_BYTES, .record={'N','R','T',1,1,NRAW_TIER_FINE,254,(uint8_t)~NRAW_TIER_FINE}};
+        run_v3(150u);
+        CHECK(!menu.m3_live && !sets && !config_writes && tier == NRAW_TIER_NONE);
+    } else if (!strcmp(argv[1], "lateoff")) {
         read_result = FX_INTERRUPTED;
         boot();
         read_result = FX_IO;
