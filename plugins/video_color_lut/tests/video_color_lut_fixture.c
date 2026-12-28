@@ -10,6 +10,7 @@
 #include "vcl_log_curves.h"
 #include "vcl_log_interlock.h"
 #include "vcl_lut3d.h"
+#include "vcl_lut_frame.h"
 #include "vcl_lut_config.h"
 #include "vcl_view_assist.h"
 
@@ -140,6 +141,62 @@ static int parse_cube_file(uint32_t size, int mode, uint32_t *out_size)
     int rc = parse_text(buf, len, out_size);
     free(buf);
     return rc;
+}
+
+static void test_packed_frame(void)
+{
+    uint8_t y[24], uv[24], ty[24], tuv[24], before[48];
+    vcl_planes src = {y, uv, 24, 24, 12, 12}, dst = {ty, tuv, 24, 24, 12, 12};
+    vcl_frame_outputs out;
+    CHECK(parse_cube_file(17, CUBE_IDENTITY, NULL) == 0);
+    vcl_frame_spec f = {g_lut.generation, 4, 2, VCL_XV15, VCL_MATRIX_709,
+                        1, VCL_LOG_SLOG3, VCL_LOG_SLOG3, VCL_LUT3D_KIND_PASSTHROUGH, 3, 100};
+    for (unsigned i = 0; i < 24; ++i) {
+        y[i] = (uint8_t)(i * 197u);
+        uv[i] = (uint8_t)(255u - i * 137u);
+    }
+    memcpy(before, y, 24);
+    memcpy(before+24, uv, 24);
+    for (unsigned format = VCL_XV15; format <= VCL_BE10_420; ++format) {
+        f.packing = format;
+        for (unsigned route = 0; route < 4; ++route) {
+            f.route = route;
+            memset(ty, 0xaa, sizeof(ty));
+            memset(tuv, 0xaa, sizeof(tuv));
+            CHECK(vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+            CHECK(out.monitor == ((route & 1) ? &dst : &src));
+            CHECK(out.record == ((route & 2) ? &dst : &src));
+            for (unsigned i = 0; i < 24; ++i) {
+                int visible = route && i % 12 < 8;
+                CHECK(ty[i] == (visible ? y[i] : 0xaa));
+                CHECK(tuv[i] == (visible && (i < 12 || format == VCL_XV20) ? uv[i] : 0xaa));
+            }
+        }
+    }
+    CHECK(parse_cube_file(33, CUBE_SWAP_RB, NULL) == 0);
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    CHECK(!out.record && !out.monitor);
+    f.generation = g_lut.generation;
+    f.video = 0;
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    f.video = 1;
+    f.grid_log = VCL_LOG_LOG3G10;
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    f.log_type = f.grid_log;
+    f.packing = 0;
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    f.packing = VCL_XV20;
+    dst.uv_bytes = 19;
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    dst.uv_bytes = 24;
+    dst.y = uv;
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    dst.y = ty;
+    f.matrix = VCL_MATRIX_2020;
+    f.kind = VCL_LUT3D_KIND_CREATIVE;
+    CHECK(vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    CHECK(memcmp(ty, y, 8) && memcmp(tuv, uv, 8));
+    CHECK(!memcmp(y, before, 24) && !memcmp(uv, before+24, 24));
 }
 
 static void test_cube_incremental(void)
@@ -1364,6 +1421,7 @@ static void test_lut_config(void)
 int main(void)
 {
     test_cube_parse_and_sample();
+    test_packed_frame();
     test_cube_incremental();
     test_cube_resample();
     test_cube_strict_errors();
