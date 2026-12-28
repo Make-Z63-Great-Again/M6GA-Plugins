@@ -138,7 +138,8 @@ class RepoSpecTests(unittest.TestCase):
             plugin = ROOT / "plugins" / pid
             if not plugin.is_dir():
                 continue
-            manifest = bp.validate_manifest(plugin)
+            # Lifecycle also applies to beta plugins awaiting hardware sign-off.
+            manifest = bp.validate_manifest(plugin, allow_prerelease=True)
             if manifest["schema"] == bp.PLUGIN_SCHEMA and "lifecycle" not in manifest:
                 continue
             bp.validate_readme(plugin, manifest)
