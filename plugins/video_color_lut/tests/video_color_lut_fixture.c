@@ -157,7 +157,7 @@ static void test_packed_frame(void)
     }
     memcpy(before, y, 24);
     memcpy(before+24, uv, 24);
-    for (unsigned format = VCL_XV15; format <= VCL_NV12; ++format) {
+    for (unsigned format = VCL_XV15; format <= VCL_BE10_422; ++format) {
         f.packing = format;
         for (unsigned route = 0; route < 4; ++route) {
             f.route = route;
@@ -169,7 +169,8 @@ static void test_packed_frame(void)
             for (unsigned i = 0; i < 24; ++i) {
                 int visible = route && i % 12 < (format == VCL_NV12 ? 4u : 8u);
                 CHECK(ty[i] == (visible ? y[i] : 0xaa));
-                CHECK(tuv[i] == (visible && (i < 12 || format == VCL_XV20) ? uv[i] : 0xaa));
+                CHECK(tuv[i] == (visible && (i < 12 || format == VCL_XV20 ||
+                                             format == VCL_BE10_422) ? uv[i] : 0xaa));
             }
         }
     }
@@ -191,6 +192,19 @@ static void test_packed_frame(void)
     dst.uv_bytes = 4;
     CHECK(vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
     CHECK(memcmp(ty, y, 4) && memcmp(tuv, uv, 4));
+    f.packing = VCL_BE10_422;
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    dst.uv_bytes = 20;
+    CHECK(vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    /* Each chroma row is independent, even if the adjacent row is absent. */
+    f.height = 1;
+    vcl_planes second = {y+12, uv+12, 8, 8, 12, 12};
+    uint8_t single[16];
+    vcl_planes temp = {single, single+8, 8, 8, 8, 8};
+    CHECK(vcl_lut3d_render_frame(&g_lut, &f, &second, &temp, &out));
+    CHECK(!memcmp(single, ty+12, 8) && !memcmp(single+8, tuv+12, 8));
+    CHECK(memcmp(tuv, tuv+12, 8));
+    f.height = 2;
     f.packing = VCL_XV20;
     dst.uv_bytes = 19;
     CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));

@@ -48,7 +48,7 @@ static int sample(const uint8_t *p, uint32_t x, unsigned packing)
 {
     if (packing == VCL_NV12)
         return p[x] * 4;
-    int be = packing == VCL_BE10_420;
+    int be = packing == VCL_BE10_420 || packing == VCL_BE10_422;
     uint32_t lane = x % 3u, shift = be ? 6u - lane * 2u : lane * 2u;
     p += (x / 3u) * 4u + lane;
     return ((p[be] | (p[!be] << 8)) >> shift) & 1023;
@@ -67,7 +67,7 @@ static void put(uint8_t *p, uint32_t x, int code, int64_t delta, uint32_t bits, 
         p[x] = (uint8_t)(code < 0 ? 0 : code > 255 ? 255 : code);
         return;
     }
-    int be = packing == VCL_BE10_420;
+    int be = packing == VCL_BE10_420 || packing == VCL_BE10_422;
     code = code < 0 ? 0 : code > 1023 ? 1023 : code;
     uint32_t lane = x % 3u, shift = be ? 6u - lane * 2u : lane * 2u;
     p += (x / 3u) * 4u + lane;
@@ -97,14 +97,15 @@ int vcl_lut3d_render_frame(const vcl_lut3d_state *grid, const vcl_frame_spec *sp
     out->monitor = out->record = NULL;
     if (!spec || spec->video != 1u || spec->log_type >= VCL_LOG_COUNT ||
         (spec->packing != VCL_XV15 && spec->packing != VCL_XV20 &&
-         spec->packing != VCL_BE10_420 && spec->packing != VCL_NV12) ||
+         spec->packing != VCL_BE10_420 && spec->packing != VCL_NV12 &&
+         spec->packing != VCL_BE10_422) ||
         (spec->matrix != VCL_MATRIX_709 && spec->matrix != VCL_MATRIX_2020) ||
         spec->kind >= VCL_LUT3D_KIND_COUNT || spec->route >= VCL_VA_MODE_COUNT ||
         spec->strength > 100u || !spec->width || spec->width > UINT16_MAX ||
         (spec->width & 1u) || !spec->height || spec->height > UINT16_MAX)
         return 0;
     unsigned packing = spec->packing;
-    uint32_t rows = spec->packing == VCL_XV20 ? 1u : 2u;
+    uint32_t rows = (packing == VCL_XV20 || packing == VCL_BE10_422) ? 1u : 2u;
     uint32_t row = packing == VCL_NV12 ? spec->width : (spec->width + 2u) / 3u * 4u;
     uint32_t ch = spec->height / rows;
     if (spec->height % rows || !valid(src, row, spec->height, ch))
