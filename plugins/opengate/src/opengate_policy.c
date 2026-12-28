@@ -146,6 +146,11 @@ static uint16_t og_le16(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
 }
 
+static uint32_t og_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 static void og_put_le16(uint8_t *p, uint16_t value) {
     p[0] = (uint8_t)value;
     p[1] = (uint8_t)(value >> 8);
@@ -182,7 +187,7 @@ static int og_nraw_ifd(uint8_t *value, uint32_t bytes, uint32_t kind, uint8_t **
         if (bytes - pos < 8u) return 0;
         uint16_t tag = og_le16(value + pos);
         uint16_t type = og_le16(value + pos + 2u);
-        uint32_t count = og_be32(value + pos + 4u);
+        uint32_t count = og_le32(value + pos + 4u);
         uint32_t unit = og_ifd_type_size(type);
         if (!unit || !count || count > OG_NRAW_BUFFER_SIZE ||
             unit > (bytes - pos - 8u) / count)
@@ -213,12 +218,14 @@ int fx_z63_opengate_fix_nraw_header(uint8_t *buffer, uint32_t bytes, uint32_t ki
     if (!buffer || bytes < OG_NRAW_BUFFER_SIZE ||
         (kind != OG_KIND_4K && kind != OG_KIND_6K))
         return 0;
-    if (og_be32(buffer) != OG_NRAW_BUFFER_SIZE ||
+    uint32_t box = og_be32(buffer);
+    if (box < OG_NRAW_BUFFER_SIZE ||
         og_be32(buffer + 4u) != OG_FOURCC_NRAW || og_be32(buffer + 8u) != 12u ||
         og_be32(buffer + 12u) != OG_FOURCC_NRFM)
         return 0;
     uint32_t fh = og_be32(buffer + 0x14u);
     if (og_be32(buffer + 0x18u) != OG_FOURCC_NRFH || fh < 8u ||
+        fh > bytes - 0x14u || fh > box - 0x14u ||
         fh > OG_NRAW_BUFFER_SIZE - 0x14u)
         return 0;
     uint32_t end = 0x14u + fh;

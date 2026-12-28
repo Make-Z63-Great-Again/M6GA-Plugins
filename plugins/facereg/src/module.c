@@ -29,6 +29,13 @@ enum { PICTURE = 168, HEAD = 2560,                          /* side of a cut-out
        VIEW_MS = 200 };
 enum { IDLE, REGISTERING, SAMPLING };
 
+/* Optional camera.events v1 read-only DSID query (not a required binding so older
+ * Ports still run). AF subject detection key 0x0600058d: Off=0, Auto=1, People=2,
+ * Animal=3, Vehicle=4, Birds=5, Airplanes=6. */
+enum { EVENTS_VERSION = 1u, EVENTS_SETTING_GET = 2u, SUBJECT_KEY = 0x0600058du };
+enum { DETECT_OFF = 0u, DETECT_AUTO = 1u, DETECT_PEOPLE = 2u, DETECT_LAST = 6u };
+enum { EMPTY_CONFIRM_MS = 1200u, EMPTY_LEGACY_MS = 3000u, DETECT_POLL_MS = 500u, EVENTS_RETRY_MS = 5000u };
+
 #define COLOR_LOCKED 0x22ff66u
 #define COLOR_OCCLUDED 0xffe066u
 
@@ -39,8 +46,9 @@ static Subject subjects[SUBJECTS_MAX];
 static SubjectsLook look;
 static uint8_t file[HEAD + PICTURE * PICTURE];
 static uint8_t *const picture = file + HEAD;
-static uint64_t eyes_of, wishes, scene;                     /* subjects/prefer required; scene optional */
+static uint64_t eyes_of, wishes, scene, events;             /* subjects/prefer required; scene/events optional */
 static uint32_t scene_tried, scene_able, scene_refused, scene_drawn, scene_live, scene_view_ms;
+static uint32_t empty_ms, detect_known, detect_val, detect_ms, events_retry_ms;
 static FxSceneView scene_view;
 static FxSceneCommand scene_cmd[FACEREG_CORNER_RECTS + 1u];
 static uint32_t priority, who, samples, debug_mode;         /* who: 0 everybody, else person + 1 */
@@ -341,7 +349,7 @@ static void show(void)
 
     o = fxh_put(t, "状态: ");
     if (!eyes_of) (void)fxh_put(o, "人脸侦测不可用, 请重试");
-    else if (work == REGISTERING) (void)fxh_put(o, message ? message : "单人正视镜头后稍转头");
+    else if (work == REGISTERING) (void)fxh_put(o, !live ? "回到拍摄画面继续登记" : message ? message : "单人正视镜头后稍转头");
     else if (work) (void)fxh_put(o, fxh_ms() - work_ms < LEAVE_MS || !live ? "请返回拍摄画面" : "请正视镜头");
     else if (message) (void)fxh_put(o, message);
     else if (!priority) (void)fxh_put(o, people_count(&people) ? "关闭" : "还没有登记");
@@ -377,6 +385,40 @@ static void forget(void)
     for (uint32_t i = 0; i < TRACKS_MAX; ++i) tracks[i] = (Track){0};
     target_lock_reset(&picker);
     scene_hide();
+}
+/* 1 when the AF subject detection setting is known to be Auto or People. */
+static int people_detection(uint32_t now)
+{
+    if (!events) {
+        if (events_retry_ms && (uint32_t)(now - events_retry_ms) < EVENTS_RETRY_MS) return 0;
+        if (fxh_open_service("camera.events", EVENTS_VERSION, &events) != FX_OK || !events) {
+            events = 0;
+            events_retry_ms = now | 1u;
+            return 0;
+        }
+        detect_ms = 0;                          /* read once as soon as it opens */
+    }
+    if (!detect_ms || (uint32_t)(now - detect_ms) >= DETECT_POLL_MS) {
+        uint32_t key = SUBJECT_KEY, value = 0;
+        detect_ms = now | 1u;
+        if (ask(events, EVENTS_SETTING_GET, &key, (uint32_t)sizeof key, &value, (uint32_t)sizeof value) == FX_OK) {
+            detect_val = value;
+            detect_known = 1;
+        }
+    }
+    return detect_known && (detect_val == DETECT_AUTO || detect_val == DETECT_PEOPLE);
+}
+static const char *no_person_hint(uint32_t now)
+{
+    (void)people_detection(now);
+    if (detect_known) {
+        if (detect_val == DETECT_OFF) return "请开启人物侦测";
+        if (detect_val > DETECT_PEOPLE && detect_val <= DETECT_LAST) return "主体侦测请设为人物或自动";
+        return "未看到人脸, 请正对镜头";        /* Auto or People is already on */
+    }
+    /* Without DSID access (older Port), still allow a clearly-off detection to be
+     * reported once the empty view persists, but never for a brief dropout. */
+    return (uint32_t)(now - empty_ms) >= EMPTY_LEGACY_MS ? "请开启人物侦测" : "未看到人脸, 请正对镜头";
 }
 static void release(void) { if (wished) (void)ask(wishes, PREFER_CLEAR, 0, 0u, &wish, (uint32_t)sizeof wish); wished = 0; }
 
@@ -457,17 +499,32 @@ static void registered(void)
 static void register_step(uint32_t now)
 {
     if (now - work_ms > REGISTER_MS) {
-        static char timeout[48];
+        static char timeout[64];
         (void)fxh_put(fxh_put(timeout, "未登记 "), message ? message : "请回到取景");
         finish(timeout);
         return;
     }
-    if (!live || (int32_t)(now - step_ms) < 0) return;
+    if (!live) { empty_ms = 0; return; }
+    if ((int32_t)(now - step_ms) < 0) return;
     const Subject *s = in_front(1);
     if (!s || !s->birth) {
-        message = look.written > 1u ? "请只拍一人" : in_front(0) ? "请让双眼清晰可见" : "请开启人物侦测";
+        if (look.written > 1u) {
+            empty_ms = 0;
+            message = "请只拍一人";
+            return;
+        }
+        if (in_front(0)) {
+            empty_ms = 0;
+            message = "请让双眼清晰可见";
+            return;
+        }
+        /* Brief empty tables are normal right after a shutter release, focus
+         * search, or returning from the menu. Do not report them as detection off. */
+        if (!empty_ms) empty_ms = now ? now : 1u;
+        message = (uint32_t)(now - empty_ms) >= EMPTY_CONFIRM_MS ? no_person_hint(now) : "未看到人脸, 请正对镜头";
         return;
     }
+    empty_ms = 0;
     FacePrint f;
     if (fresh_birth != s->birth || fresh_id != s->id) {
         fresh = (Person){0}; fresh_birth = s->birth; fresh_id = s->id; taken = 0;
@@ -545,6 +602,7 @@ static void begin(uint32_t what, uint32_t now)
 {
     release(); forget();
     work = what; work_ms = now; step_ms = now; taken = 0; message = 0; fresh = (Person){0}; fresh_birth = 0;
+    empty_ms = 0;
     if (what == REGISTERING) live = live_frame = 0;
 }
 static void delete_now(void)
