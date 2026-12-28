@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "id": "TitleDemo",
+  "name": "Title Demo",
+  "styles": {
+    "Z63_AI_NAT_HEADER_TITLE_OFF": {"landscape": [80, 8, 680, 48]}
+  }
+}

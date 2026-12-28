@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "Carbon",
+  "name": "Carbon",
+  "styles": {
+    "CarbonAccent": {
+      "rgba": "#223344FF",
+      "animation": {"from": "#000000FF", "duration": 200, "easing": "linear", "mode": "once"}
+    },
+    "Z63_VN_STOCK_PR_HQ": {"zh": "ProRes 高品质", "en": "ProRes High Quality", "helpZh": "", "helpEn": ""}
+  }
+}

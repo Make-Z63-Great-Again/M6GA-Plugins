@@ -1,5 +1,5 @@
 /* "camera.ui.theme" version 1: replacing parts of the camera's own user interface. A service a Port offers to
- * portable modules; no Port has it yet (docs/PORT_SERVICE.md names the native code it can be made from).
+ * portable modules. QUERY reports the available parts.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
  * The plugin decides what the interface shall look like and hands over finished replacements. The Port owns every
@@ -218,4 +218,20 @@ _Static_assert(sizeof(PortThemeMove) == 20u, "camera.ui.theme move");
 _Static_assert(sizeof(PortThemeBackground) == 40u, "camera.ui.theme background");
 _Static_assert(sizeof(PortThemeData) == 24u, "camera.ui.theme data");
 _Static_assert(sizeof(PortThemeEnd) == 8u, "camera.ui.theme end");
+
+/* Optional v1 extension. Send once after COLOURS, always 144 bytes. Each of 1..8 distinct
+ * ordinary slots must already be set in this transaction. COMMIT starts at from (0xRRGGBBAA)
+ * and reaches the final COLOURS value in duration ms (16..3000). Pulse reverses each leg.
+ * Flags 0 means linear, once. All other bits and reserved must be zero. */
+enum { PORT_THEME_MOTION = 13u, PORT_THEME_PART_MOTION = 32u };
+enum { PORT_THEME_MOTION_SMOOTH = 1u, PORT_THEME_MOTION_PULSE = 2u };
+#define PORT_THEME_MOTION_MAX 8u
+typedef struct { uint32_t slot, from, duration, flags; } PortThemeMotionItem;
+typedef struct {
+    uint64_t transaction;
+    uint32_t count, reserved;
+    PortThemeMotionItem item[PORT_THEME_MOTION_MAX];
+} PortThemeMotion;
+_Static_assert(sizeof(PortThemeMotionItem) == 16u, "camera.ui.theme motion item");
+_Static_assert(sizeof(PortThemeMotion) == 144u, "camera.ui.theme motion");
 #endif

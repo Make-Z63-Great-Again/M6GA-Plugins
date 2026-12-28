@@ -28,7 +28,7 @@
 
 - 插件放置：`FENESTRA/PLUGINS/theme.wlm`
 - 资源文件：
-  - 界面风格：`A:\FENESTRA\THEMES\*.Z6T`（最多识别 16 个，使用 `z6iii-theme-loader` 的 `pc/z6theme.py` 制作）
+  - 界面风格放入 `FENESTRA/THEMES/<id>/THEME.Z6T`。先扫描一级主题目录，再扫描旧 `THEMES/*.Z6T`。同一主题标识只显示第一份，合计最多 32 个。目录名限 1–24 个 ASCII 字母、数字、短横线或下划线。
   - 中文字体：`A:\FENESTRA\FONTS\ZH_CN.HIF`（使用者自备，仓库与安装包均不附带字体文件）
 - 菜单位置：原厂设定菜单（`FXH_PLACE_NATIVE_SETUP`）› **显示风格**（共 5 行）：
   - `风格: <名称>`：按 OK 循环切换风格（转一圈回到 `Nikon 默认`），停止按键约 1.2 秒后生效
@@ -48,11 +48,35 @@
   - 退出 / 停用时，`camera.ui.theme` 由 Port 自动还原原厂界面；若本次会话由本插件发布了 `ZH_CN.HIF`，插件退出时调用 `PORT_FONT_RESTORE`（并尝试非致命 `FREE`）回滚，且不覆盖已保存配置。
 - 日志：`A:\FENESTRA\THEME.LOG`（每 8 次风格切换自动重置避免占满）。
 
+### 制作主题
+
+在 M6GA-Installer 的「主题」页新建或打开 `theme.json`，添加颜色、动画、双语菜单文字或工程内的图片和字体。选择电脑上的空目录导出，得到带目录的分发 ZIP 和独立主题文件。相机只读取编译结果，工程、索引和原始素材留在电脑上。未指定的外观使用原厂资源。
+
+开发者可以在 `plugins/theme/tools` 执行以下命令。`PORT` 替换为配套的 Port 源码目录。
+
+```sh
+python -B resource_index.py --port PORT -o index.json
+python -B resource_index.py --port PORT -q PHOTO_AF
+python -B resource_index.py --port PORT --data RECORDS --base BASE -q icon:100
+python -B resource_index.py --port PORT --data RECORDS --base BASE -q color:39
+python -B resource_index.py --port PORT --map bindings.json --theme carbon.json -o theme.json
+```
+
+`bindings.json` 给已确认的资源编号起名。`carbon.json` 用这些名字描述样式，生成的 `theme.json` 可用 Installer 打开。要移动控件，还需提供与该版本匹配的本地屏幕记录和起始地址，见 `resource_index.py --help` 与 `title.json`。未经确认的元素、图标或调色板槽位不会自动推断。索引只作本地开发使用。
+
+`RECORDS` 为自备的本地资源数据，`BASE` 是首字节对应的地址。工具对完整表做 CRC 校验。`icon:N` 返回蒙版标志，数据包含对应 PNG 头时还显示宽、高、位深、颜色类型。`color:N` 和 `gradient:N` 返回 RGBA 值。工具不导出原厂图像。
+
+### 兼容与限制
+
+- 支持 Z6T v1–v4。包含菜单文案或动画时，Installer 输出 v5，在图标目录与图标数据之间写入 `UXT1`、两个小端 32 位计数、记录区 CRC32、最多 8 个 `ThemeText` 和 8 个 `PortThemeMotionItem`。缺少动态配色能力的 Port 在应用前拒绝该动画主题。
+- 文字通过 `z63.menu` v3 按组、页、原厂行号覆盖中英文标题和帮助，仅影响参与菜单投影的行。全局系统消息与专用绘制界面不适用。文案批次成功后才提交主题，后续失败时尝试恢复前一批文案。两个服务各自提交，不能保证跨服务同时可见。切回默认或停用时注销覆盖。
+- 动画由 Port 服务时钟更新已配置的普通颜色槽位，按原厂重绘节奏呈现。共享同一槽位的控件会一起变色。未改变系统转场、输入处理和拍摄行为。支持原有元素横竖屏矩形调整，不能新增任意控件。
+
 ## 测试记录
 
 - 构建校验：`python -B scripts/build_plugin.py theme`（通过）
 - 编译验证：`python -B scripts/build_plugin.py theme --compile`（通过，portable EL0，`required=0x370000`）
-- 宿主机单测：`python -B -m unittest discover -s plugins/theme/tests -v`（通过，5/5，含 `plugin.json`/`README.md` 校验、SDK ABI 对齐、无 `../` 越界检查及 6 组 C 行为测试：HIF 校验、`zh_font_send` 边界/重试/回收、旧版 12 B 配置保留 Port autoload、启动与切换重排时序、退出回滚与服务缺失降级、切回 `Nikon 默认` 刷新字体状态）
+- 宿主机单测使用 `python -B -m unittest discover -s plugins/theme/tests -v`。配套 Port 源码及 Carbon 导出文件参与的 13 项测试通过，覆盖新旧格式、混合目录扫描、资源索引、菜单批处理、主题提交失败回退、HIF 校验与切换。
 - 待真机验证项（Nikon Z6III C2.01，`M6GA-Fenestra` v0.4.0-alpha.3 `99d60bb3`）：
   - 单独开关 `中文字体` 加载/卸载 `FONTS/ZH_CN.HIF` 并验证补字效果（如 `厂` 等原厂缺失字）
   - 无字体 `.Z6T` 与 `ZH_CN.HIF` 同时启用时样式与中文字体均正常
@@ -63,7 +87,10 @@
 
 ## 更新日志
 
-### 未发布（仅宿主机验证）
+### v0.5.0 (2026-12-28)
+
+- 开发版，未真机验收。支持目录主题、资源索引、具名样式转换、双语原厂菜单文字及普通颜色过渡与往返动画。扩展功能总开关仍默认关闭。
+- 宿主测试可指定 `FENESTRA_SDK_DIR` 和 `THEME_PORT` 为配套 Port 源码目录，`THEME_CARBON_Z6T` 为 Installer 中 Carbon 示例导出的文件，验证从读包到事务失败回滚。
 
 - 原厂仍引用已关闭的中文字体时，逐块比对卡内文件，完整匹配才复用保留的字体。旧版 Port 不支持比对时仍按原流程加载。只有分配预算耗尽才显示“内存不足”。
 - 重新读取目录后按主题标识恢复含字体的风格。找不到文件时保留当前风格，重新应用失败时显示实际错误。退出时先撤销占用字体表的风格，再还原本次发布的中文字体。

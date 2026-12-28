@@ -20,7 +20,7 @@
 #include "theme.h"
 #include "fxdir.h"
 
-#define THEMES_MAX 16u
+#define THEMES_MAX 32u
 #define FILE_NAME_MAX 48u
 #define CFG_MAGIC 0x4654365au            /* 'Z6TF' */
 #define ZH_CFG_MAGIC 0x3146485au         /* 'ZHF1' */
@@ -67,26 +67,51 @@ static void name_of(char *o, const ThemeHeader *h, const char *file_name)
 }
 static void log_code(const char *text, int32_t q) { fxh_log(text); if (q < 0) fxh_log("-"); fxh_log_num("", (uint32_t)(q < 0 ? -q : q)); }
 
+static int folder_name(const char *s)
+{
+    uint32_t i = 0;
+    for (; s[i]; ++i) {
+        const int c = s[i];
+        if (i >= 24u || !((c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z') || c == '-' || c == '_')) return 0;
+    }
+    return i != 0u;
+}
+
+static void scan(const PortThemeInfo *c, uint32_t kind)
+{
+    static char names[16][FXD_NAME_MAX];
+    const int folders = kind == FXD_FOLDERS;
+    fxd_keep = folders ? folder_name : keep;
+    for (uint32_t skip = 0; count < THEMES_MAX && !fxh_stopping(); skip += 16u) {
+        const int32_t n = fxd_list_from("A:\\FENESTRA\\THEMES", kind, skip, names, 0, 16u);
+        for (int32_t i = 0; i < n && count < THEMES_MAX; ++i) {
+            ThemeHeader h;
+            char *o = fxh_put(fxh_put(themes[count].path, "THEMES/"), names[i]);
+            if (folders) (void)fxh_put(o, "/THEME.Z6T");
+            const int32_t q = theme_header(themes[count].path, &h, c);
+            if (q) { fxh_log("skipped "); fxh_log(names[i]); log_code(": ", q); continue; }
+            const uint32_t key = theme_id(&h);
+            uint32_t j = 0;
+            while (j < count && themes[j].key != key) ++j;
+            if (j < count) continue;
+            if (folders && (!h.name[0] || h.name[0] == ' ')) (void)fxh_put(themes[count].name, names[i]);
+            else name_of(themes[count].name, &h, names[i]);
+            themes[count++].key = key;
+        }
+        if (n < 16) break;
+    }
+    fxd_keep = 0;
+}
+
 static void list(void)
 {
-    static char names[THEMES_MAX][FXD_NAME_MAX];
     const PortThemeInfo *c = theme_query(&camera) ? 0 : &camera;
     fxh_log_clear();
-    fxh_log("theme 0.4.0\r\n");
+    fxh_log("theme 0.5.0\r\n");
     if (!c) fxh_log("no camera.ui.theme service\r\n");
-    fxd_keep = keep;
-    const int32_t n = fxd_list("A:\\FENESTRA\\THEMES", FXD_FILES, names, 0, THEMES_MAX);
-    fxd_keep = 0;
     count = 0;
-    for (int32_t i = 0; i < n; ++i) {
-        ThemeHeader h;
-        char *o = fxh_put(themes[count].path, "THEMES/");
-        (void)fxh_put(o, names[i]);
-        const int32_t q = theme_header(themes[count].path, &h, c);
-        if (q) { fxh_log("skipped "); fxh_log(names[i]); log_code(": ", q); continue; }
-        name_of(themes[count].name, &h, names[i]);
-        themes[count++].key = theme_id(&h);
-    }
+    scan(c, FXD_FOLDERS);
+    scan(c, FXD_FILES);
     fxh_log_num("themes found ", count);
 }
 /* the theme shown now, `count` for the camera's own look or one that is not in the list */
@@ -271,7 +296,7 @@ static int32_t apply(uint32_t i)
     static uint32_t changes;
     uint32_t left = 0;
     uint32_t new_has_fonts = 0u, new_overrides_zh = 0u;
-    if (++changes % 8u == 0u) { fxh_log_clear(); fxh_log("theme 0.4.0 (log restarted)\r\n"); }     /* it must not fill up */
+    if (++changes % 8u == 0u) { fxh_log_clear(); fxh_log("theme 0.5.0 (log restarted)\r\n"); }     /* it must not fill up */
     show(i, "应用中...");
     fxh_sleep(1u); fxh_sleep(1u);                             /* so that rows are on their way */
     if (fxh_stopping()) return TH_STOPPED;
@@ -431,6 +456,7 @@ static void body(void)
         }
     }
 
+    theme_text_reset();
     if (zh_published_by_us) {
         /* A theme-owned font table hides the HIF handle until REVERT. */
         if (!applied_has_fonts || !theme_revert()) (void)zh_font_restore();

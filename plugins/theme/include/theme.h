@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "fxhost.h"
 #include "port_ui_theme.h"
+#include "theme_text.h"
 #include "port_assets_font.h"
 #include "zh_font_policy.h"
 
@@ -47,6 +48,9 @@ typedef struct { uint32_t off, bytes, crc; } ThemePart;   /* off: from the start
 typedef struct {                                          /* a file that theme_check() accepted */
     ThemeHeader h;
     ThemeSection colours, fonts, layout, picture;
+    uint32_t text_count;
+    ThemeText text[THEME_TEXT_MAX];
+    PortThemeMotion motion;
     ThemeFont font[THEME_FONTS_MAX];
     ThemePart png, pixels;                                /* the menu picture; png.bytes 0: none */
     uint32_t tab_colour, icon_bytes;                      /* icon_bytes: all icons, each rounded up to 16 */
