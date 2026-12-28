@@ -97,8 +97,7 @@ static void build_plan(RawPcRuntime *runtime)
     plan->display_valid = display != RAW_PC_DISPLAY_NONE ? 1u : 0u;
     plan->display_quality = display;
     plan->status_hsfc = plan->hsfc_result;
-    plan->status_frame_mode = raw_pc_combo(
-        plan->hsfc_result, plan->selected_mode);
+    plan->status_frame_mode = plan->selected_mode;
 }
 
 static void reset_observation(RawPcRuntime *runtime)
