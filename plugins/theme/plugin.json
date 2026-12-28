@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "theme",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -63,7 +63,7 @@
   "menus": {
     "extensions_switch": {
       "place": "cat_system",
-      "path_zh": "设定 › 扩展功能 › 系统设置 › 显示风格与中文字体",
+      "path_zh": "设定 › 扩展功能 › 系统设置 › 显示风格",
       "path_en": "Setup > Extensions > System > Display theme & font",
       "control": "toggle"
     },
