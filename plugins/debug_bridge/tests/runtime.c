@@ -67,15 +67,20 @@ static void mock_exec_io(const FxZ63DebugControlCall *c, FxServiceReply *rep) {
         rep->bytes = 16u;
     } else if (c->command == FX_Z63_DBG_IO_FS_DIR) {
         int dir = mf_find(rel);
-        if (dir < 0 || !g_files[dir].is_dir) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
+        if (rel[0] && (dir < 0 || !g_files[dir].is_dir)) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
         uint32_t total = 0u, count = 0u, prefix = slen(rel);
         for (int i = 0; i < 16; ++i) {
-            if (!g_files[i].used || g_files[i].is_dir) continue;
-            if (prefix && !(ci_eq(g_files[i].name, rel, prefix) && g_files[i].name[prefix] == '/')) continue;
+            if (!g_files[i].used) continue;
+            const char *child = prefix ? (ci_eq(g_files[i].name, rel, prefix) && g_files[i].name[prefix] == '/' ? g_files[i].name + prefix + 1u : 0) : g_files[i].name;
+            if (!child || !*child) continue;
+            int direct = 1;
+            for (const char *q = child; *q; ++q) if (*q == '/') direct = 0;
+            if (!direct) continue;
             if (total >= c->arg0 && count < DBG_RAW_DIR_PAGE) {
                 FxZ63DebugFsListEntry e; memset(&e, 0, sizeof(e));
-                tcopy(e.name, sizeof(e.name), prefix ? g_files[i].name + prefix + 1u : g_files[i].name);
-                e.size = g_files[i].size;
+                tcopy(e.name, sizeof(e.name), child);
+                e.size = g_files[i].is_dir ? 0u : g_files[i].size;
+                e.flags = g_files[i].is_dir ? 1u : 0u;
                 memcpy(rep->data + 8u + count * 64u, &e, sizeof(e));
                 ++count;
             }
@@ -115,6 +120,11 @@ static void mock_exec_io(const FxZ63DebugControlCall *c, FxServiceReply *rep) {
         if (c->bytes) memcpy(f->data + g_fd_pos[h], c->payload, c->bytes);
         g_fd_pos[h] += (int)c->bytes;
         if ((uint32_t)g_fd_pos[h] > f->size) f->size = (uint32_t)g_fd_pos[h];
+    } else if (c->command == FX_Z63_DBG_IO_FS_DIGEST_FD) {
+        uint32_t h = c->arg0; assert(h >= 1u && h <= FX_Z63_DEBUG_FS_HANDLES && g_fd_file[h] >= 0);
+        MockFile *f = &g_files[g_fd_file[h]];
+        put64(rep->data, f->size); put32(rep->data + 8u, 0u);
+        memset(rep->data + 16u, 0x5a, 32u); rep->bytes = 48u;
     } else if (c->command == FX_Z63_DBG_IO_FS_CLOSE) {
         uint32_t h = c->arg0; assert(h >= 1u && h <= FX_Z63_DEBUG_FS_HANDLES && g_fd_file[h] >= 0);
         g_fd_file[h] = -1; g_fd_pos[h] = 0;
@@ -520,6 +530,55 @@ static void test_screenshot_and_ui_state(void) {
 
     assert(g_fs_calls == 0u);
 }
+static void test_fs_list_subdir_and_dir_stat(void) {
+    reset_module_state(); mf_reset();
+    (void)mf_alloc("PLUGINS", 1);
+    (void)mf_alloc("PLUGINS/CFG", 1);
+    (void)mf_alloc("PLUGINS/A", 1);
+    (void)mf_alloc("PLUGINS/A/B.WLM", 0);
+    (void)mf_alloc("PLUGINS/A.WLM", 0);
+    uint8_t frame[DBG_HEADER + FX_Z63_DEBUG_FS_PATH_MAX];
+
+    /* Root stat of missing path returns exists=0; directory stat returns exists=1, flags=1. */
+    make_fdbg(frame, FX_Z63_DEBUG_FS_STAT, 1u, 0u, 7u, "PLUGINS", 7u);
+    drive_job(frame, DBG_HEADER + 7u, 1u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    uint8_t *st = g_last_commit + DBG_HEADER;
+    assert(get64(st) == 0u && get32(st + 8u) == 1u && get32(st + 12u) == 1u);
+
+    make_fdbg(frame, FX_Z63_DEBUG_FS_STAT, 2u, 0u, 11u, "PLUGINS/CFG", 11u);
+    drive_job(frame, DBG_HEADER + 11u, 2u);
+    st = g_last_commit + DBG_HEADER;
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK && get32(st + 8u) == 1u && get32(st + 12u) == 1u);
+
+    make_fdbg(frame, FX_Z63_DEBUG_FS_STAT, 3u, 0u, 12u, "PLUGINS/NOPE", 12u);
+    drive_job(frame, DBG_HEADER + 12u, 3u);
+    st = g_last_commit + DBG_HEADER;
+    assert(get32(st + 8u) == 0u);
+
+    /* Subdirectory FS_LIST with 15-char path (previously rejected at >12) and nested child list. */
+    const char *sub = "PLUGINS/A";
+    make_fdbg(frame, FX_Z63_DEBUG_FS_LIST, 4u, 0u, (uint32_t)slen(sub), sub, (uint32_t)slen(sub));
+    drive_job(frame, DBG_HEADER + slen(sub), 4u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(get32(g_last_commit + DBG_HEADER) == 1u && get32(g_last_commit + DBG_HEADER + 4u) == 1u);
+
+    /* Parent list returns direct children with relative paths and directory flags. */
+    make_fdbg(frame, FX_Z63_DEBUG_FS_LIST, 7u, 0u, (uint32_t)slen("PLUGINS"), "PLUGINS", (uint32_t)slen("PLUGINS"));
+    drive_job(frame, DBG_HEADER + (uint32_t)slen("PLUGINS"), 7u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(get32(g_last_commit + DBG_HEADER) == 3u && get32(g_last_commit + DBG_HEADER + 4u) == 3u);
+    uint32_t dir_count = 0u;
+    for (uint32_t i = 0u; i < 3u; ++i)
+        dir_count += get32(g_last_commit + DBG_HEADER + 8u + i * 64u + 56u) & 1u;
+    assert(dir_count == 2u);
+
+    /* Traversal subdirectory is denied without overflowing buffers. */
+    make_fdbg(frame, FX_Z63_DEBUG_FS_LIST, 5u, 0u, 10u, "../PLUGINS", 10u);
+    drive_job(frame, DBG_HEADER + 10u, 5u);
+    assert(get32(g_last_commit + 12u) != FX_Z63_DEBUG_OK);
+    assert_no_open_fds();
+}
 int main(void) {
     test_rejects_incompatible_service();
     test_logs_qii_header();
@@ -529,5 +588,6 @@ int main(void) {
     test_audit_appends_and_trims_without_truncating();
     test_facts_default_active_and_write_enabled();
     test_screenshot_and_ui_state();
+    test_fs_list_subdir_and_dir_stat();
     return 0;
 }

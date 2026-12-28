@@ -115,7 +115,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 - **测试包形态**：FPB1 单文件 `BOOT.BIN` + 31 插件 `FXBPKG02` 分级按需 `BOOTPKG.BIN`（内嵌简体中文字体，**不含暂停占位 `burst_c40`**；所有插件 `switch.default` 均为 `false`）。
 - **严禁内容**：默认不合入、不打包任何彩蛋提交。
 - **本轮重点关注与待修/复测清单**：
-  1. **`debug_bridge` v0.3.2**：配合 `M6GA-Fenestra` 的 USB 截图采集与远程菜单按键原生掩码修复，重点验证 op 38 后屏截图代理、40 字节 `UI_STATE`、远程按键与原子 `AUDIT.LOG`。
+   1. **`debug_bridge` v0.3.3**：配合 `M6GA-Fenestra` 的 USB 截图采集与远程菜单按键原生入队修复，重点验证 op 38 后屏截图代理、40 字节 `UI_STATE`、远程按键、GATE 持久化与 `FS_LIST` 子目录。
   2. **`ai_model_switch` v0.1.1**：验证 V10 五模型（含 `BIRDFIND.BIN` 鸟类识别）在原厂 AF 列表中的切换与回滚稳定性。
   3. **`video_color_lut` v0.1.3**：复测 View Assist 缓存刷新、离线双平面 10-bit 四面体 LUT、NV12 预览帧与 BE10 4:2:2 色度渲染，以及选项是否闪回。
   4. **`theme` v0.5.0**：验证目录式主题加载、双语菜单文案协同与颜色动效。
@@ -137,7 +137,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `burst_c40` | `burstc40` | `0.2.0` | `photo` | 暂停占位（未入包） | 暂未打入第三轮组合包，`extensions_switch` 临时豁免 |
 | `cfgmenu` | `cfgmenu` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：扩展配置菜单开关记忆 |
 | `compose` | `compose` | `0.1.0` | `assist` | `dev` 第三轮内测 | 常规回归：多画幅构图框线与竖拍切换 |
-| `debug_bridge` | `dbgbrdg` | `0.3.2` | `tools` | `dev` 第三轮内测 | 重点测试：op 38 截图代理、40B `UI_STATE`、远程按键 |
+| `debug_bridge` | `dbgbrdg` | `0.3.3` | `tools` | `dev` 第三轮内测 | 修复 FS_LIST 子目录溢出/长度限制、目录 FS_STAT 误报不存在；配合 0.5.1 底座测 op 38 截图、原厂入队 ui_key、GATE 持久化（真机待新包验收） |
 | `desqueeze` | `desq` | `0.1.0` | `display` | `dev` 第三轮内测 | 常规回归：后屏变形镜头反挤压监看 |
 | `facereg` | `facereg` | `0.4.0` | `focus` | `dev` 第三轮内测 | 重点复测：人脸登记与优先对焦稳定性 |
 | `fn3` | `fn3` | `0.1.0` | `assist` | `dev` 第三轮内测 | 常规回归：Fn1+Fn2 组合按键原厂菜单入口 |
@@ -185,3 +185,4 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
 | 2026-12-28 | `main` / `dev` | 收敛远端为双常驻分支（清理 78 条历史分支，归档 `archive/dev-dehaze-20261221`）；合入双通道 `m6ga.release/v2` Schema、`release-plugin.yml` / `release-bundle.yml`；建立本文档并登记第三轮内测 32 插件基线。 |
+| 2026-12-28 | `dev` | `debug_bridge` v0.3.3：修复 `FS_LIST` 子目录缓冲 16B 越界与长度限制、超长拼接路径截断、子目录 `FS_STAT` 误报 `exists=0`；明确 Thin Port `status.modules.active` 口径。配套 Port `0.5.1` 修复原厂按键入队（`0x403f903c` + `GuiWcEv2` bit1）、`GATE_SET` catalog 持久化与并发重试、op 38 全菜单页截图；Host 同步修复 `ui_tap` 打包/长度与超时恢复。仅宿主机测试通过，待新包真机验收。 |
