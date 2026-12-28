@@ -50,10 +50,10 @@
     "id": "videocol.log",
     "place": "native_video_tone",
     "order": 40,
-    "title_zh": "Log 格式",
-    "title_en": "Log format",
-    "help_zh": "选视频 Log 曲线并开启预览还原效果。",
-    "help_en": "Video Log curve & LUT view."
+    "title_zh": "视频色彩 LUT",
+    "title_en": "Video Color LUT",
+    "help_zh": "开关视频 Log 曲线与 3D LUT 预览功能。",
+    "help_en": "Toggle Log curve & LUT assist."
   },
   "always_keep": true,
   "native_stack_bytes": 32768,
