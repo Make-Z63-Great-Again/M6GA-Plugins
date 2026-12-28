@@ -16,11 +16,13 @@ static void run(unsigned scenario) {
         .event = FX_EVENT_TICK, .exchange = &ex};
     unsigned gate = 0, checked = 0, queried = 0, card = 0, motion = 0, opens = 0;
     unsigned samples = 0, fd = 0, closes = 0, removed = 0, renamed = 0, released = 0;
+    unsigned finished = 0, stop_calls = 0, drained = 0, closed_menu = 0, closed_gate = 0;
     unsigned published = 0, detached = 0, seq = 0, close_busy = 0;
     const char *tmp = "A:\\DCIM\\100NV\\DSC_0001.tmp";
     char output[1024] = {0};
     for (unsigned i = 0; i < 650; ++i) {
         if (i == 35) gate = 1;
+        if (api.event == FX_EVENT_STOP && (finished < 2 || (scenario == EXPORT && drained < 2))) assert(++stop_calls <= 16);
         api.time_ms += 100;
         assert(fenestra_module_entry(&api.base) == FX_OK);
         const FxServiceRequest *q = &ex.request;
@@ -28,7 +30,17 @@ static void run(unsigned scenario) {
         assert(q->sequence == ++seq && q->generation == api.generation);
         FxServiceReply r = {.sequence = seq, .result = FX_OK};
         unsigned op = (unsigned)q->arg[2];
-        if (q->arg[0] == FX_BIND_OPEN) {
+        if (q->operation == FX_S_LIFECYCLE) {
+            assert(api.event == FX_EVENT_STOP && !motion && !fd && !card);
+            assert(q->arg[0] == FX_LIFE_FINISH && !q->bytes && finished < 2);
+            assert(closed_menu && closed_gate);
+            if (!finished++) r.result = FX_BUSY;
+            else if (scenario == EXPORT) r.result = FX_STATE;
+        } else if (q->operation == FX_S_EVENT) {
+            assert(scenario == EXPORT && finished == 2 && drained < 2);
+            if (!drained++) r.value[0] = FX_EVENT_STOP;
+            else r.result = FX_EMPTY;
+        } else if (q->arg[0] == FX_BIND_OPEN) {
             const char *name = (const char *)q->data;
             if (!strcmp(name, FX_Z63_GATE_BINDING)) r.value[0] = GATE;
             else if (!strcmp(name, FX_Z63_MENU_BINDING)) r.value[0] = MENU;
@@ -54,7 +66,9 @@ static void run(unsigned scenario) {
                 assert(!motion && card);
                 checked = card = 0;
                 if (scenario == EXPORT && detached == 1) gate = 1;
-            }
+            } else if (q->arg[1] == MENU) ++closed_menu;
+            else if (q->arg[1] == GATE) ++closed_gate;
+            else assert(0);
         } else if (q->arg[1] == GATE) {
             if (op == FX_Z63_GATE_LOOKUP) {
                 assert(!strcmp((const char *)q->data, "gyro_gcsv"));
@@ -156,7 +170,8 @@ static void run(unsigned scenario) {
         ex.reply = r;
     }
     assert(!motion && !card && !fd && queried >= 2 && gate && api.event == FX_EVENT_STOP);
-    assert(detached == 1u + (scenario == EXPORT));
+    assert(finished == 2u && detached == 1u + (scenario == EXPORT));
+    assert(closed_menu == 1 && closed_gate == 1 && drained == 2u * (scenario == EXPORT));
     assert(opens == (scenario != STOP_ATTACH) && closes == opens && released == opens);
     assert(removed + renamed == opens && renamed == (scenario == EXPORT) && published == renamed);
 }

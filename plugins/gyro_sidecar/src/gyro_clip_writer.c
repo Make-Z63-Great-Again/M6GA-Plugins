@@ -118,6 +118,7 @@ static void prepare_clip_file(GyroClipWriter *w)
     hmeta.fps_den = w->fps_den;
     hmeta.sample_rate_hz = w->sample_rate_hz;
     hmeta.scale_flags = w->scale_flags;
+    hmeta.dropped = w->clip_dropped;
     hmeta.has_meta = w->has_meta;
     gyro_sidecar_stop_plan plan = gyro_sidecar_plan_stop_ex(
         w->path, w->clip_samples, w->start_ticks, w->clip_tick_hz, &hmeta);

@@ -202,7 +202,8 @@ static void reset_mock(void) {
 static void test_policy_paths_and_gcsv_format(void) {
     assert(gyro_sidecar_movie_file("A:\\DCIM\\153_JXCZ\\DSC_3110.~OV"));
     assert(gyro_sidecar_movie_file("A:\\DCIM\\153_JXCZ\\DSC_3112.MoV"));
-    assert(!gyro_sidecar_movie_file("A:\\DCIM\\DSC_3110.mp4"));
+    assert(gyro_sidecar_movie_file("A:\\DCIM\\DSC_3110.mP4"));
+    assert(!gyro_sidecar_movie_file("A:\\DCIM\\DSC_3110.mp3"));
     assert(!gyro_sidecar_movie_file("A:\\abcd.mov"));
     char unterminated[GYRO_SIDECAR_MOVIE_PATH_MAX] = {0};
     memset(unterminated, 'a', sizeof unterminated);
@@ -331,6 +332,7 @@ static void test_clip_writer_full_export(void) {
     FxZ63GyroClip clip;
     memset(&clip, 0, sizeof(clip));
     clip.id = 7u;
+    clip.dropped = 3u;
     clip.start_ticks = 500u;
     clip.tick_hz = 24000000u;
     clip.samples = 2u;
@@ -350,6 +352,7 @@ static void test_clip_writer_full_export(void) {
     memset(&meta, 0, sizeof(meta));
     meta.version = FX_Z63_GYRO_META_VERSION;
     meta.id = 7u;
+    meta.dropped = clip.dropped;
     meta.start_ticks = clip.start_ticks;
     meta.tick_hz = 24000000u;
     meta.tscale_fs = UINT64_C(41666667);
@@ -366,6 +369,7 @@ static void test_clip_writer_full_export(void) {
     memcpy(rep.data, &meta, sizeof(meta));
     gyro_writer_reply(&w, &api, &rep);
 
+    assert(strstr(w.header, "# dropped_samples,3\n") != NULL);
     /* No pre-delete of a preexisting temporary file. */
     memset(&rep, 0, sizeof(rep));
     /* 3. OPEN */
@@ -617,10 +621,13 @@ class GyroSidecarHostTests(unittest.TestCase):
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import build_plugin as bp
 
-        manifest = bp.validate_manifest(PLUGIN_DIR)
+        manifest = bp.validate_manifest(PLUGIN_DIR, allow_prerelease=True)
+        if not manifest["compat"]["verified_hardware"]:
+            with self.assertRaises(SystemExit):
+                bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "gyro_sidecar")
-        self.assertEqual(manifest["version"], "0.2.1")
+        self.assertEqual(manifest["version"], "0.2.2")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertEqual(manifest["includes"], ["include"])
         self.assertEqual(

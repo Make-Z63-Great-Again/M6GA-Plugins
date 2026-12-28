@@ -108,7 +108,9 @@ int gyro_sidecar_movie_file(const char *path)
                      (ext[2] == 'P' && ext[3] == '4'));
     int nev = ext[0] == '.' && (ext[1] | 0x20) == 'n' &&
               (ext[2] | 0x20) == 'e' && (ext[3] | 0x20) == 'v';
-    return mov || nev || temporary;
+    int mp4 = ext[0] == '.' && (ext[1] | 0x20) == 'm' &&
+              (ext[2] | 0x20) == 'p' && ext[3] == '4';
+    return mov || nev || mp4 || temporary;
 }
 
 int gyro_sidecar_derive_path(const char *video_path, char *out, size_t out_cap)
@@ -320,6 +322,12 @@ int gyro_sidecar_format_header_ex(char *out, size_t cap,
             out[0] = '\0';
             return -1;
         }
+    }
+    if (meta->dropped && (!append_str(out, cap, &pos, "# dropped_samples,") ||
+                          !append_u32(out, cap, &pos, meta->dropped) ||
+                          !append_char(out, cap, &pos, '\n'))) {
+        out[0] = '\0';
+        return -1;
     }
     if (!append_str(out, cap, &pos, "t,gx,gy,gz\n")) {
         out[0] = '\0';

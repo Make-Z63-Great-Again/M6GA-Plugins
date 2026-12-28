@@ -36,6 +36,7 @@ typedef struct {
     uint32_t fps_den;        /* > 0 when fps_num > 0 */
     uint32_t sample_rate_hz; /* 0 if unknown */
     uint32_t scale_flags;    /* GYRO_SCALE_* */
+    uint32_t dropped;        /* sample gaps reported by the capture service */
     uint32_t has_meta;       /* 1 to emit fps/sample_rate_hz/scale_flags comments */
 } gyro_sidecar_header_meta;
 #define GYRO_SIDECAR_MOVIE_PATH_MAX 260u

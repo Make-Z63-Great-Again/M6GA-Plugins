@@ -72,6 +72,8 @@ enum {
     GY_OP_STOP_CLOSE_CARD,
     GY_OP_STOP_CLOSE_MENU,
     GY_OP_STOP_CLOSE_GATE,
+    GY_OP_STOP_FINISH,
+    GY_OP_STOP_DRAIN,
     GY_OP_STOPPED
 };
 
@@ -84,7 +86,8 @@ enum {
     GY_STOP_CLOSE_CARD,
     GY_STOP_CLOSE_MENU,
     GY_STOP_CLOSE_GATE,
-    GY_STOP_DONE
+    GY_STOP_DONE,
+    GY_STOP_DRAIN
 };
 
 typedef struct {
@@ -276,7 +279,7 @@ static void handle_open_reply(const FxServiceReply *reply, uint64_t *binding,
 
 static int is_stop_operation(uint32_t op)
 {
-    return op >= GY_OP_STOP_WRITER && op <= GY_OP_STOP_CLOSE_GATE;
+    return op >= GY_OP_STOP_WRITER && op <= GY_OP_STOP_DRAIN;
 }
 
 static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
@@ -525,14 +528,28 @@ static void finish_reply(const FxServiceModule *api, FxServiceReply *reply)
         gyro.op = GY_OP_IDLE;
         return;
     case GY_OP_STOP_CLOSE_MENU:
+        if (reply->result == FX_BUSY) { gyro.op = GY_OP_IDLE; return; }
         gyro.menu_binding = 0u;
         gyro.stop_step = GY_STOP_CLOSE_GATE;
         gyro.op = GY_OP_IDLE;
         return;
     case GY_OP_STOP_CLOSE_GATE:
+        if (reply->result == FX_BUSY) { gyro.op = GY_OP_IDLE; return; }
         gyro.gate_binding = 0u;
         gyro.stop_step = GY_STOP_DONE;
         gyro.op = GY_OP_IDLE;
+        return;
+    case GY_OP_STOP_FINISH:
+        /* The current Core accepts FINISH for apps only. Extension workers
+         * also acknowledge a fully drained notification queue. */
+        if (reply->result == FX_STATE)
+            gyro.stop_step = GY_STOP_DRAIN;
+        gyro.stopped = reply->result == FX_OK;
+        gyro.op = gyro.stopped ? GY_OP_STOPPED : GY_OP_IDLE;
+        return;
+    case GY_OP_STOP_DRAIN:
+        gyro.stopped = reply->result == FX_EMPTY;
+        gyro.op = gyro.stopped ? GY_OP_STOPPED : GY_OP_IDLE;
         return;
     default:
         gyro.op = GY_OP_IDLE;
@@ -669,8 +686,12 @@ static void submit_stop(const FxServiceModule *api)
             gyro.menu_handle = 0u;
             gyro.gate_on = 0u;
             gyro.enabled = 0u;
-            gyro.stopped = 1u;
-            gyro.op = GY_OP_STOPPED;
+            if (fx_sdk_lifecycle(&gyro.client, api, FX_LIFE_FINISH, 0u) == FX_OK)
+                gyro.op = GY_OP_STOP_FINISH;
+            return;
+        case GY_STOP_DRAIN:
+            if (fx_sdk_submit(&gyro.client, api, FX_S_EVENT, 0, 0, 0u) == FX_OK)
+                gyro.op = GY_OP_STOP_DRAIN;
             return;
         default:
             gyro.stopped = 1u;
@@ -864,6 +885,10 @@ int fenestra_module_entry(const FxModuleServices *sdk)
             /* The Port wipes the reply to the last request when it stops a
              * plugin. Waiting for it would use up the time left. */
             m2.client.pending = 0u;
+            if (m2.owner == api->owner && m2.generation == api->generation) {
+                gyro.menu_binding = m2.menu_binding;
+                gyro.gate_binding = m2.gate_binding;
+            }
             if (gyro.client.pending &&
                 api->exchange->reply.sequence != gyro.client.pending) {
                 gyro.client.pending = 0u;

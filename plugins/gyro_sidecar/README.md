@@ -9,7 +9,7 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（EL0 Portable 模块）
-- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 最低底座：M6GA-Fenestra Port `v0.5.2-beta.5`（Core ABI 3）。
 - 底座与服务要求：
   - 配套 Port 已登记 `camera.motion.gyro` v1。导出仍依赖采集端提供完整片段，实际视频同步效果待真机验证。
   - 若扩展 Port 提供 `CLIP_META`（op 14）或 `CLIP_GET` 附加返回值 `value[1..3]`，插件会动态写入 `gscale_ppb`、`tscale_fs` 并在表头添加 `# fps` / `# sample_rate_hz` / `# scale_flags` 注释行（未校准则标注 `uncalibrated`）；面对不含 op 14 的旧 Port 时自动优雅回退到固定 `gscale,0.001` 原行为。
@@ -23,27 +23,31 @@
 ## 功能与使用
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/gyroside.wlm`。独立构建仍生成 `gyro_sidecar.wlm`。
-- 菜单位置：设定 › 扩展功能 › 视频 › 动作数据导出。默认关闭，使用 `gyro_gcsv` 开关。
+- 菜单位置在「设定 › 扩展功能 › 视频功能 › 动作数据导出」。默认关闭，使用 `gyro_gcsv` 开关。原厂没有同名侧车文件导出控件，仅提供一个启停开关。保留原厂减震和电子减震的原有操作，不向视频拍摄菜单或 i 菜单添加档位。
 - 导出流程：
   - Port 按录制段分别缓存文件名、起点时间与样本（最多 8 段）。录像结束后插件逐段拉取，先写同目录 `.tmp`，写入头与三轴数据并关闭，再改名为同名 `.gcsv`。
-  - 支持 `.mov`（大小写不敏感）及录制临时后缀 `.~OV` / `.~EV` / `.~P4`。
-  - 写入过程中关机或关闭开关：已写入的行保留为较短 `.gcsv`；若无有效行则删除临时文件。
+  - 支持 `.MOV`、`.NEV`、`.MP4`（大小写不敏感）及录制临时后缀 `.~OV` / `.~EV` / `.~P4`。
+  - 关机或关闭开关时放弃未写完的片段。仅在全部有效样本写完且文件关闭成功后提交 `.gcsv`。
   - 失败时关闭文件并删除 `.tmp`；遇 `FX_BUSY` 会退避重试，避免丢弃样本。
 - 已知问题与限制（**重要**）：
   - **已知 `.gcsv` 表头/数值 scale 误差（见 `docs/z63-known-issues-20261224.md`）**：真机上可以写出完整文件，但陀螺仪数值的比例（scale）随录像帧率变化。本版已接入 `CLIP_META`（op 14）与 `CLIP_GET` `value[1..3]` 动态写入 `gscale` / `tscale` 并诚实标注 `uncalibrated`，但旧 Port 仍回退 `gscale,0.001`；全帧率真机标定尚未完成前，**不能直接用于 Gyroflow 稳定化验收**。
-  - Port 样本环形缓冲区上限有限（嵌入式 65,535 条），装满后的样本会被丢弃，但保留的时间戳相对起点仍保持一致。
-  - 采样率、比例与轴向尚未完成全帧率真机标定，且不包含加速度计数据。
+  - Port 样本环形缓冲区上限有限（嵌入式 65,535 条），装满后的样本会被丢弃，文件可能只覆盖录像前半段。若片段上报了丢样，表头会写明 `# dropped_samples` 计数，保留的时间戳仍相对首个有效样本。
+  - 采样率按首尾样本间隔计算，与录像帧率分开记录。未配置视频帧率时保留 `# fps,unknown`，不使用采样率代替。使用参考帧率校准时，当前帧率缺失或换算失败都会标记 `uncalibrated`。轴序、比例和视频同步仍待真机标定，不包含加速度计数据。
   - 单条录像产生多个文件（如副卡、代理或分段）时，以首个打开的视频文件命名。
 
 ## 测试记录
 
-- 宿主机单元测试：`python -B -m unittest discover -s plugins/gyro_sidecar/tests -v`（覆盖视频路径过滤与 `.gcsv`/`.tmp` 推导、Gyroflow 1.3 表头默认 `0.001` 与动态 `gscale_ppb`/`tscale_fs`/`fps`/`sample_rate_hz`/`scale_flags` 注释及 `uncalibrated`/`calibrated` 标注、三轴行格式含 `-32768`、环形缓冲满环丢弃与时间原点计算、启用/停用/停止计划、分支字解码与路由校验、`open`/`status` 回复解析、`GyroClipWriter` 完整导出含 `CLIP_META` op 14 / 旧 Port 无 op 14 优雅回退 / `CLIP_GET value[1..3]` 回退 / 空 clip 释放 / `FX_BUSY` 重试 / 中途停止保留 / 写失败清理、以及 manifest/README 与 ABI 自包含校验）。
-- 构建校验：`python -B scripts/build_plugin.py gyro_sidecar --compile`（基于 `M6GA-Fenestra` v0.4.0-alpha.3 `99d60bb3` 编译通过，字节数见最终提交说明）。
+- 宿主机单元测试：`python -B -m unittest discover -s plugins/gyro_sidecar/tests -v`（覆盖视频路径过滤与 `.gcsv`/`.tmp` 推导、Gyroflow 1.3 表头默认 `0.001` 与动态 `gscale_ppb`/`tscale_fs`/`fps`/`sample_rate_hz`/`scale_flags` 注释及 `uncalibrated`/`calibrated` 标注、三轴行格式含 `-32768`、环形缓冲满环丢弃与时间原点计算、启用/停用/停止计划、分支字解码与路由校验、`open`/`status` 回复解析、`GyroClipWriter` 完整导出含 `CLIP_META` op 14 / 旧 Port 无 op 14 优雅回退 / `CLIP_GET value[1..3]` 回退 / 空 clip 释放 / `FX_BUSY` 重试 / 中途停止清理 / 写失败清理、以及 manifest/README 与 ABI 自包含校验）。
+- 测试通道构建通过 `python -B scripts/build_plugin.py gyro_sidecar --channel beta --compile`。
+- AArch64 QEMU 专项对照执行旧版和新版 EL0 WLM 以及配套 Port 陀螺仪服务。模拟菜单、卡、时钟、传感器输入和帧率配置，核对 MOV、NEV 和 MP4 三段各 100 条模拟样本、时间戳、三轴、丢样计数、比例标记及停机确认。
 - 真机测试：依赖提供 `camera.motion.gyro` 的扩展 Port；历史测试分支已在相机端写出完整 `.gcsv` 文件，但存在上述随帧率变化的 scale 误差问题，**尚未具备可用稳定化验收条件**。
 
 ## 更新日志
 
-### 未发布
+### v0.2.2 (2026-12-29)
+
+- [fixed] 配套 Port 和插件同时识别 MP4 正式文件名。文件头记录片段丢样数，缺少录制帧率时不将参考帧率推算标为已校准。
+- [fixed] 停机时释放采集与文件服务，关闭菜单和开关绑定后发送 FX_LIFE_FINISH，忙时重试。配套 Core 对扩展返回 FX_STATE 时，改由停机队列读空确认完成。
 
 - [fixed] 开关查询成功且文件服务确认可用后才绑定采集。配套 Port 检查 APP_READY、总开关和两条已有路由，撤销授权时关停。支持与 Port 一致的 `.NEV` 片段名。
 - [fixed] 校验首样本起点及跨批次时间戳。取消或丢失写入确认时放弃未完成片段，不再预删同名临时文件。只在有效行全部写入并关闭成功后提交 `.gcsv`。这取代了旧版中途停止时保留短文件的规则。
