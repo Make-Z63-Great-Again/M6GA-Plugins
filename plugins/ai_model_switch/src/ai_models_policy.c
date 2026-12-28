@@ -30,14 +30,33 @@ int ai_subject_slot(uint32_t subject)
     }
 }
 
+int ai_uses_birdfind(void)
+{
+    return AI_VARIANT_FILE_COUNT == FX_Z63_AI_SLOT_COUNT;
+}
+
+/* Native choice zero restores stock. Remaining choices follow the verified table. */
+const AiVariantFile *ai_model_choice(uint32_t index)
+{
+    return index && index <= AI_VARIANT_FILE_COUNT ? &k_ai_variant_files[index - 1u] : 0;
+}
+
 int ai_models_layout_present(void)
 {
-    if (!AI_MODELS_LAYOUT_PRESENT || AI_VARIANT_FILE_COUNT != 8u) return 0;
+    if (!AI_MODELS_LAYOUT_PRESENT || (!ai_uses_birdfind() && AI_VARIANT_FILE_COUNT != 8u)) return 0;
     for (uint32_t i = 0; i < FX_Z63_AI_SLOT_COUNT; ++i) {
         const FxZ63AiSpec *s = &k_ai_specs[i];
         if (s->slot != i || !s->stock_va || !s->model_id || !s->hoff || !s->plen ||
-            !s->stock_crc || !s->opt_crc || s->reserved) return 0;
-        if (i == FX_Z63_AI_SLOT_BIRD && (!s->alt_crc || !s->v3_cal_crc || !s->v4_crc)) return 0;
+            !s->stock_crc || s->reserved) return 0;
+        if (ai_uses_birdfind()) {
+            const AiVariantFile *file = &k_ai_variant_files[i];
+            const int bird = i == FX_Z63_AI_SLOT_BIRD;
+            if (file->slot != i || !file->payload_crc ||
+                file->variant != (bird ? FX_Z63_AI_VARIANT_BIRD_V3 : FX_Z63_AI_VARIANT_OPT) ||
+                file->payload_crc != (bird ? s->alt_crc : s->opt_crc) ||
+                (bird && (s->opt_crc || s->v3_cal_crc || s->v4_crc))) return 0;
+        } else if (!s->opt_crc || (i == FX_Z63_AI_SLOT_BIRD &&
+                   (!s->alt_crc || !s->v3_cal_crc || !s->v4_crc))) return 0;
     }
     return 1;
 }
@@ -99,6 +118,8 @@ const char *ai_slot_unavailable_hint(uint32_t slot)
 int ai_variant_valid(uint32_t slot, uint32_t variant)
 {
     if (slot >= FX_Z63_AI_SLOT_COUNT || variant >= FX_Z63_AI_VARIANT_COUNT) return 0;
+    if (slot == FX_Z63_AI_SLOT_BIRD && ai_uses_birdfind())
+        return variant == FX_Z63_AI_VARIANT_STOCK || variant == FX_Z63_AI_VARIANT_BIRD_V3;
     if (slot == FX_Z63_AI_SLOT_BIRD)
         return variant == FX_Z63_AI_VARIANT_STOCK ||
                (variant >= FX_Z63_AI_VARIANT_BIRD_V2 &&
@@ -110,6 +131,8 @@ int ai_variant_valid(uint32_t slot, uint32_t variant)
 uint32_t ai_next_variant(uint32_t slot, uint32_t current)
 {
     if (slot == FX_Z63_AI_SLOT_BIRD) {
+        if (ai_uses_birdfind()) return current == FX_Z63_AI_VARIANT_STOCK
+            ? FX_Z63_AI_VARIANT_BIRD_V3 : FX_Z63_AI_VARIANT_STOCK;
         if (current == FX_Z63_AI_VARIANT_STOCK) return FX_Z63_AI_VARIANT_BIRD_V2;
         if (current < FX_Z63_AI_VARIANT_BIRD_V4) return current + 1u;
         return FX_Z63_AI_VARIANT_STOCK;

@@ -63,10 +63,11 @@ class AiModelSwitchHostTests(unittest.TestCase):
             self.skipTest("requires host compiler and FENESTRA_SDK_DIR")
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "ai_module_test.exe"
-            for layout in (True, False):
+            for layout in ("legacy", "birdfind", None):
                 with self.subTest(layout=layout):
                     subprocess.run([
                         cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(sdk),
+                        *(["-DTEST_BIRDFIND"] if layout == "birdfind" else []),
                         *(["-Itests"] if layout else []), "-Iinclude", "-Isrc",
                         "src/ai_models_policy.c", "tests/ai_module_test.c", "-o", str(exe),
                     ], cwd=PLUGIN_DIR, check=True)

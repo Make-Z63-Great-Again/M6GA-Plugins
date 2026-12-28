@@ -131,7 +131,7 @@ static inline FxResult fx_sdk_z63_ai_publish(FxSdkClient *c,const FxServiceModul
     return fx_sdk_platform(c,a,FX_BIND_CALL,binding,FX_Z63_AI_PUBLISH,0u,mirror,sizeof(*mirror));
 }
 
-/* --- z63.menu v2 (Extensions switch subset) --- */
+/* --- z63.menu v2 (Extensions switch and native AF list) --- */
 #define FX_Z63_MENU_BINDING "z63.menu"
 #define FX_Z63_MENU_VERSION 1u
 #define FX_Z63_MENU2_VERSION 2u
@@ -140,11 +140,14 @@ static inline FxResult fx_sdk_z63_ai_publish(FxSdkClient *c,const FxServiceModul
 #define FX_Z63_MENU2_OPTION_UTF16 16u
 #define FX_Z63_MENU2_OPTIONS 4u
 #define FX_Z63_MENU2_ID_BYTES 32u
+#define FX_Z63_MENU2_LIST_LABEL_UTF16 24u
+#define FX_Z63_MENU2_LIST_CHUNK 12u
 enum {
     FX_Z63_MENU_PLACE_CAT_PHOTO = 1u,
     FX_Z63_MENU_PLACE_CAT_VIDEO,
     FX_Z63_MENU_PLACE_CAT_FOCUS,
     FX_Z63_MENU_PLACE_CAT_SYSTEM,
+    FX_Z63_MENU_PLACE_NATIVE_AF_ROW = 17u,
     FX_Z63_MENU_PLACE_CAT_ASSIST = 18u,
     FX_Z63_MENU_PLACE_CAT_DEBUG = 19u
 };
@@ -181,6 +184,11 @@ typedef struct {
     uint16_t options[FX_Z63_MENU2_OPTIONS][FX_Z63_MENU2_OPTION_UTF16];
 } FxZ63Menu2Update;
 typedef struct { uint32_t handle, event, value, reserved; } FxZ63Menu2Event;
+typedef struct {
+    uint32_t handle, total, offset, count, selected, reserved;
+    uint16_t labels[FX_Z63_MENU2_LIST_CHUNK][FX_Z63_MENU2_LIST_LABEL_UTF16];
+} FxZ63Menu2ListChunk;
+_Static_assert(sizeof(FxZ63Menu2ListChunk) == 600u, "Z63 menu2 list ABI");
 _Static_assert(sizeof(FxZ63Menu2Row) == 488u, "Z63 menu2 row ABI");
 _Static_assert(sizeof(FxZ63Menu2Update) == 148u, "Z63 menu2 update ABI");
 _Static_assert(sizeof(FxZ63Menu2Event) == 16u, "Z63 menu2 event ABI");
