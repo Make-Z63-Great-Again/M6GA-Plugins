@@ -36,6 +36,8 @@
 | `M6GA-Fenestra` | `0.5.1`（Port `v0.5.2-beta.3`，Core ABI 3） | 底座 SDK 与 C2.01 Port（FPB1 单文件组合包 + `FXBPKG02` 分级按需启动包，不含彩蛋；第三轮实机调试依赖其 USB 截图采集与远程菜单按键原生掩码修复） |
 | `M6GA-Installer` | `feat/fpb1-bootpkg-v2`（本地适配推进中） | 已适配 FPB1、`FXBPKG02`、固定 `catalog` 双通道索引、单插件按需安装与统一合集包一键安装 |
 
+> RAW 预拍摄 R1 为本地联调版。插件 0.1.2 的主菜单支持 beta.3，照片 i 菜单需要配套的本地测试 Port `v0.5.2-beta.4`。公开基线未变。
+
 > 提醒：编译最新 `theme` v0.5.0、`debug_bridge` v0.3.2（op 38）等插件必须使用匹配的 `M6GA-Fenestra` `0.5.1` SDK，不要混用旧版 SDK。
 
 ### 2.3 标准拉取、校验、构建与打包命令
@@ -154,7 +156,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `photo_tools` | `phottool` | `0.1.3` | `photo` | 第三轮修复待真机复测 | 修复扩展目录开关只写 `next_mask` 导致 `enabled_mask` 滞后、画幅行重启后才出现，以及关开关框线不消失与 65:24 LV 窗口原点偏移；原厂 FX 外框是否叠加待真机复核 |
 | `pixel_shift` | `pixshift` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 修复 Port 合成中断/介质抖动时文件与目录句柄泄漏，以及插件 STOP 时本地标志已清导致跳过服务侧 CANCEL/SCAN_END；另修 Port 列表页卸载清零 `list_origin` 与原地 memset 句柄；句柄/返回链与 Live View 黑屏的直接因果待真机复测 |
 | `r3d_ne` | `r3d_ne` | `0.1.0` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x10a` 行 `0x31b8` 图标型值控件 `"R3D NE"` Badge 显示与切回原厂还原；重点复测：仅持久化已确认 RAW 选择与重试 |
-| `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
+| `raw_precapture` | `rawprec` | `0.1.2` | `photo` | R1 宿主及 QEMU 专项通过，待真机 | 恢复图像品质页，与扩展功能共用开关 39。照片 i 菜单由配套 Port 选择原厂 13 项列表，C120 仍为两项 JPEG。保留原四处拍摄处理和尺寸校验，NEF 配对、缓存估计与热重启待实测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
 | `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材 |
 | `shutter` | `shutter` | `0.3.0` | `audio` | **`main` 已验收** | 原厂声音菜单追加自定义 WAV（`main` 存量 `v1`） |
@@ -184,6 +186,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | `raw_precapture` R1 本地联调 | 修复扩展开关迁移遗漏的图像品质页。WLM 由同一个异步状态机处理两处开关。配套 Port 仅在照片画质界面选择普通列表。QEMU virt 测试使用模拟设置及显示服务，未跑整机冷启动。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
 | 2026-12-28 | `dev` | 统一 `video_color_lut` `plugin.json` 扩展菜单开关标题/帮助文案与运行态 `videocol.gate`（「视频色彩 LUT」/「Video Color LUT」），消除开关后名称跳变；同步配套底座基线至 `M6GA-Fenestra` `v0.5.2-beta.2`（修复 `0x80001008` 原生列表子页误判、`0x117` `vidrate` H.265 码率行显隐/弹窗及 `0x10a` 行 `0x31b8` `r3d_ne` 图标型值控件 Badge 显示与还原）。宿主机测试通过，待真机复测。 |

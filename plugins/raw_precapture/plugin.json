@@ -1,9 +1,9 @@
 {
-  "schema": "m6ga.plugin/v1",
+  "schema": "m6ga.plugin/v2",
   "id": "raw_precapture",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "rawprec",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -48,7 +48,7 @@
   "user_stack_bytes": 8192,
   "optimize": "2",
   "period_ms": 100,
-  "min_port_version": "v0.4.0-alpha.4",
+  "min_port_version": "v0.5.2-beta.3",
   "name_zh": "高速连拍 RAW 预拍",
   "name_en": "RAW Pre-Release Capture",
   "description_zh": "在高速连拍模式下提前缓存按下快门前的 RAW 画面，轻松留住决定性瞬间。",
@@ -61,6 +61,22 @@
       "path_en": "Setup > Extensions > Photo > RAW Pre-Capture",
       "control": "toggle"
     },
-    "native_menus": []
+    "native_menus": [
+      {
+        "place": "native_page:2:0x002e",
+        "path_zh": "照片拍摄菜单 › 图像品质 › RAW 预拍摄",
+        "path_en": "Photo Shooting Menu > Image Quality > RAW Pre-Capture",
+        "control": "toggle",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "note_zh": "与扩展功能共用总开关。照片 i 菜单内的画质选择由配套 Port 提供，待真机验收。"
+      }
+    ]
+  },
+  "compat": {
+    "camera_models": ["Z6III"],
+    "firmware": ["C2.01"],
+    "min_port_version": "v0.5.2-beta.3",
+    "verified_hardware": []
   }
 }

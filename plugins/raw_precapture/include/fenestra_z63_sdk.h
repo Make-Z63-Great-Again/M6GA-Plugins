@@ -127,7 +127,7 @@ static inline FxResult fx_sdk_z63_menu2_take_register(FxServiceReply *reply, uin
     if (!reply || !handle) return FX_ARGUMENT;
     *handle = 0u;
     if (reply->result != FX_OK) return (FxResult)reply->result;
-    if (!reply->value[0]) return FX_INTEGRITY;
+    if (reply->bytes || !reply->value[0] || reply->value[0] > UINT32_MAX) return FX_INTEGRITY;
     *handle = (uint32_t)reply->value[0];
     return FX_OK;
 }

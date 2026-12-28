@@ -5,15 +5,18 @@
 
 extern int fenestra_module_entry(const FxModuleServices *);
 
-static void scenario(unsigned stop) {
+static void scenario(unsigned stop, unsigned unsupported) {
     FxServiceExchange ex = {0};
     FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
-        .service_abi = FX_SERVICE_ABI, .owner = 2, .generation = stop + 1u,
+        .service_abi = FX_SERVICE_ABI, .owner = 2, .generation = stop + 1u + 3u * unsupported,
         .capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING,
         .event = FX_EVENT_TICK, .exchange = &ex};
     unsigned gate = 0, rows = 0, saves = 0, active = 0, status = 0, clears = 0;
     unsigned closed = 0, snapshots = 0;
     unsigned sequence = 0, grace = 0, lookups = 0;
+    unsigned menu[2] = {0}, photo_attempts = 0, finishes = 0;
+    unsigned rejected = 0, resynced = 0;
+    unsigned on = !unsupported && stop == 1, off = !unsupported && !on;
     for (unsigned i = 0; i < 240; ++i) {
         if (i == 165 && stop) {
             assert(closed == 1 && !gate && !active);
@@ -29,7 +32,12 @@ static void scenario(unsigned stop) {
         assert(q->sequence == ++sequence && q->generation == api.generation);
         FxServiceReply r = {.sequence = q->sequence, .result = FX_OK};
         unsigned op = (unsigned)q->arg[2];
-        if (q->arg[0] == FX_BIND_OPEN) {
+        assert(q->bytes <= FX_SERVICE_BYTES);
+        if (q->operation == FX_S_LIFECYCLE) {
+            assert(api.event == FX_EVENT_STOP && q->arg[0] == FX_LIFE_FINISH && !active);
+            assert(++finishes == 1);
+            r.result = FX_STATE; /* beta.3 reserves FINISH for APP owners */
+        } else if (q->arg[0] == FX_BIND_OPEN) {
             const char *name = (const char *)q->data;
             if (!strcmp(name, FX_Z63_GATE_BINDING)) r.value[0] = 1;
             else if (!strcmp(name, FX_Z63_MENU_BINDING)) r.value[0] = 2;
@@ -54,28 +62,72 @@ static void scenario(unsigned stop) {
                     r.value[0] = 39u;
                     if (lookups == 4) r.bytes = 1u;
                 }
-            } else if (op == FX_Z63_GATE_PERSIST) ++saves;
+            } else if (op == FX_Z63_GATE_PERSIST) {
+                assert(menu[0] == gate && (unsupported || menu[1] == gate));
+                ++saves;
+            }
             else {
                 FxZ63GateRequest g;
                 memcpy(&g, q->data, sizeof(g));
                 assert(lookups >= 5 && g.id_code == 39);
                 if (op == FX_Z63_GATE_GET) r.value[0] = gate;
-                else { assert(op == FX_Z63_GATE_SET && rows && g.value != gate); gate = g.value; }
+                else {
+                    assert(op == FX_Z63_GATE_SET && rows && g.value != gate);
+                    if (stop == 1 && !rejected) {
+                        rejected = 1;
+                        r.result = FX_INTERRUPTED;
+                    } else {
+                        if (rejected) assert(resynced == 3);
+                        gate = g.value;
+                    }
+                }
             }
         } else if (q->arg[1] == 2) {
             if (op == 512 + FX_Z63_MENU2_REGISTER) {
                 FxZ63Menu2Row row;
                 memcpy(&row, q->data, sizeof(row));
-                assert(row.value == 0 && !gate && !active);
-                ++rows;
-                r.value[0] = 5;
+                assert(row.control == FX_Z63_MENU2_CONTROL_TOGGLE && row.value == gate);
+                assert(row.visible && row.enabled && row.help_zh[0] && row.help_en[0]);
+                if (!rows) {
+                    assert(!strcmp(row.id, "rawprec.gate") && row.place == FX_Z63_MENU_PLACE_CAT_PHOTO);
+                    r.value[0] = 5;
+                    ++rows;
+                } else {
+                    assert(!strcmp(row.id, "rawprec.photo"));
+                    assert(row.place == FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x02Eu));
+                    ++photo_attempts;
+                    if (unsupported) r.result = FX_CAPABILITY;
+                    else if (photo_attempts == 1 && stop == 2) r.result = FX_BUSY;
+                    else {
+                        assert(rows == 1);
+                        /* A delayed reply must leave the single request slot intact. */
+                        assert(fenestra_module_entry(&api.base) == FX_OK && q->sequence == sequence);
+                        menu[1] = row.value;
+                        r.value[0] = 6;
+                        ++rows;
+                    }
+                }
             } else if (op == 512 + FX_Z63_MENU2_EVENT) {
-                if ((!gate && !saves) || (gate && !closed && status >= 2)) {
-                    FxZ63Menu2Event ev = {5, FX_Z63_MENU2_CONTROL_TOGGLE, !gate, 0};
+                uint32_t handle;
+                memcpy(&handle, q->data, sizeof(handle));
+                assert(handle == 5 || (rows == 2 && handle == 6));
+                if ((!gate && !saves && handle == 5 + on) ||
+                    (gate && !closed && status >= 2 && handle == 5 + off)) {
+                    assert(menu[0] == gate && (unsupported || menu[1] == gate));
+                    FxZ63Menu2Event ev = {handle, FX_Z63_MENU2_CONTROL_TOGGLE, !gate, 0};
+                    menu[handle - 5] = ev.value; /* Port optimistically flips the clicked row. */
                     memcpy(r.data, &ev, sizeof(ev));
                     r.bytes = sizeof(ev);
                 } else r.result = FX_EMPTY;
-            } else assert(op == 512 + FX_Z63_MENU2_UPDATE);
+            } else {
+                assert(op == 512 + FX_Z63_MENU2_UPDATE);
+                FxZ63Menu2Update upd;
+                memcpy(&upd, q->data, sizeof(upd));
+                assert(upd.handle == 5 || (rows == 2 && upd.handle == 6));
+                assert(upd.value == gate && upd.visible && upd.enabled);
+                menu[upd.handle - 5] = upd.value;
+                if (rejected && !saves && !gate) resynced |= 1u << (upd.handle - 5);
+            }
         } else {
             assert(q->arg[1] == 3);
             if (op == FX_Z63_RAW_PRECAPTURE_SNAPSHOT) {
@@ -101,7 +153,7 @@ static void scenario(unsigned stop) {
                 active = plan.valid;
             } else {
                 assert(op == FX_Z63_RAW_PRECAPTURE_STATUS && active);
-                FxZ63RawPrecaptureStatus s = {.allowed = 1, .release = RAW_PC_C30,
+                FxZ63RawPrecaptureStatus s = {.allowed = 1, .release = RAW_PC_C30, .hsfc = 1,
                     .quality = RAW_PC_TYPE_RAW, .compression = RAW_PC_COMP_HE, .frame_mode = RAW_PC_FRAME_MODE_RAW};
                 if (snapshots == 1) s.allowed = 0; /* Revoked between CONFIGURE and STATUS. */
                 else { s.quality = RAW_PC_TYPE_RAWJPEG; s.frame_mode = RAW_PC_FRAME_MODE_RAWJPEG; }
@@ -117,13 +169,23 @@ static void scenario(unsigned stop) {
         }
         ex.reply = r;
     }
-    assert(rows == 1 && saves == 2 && status >= 2 && clears == 2 && !active);
+    assert(rows == 2 - unsupported && photo_attempts == 1u + (stop == 2));
+    assert(menu[0] == gate && (unsupported || menu[1] == gate));
+    assert(saves == 2 && status >= 2 && clears == 2 && !active);
     assert(closed == 1u + !!stop && gate == !!stop);
-    api.event = FX_EVENT_STOP;
-    assert(fenestra_module_entry(&api.base) == FX_OK && ex.request.sequence == ex.reply.sequence);
+    assert(finishes == !!stop);
+    assert(rejected == (stop == 1));
+    if (!stop) {
+        api.event = FX_EVENT_STOP;
+        assert(fenestra_module_entry(&api.base) == FX_OK && ex.request.operation == FX_S_LIFECYCLE);
+        assert(ex.request.arg[0] == FX_LIFE_FINISH && ex.request.sequence == ++sequence);
+        ex.reply = (FxServiceReply){.sequence = sequence, .result = FX_OK};
+        assert(fenestra_module_entry(&api.base) == FX_OK && ex.request.sequence == sequence);
+    }
 }
 
 int main(void) {
-    for (unsigned stop = 0; stop < 3; ++stop) scenario(stop);
+    for (unsigned stop = 0; stop < 3; ++stop) scenario(stop, 0);
+    scenario(0, 1);
     return 0;
 }

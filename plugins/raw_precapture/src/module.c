@@ -15,8 +15,10 @@
 static M6gaMenu2Toggle m2;
 static const M6gaMenu2Spec k_m2_spec = {
     .row_id = "rawprec.gate",
+    .photo_id = "rawprec.photo",
     .gate_id = "raw_precapture",
     .place = FX_Z63_MENU_PLACE_CAT_PHOTO,
+    .photo_place = FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x02Eu),
     .order = 5,
     .title_zh = u"RAW 预拍摄",
     .title_en = u"RAW Pre-Capture",
@@ -38,6 +40,7 @@ enum {
     PC_OP_RAW_STATUS,
     PC_OP_CLEAR,
     PC_OP_CLOSE,
+    PC_OP_FINISH,
 };
 
 typedef struct {
@@ -157,6 +160,11 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
 {
     uint32_t op = pc.op;
     pc.op = PC_OP_IDLE;
+    if (op == PC_OP_FINISH) {
+        /* Extension owners on beta.3 return FX_STATE and retire after two quiet steps. */
+        if (reply->result != FX_BUSY) pc.stopped = 2u;
+        return;
+    }
     if (op == PC_OP_OPEN_RAW && mm2_open_ok(reply)) {
         pc.raw_binding = reply->value[0];
         return;
@@ -202,6 +210,8 @@ int fenestra_module_entry(const FxModuleServices *base)
     const FxServiceModule *api = (const FxServiceModule *)base;
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange)
         return FX_ARGUMENT;
+    const uint32_t required = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
+    if ((api->capabilities & required) != required) return FX_CAPABILITY;
     if (pc.owner != api->owner || pc.generation != api->generation) {
         pc = (RawPcRuntime){.owner = api->owner, .generation = api->generation};
     }
@@ -211,7 +221,14 @@ int fenestra_module_entry(const FxModuleServices *base)
          * still authoritative even when CONFIGURE was not acknowledged. */
         if (!api->exchange->reply.sequence) pc.client.pending = 0u;
     }
-    if (pc.stopped && api->exchange->reply.sequence && mm2_waiting(&m2, api)) return 0;
+    if (pc.stopped && m2.owner == api->owner && m2.generation == api->generation &&
+        m2.client.pending) {
+        /* Drain without dispatching another menu action during teardown. */
+        if (api->exchange->reply.sequence && mm2_waiting(&m2, api)) return 0;
+        FxServiceReply discarded;
+        (void)fx_sdk_take(&m2.client, api, &discarded);
+        m2.client.pending = 0u;
+    }
     if (pc.client.pending) {
         FxServiceReply reply;
         FxResult taken = fx_sdk_take(&pc.client, api, &reply);
@@ -224,9 +241,13 @@ int fenestra_module_entry(const FxModuleServices *base)
         if (!pc.stopped && pc.op != PC_OP_CLEAR) return 0;
     }
     if (!pc.stopped && mm2_step(&m2, &pc.client, api, &k_m2_spec)) return 0;
-    pc.gate_on = !pc.stopped && m2.value_ready && m2.gate_value && m2.row_registered;
+    pc.gate_on = !pc.stopped && m2.value_ready && m2.gate_value && m2.menu_handle[MM2_SWITCH];
     if (!pc.gate_on) {
-        if (!pc.raw_binding) return 0;
+        if (!pc.raw_binding) {
+            if (pc.stopped == 1u && fx_sdk_lifecycle(&pc.client, api, FX_LIFE_FINISH, 0u) == FX_OK)
+                pc.op = PC_OP_FINISH;
+            return 0;
+        }
         if (pc.active && !pc.stopped && pc.op != PC_OP_CLOSE) clear_plan();
         else pc.op = PC_OP_CLOSE; /* Detach also cancels the plan without changing the gate. */
     } else if (pc.op != PC_OP_CLEAR && pc.op != PC_OP_CLOSE && api->time_ms < pc.retry_at) {

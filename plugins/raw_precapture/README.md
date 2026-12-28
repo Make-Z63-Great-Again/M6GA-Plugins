@@ -9,7 +9,7 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE* 高速连拍 RAW 预拍摄策略与 8 
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
+- 最低底座：M6GA-Fenestra Port `v0.5.2-beta.3`（Core ABI 3）。
 - 依赖服务：`service:z63.raw.precapture` v1、`service:z63.gate` v1、`service:z63.menu` v1/v2
 - 冲突插件：无
 - 闪存 / NVM：不写入；不含固件地址、汇编、卡 I/O 或对象指针。
@@ -18,24 +18,29 @@ Nikon Z6III C2.01 C15/C30/C60/C120 HE/HE* 高速连拍 RAW 预拍摄策略与 8 
 
 - `make pack` 使用 FAT32 短文件名 `FENESTRA/PLUGINS/rawprec.wlm`。独立构建仍生成 `raw_precapture.wlm`。
 - 默认状态：关闭（`switch.default=false`）。
-- 菜单位置：原厂照片图像品质页 `2/0x02E`（`FX_Z63_MENU_PLACE_NATIVE_PAGE(2u, 0x02Eu)` / `0x8002002E`，`order: 5`）› **RAW 预拍摄**（已从图像区域 `2/0x02B` 迁出；Port `c0d4b873` 分配功能码 `39`/`bit38` 默认关，写入 `FXGT5`，降级前请先关闭保存回 `FXGT4`；实时 `i` 菜单选择页尚未证实）。
+- 启用路径为 **设定 › 扩展功能 › 照片 › RAW 预拍摄**。打开后进入 **照片拍摄菜单 › 图像品质 › RAW 预拍摄**（原厂页 `2/0x02E`）。两处共用功能码 39。分级加载时关闭插件会卸载原厂页入口，可从扩展功能重新开启。
+- 照片 **i › 图像品质** 使用原厂画质选择器，扩展开关仍在上述两处。原版 beta.3 仅支持本插件的主菜单修复。配套本地测试 Port `v0.5.2-beta.4` 后，C15、C30、C60 的 HE / HE★ 档可在 i 菜单选择 RAW 或 RAW+JPEG。C120 裁切尺寸尚未验收，保留原厂两项 JPEG。
+- 使用分级启动包时需更新整个 `BOOTPKG.BIN`。保留原版启动文件，回退时将对应版本的两个文件一起还原。
 - 核心策略：
   - `include/raw_pc_ring.h` + `src/raw_pc_ring.c`：8 槽有界 HE strip 保活账本（`pin` / `duplicate` / `full` / `unpin` 及饱和诊断计数）。
   - `include/raw_pc_policy.h` + `src/raw_pc_policy.c`：C15/C30/C60/C120 释放档与 HE/HE* 压缩校验、HSFC 谓词与组合门、退出高速连拍恢复判定、有效画质 `0x2403` 镜像、HE strip 几何/长度/对齐校验、准入与回填描述符及 JPEG 预览校验。
   - `src/module.c` 按 `raw_precapture` 查询开关。启用后读取快照、发布计划并核验状态，关闭时发送空计划。
-- 停用与回滚：关机/退出不会擅自改写用户已保存的 `GATE.CFG` 开关；也可保持开关关闭或重命名为 `rawprec.wlm.disabled`。
+- 停用与回滚：关机/退出不会擅自改写用户已保存的 `GATE.CFG` 开关；可从扩展功能关闭。更改散装插件文件名不会影响分级启动包。
 
 ## 测试记录
 
-- 清单校验：`python -B scripts/build_plugin.py raw_precapture`（通过）
-- 编译产物：`python -B scripts/build_plugin.py raw_precapture --compile`（通过，portable EL0，`required=0x310000`）
+- 清单校验：`python -B scripts/build_plugin.py raw_precapture --channel beta`（通过）
+- 编译产物：`python -B scripts/build_plugin.py raw_precapture --channel beta --compile`（通过，portable EL0，`required=0x310000`）
 - 宿主机测试：`python -B -m unittest discover -s plugins/raw_precapture/tests -v`（通过，3/3）
-- 真机验证：未验证（需配合含 `z63.raw.precapture` v1 服务的 Port）。
+- QEMU AArch64 `virt` 离线回归通过。对照 beta.3 的包内 WLM，新增图像品质页注册，照片页关与扩展页开共用开关 39。配套 Port 的选择器夹具核对了两种布局、13 项标签、逐项选择、拨轮、图标与关闭回退。设置服务和显示输出采用模拟数据。
+- 真机交互、冷启动及 NEF 实拍配对阻塞待验收。
 
 ## 更新日志
 
-### 未发布
+### v0.1.2 (2026-12-29)
 
+- [fixed] 恢复原厂图像品质页注册，保留扩展总开关。两个入口共用一次写入与持久化，失败后回读状态。
+- [compat] 原厂页注册不受支持时保留扩展开关。停止时排空菜单请求、释放预拍绑定并通知生命周期服务。
 - [compat] 仅接受 `raw_precapture` 对应的功能码 39。旧编号、超出范围或格式错误的回复不触发开关读写和业务操作，稍后重新查询。
 - [fixed] 仅为有效的高速 RAW 或 RAW+JPEG 快照启用计划。状态回读不一致时撤销，关闭开关或退出时释放业务绑定。宿主覆盖模拟撤销和恢复，半按取消、缓存寿命及实际 NEF 配对仍待真机验收。
 

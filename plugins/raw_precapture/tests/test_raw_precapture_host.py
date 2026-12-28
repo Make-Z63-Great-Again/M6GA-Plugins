@@ -122,7 +122,12 @@ class RawPrecaptureHostTests(unittest.TestCase):
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import build_plugin as bp
 
-        manifest = bp.validate_manifest(PLUGIN_DIR)
+        manifest = bp.validate_manifest(PLUGIN_DIR, allow_prerelease=True)
+        if not manifest["compat"]["verified_hardware"]:
+            with self.assertRaisesRegex(SystemExit, "verified_hardware"):
+                bp.validate_manifest(PLUGIN_DIR)
+        self.assertEqual(manifest["menus"]["extensions_switch"]["place"], "cat_photo")
+        self.assertEqual(manifest["menus"]["native_menus"][0]["place"], "native_page:2:0x002e")
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "raw_precapture")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
