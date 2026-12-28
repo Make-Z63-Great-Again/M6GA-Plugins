@@ -6,7 +6,7 @@
 
 ## 1. 文档定位与 PR 同步边界
 
-1. **接手先读本文**：新贡献者或 AI Agent 启动任务前，先阅读 [AGENTS.md](../AGENTS.md) 与本文档，以确认当前分支、底座基线、插件状态、待修重点与发版规则，避免基于过期分支重复劳动。
+1. **接手先读本文**：新贡献者或 AI Agent 启动任务前，先阅读 [AGENTS.md](../AGENTS.md)、[完整开发与 Port 协同指南](DEVELOPMENT_GUIDE.md) 与本文档，以确认当前分支、底座基线、插件状态、待修重点与发版规则，避免基于过期分支重复劳动。
 2. **随改动同步更新**：
    - 在 **`dev` 分支**（第三轮内测集成主干）进行修复、合入、测试登记或发版时，**必须在同一次提交或同一次 PR 中同步更新本文档**（更新第 5 节对应插件行的状态/备注，并在第 7 节追加一条简短日志）。
    - 向 **`main` 分支**提交单插件稳定验收 PR（`plugin/<id>` 或 `plugin/<id>/<topic>`）时，仍严格遵守零冲突规则（**仅修改 `plugins/<id>/` 内部文件**，以通过 CI 的 `--check-pr origin/main`）；合入 `main` 后，由维护者在 `dev` 或单独的 `infra` 提交中同步更新本文档状态。
@@ -168,7 +168,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 ## 6. AI Agent 自动化协同清单
 
 ### 接手任务前（必做）
-1. 依次阅读 [AGENTS.md](../AGENTS.md) → 本文档 → 目标插件 `plugins/<id>/{plugin.json,README.md,Makefile,src/}`。
+1. 依次阅读 [AGENTS.md](../AGENTS.md) → [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md) → 本文档 → 目标插件 `plugins/<id>/{plugin.json,README.md,Makefile,src/}`。
 2. 确认当前处于 `dev` 分支（修复第三轮内测问题）还是基于 `main` 切出的 `plugin/<id>`（提交已验收稳定版）。
 3. 核对 `M6GA-Fenestra` SDK 版本与目标插件依赖服务一致。
 
@@ -184,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
 | 2026-12-28 | `dev` | 统一 `video_color_lut` `plugin.json` 扩展菜单开关标题/帮助文案与运行态 `videocol.gate`（「视频色彩 LUT」/「Video Color LUT」），消除开关后名称跳变；同步配套底座基线至 `M6GA-Fenestra` `v0.5.2-beta.2`（修复 `0x80001008` 原生列表子页误判、`0x117` `vidrate` H.265 码率行显隐/弹窗及 `0x10a` 行 `0x31b8` `r3d_ne` 图标型值控件 Badge 显示与还原）。宿主机测试通过，待真机复测。 |
 | 2026-12-28 | `integration/round3-bugs-20261228`（本地，未 push） | 第三轮内测飞书与内测群反馈集中修复（仅宿主机测试/静态与反汇编证据，未真机验收）：升级 `desqueeze` v0.1.1（回放画幅 Port 框高修复）、`opengate` v0.2.1（N-RAW 头解析/覆盖回归、hook 长度与 3:2 门控、latch/word[5]、移除乱注册 menu3 事件）、`facereg` v0.4.1（DSID 读取+提示去抖，配 Port AF 环索引修复）、`pixel_shift` v0.1.1（STOP 无条件取消/结束扫描，配 Port 句柄关闭修复与列表页 Back/句柄保留）、`raw_precapture` v0.1.1（去全局 HSFC 劫持、修 strip 池泄漏与 0×0 NEF）、`fn3` v0.1.1（分配提示与菜单 `GATE_SET` 持久化修复）、`theme` v0.5.1（路径说明；Port 字体块回收修 `-6`），Port 另修通用 LIST 选中勾选/黄框与格卡保护重挂/挂载窗口误判丢卡（`safe_format` 插件代码未改）。另将 `photo_tools` 升至 v0.1.3：Port 菜单开关对 bit 24 同步 `enabled_mask` 并在关闭时立即 `sdr_revoke`/`pt_i_revoke_wide` 撤销宽幅裁切，LV 路由补齐 `+0x14/+0x16` 居中偏移。 |

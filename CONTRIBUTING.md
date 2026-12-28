@@ -1,8 +1,8 @@
 # M6GA-Plugins 仓库规范
 
-适用范围为基于 `M6GA-Fenestra` v0.4.x（ABI 3）的 Nikon Z6III C2.01 Portable（EL0）WLM 插件。
+适用范围为基于 `M6GA-Fenestra` v0.4.x / v0.5.x（ABI 3，第三轮内测基线 `v0.5.2-beta.3`）的 Nikon Z6III C2.01 Portable（EL0）WLM 插件。
 
-> 核心硬约束与发版红线见 [AGENTS.md](AGENTS.md)，第三轮内测实时状态与协同交接见 [docs/handoff.md](docs/handoff.md)（每次更新必同步），发布操作步骤见 [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)，下载器接口契约见 [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)。
+> 核心硬约束与发版红线见 [AGENTS.md](AGENTS.md)，端到端开发与 Port 协同 SOP 见 [完整开发与 Port 协同指南](docs/DEVELOPMENT_GUIDE.md)，第三轮内测实时状态与协同交接见 [docs/handoff.md](docs/handoff.md)（每次更新必同步），发布操作步骤见 [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)，下载器接口契约见 [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)。
 
 ## 1. 核心原则
 
@@ -133,9 +133,9 @@ plugins/<id>/
 
 ## 7. Portable EL0 接口边界
 
-`M6GA-Fenestra` v0.4.x（ABI 3）当前提供的 Z6III C2.01 扩展与便携服务如下（按仓库 32 个插件实际依赖汇总）：
+`M6GA-Fenestra` v0.4.x / v0.5.x（ABI 3，当前第三轮内测基线 `v0.5.2-beta.3`）当前提供的 Z6III C2.01 扩展与便携服务如下（详细协同与接入契约见 [docs/DEVELOPMENT_GUIDE.md](docs/DEVELOPMENT_GUIDE.md) 与 [docs/MENU_V3_GUIDE.md](docs/MENU_V3_GUIDE.md)）：
 
-- **基础与核心扩展服务**：`card.files`、`camera.card.config`、`camera.assets.font`、`camera.plugin.callback`、`z63.menu`、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`
+- **基础与核心扩展服务**：`card.files`、`camera.card.config`、`camera.assets.font`、`camera.plugin.callback`、`z63.menu`（v2 / v3 声明式原生菜单原语）、`z63.gate`、`z63.font`、`z63.file`、`z63.card_config`、`z63.callback`、`camera.events` v1（24 类事件与 `SETTING_FILTER`）
 - **已接入主线底座的便携业务服务**：
   - `camera.system.language` v1、`camera.display.grid` v1、`camera.photo.wav_shutter` v2、`camera.video.orientation` v1
   - `camera.power.status` v1、`camera.exposure.highlight` v1、`camera.af.subjects` v1、`camera.af.prefer` v1

@@ -25,20 +25,21 @@
 ## 1. 必读文档（动手前先读完）
 
 1. [docs/handoff.md](docs/handoff.md)：**第三轮内测与多 Agent 实时交接账本（置顶必读，每次更新必须同步更新）**。
-2. [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)：**插件与合集包发布操作手册**（双通道、单插件/合集包 SOP、仓库变量、`FXBPKG02` 边界与紧急撤回流程）。
-3. [README.md](README.md)：仓库定位、核心规则与常用命令。
-4. [CONTRIBUTING.md](CONTRIBUTING.md)：**仓库规范**（准入门槛、一插件一目录、零冲突 PR、`plugin.json` v2、`README.md` 五个必填章节、更新日志与双模式发版流程）。
-5. [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)：新插件模板（`m6ga.plugin/v2` + 原厂菜单写法 + 标准 `## 更新日志`）。
-6. [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)：官网下载器与本地桌面下载器对接契约（`m6ga.release/v2`、双通道 `release.json` / `release-beta.json`、统一合集包 `bundle`、`m6ga.changelog/v1`、`sha256`、`yanked`）。
-7. [docs/MENU_V3_GUIDE.md](docs/MENU_V3_GUIDE.md)：`z63.menu` v3 原生菜单抽象原语插件接入规范与最佳实践。
-8. [docs/PLUGIN_LIFECYCLE.md](docs/PLUGIN_LIFECYCLE.md)：插件分级与按需加载设计规范（阶段 A 已实现、阶段 B 试点、阶段 C/D 设计规范与验收契约）。
-9. [schemas/](schemas/)：`plugin.schema.json`、`release.schema.json`、`changelog.schema.json`。
-10. [.github/pull_request_template.md](.github/pull_request_template.md)：PR 提交前自查清单（覆盖 `dev` 第三轮内测与 `main` 稳定验收）。
-11. [.github/CODEOWNERS](.github/CODEOWNERS)：根目录治理文件与已合入 `main` 插件的维护者归属。
-12. [Makefile](Makefile)、[scripts/build_plugin.py](scripts/build_plugin.py) 与工作流 [.github/workflows/plugin-ci.yml](.github/workflows/plugin-ci.yml)、[.github/workflows/release-plugin.yml](.github/workflows/release-plugin.yml)、[.github/workflows/release-bundle.yml](.github/workflows/release-bundle.yml)：实际执行的双分支校验、编译、更新日志解析、单插件独立发布、统一合集包发布与增量目录更新逻辑。
-13. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[LICENSE](LICENSE)：许可证与摄影用途额外许可。
+2. [docs/DEVELOPMENT_GUIDE.md](docs/DEVELOPMENT_GUIDE.md)：**完整开发与 Port 协同指南**（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与跨仓协同 7 步 SOP）。
+3. [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)：**插件与合集包发布操作手册**（双通道、单插件/合集包 SOP、仓库变量、`FXBPKG02` 边界与紧急撤回流程）。
+4. [README.md](README.md)：仓库定位、核心规则与常用命令。
+5. [CONTRIBUTING.md](CONTRIBUTING.md)：**仓库规范**（准入门槛、一插件一目录、零冲突 PR、`plugin.json` v2、`README.md` 五个必填章节、更新日志与双模式发版流程）。
+6. [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)：新插件模板（`m6ga.plugin/v2` + 原厂菜单写法 + 标准 `## 更新日志`）。
+7. [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)：官网下载器与本地桌面下载器对接契约（`m6ga.release/v2`、双通道 `release.json` / `release-beta.json`、统一合集包 `bundle`、`m6ga.changelog/v1`、`sha256`、`yanked`）。
+8. [docs/MENU_V3_GUIDE.md](docs/MENU_V3_GUIDE.md)：`z63.menu` v3 原生菜单抽象原语插件接入规范与最佳实践。
+9. [docs/PLUGIN_LIFECYCLE.md](docs/PLUGIN_LIFECYCLE.md)：插件分级与按需加载设计规范（阶段 A 已实现、阶段 B 试点、阶段 C/D 设计规范与验收契约）。
+10. [schemas/](schemas/)：`plugin.schema.json`、`release.schema.json`、`changelog.schema.json`。
+11. [.github/pull_request_template.md](.github/pull_request_template.md)：PR 提交前自查清单（覆盖 `dev` 第三轮内测与 `main` 稳定验收）。
+12. [.github/CODEOWNERS](.github/CODEOWNERS)：根目录治理文件与已合入 `main` 插件的维护者归属。
+13. [Makefile](Makefile)、[scripts/build_plugin.py](scripts/build_plugin.py) 与工作流 [.github/workflows/plugin-ci.yml](.github/workflows/plugin-ci.yml)、[.github/workflows/release-plugin.yml](.github/workflows/release-plugin.yml)、[.github/workflows/release-bundle.yml](.github/workflows/release-bundle.yml)：实际执行的双分支校验、编译、更新日志解析、单插件独立发布、统一合集包发布与增量目录更新逻辑。
+14. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[LICENSE](LICENSE)：许可证与摄影用途额外许可。
 
-> 若涉及与底座的 ABI / 服务接口对齐，还需同步阅读配套仓库 `M6GA-Fenestra`（推荐 `0.5.1` 分支）的 `AGENTS.md`、`docs/dev/MODULE-SERVICES.md` 与 `docs/dev/MENU-V3-NATIVE-PRIMITIVES.md`。
+> 若涉及与底座的 ABI / 服务接口对齐，还需同步阅读配套仓库 `M6GA-Fenestra`（推荐 `0.5.1` 分支）的 `AGENTS.md`、`docs/PLUGIN-PORT-COLLABORATION.md`、`docs/dev/MODULE-SERVICES.md` 与 `docs/dev/MENU-V3-NATIVE-PRIMITIVES.md`。
 
 ---
 
