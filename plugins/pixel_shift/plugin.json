@@ -3,7 +3,7 @@
   "id": "pixel_shift",
   "lifecycle": { "mode": "on_demand", "triggers": ["native_menu"] },
   "card_stem": "pixshift",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [

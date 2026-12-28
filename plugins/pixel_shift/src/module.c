@@ -683,8 +683,10 @@ static int stop_step(const FxServiceModule *api)
     for (;;) {
         switch (px.op) {
         case PX_OP_STOP_CANCEL:
-            if ((px.run_active || px.transfer) && px.gate_on && px.pixel_binding &&
-                px.ready) {
+            /* A closed gate or cleared local flags still leave service jobs and
+             * directory handles owned by our binding. Always cancel and close
+             * them before releasing the binding. */
+            if (px.pixel_binding && px.ready) {
                 if (fx_sdk_z63_pixel_shift_cancel(
                         &px.client, api, px.pixel_binding) == FX_OK)
                     return 0;
@@ -697,7 +699,7 @@ static int stop_step(const FxServiceModule *api)
             px.op = PX_OP_STOP_SCAN;
             break;
         case PX_OP_STOP_SCAN:
-            if (px.gate_on && px.pixel_binding && px.ready) {
+            if (px.pixel_binding && px.ready) {
                 if (fx_sdk_z63_pixel_shift_scan_end(
                         &px.client, api, px.pixel_binding) == FX_OK)
                     return 0;
