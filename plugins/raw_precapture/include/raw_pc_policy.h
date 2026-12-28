@@ -114,7 +114,7 @@ int raw_pc_combo_enabled(uint32_t release,
 uint32_t raw_pc_stock_hsfc(uint32_t hdr_mode, uint32_t raw_lossless,
                            uint32_t release);
 
-/* Port opens the predicate (0) for admitted HE/HE* releases. */
+/* Stock HSFC predicate is left intact; Port temporarily switches marked frames. */
 uint32_t raw_pc_hsfc(uint32_t stock_hsfc, int control_on,
                      uint32_t release, uint32_t compression);
 
