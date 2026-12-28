@@ -1,0 +1,76 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "nraw_tier",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
+  "card_stem": "nrawtier",
+  "version": "0.3.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/nraw_tier_policy.c"
+  ],
+  "includes": [
+    "include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.nraw_tier",
+  "requires": [
+    "service:camera.video.codec_nraw",
+    "service:z63.menu",
+    "service:camera.card.config"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "nraw_tier",
+    "card_stem": "nrawtier",
+    "name_zh": "N-RAW 档位",
+    "description": "N-RAW 档位映射、6K Open Gate 码率上限与剩余时长行码率策略（纯业务模块，功能默认关闭）",
+    "default": false,
+    "group": "video"
+  },
+  "menu": {
+    "id": "nraw.tier.v3",
+    "place": "native_page:2:0x0119",
+    "order": 15,
+    "title_zh": "N-RAW 档位",
+    "title_en": "N-RAW tier",
+    "help_zh": "在视频品质（N-RAW）中选择压缩档位。",
+    "help_en": "Pick N-RAW quality tier."
+  },
+  "always_keep": true,
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "z",
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "N-RAW 压缩档位",
+  "name_en": "N-RAW Quality Tier",
+  "description_zh": "提供 High、Fine、Normal、Basic 多档 N-RAW 压缩选择，灵活平衡画质与存储容量。",
+  "description_en": "Choose among High, Fine, Normal, and Basic N-RAW tiers to balance quality and file size.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › N-RAW 画质",
+      "path_en": "Setup > Extensions > Video > N-RAW Quality",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_page:2:0x0119",
+        "path_zh": "视频拍摄菜单 › 视频品质（N-RAW）",
+        "path_en": "Video Recording Menu > Video Quality (N-RAW)",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 锚点插入原厂「视频品质（N-RAW）」页面 (2:0x0119)，中文显示为 高品质 → 精细 → 标准 → 基本（英文 High → Fine → Normal → Basic），继承原厂单选行样式、黄框选中态与点击即返回，并在 2:0x010a 行 0x31b5 右侧联动显示 Fine / Basic（选回原厂恢复 HIGH / NORM 并保留总开关 KEEP_GATE）"
+      }
+    ]
+  }
+}
