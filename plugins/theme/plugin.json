@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "theme",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -13,6 +13,7 @@
     "src/common/fxswitch.S",
     "src/theme_file.c",
     "src/theme_send.c",
+    "src/theme_text.c",
     "src/zh_font_policy.c",
     "src/zh_font_send.c"
   ],
@@ -37,7 +38,7 @@
   "switch": {
     "id": "theme",
     "name_zh": "显示风格与中文字体",
-    "description": "更换相机界面的图标、配色、字体、布局与背景，并独立开关 FONTS/ZH_CN.HIF 中文字体",
+    "description": "切换目录主题、图标、配色、布局、菜单文案与动态颜色，独立开关中文字体",
     "default": false,
     "group": "system"
   },

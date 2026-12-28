@@ -108,13 +108,13 @@ uint32_t theme_id(const ThemeHeader *h)
 }
 static int32_t header_ok(ThemeHeader *h, const PortThemeInfo *camera)
 {
-    if (h->magic != FILE_MAGIC || h->version < 1u || h->version > 4u || h->bytes != sizeof *h) return TH_NOT_THEME;
+    if (h->magic != FILE_MAGIC || h->version < 1u || h->version > 5u || h->bytes != sizeof *h) return TH_NOT_THEME;
     if (!h->icons || h->icons > 65536u || (camera && (h->icons != camera->icons || h->table_crc != camera->icon_table_crc)))
         return TH_OTHER_FIRMWARE;
     if (h->version < 2u) h->colr_off = h->font_off = h->tail_crc = 0u;
     if (h->version < 3u) h->layt_off = 0u;
     if (h->version < 4u) h->bkgd_off = 0u;
-    if (!h->count && !h->colr_off && !h->font_off && !h->layt_off && !h->bkgd_off) return TH_HEADER;
+    if (h->version < 5u && !h->count && !h->colr_off && !h->font_off && !h->layt_off && !h->bkgd_off) return TH_HEADER;
     if (h->count > h->icons || h->data_bytes > DATA_MAX || h->data_off < h->bytes + h->count * THEME_ICON_BYTES) return TH_HEADER;
     if (h->data_bytes > UINT32_MAX - h->data_off) return TH_HEADER;
     const uint32_t end = h->data_off + h->data_bytes, s[4] = {h->colr_off, h->font_off, h->layt_off, h->bkgd_off};
@@ -158,7 +158,7 @@ static int32_t icons_ok(ThemeFile *t, Reader *r)
 
 static int32_t colours_ok(const ThemeFile *t, Reader *r, const PortThemeInfo *camera)
 {
-    uint32_t crc;
+    uint32_t crc, found = 0u;
     if (!crc_range(r, t->h.colr_off + 16u, t->colours.bytes, &crc, 0) || crc != t->colours.crc) return TH_COLOUR_CRC;
     if (!reader_seek(r, t->h.colr_off + 16u)) return TH_COLOUR_CRC;
     for (uint32_t k = 0; k < t->colours.count; ++k) {
@@ -166,9 +166,11 @@ static int32_t colours_ok(const ThemeFile *t, Reader *r, const PortThemeInfo *ca
         if (!p) return TH_COLOUR_CRC;
         const uint32_t w = theme_get32(p), kind = w & 0xffffu, n = w >> 16;
         if (kind > 1u || n >= (kind ? camera->gradient_colours : camera->colours)) return TH_COLOUR;
+        if (!kind) for (uint32_t j = 0; j < t->motion.count; ++j)
+            if (t->motion.item[j].slot == n) found |= 1u << j;
         reader_skip(r, 8u);
     }
-    return 0;
+    return found == (1u << t->motion.count) - 1u ? 0 : TH_COLOUR;
 }
 
 static int32_t fonts_ok(ThemeFile *t, Reader *r, const PortThemeInfo *camera)
@@ -261,12 +263,39 @@ static int32_t picture_ok(ThemeFile *t, Reader *r, const PortThemeInfo *camera)
     return t->png.crc == theme_get32(b + 24) ? 0 : TH_PICTURE;
 }
 
+/* V5 puts UXT1 between the icon directory and image data. Keep the checked
+ * records in the module so a second open cannot substitute menu bindings. */
+static int32_t extensions(ThemeFile *t, Reader *r, const PortThemeInfo *camera)
+{
+    const uint32_t at = t->h.bytes + t->h.count * THEME_ICON_BYTES;
+    uint32_t x[4], crc = 0;
+    if (!reader_seek(r, at) || !reader_get(r, x, sizeof x) || x[0] != 0x31545855u ||
+        (!x[1] && !x[2]) || x[1] > THEME_TEXT_MAX || x[2] > PORT_THEME_MOTION_MAX) return TH_SECTION;
+    const uint32_t texts = x[1] * sizeof(ThemeText), motions = x[2] * sizeof(PortThemeMotionItem);
+    if (at + sizeof x + texts + motions != t->h.data_off || !reader_get(r, t->text, texts) ||
+        !reader_get(r, t->motion.item, motions)) return TH_SECTION;
+    crc_add(&crc, (const uint8_t *)t->text, texts);
+    crc_add(&crc, (const uint8_t *)t->motion.item, motions);
+    if (crc != x[3] || theme_text_validate(t->text, x[1])) return TH_SECTION;
+    if (x[2] && !t->h.colr_off) return TH_COLOUR;
+    if (x[2] && (!(camera->parts & PORT_THEME_PART_MOTION) || !(camera->parts & PORT_THEME_PART_COLOURS))) return TH_NO_SERVICE;
+    for (uint32_t i = 0; i < x[2]; ++i) {
+        const PortThemeMotionItem *a = &t->motion.item[i];
+        if (a->slot >= camera->colours || a->duration < 16u || a->duration > 3000u || (a->flags & ~3u)) return TH_SECTION;
+        for (uint32_t j = 0; j < i; ++j) if (t->motion.item[j].slot == a->slot) return TH_SECTION;
+    }
+    t->text_count = x[1];
+    t->motion.count = x[2];
+    return 0;
+}
+
 static int32_t check(ThemeFile *t, Reader *r, const PortThemeInfo *camera)
 {
     ThemeHeader *h = &t->h;
     if (!reader_get(r, h, (uint32_t)sizeof *h)) return TH_READ;
     int32_t q = header_ok(h, camera);
     if (q) return q;
+    if (h->version == 5u && (q = extensions(t, r, camera)) != 0) return q;
     if (h->colr_off && (!section(r, h->colr_off, COLR_MAGIC, &t->colours) || t->colours.count > camera->colours + camera->gradient_colours ||
                         t->colours.bytes != 8u * t->colours.count)) return TH_SECTION;
     if (h->font_off && (!section(r, h->font_off, FONT_MAGIC, &t->fonts) || t->fonts.count > THEME_FONTS_MAX ||

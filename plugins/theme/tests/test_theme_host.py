@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import struct
 import subprocess
+import zlib
 import sys
 import tempfile
 import unittest
@@ -113,8 +115,9 @@ MOCK_FXDIR_H = r"""
 #include <stdint.h>
 #define FXD_NAME_MAX 64u
 #define FXD_FILES 1u
+#define FXD_FOLDERS 2u
 extern int (*fxd_keep)(const char *name);
-int32_t fxd_list(const char *dir, uint32_t flags, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap);
+int32_t fxd_list_from(const char *dir, uint32_t flags, uint32_t skip, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap);
 #endif
 """
 
@@ -127,6 +130,7 @@ HOST_DRIVER_C = r"""
 #include "zh_font_policy.c"
 #include "zh_font_send.c"
 #include "module.c"
+void theme_text_reset(void) {}
 
 /* --- mock platform state --- */
 static FxhConfig g_cfg_seen;
@@ -521,10 +525,12 @@ char *fxh_num(char *o, uint64_t v) {
     memcpy(o, tmp, (size_t)n + 1u);
     return o + n;
 }
-int32_t fxd_list(const char *dir, uint32_t flags, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap) {
-    (void)dir; (void)flags; (void)sizes;
+int32_t fxd_list_from(const char *dir, uint32_t flags, uint32_t skip, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap) {
+    (void)dir; (void)sizes;
+    if (skip) return 0;
     uint32_t out = 0u;
     for (uint32_t i = 0u; i < g_theme_file_count && out < cap; ++i) {
+        if ((flags == FXD_FOLDERS) != !strchr(g_theme_file_names[i], '.')) continue;
         if (!fxd_keep || fxd_keep(g_theme_file_names[i])) {
             snprintf(names[out++], FXD_NAME_MAX, "%s", g_theme_file_names[i]);
         }
@@ -536,7 +542,7 @@ int32_t fxd_list(const char *dir, uint32_t flags, char (*names)[FXD_NAME_MAX], u
 static int find_theme_by_path(const char *path) {
     for (uint32_t i = 0u; i < g_theme_file_count; ++i) {
         char expect[HOST_PATH_MAX];
-        snprintf(expect, sizeof(expect), "THEMES/%s", g_theme_file_names[i]);
+        snprintf(expect, sizeof(expect), "THEMES/%s%s", g_theme_file_names[i], strchr(g_theme_file_names[i], '.') ? "" : "/THEME.Z6T");
         if (strcmp(path, expect) == 0) return (int)i;
     }
     return -1;
@@ -881,6 +887,15 @@ static void test_short_records_and_missing_font(void) {
 }
 
 int main(void) {
+    reset_env();
+    g_sleep_limit = 1u;
+    assert(!folder_name("..") && !folder_name("a/b") && !folder_name("C:foo") && !folder_name("1234567890123456789012345"));
+    g_theme_file_count = 3u;
+    g_theme_file_names[0] = "OLD.Z6T"; g_theme_keys[0] = 9u;
+    g_theme_file_names[1] = "Carbon-1"; g_theme_keys[1] = 7u;
+    g_theme_file_names[2] = "ALIAS.Z6T"; g_theme_keys[2] = 7u;
+    list();
+    assert(count == 2u && !strcmp(themes[0].path, "THEMES/Carbon-1/THEME.Z6T") && !strcmp(themes[1].path,"THEMES/OLD.Z6T"));
     test_hif_policy();
     test_zh_font_send_edge_cases();
     test_retained_font_toggle();
@@ -949,7 +964,16 @@ class ThemeHostTests(unittest.TestCase):
                 f"-I{PLUGIN_DIR / 'include'}", f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'src'}",
                 str(PLUGIN_DIR / "tests/stream.c"), "-o", str(exe),
             ], check=True)
-            subprocess.run([str(exe)], check=True, timeout=10)
+            # Use Installer's Carbon export when supplied, otherwise a v5 wire fixture.
+            sample = os.environ.get("THEME_CARBON_Z6T")
+            if not sample:
+                sample = tdir / "THEME.Z6T"
+                ux = struct.pack("<3I48s48s128x4I", 2, 278, 12729, b"Z", b"E", 39, 0xff, 200, 0)
+                palette = struct.pack("<2I", 39 << 16, 0x223344ff)
+                sample.write_bytes(struct.pack("<4s6I84x4I", b"Z6T1", 5, 128, 0, 0xaa8c3d5b, 6626, 396,
+                                               396, 0, 0, 1) + struct.pack("<4s3I", b"UXT1", 1, 1, zlib.crc32(ux)) + ux +
+                                   struct.pack("<4s3I", b"COLR", 1, zlib.crc32(palette), 8) + palette)
+            subprocess.run([str(exe), str(sample)], check=True, timeout=10)
 
     def test_module_and_font_behavior_on_host(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc")

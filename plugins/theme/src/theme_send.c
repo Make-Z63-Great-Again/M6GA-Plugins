@@ -59,9 +59,14 @@ int32_t theme_query(PortThemeInfo *info)
 }
 int32_t theme_revert(void)
 {
+    int32_t q = theme_text_apply(0, 0u);
+    if (q) return q;
     const FxServiceReply *a;
     const FxResult r = ask(PORT_THEME_REVERT, 0, 0u, &a);
-    return r == FX_OK ? 0 : !service ? TH_NO_SERVICE : reason(r, (uint32_t)a->value[1]);
+    if (r == FX_OK) return 0;
+    q = !service ? TH_NO_SERVICE : reason(r, (uint32_t)a->value[1]);
+    theme_text_rollback();
+    return q;
 }
 
 /* The start every message with a first piece has. */
@@ -246,6 +251,11 @@ static int32_t parts(const ThemeFile *t, const char *path, Reader *r, uint32_t c
     int32_t q = 0;
     if (t->h.count) { if (can & PORT_THEME_PART_ICONS) q = icons(t, path, r); else *left |= THEME_LEFT_ICONS; }
     if (!q && t->colours.count) { if (can & PORT_THEME_PART_COLOURS) q = colours(t, r); else *left |= PORT_THEME_LEFT_COLOURS; }
+    if (!q && t->motion.count) {
+        PortThemeMotion motion = t->motion;
+        motion.transaction = transaction;
+        q = tell(PORT_THEME_MOTION, &motion, sizeof motion);
+    }
     if (!q && t->layout.count) { if (can & PORT_THEME_PART_LAYOUT) q = layout(t, r); else *left |= PORT_THEME_LEFT_LAYOUT_OTHER; }
     if (!q && t->picture.count) { if (can & PORT_THEME_PART_BACKGROUND) q = picture(t, r); else *left |= PORT_THEME_LEFT_BACKGROUND; }
     if (!q && t->fonts.count) { if (can & PORT_THEME_PART_FONTS) q = fonts(t, r); else *left |= PORT_THEME_LEFT_FONT_BAD; }
@@ -267,7 +277,11 @@ int32_t theme_send(const ThemeFile *t, const char *path, const char *name, const
         transaction = answer0;
         q = parts(t, path, &r, camera->parts, left);
         if (fxh_stopping()) q = TH_STOPPED;
-        if (!q) q = commit(b.key, left);
+        if (!q) q = theme_text_apply(t->text, t->text_count);
+        if (!q) {
+            q = fxh_stopping() ? TH_STOPPED : commit(b.key, left);
+            if (q) theme_text_rollback();
+        }
         if (transaction) {                                     /* our own reason to give up: nothing has changed yet */
             const PortThemeEnd e = {transaction};
             (void)ask(PORT_THEME_ABORT, &e, (uint32_t)sizeof e, 0);
