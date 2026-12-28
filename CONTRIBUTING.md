@@ -2,7 +2,7 @@
 
 适用范围为基于 `M6GA-Fenestra` v0.4.x（ABI 3）的 Nikon Z6III C2.01 Portable（EL0）WLM 插件。
 
-> 核心硬约束与发版红线见 [AGENTS.md](AGENTS.md)，下载器接口契约见 [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)。
+> 核心硬约束与发版红线见 [AGENTS.md](AGENTS.md)，第三轮内测实时状态与协同交接见 [docs/handoff.md](docs/handoff.md)（每次更新必同步），下载器接口契约见 [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)。
 
 ## 1. 核心原则
 
@@ -21,7 +21,8 @@
 
 - **两条常驻分支**：
   - `main`：稳定主干，仅收已真机验收的 `plugin/<id>` 单目录 PR 和维护者 `infra` 基建 PR，对应 `stable` 通道（`release.json`）。
-  - `dev`：唯一长期测试集成主干，多插件联调、Bug 修复与内测均汇总于此，对应 `beta` 通道（`release-beta.json`）。
+  - `dev`：唯一长期测试集成主干（当前处于第三轮内测，收录全部 32 个插件），多插件联调、Bug 修复与内测均汇总于此，对应 `beta` 通道（`release-beta.json`，以 `release.json` 为底兜底防遮蔽）。历史临时分支已清理。
+- **同步交接文档**：在 `dev` 分支更新插件、测试状态或发版信息时，必须在同一次改动中同步更新 [docs/handoff.md](docs/handoff.md)；面向 `main` 的单目录 PR 严禁附带根目录文档改动，合入后再在 `dev` 或单独 `infra` 提交更新 `docs/handoff.md`。
 - **短期分支命名**：从 `main` 或 `dev` 切出，命名为 `plugin/<id>`（首次收录）或 `plugin/<id>/<topic>`（后续更新/修复），合并即删。
 - **单目录修改约束**：面向 `main` 的插件 PR **只能改动 `plugins/<id>/` 内部文件**，严禁同时修改其他插件目录或根目录共享文件（`release.json`、`Makefile`、`scripts/`、`CONTRIBUTING.md`、`schemas/` 等）。不同插件的 PR 合并时互相零冲突。
 - **自动校验（CI 强制拦截）**：`.github/workflows/plugin-ci.yml` 会在每个针对 `main` 的 PR 上自动执行 `python3 -B scripts/build_plugin.py --check-pr origin/main`（未打 `infra` 标签的 PR 若越界修改，CI 直接失败）；在 `dev` 分支上使用 `--channel beta` 放行预发布版本与待真机验收清单。提交前本地可先运行：
@@ -165,7 +166,13 @@ FENESTRA_SDK_DIR=../M6GA-Fenestra make plugins PLUGINS=<id>
 # 5. 校验 PR 只改了单个插件目录
 python3 -B scripts/build_plugin.py --check-pr main
 
-# 6. 仓库测试与公开导出脱敏检查
+# 6. dev 分支第三轮内测校验与合集包打包
+python3 -B scripts/build_plugin.py --channel beta
+python3 -B scripts/build_plugin.py --channel beta --compile --pack-bundle build/bundle/M6GA-Plugins-v0.5.0-beta.2.zip <plugin_ids...>
+python3 -B scripts/build_plugin.py --update-release release-beta.json <id> --channel beta --base-release release.json --artifact build/<id>/<id>.wlm --release-url-base <URL>
+python3 -B scripts/build_plugin.py --update-bundle release-beta.json --channel beta --base-release release.json --bundle-tag v0.5.0-beta.2 --bundle-artifact build/bundle/M6GA-Plugins-v0.5.0-beta.2.zip --release-url-base <URL>
+
+# 7. 仓库测试与公开导出脱敏检查
 make test && make check
 ```
 
