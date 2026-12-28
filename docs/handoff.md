@@ -117,8 +117,8 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 - **本轮重点关注与待修/复测清单**：
   1. **`debug_bridge` v0.3.3**：配合 `M6GA-Fenestra` 的 USB 截图采集与远程菜单按键原生入队修复，重点验证 op 38 后屏截图代理、40 字节 `UI_STATE`、远程按键、GATE 持久化与 `FS_LIST` 子目录。
   2. **`ai_model_switch` v0.1.1**：验证 V10 五模型（含 `BIRDFIND.BIN` 鸟类识别）在原厂 AF 列表中的切换与回滚稳定性。
-  3. **`video_color_lut` v0.1.3**：复测 View Assist 缓存刷新、离线双平面 10-bit 四面体 LUT、NV12 预览帧与 BE10 4:2:2 色度渲染，以及选项是否闪回。
-  4. **`theme` v0.5.0**：验证目录式主题加载、双语菜单文案协同与颜色动效。
+  3. **`video_color_lut` v0.1.3**：复测 View Assist 缓存刷新、LUT 文件列表选中黄框（由 Port 通用 LIST 列表页 `list_focus_sync` 调原厂勾选函数修复，所有插件列表同受益；「Log 格式」为色调模式原生行标题，「视频色彩 LUT」为扩展总开关，非同一入口）、离线双平面 10-bit 四面体 LUT 与选项闪回。
+  4. **`theme` v0.5.1**：验证目录式主题加载（需完整复制 `THEMES/`）、双语菜单文案协同、颜色动效与中文字体块回收。
   5. **重点复测组**：`r3d_ne`、`nraw_tier`、`blacklevel`（忙轮询与确认持久化）、`photo_look`（开关持久化）、`photo_tools`（框线清理）、`pixel_shift`（润饰入口合成 DNG）、`raw_precapture`（C120 与缓存计数）、`opengate`、`facereg`、`safe_format`（**高风险**：测试前务必备份卡内素材）。
 - **已知底座约束**：在 `FXBPKG02`（静态分级启动包）模式下，Port 从 `BOOTPKG.BIN` 加载模块映射，不会自动用同名散装 `.wlm` 覆盖包内模块；涉及单插件热更联调时请确认所用底座加载模式并重打包 `BOOTPKG.BIN`。
 
@@ -138,9 +138,9 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `cfgmenu` | `cfgmenu` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：扩展配置菜单开关记忆 |
 | `compose` | `compose` | `0.1.0` | `assist` | `dev` 第三轮内测 | 常规回归：多画幅构图框线与竖拍切换 |
 | `debug_bridge` | `dbgbrdg` | `0.3.3` | `tools` | `dev` 第三轮内测 | 修复 FS_LIST 子目录溢出/长度限制、目录 FS_STAT 误报不存在；配合 0.5.1 底座测 op 38 截图、原厂入队 ui_key、GATE 持久化（真机待新包验收） |
-| `desqueeze` | `desq` | `0.1.0` | `display` | `dev` 第三轮内测 | 常规回归：后屏变形镜头反挤压监看 |
-| `facereg` | `facereg` | `0.4.0` | `focus` | `dev` 第三轮内测 | 重点复测：人脸登记与优先对焦稳定性 |
-| `fn3` | `fn3` | `0.1.0` | `assist` | `dev` 第三轮内测 | 常规回归：Fn1+Fn2 组合按键原厂菜单入口 |
+| `desqueeze` | `desq` | `0.1.1` | `display` | 第三轮修复待真机复测 | 修复机内回放仍为 16:9（Port 后屏回放框按比例收缩）；关机回「关」为倍率仅存 RAM 的设计行为；待真机复测回放画幅 |
+| `facereg` | `facereg` | `0.4.1` | `focus` | 第三轮修复待真机复测 | 修复开启人物侦测仍误报「请开启人物侦测」（读取 DSID 0x0600058d 区分 Auto/People/Off、空表去抖、冻结帧不残留误报；配合 Port AF 历史环最新帧/回溯方向修复）；待真机复测登记与自拍识别 |
+| `fn3` | `fn3` | `0.1.1` | `assist` | 第三轮修复待真机复测 | 明确未在 f2/f3/g2 确认分配前 Fn1+Fn2 走原厂功能；修复菜单 `GATE_SET` 路径改运行态未同步 `next_mask`/`dirty` 导致关机重启开关回退（Port 侧）；待真机验证组合键映射与冷热启动保持 |
 | `grid_unlock` | `gridunlk` | `0.1.1` | `assist` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.1`；待后续独立验收 PR |
 | `guide` | `guide` | `0.2.2` | `assist` | `dev` 第三轮内测 | 常规回归：手持稳定辅助常亮与方向提示 |
 | `gyro_sidecar` | `gyroside` | `0.2.1` | `video` | `dev` 第三轮内测 | 常规回归：录像同步导出陀螺仪动作数据 |
@@ -148,17 +148,17 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `lang_switch` | `langsw` | `0.1.2` | `system` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.2`；待后续独立验收 PR |
 | `nlog_nr` | `nlog_nr` | `0.1.0` | `video` | `dev` 第三轮内测 | 常规回归：N-Log 高感降噪独立调节 |
 | `nraw_tier` | `nrawtier` | `0.3.0` | `video` | `dev` 第三轮内测 | 重点复测：忙状态轮询下保留最新原厂档位 |
-| `opengate` | `opengate` | `0.2.0` | `video` | `dev` 第三轮内测 | 重点复测：N-RAW 6K/4K 3:2 开放式画幅 |
+| `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
 | `photo_enhance` | `photenh` | `0.1.0` | `photo` | `dev` 第三轮内测 | 常规回归：延时曝光平滑与长曝降噪计时 |
 | `photo_look` | `photlook` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：风格开关持久化与 LUT/柔焦 |
-| `photo_tools` | `phottool` | `0.1.2` | `photo` | `dev` 第三轮内测 | 重点复测：画幅裁剪框线清理与格式扩展 |
-| `pixel_shift` | `pixshift` | `0.1.0` | `photo` | `dev` 第三轮内测 | 重点复测：润饰菜单合成线性 DNG |
+| `photo_tools` | `phottool` | `0.1.3` | `photo` | 第三轮修复待真机复测 | 修复扩展目录开关只写 `next_mask` 导致 `enabled_mask` 滞后、画幅行重启后才出现，以及关开关框线不消失与 65:24 LV 窗口原点偏移；原厂 FX 外框是否叠加待真机复核 |
+| `pixel_shift` | `pixshift` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 修复 Port 合成中断/介质抖动时文件与目录句柄泄漏，以及插件 STOP 时本地标志已清导致跳过服务侧 CANCEL/SCAN_END；另修 Port 列表页卸载清零 `list_origin` 与原地 memset 句柄；句柄/返回链与 Live View 黑屏的直接因果待真机复测 |
 | `r3d_ne` | `r3d_ne` | `0.1.0` | `video` | `dev` 第三轮内测 | 重点复测：仅持久化已确认 RAW 选择与重试 |
-| `raw_precapture` | `rawprec` | `0.1.0` | `photo` | `dev` 第三轮内测 | 重点复测：C120 与缓存计数 |
+| `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
-| `safe_format` | `safefmt` | `0.1.0` | `system` | `dev` 第三轮内测 | 高风险复测：格卡前必备份素材 |
+| `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材 |
 | `shutter` | `shutter` | `0.3.0` | `audio` | **`main` 已验收** | 原厂声音菜单追加自定义 WAV（`main` 存量 `v1`） |
-| `theme` | `theme` | `0.5.0` | `display` | `dev` 第三轮内测 | 重点测试：目录主题加载、文案协同与动效 |
+| `theme` | `theme` | `0.5.1` | `display` | 第三轮修复待真机复测 | 校正扩展开关路径说明为「设定 › 扩展功能 › 系统设置 › 显示风格」与日志版本串；`zh_font failed -6` 由 Port 字体块分配前回收未 pin 闲置块修复；需完整复制 THEMES/ 与 FONTS/ 后真机复测 |
 | `video_color_lut` | `videocol` | `0.1.3` | `video` | `dev` 第三轮内测 | 重点测试：离线双平面 10-bit LUT / NV12 / 4:2:2 |
 | `vidrate` | `vidrate` | `0.1.2` | `video` | `dev` 第三轮内测 | 常规回归：H.265 目标码率与 ProRes 422 档位 |
 | `vorient` | `vorient` | `0.1.0` | `video` | **`main` 已验收** | 视频方向标记（`main` 存量 `v1`） |
@@ -184,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-28 | `integration/round3-bugs-20261228`（本地，未 push） | 第三轮内测飞书与内测群反馈集中修复（仅宿主机测试/静态与反汇编证据，未真机验收）：升级 `desqueeze` v0.1.1（回放画幅 Port 框高修复）、`opengate` v0.2.1（N-RAW 头解析/覆盖回归、hook 长度与 3:2 门控、latch/word[5]、移除乱注册 menu3 事件）、`facereg` v0.4.1（DSID 读取+提示去抖，配 Port AF 环索引修复）、`pixel_shift` v0.1.1（STOP 无条件取消/结束扫描，配 Port 句柄关闭修复与列表页 Back/句柄保留）、`raw_precapture` v0.1.1（去全局 HSFC 劫持、修 strip 池泄漏与 0×0 NEF）、`fn3` v0.1.1（分配提示与菜单 `GATE_SET` 持久化修复）、`theme` v0.5.1（路径说明；Port 字体块回收修 `-6`），Port 另修通用 LIST 选中勾选/黄框与格卡保护重挂/挂载窗口误判丢卡（`safe_format` 插件代码未改）。另将 `photo_tools` 升至 v0.1.3：Port 菜单开关对 bit 24 同步 `enabled_mask` 并在关闭时立即 `sdr_revoke`/`pt_i_revoke_wide` 撤销宽幅裁切，LV 路由补齐 `+0x14/+0x16` 居中偏移。 |
 | 2026-12-28 | `main` / `dev` | 收敛远端为双常驻分支（清理 78 条历史分支，归档 `archive/dev-dehaze-20261221`）；合入双通道 `m6ga.release/v2` Schema、`release-plugin.yml` / `release-bundle.yml`；建立本文档并登记第三轮内测 32 插件基线。 |
 | 2026-12-28 | `main` / `dev` | 新增独立发布操作手册 [RELEASE_GUIDE.md](RELEASE_GUIDE.md) 并从 `AGENTS.md`/`CONTRIBUTING.md`/`README.md` 挂链；修复 `release-bundle.yml`（YAML `!inputs.dry_run` 解析失败、移除覆盖单插件链接的循环并补 `dry_run` 校验）、`release-plugin.yml`（`notes.md` 移出附件目录、稳定回填 beta 版本保护）与 `tests/test_oneshot_audit.py`（`main` 存量 `v1` 插件版本门控兼容）。 |
 | 2026-12-28 | `dev` | `debug_bridge` v0.3.3：修复 `FS_LIST` 子目录缓冲 16B 越界与长度限制、超长拼接路径截断、子目录 `FS_STAT` 误报 `exists=0`；明确 Thin Port `status.modules.active` 口径。配套 Port `0.5.1` 修复原厂按键入队（`0x403f903c` + `GuiWcEv2` bit1）、`GATE_SET` catalog 持久化与并发重试、op 38 全菜单页截图；Host 同步修复 `ui_tap` 打包/长度与超时恢复。仅宿主机测试通过，待新包真机验收。 |
