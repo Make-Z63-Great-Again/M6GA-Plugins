@@ -37,6 +37,8 @@ enum {
     FX_Z63_MENU3_UNREGISTER      = 15u,
     FX_Z63_MENU3_POLL_EVENT      = 16u,
     FX_Z63_MENU3_SET_VALUE       = 17u,
+    FX_Z63_MENU3_QUERY_CONDITION = 18u,
+    FX_Z63_MENU3_QUERY_TARGET = 19u,
     FX_Z63_MENU3_OP_COUNT
 };
 
@@ -134,6 +136,17 @@ enum { FX_Z63_M3_IMENU_PHOTO = 1u, FX_Z63_M3_IMENU_VIDEO = 2u, FX_Z63_M3_IMENU_P
 #define FX_Z63_M3_ROW_NRAW_NORMAL   0x31b7u
 #define FX_Z63_M3_ROW_PRORES_HQ     0x31b9u
 #define FX_Z63_M3_ROW_H265_10       0x31bau
+#define FX_Z63_M3_ROW_H265_8        0x31bbu
+#define FX_Z63_M3_RATE_BASE         0x7200u
+#define FX_Z63_M3_RATE_GROUP        3u
+#define FX_Z63_M3_NATIVE_ROW        2u
+#define FX_Z63_M3_EVIDENCE_FIXED    (1u << 0)
+typedef struct {
+    uint32_t size, version, scope, group, page_id, row_or_slot;
+} FxZ63Menu3TargetQuery;
+typedef struct {
+    uint32_t size, version, evidence, ops_mask;
+} FxZ63Menu3TargetInfo;
 #define FX_Z63_M3_ROW_PRORES_NLOG   0x30fcu
 #define FX_Z63_M3_ROW_H265_NLOG     0x30ffu
 #define FX_Z63_M3_ROW_NRAW_A_NLOG   0x3187u

@@ -25,7 +25,7 @@ static const FxhConfig *cfg;
 static FxSdkClient client;
 static const FxServiceModule *api;
 static FxServiceReply answer;
-static uint64_t card;
+static uint64_t card, menu;
 static uint64_t now_ms, wake_ms;
 static uint32_t started, ended, stop, waiting, calls;
 static uint8_t stack[FXH_STACK_BYTES] __attribute__((aligned(16)));
@@ -36,6 +36,10 @@ static void give_back(void) { fxh_switch(&body_sp, entry_sp); }
 static void first(void)
 {
     cfg->body();
+    if (stop) {
+        if (menu) (void)fxh_close_service(menu);
+        if (card) (void)fxh_close_service(card);
+    }
     ended = 1u;
     for (;;) give_back();
 }
@@ -54,6 +58,23 @@ static void prepare(void)
     body_sp = s;
 }
 
+/* Extension workers may refuse FINISH (app-only). In that case they
+ * acknowledge the final empty event poll. Do not spin inside an entry. */
+enum { STOP_BEGIN, STOP_FINISH, STOP_DRAIN, STOP_DONE };
+static uint32_t stop_step;
+static void acknowledge_stop(void)
+{
+    if (stop_step == STOP_FINISH) {
+        if (answer.result == FX_OK) stop_step = STOP_DONE;
+        else stop_step = answer.result == FX_BUSY ? STOP_BEGIN : STOP_DRAIN;
+    } else if (stop_step == STOP_DRAIN && answer.result == FX_EMPTY) stop_step = STOP_DONE;
+    if (stop_step == STOP_BEGIN) {
+        if (fx_sdk_lifecycle(&client, api, FX_LIFE_FINISH, 0u) == FX_OK) stop_step = STOP_FINISH;
+    } else if (stop_step == STOP_DRAIN) {
+        (void)fx_sdk_submit(&client, api, FX_S_EVENT, 0, 0, 0u);
+    }
+}
+
 int fxh_entry(const FxModuleServices *base, const FxhConfig *config)
 {
     const FxServiceModule *a = (const FxServiceModule *)base;
@@ -68,9 +89,13 @@ int fxh_entry(const FxModuleServices *base, const FxhConfig *config)
         if (r != FX_OK) { client.pending = 0u; answer.result = (uint32_t)FX_IO; answer.bytes = 0u; }
         waiting = 0u;
     } else if (waiting && now_ms < wake_ms && !stop) return 0;
-    if (ended || (stop && !started)) return 0;
+    if (ended || (stop && !started)) {
+        if (stop) acknowledge_stop();
+        return 0;
+    }
     if (!started) { started = 1u; cfg = config; prepare(); }
     fxh_switch(&entry_sp, body_sp);
+    if (stop && ended && !client.pending) acknowledge_stop();
     return 0;
 }
 
@@ -429,9 +454,9 @@ typedef struct {
     uint32_t dirty, presses, handle;
 } Row;
 static Row rows[3];
-static uint64_t menu;
-static uint32_t shown, gate_handle, gate_wanted, status_visible, own_slot;
-static uint32_t h265_parent, grades[3], picked_grade, controls;
+static uint32_t shown, gate_handle, gate_wanted, status_visible;
+enum { RATE_STEPS = 4u, RATE_ROWS = 2u * RATE_STEPS };
+static uint32_t rates[RATE_ROWS], picked_rate, grades[3], picked_grade, controls;
 
 void fxh_rows2(uint32_t row, const char *a, const char *b)
 {
@@ -525,7 +550,6 @@ static void fill_options(uint16_t (*o)[MENU2_OPTION], uint32_t i)
     const char *t = rows[i].text;
     const char *v = t + split(t, &n);
     utf16(o[0], MENU2_OPTION, MENU2_OPTION_MAX, v, length(v));
-    if (i == 0u) for (uint32_t j = 0; j < MENU2_OPTION; ++j) o[1][j] = o[0][j];
 }
 
 static int update_row(uint32_t i, uint32_t visible)
@@ -541,8 +565,8 @@ static int remove_inactive(void)
 {
     int done = 1;
     if (!(controls & 1u)) {
-        done &= unbind(&h265_parent, 1);
-        done &= unbind(&rows[0].handle, 0);
+        picked_rate = 0u;
+        for (uint32_t i = 0; i < RATE_ROWS; ++i) done &= unbind(&rates[i], 1);
     }
     if (!(controls & 2u)) {
         picked_grade = 0u;
@@ -583,21 +607,46 @@ int fxh_gate_enabled(void)
     return status_visible != 0u;
 }
 
+/* QUERY_TARGET distinguishes fixed, selectable file-type slots from a Port
+ * which only accepts registry entries. Never restore a hidden choice. */
+static int fixed_option(uint32_t id)
+{
+    const FxZ63Menu3TargetQuery q = {sizeof q, FX_Z63_MENU3_VERSION, FX_Z63_M3_NATIVE_ROW,
+                                     2u, FX_Z63_M3_PAGE_VIDEO_FILE, id};
+    for (uint32_t t = 0; t < MENU_TRIES && !stop; ++t) {
+        const FxServiceReply *r;
+        FxResult e = fxh_call(menu, FX_Z63_M3_CMD(FX_Z63_MENU3_QUERY_TARGET), &q, sizeof q, &r);
+        if (e == FX_BUSY) { idle(100u); continue; }
+        FxZ63Menu3TargetInfo info;
+        if (e != FX_OK || r->bytes != sizeof info) return 0;
+        for (uint32_t i = 0; i < sizeof info; ++i) ((uint8_t *)&info)[i] = r->data[i];
+        return info.size == sizeof info && info.version == FX_Z63_MENU3_VERSION &&
+               (info.evidence & FX_Z63_M3_EVIDENCE_FIXED) && (info.ops_mask & FX_Z63_M3_CAP_MUTEX_OPTION);
+    }
+    return 0;
+}
+
 static int bind_h265(void)
 {
-    Menu2Row row = {.size = sizeof row, .version = MENU2_VERSION, .id = "vidrate.percent",
-        .place = MENU2_OWN_PAGE, .control = MENU2_CHOICE, .order = 10,
-        .title_zh = u"H.265 目标", .title_en = u"H.265 target", .option_count = 2u, .visible = 1u, .enabled = 1u,
-        .help_zh = u"按比例调整原厂目标码率。", .help_en = u"Choose a percent of stock."};
-    fill_options(row.options, 0u);
-    if (!bind_row(MENU2_OP(MENU2_REGISTER), &row, sizeof row, &rows[0].handle)) return 0;
-    const FxZ63Menu3Insert ins = {.size = sizeof ins, .version = FX_Z63_MENU3_VERSION,
-        .group = 2u, .page_id = FX_Z63_M3_PAGE_VIDEO_TONE, .anchor_row_id = FX_Z63_M3_ROW_H265_NLOG,
-        .position = FX_Z63_M3_POS_AFTER, .control = MENU2_SUBPAGE, .order = 30, .id = "vidrate.h265",
-        .title_zh = u"H.265 码率", .title_en = u"H.265 rate",
-        .help_zh = u"调整 H.265 录像目标码率。", .help_en = u"Set the H.265 target rate.",
-        .cond = {{.kind = FX_Z63_M3_COND_PARENT_ROW_EQ, .value = FX_Z63_M3_ROW_H265_10}}};
-    return bind_row(FX_Z63_M3_CMD(FX_Z63_MENU3_INSERT_ROW), &ins, sizeof ins, &h265_parent);
+    static const char *const ids[] = {"vidrate.h10.60", "vidrate.h10.45", "vidrate.h10.30", "vidrate.h10.20",
+                                      "vidrate.h8.60", "vidrate.h8.45", "vidrate.h8.30", "vidrate.h8.20"};
+    static const char *const names[] = {"H.265 10位 60%", "H.265 10位 45%", "H.265 10位 30%", "H.265 10位 20%",
+                                        "H.265 8位 60%", "H.265 8位 45%", "H.265 8位 30%", "H.265 8位 20%"};
+    static const char *const english[] = {"H.265 10-bit 60%", "H.265 10-bit 45%", "H.265 10-bit 30%", "H.265 10-bit 20%",
+                                          "H.265 8-bit 60%", "H.265 8-bit 45%", "H.265 8-bit 30%", "H.265 8-bit 20%"};
+    for (uint32_t i = 0; i < RATE_ROWS; ++i)
+        if (rates[i] || !fixed_option(FX_Z63_M3_RATE_BASE + i)) return 0;
+    for (uint32_t i = 0; i < RATE_ROWS; ++i) {
+        FxZ63Menu3Mutex mx = {.size = sizeof mx, .version = FX_Z63_MENU3_VERSION, .group = 2u,
+            .page_id = FX_Z63_M3_PAGE_VIDEO_FILE, .group_key = FX_Z63_M3_RATE_GROUP,
+            .option_id = FX_Z63_M3_RATE_BASE + i, .order = (int32_t)(20u + i), .flags = FX_Z63_M3_FLAG_KEEP_GATE,
+            .help_zh = u"目标码率比例，部分格式受原厂下限限制。", .help_en = u"Target rate. Limits may apply."};
+        (void)copy(mx.id, sizeof mx.id, ids[i]);
+        utf16(mx.title_zh, FX_Z63_MENU3_TITLE_UTF16, MENU2_TITLE_MAX, names[i], length(names[i]));
+        utf16(mx.title_en, FX_Z63_MENU3_TITLE_UTF16, MENU2_TITLE_MAX, english[i], length(english[i]));
+        if (!bind_row(FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION), &mx, sizeof mx, &rates[i])) return 0;
+    }
+    return 1;
 }
 
 static int bind_grades(void)
@@ -622,7 +671,7 @@ static int bind_grades(void)
 /* Re-registering a live mutex would reuse its handle and accept old queued picks. */
 uint32_t fxh_rate_controls(uint32_t mask)
 {
-    if ((mask & 1u) && !(controls & 1u) && own_slot && !h265_parent && !rows[0].handle && bind_h265()) controls |= 1u;
+    if ((mask & 1u) && !(controls & 1u) && bind_h265()) controls |= 1u;
     if ((mask & 2u) && !(controls & 2u) && !grades[0] && !grades[1] && !grades[2] && bind_grades()) controls |= 2u;
     controls &= mask;
     (void)remove_inactive();
@@ -630,22 +679,35 @@ uint32_t fxh_rate_controls(uint32_t mask)
 }
 
 uint32_t fxh_grade(void) { return picked_grade; }
+uint32_t fxh_rate(void) { return picked_rate ? (picked_rate - 1u) % RATE_STEPS + 1u : 0u; }
 
-int fxh_confirm_grade(uint32_t grade)
+static int confirm_option(uint32_t choice, uint32_t *picked, const uint32_t *handles)
 {
-    if (grade == picked_grade) return 1;
-    if (!(controls & 2u) || grade > 3u) return 0;
+    if (choice == *picked) return 1;
     /* A saved grade has no preceding key event. Reflect it so the original
      * HQ row can clear it. Also undo a click rejected by the recorder. */
-    const FxZ63Menu3SetValue mark = {grades[(grade ? grade : picked_grade) - 1u], grade != 0u};
+    const FxZ63Menu3SetValue mark = {handles[(choice ? choice : *picked) - 1u], choice != 0u};
     for (uint32_t n = 0; n < MENU_TRIES && !stop; ++n) {
         FxResult e = fxh_call(menu, FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), &mark, sizeof mark, 0);
         if (e == FX_BUSY) { idle(100u); continue; }
         if (e != FX_OK) return 0;
-        picked_grade = grade;
+        *picked = choice;
         return 1;
     }
     return 0;
+}
+
+int fxh_confirm_grade(uint32_t grade)
+{
+    return (controls & 2u) && grade <= 3u && confirm_option(grade, &picked_grade, grades);
+}
+
+int fxh_confirm_rate(uint32_t rate)
+{
+    if (!(controls & 1u) || rate > RATE_STEPS) return 0;
+    /* Both depths share a preference. Retain the clicked format when possible. */
+    uint32_t index = rate && picked_rate > RATE_STEPS ? rate + RATE_STEPS : rate;
+    return confirm_option(index, &picked_rate, rates);
 }
 
 static int grade_event(void)
@@ -656,6 +718,18 @@ static int grade_event(void)
         r->bytes != sizeof ev) return 0;
     for (uint32_t i = 0; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = r->data[i];
     if (ev.group != 2u || ev.page_id != FX_Z63_M3_PAGE_VIDEO_FILE || !ev.handle || ev.reserved) return 0;
+    if (controls & 1u) for (uint32_t i = 0; i < RATE_ROWS; ++i) {
+        if (ev.handle != rates[i]) continue;
+        if (ev.kind == FX_Z63_M3_EV_MUTEX_SELECT && ev.row_or_option == FX_Z63_M3_RATE_BASE + i)
+            picked_rate = i + 1u;
+        else if (ev.kind == FX_Z63_M3_EV_STOCK_SELECT &&
+                 (ev.row_or_option == FX_Z63_M3_ROW_H265_10 || ev.row_or_option == FX_Z63_M3_ROW_H265_8 ||
+                  ev.row_or_option == 0x30f8u || ev.row_or_option == 0x30f9u)) picked_rate = 0u;
+        else return 0;
+        ++rows[0].presses;
+        return 1;
+    }
+    if (!(controls & 2u)) return 0;
     for (uint32_t i = 0; i < 3u; ++i) {
         if (ev.handle != grades[i]) continue;
         if (ev.kind == FX_Z63_M3_EV_MUTEX_SELECT && ev.row_or_option == FX_Z63_M3_FILE_GRADE_BASE + i)
@@ -674,12 +748,7 @@ static int menu_step(void)
 {
     if (!shown || !status_visible || !gate_wanted || stop) return 0;
     if (rows[2].dirty) (void)update_row(2u, 1u);
-    if (controls & 1u) {
-        if (rows[0].dirty) (void)update_row(0u, 1u);
-        uint32_t value;
-        if (menu2_event(rows[0].handle, &value) == FX_OK) { ++rows[0].presses; return 1; }
-    }
-    return (controls & 2u) && grade_event();
+    return controls && grade_event();
 }
 
 int fxh_rows_show(void)
@@ -691,7 +760,6 @@ int fxh_rows_show(void)
         if (e == FX_OK) e = fxh_call(menu, MENU2_OP(MENU2_PLACES), 0, 0u, &r);
         if (e == FX_BUSY) { idle(100u); continue; }
         if (e != FX_OK || !(r->value[0] & (1u << FXH_PLACE_VIDEO))) return 0;
-        own_slot = (uint32_t)r->value[0] & (1u << MENU2_OWN_PAGE);
         Menu2Row status = {.size = sizeof status, .version = MENU2_VERSION, .id = "vidrate.status",
             .place = FXH_PLACE_VIDEO, .control = MENU2_STATUS, .order = 101,
             .title_zh = u"码率状态", .title_en = u"Rate status", .option_count = 1u,

@@ -4,7 +4,7 @@
  * H.265 at a part of the camera's own rate, and the smaller grades of ProRes 422. The Port does the work
  * (include/port_video_rates.h); this module has the choices, the menu, the setting and the log.
  *
- * Extensions: enable and status. File type: ProRes grades and H.265 target within the 10-bit flow.
+ * Extensions: enable and status. File type: ProRes grades and H.265 target for both bit depths.
  * Saved in A:\FENESTRA\VIDRATE.CFG (two digits). Both are the camera's own at first.
  * A:\FENESTRA\VIDRATE.LOG describes the recordings since power-on, for checking on the camera.
  */
@@ -269,8 +269,13 @@ static void observe_stock(void)
     observed_mbps = 0u;
 }
 
-static void reflect_grade(uint32_t *allowed)
+static void reflect_choices(uint32_t *allowed)
 {
+    if ((*allowed & (1u << H265)) && failed[H265] != FX_BUSY && !fxh_confirm_rate(used[H265])) {
+        *allowed = fxh_rate_controls(*allowed & ~(1u << H265));
+        if (used[H265]) withdraw(H265);
+        failed[H265] = FX_CAPABILITY;
+    }
     if ((*allowed & (1u << PRORES)) && failed[PRORES] != FX_BUSY && !fxh_confirm_grade(used[PRORES])) {
         *allowed = fxh_rate_controls(*allowed & ~(1u << PRORES));
         if (used[PRORES]) withdraw(PRORES);
@@ -299,7 +304,7 @@ static void run_enabled(void)
     if (fxh_stopping() || (editable && !fxh_gate_enabled())) return;
     uint32_t target[KINDS] = {saved[H265], saved[PRORES]};
     int uncertain = 0;
-    end = fxh_put(end, "VIDRATE 0.1.2\r\n"
+    end = fxh_put(end, "VIDRATE 0.1.3\r\n"
                        "# ms=system counter timestamp (ms, low 32 bits), ready/reason=ProRes 422 non-HQ support\r\n"
                        "# used=encoder row target (bit/s), row_applied=copy scaled, file bitrate unknown\r\n");
     for (uint32_t k = 0; k < KINDS; ++k) {
@@ -308,7 +313,7 @@ static void run_enabled(void)
             set[k] = 0u;
         } else if (set[k]) apply(k);
     }
-    reflect_grade(&allowed);
+    reflect_choices(&allowed);
     note();
     show();
     uint32_t presses[KINDS], log_due = 0, save_tries = 0, turn = 0;
@@ -329,7 +334,7 @@ static void run_enabled(void)
                 set[k] = 0u;
                 if (!failed[k]) failed[k] = FX_CAPABILITY;
             } else {
-                set[k] = k == PRORES ? fxh_grade() : (set[k] + n) % limit[k];
+                set[k] = k == PRORES ? fxh_grade() : fxh_rate();
                 apply(k);
             }
             presses[k] = p;
@@ -370,7 +375,7 @@ static void run_enabled(void)
             if ((allowed & (1u << k)) && (sampled[k] || (changed & (1u << k))) && !available(k))
                 allowed = fxh_rate_controls(allowed & ~(1u << k));
         }
-        if (changed & (1u << PRORES)) reflect_grade(&allowed);
+        if (changed) reflect_choices(&allowed);
         if (sampled[H265] && sampled[PRORES]) {
             if (line_phase && !prores.recording) log_due = 1u;
             note();
@@ -409,7 +414,7 @@ static void body(void)
     while (!fxh_stopping()) {
         if (!fxh_gate_enabled()) { fxh_sleep(200u); continue; }
         run_enabled();
-        if (fxh_stopping()) return; /* Core detaches every lease on STOP. */
+        if (fxh_stopping()) return;
         /* Detach now, including during recording. The Port drains the current
          * take and prevents the following take from inheriting either policy. */
         while (!fxh_stopping() && (port[H265] || port[PRORES])) {
@@ -431,9 +436,18 @@ static void body(void)
     }
 }
 
+static void run_and_release(void)
+{
+    body();
+    /* Detach through the service so a take in progress drains normally.
+     * Core will retire any remaining leases even if a close is busy. */
+    for (uint32_t k = 0; k < KINDS; ++k)
+        if (port[k]) (void)fxh_close_service(port[k]);
+}
+
 int fenestra_module_entry(const FxModuleServices *base)
 {
-    static const FxhConfig c = {.id = "vidrate", .body = body, .gate_place = FXH_PLACE_VIDEO,
+    static const FxhConfig c = {.id = "vidrate", .body = run_and_release, .gate_place = FXH_PLACE_VIDEO,
         .title = "录像码率", .title_en = "Movie data rate",
         .help_zh = "在视频文件类型中调 H.265 和 ProRes 422。", .help_en = "Set H.265 or ProRes 422 rate."};
     return fxh_entry(base, &c);

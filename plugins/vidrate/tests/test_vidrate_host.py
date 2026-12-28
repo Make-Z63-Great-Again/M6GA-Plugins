@@ -99,6 +99,8 @@ FxResult fxh_close_service(uint64_t binding);
 uint32_t fxh_presses(uint32_t row);
 uint32_t fxh_rate_controls(uint32_t mask);
 uint32_t fxh_grade(void);
+uint32_t fxh_rate(void);
+int fxh_confirm_rate(uint32_t rate);
 int fxh_confirm_grade(uint32_t grade);
 char *fxh_put(char *o, const char *s);
 char *fxh_num(char *o, uint64_t v);
@@ -134,6 +136,7 @@ static uint32_t g_last_h265_percent;
 static uint32_t g_last_prores_grade;
 static RwhqStatus g_h265_st;
 static ProresGradeStatus g_prores_st;
+static uint32_t g_rate_pick;
 static uint32_t g_press_now[2], g_deny_controls, g_controls, g_prores_pick, g_reject_mark;
 static uint32_t g_press_step[8][2];
 static uint32_t g_press_steps;
@@ -211,6 +214,7 @@ static void reset_env(void) {
     memset(&g_prores_st, 0, sizeof(g_prores_st));
     g_prores_st.ready = 1u;
 
+    g_rate_pick = 0u;
     memset(g_press_now, 0, sizeof(g_press_now));
     g_deny_controls = g_controls = g_reject_mark = 0u;
     memset(g_press_step, 0, sizeof(g_press_step));
@@ -237,6 +241,8 @@ void fxh_sleep(uint32_t ms) {
     if (g_sleep_count == g_sleep_limit) { g_stop = 1; return; }
     g_now_ms += ms;
     if (g_sleep_count < g_press_steps) {
+        if (g_press_step[g_sleep_count][H265])
+            g_rate_pick = (set[H265] + g_press_step[g_sleep_count][H265]) % 5u;
         const uint32_t n = g_press_step[g_sleep_count][PRORES];
         if (n) g_prores_pick = (set[PRORES] + n) % 4u;
         for (uint32_t i = 0; i < 2u; ++i) g_press_now[i] += g_press_step[g_sleep_count][i];
@@ -469,6 +475,8 @@ int fxh_rows_show(void) {
 uint32_t fxh_presses(uint32_t row) { assert(row < 2u); return g_press_now[row]; }
 uint32_t fxh_rate_controls(uint32_t mask) { return g_controls = mask & ~g_deny_controls; }
 uint32_t fxh_grade(void) { return g_prores_pick; }
+uint32_t fxh_rate(void) { return g_rate_pick; }
+int fxh_confirm_rate(uint32_t rate) { return rate < 5u; }
 int fxh_confirm_grade(uint32_t grade) { return grade < 4u && !g_reject_mark; }
 
 static void test_default_stock_boot(void) {
@@ -482,7 +490,7 @@ static void test_default_stock_boot(void) {
     assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
     assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 原厂码率") == 0);
-    assert(strstr(text, "VIDRATE 0.1.2"));
+    assert(strstr(text, "VIDRATE 0.1.3"));
     assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
 }
 

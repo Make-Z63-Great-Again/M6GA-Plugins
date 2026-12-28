@@ -90,6 +90,8 @@ FxResult fxh_close_service(uint64_t binding);
 uint32_t fxh_presses(uint32_t row);
 uint32_t fxh_rate_controls(uint32_t mask);
 uint32_t fxh_grade(void);
+uint32_t fxh_rate(void);
+int fxh_confirm_rate(uint32_t rate);
 int fxh_confirm_grade(uint32_t grade);
 
 void fxh_log_clear(void);
