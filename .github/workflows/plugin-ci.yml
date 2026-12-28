@@ -2,9 +2,9 @@ name: Plugin CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   push:
-    branches: [main]
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -21,12 +21,17 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Enforce single-plugin-folder PR scope
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'infra')
+      - name: Enforce single-plugin-folder PR scope on main
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && !contains(github.event.pull_request.labels.*.name, 'infra')
         run: python3 -B scripts/build_plugin.py --check-pr origin/main
 
-      - name: Validate plugin manifests and READMEs
+      - name: Validate plugin manifests and READMEs (stable on main)
+        if: (github.event_name == 'push' && github.ref_name == 'main') || (github.event_name == 'pull_request' && github.base_ref == 'main')
         run: make validate
+
+      - name: Validate plugin manifests and READMEs (beta on dev)
+        if: (github.event_name == 'push' && github.ref_name == 'dev') || (github.event_name == 'pull_request' && github.base_ref == 'dev')
+        run: python3 -B scripts/build_plugin.py --channel beta
 
       - name: Run repository and plugin host tests
         run: make test

@@ -11,6 +11,22 @@ on:
         description: "Single plugin id to release (leave empty to auto-detect from HEAD commit)"
         required: false
         type: string
+      channel:
+        description: "Release channel (stable requires main branch and verified_hardware)"
+        required: false
+        default: stable
+        type: choice
+        options:
+          - stable
+          - beta
+      beta_suffix:
+        description: "Optional prerelease suffix for beta channel (e.g. beta.1)"
+        required: false
+        type: string
+      sdk_ref:
+        description: "Optional M6GA-Fenestra branch/tag override"
+        required: false
+        type: string
       dry_run:
         description: "Validate and generate metadata only without creating releases"
         required: false
@@ -27,7 +43,9 @@ jobs:
       RELEASE_URL_BASE: "https://github.com/${{ github.repository }}/releases/download"
       CHANGELOG_URL_BASE: "https://github.com/${{ github.repository }}/releases/download/catalog"
       SDK_REPO: ${{ vars.FENESTRA_SDK_REPO }}
-      SDK_REF: ${{ vars.FENESTRA_SDK_REF || 'main' }}
+      SDK_REF: ${{ inputs.sdk_ref || vars.FENESTRA_SDK_REF || 'main' }}
+      CHANNEL: ${{ inputs.channel || 'stable' }}
+      BETA_SUFFIX: ${{ inputs.beta_suffix || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +54,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Guard stable channel branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = "stable" ] && [ "${{ github.ref_name }}" != "main" ]; then
+            echo "::error::Stable plugin releases must run from main branch (got ${{ github.ref_name }})."
+            exit 1
+          fi
 
       - name: Detect changed plugins
         id: detect
@@ -64,14 +91,24 @@ jobs:
           set -euo pipefail
           TO_RELEASE=""
           for PID in ${{ steps.detect.outputs.plugins }}; do
-            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID")
-            TAG=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')
+            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID" --channel "$CHANNEL")
+            BASE_TAG=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')
+            VER=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+            TAG="$BASE_TAG"
+            if [ "$CHANNEL" = "beta" ] && [ -n "$BETA_SUFFIX" ]; then
+              if [[ "$VER" != *-* ]]; then
+                TAG="${BASE_TAG}-${BETA_SUFFIX}"
+              fi
+            fi
+            if [ "$CHANNEL" = "beta" ] && [[ "$TAG" != *-* ]]; then
+              TAG="${BASE_TAG}-beta.1"
+            fi
             if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
               echo "Skip $PID: immutable tag $TAG already exists"
               continue
             fi
-            python3 -B scripts/build_plugin.py "$PID"
-            TO_RELEASE="${TO_RELEASE:+$TO_RELEASE }$PID"
+            python3 -B scripts/build_plugin.py "$PID" --channel "$CHANNEL"
+            TO_RELEASE="${TO_RELEASE:+$TO_RELEASE }${PID}:${TAG}"
           done
           echo "targets=$TO_RELEASE" >> "$GITHUB_OUTPUT"
           echo "Targets to release: ${TO_RELEASE:-<none>}"
@@ -86,12 +123,23 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/changelogs
-          python3 -B scripts/build_plugin.py --gen-changelogs --changelogs-dir build/changelogs ${{ steps.plan.outputs.targets }}
           cp release.json build/release.json
-          for PID in ${{ steps.plan.outputs.targets }}; do
-            python3 -B scripts/build_plugin.py --update-release build/release.json "$PID" \
-              --release-url-base "$RELEASE_URL_BASE" \
-              --changelog-url-base "$CHANGELOG_URL_BASE"
+          cp release.json build/release-beta.json
+          for ITEM in ${{ steps.plan.outputs.targets }}; do
+            PID="${ITEM%%:*}"
+            TAG="${ITEM#*:}"
+            python3 -B scripts/build_plugin.py --gen-changelogs --channel "$CHANNEL" --changelogs-dir build/changelogs "$PID"
+            if [ "$CHANNEL" = "stable" ]; then
+              python3 -B scripts/build_plugin.py --update-release build/release.json "$PID" \
+                --channel stable --tag "$TAG" \
+                --release-url-base "$RELEASE_URL_BASE" \
+                --changelog-url-base "$CHANGELOG_URL_BASE"
+            else
+              python3 -B scripts/build_plugin.py --update-release build/release-beta.json "$PID" \
+                --channel beta --base-release build/release.json --tag "$TAG" \
+                --release-url-base "$RELEASE_URL_BASE" \
+                --changelog-url-base "$CHANGELOG_URL_BASE"
+            fi
           done
           echo "Dry-run completed cleanly."
 
@@ -118,48 +166,79 @@ jobs:
           set -euo pipefail
           mkdir -p build/catalog build/changelogs
 
-          # Ensure fixed 'catalog' release exists and download current release.json
           if gh release view catalog >/dev/null 2>&1; then
             gh release download catalog -p "release.json" -D build/catalog --clobber || cp release.json build/catalog/release.json
+            gh release download catalog -p "release-beta.json" -D build/catalog --clobber || cp build/catalog/release.json build/catalog/release-beta.json
           else
             cp release.json build/catalog/release.json
-            gh release create catalog --title "M6GA Plugins Catalog" --notes "Aggregated release index (m6ga.release/v2) and per-plugin changelogs." --latest=false
+            cp release.json build/catalog/release-beta.json
+            gh release create catalog --title "M6GA Plugins Catalog" --notes "Dual-channel release indexes (release.json / release-beta.json) and per-plugin changelogs." --latest=false
           fi
 
-          for PID in ${{ steps.plan.outputs.targets }}; do
-            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID")
-            TAG=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])')
+          PRE_FLAG=""
+          if [ "$CHANNEL" = "beta" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+
+          for ITEM in ${{ steps.plan.outputs.targets }}; do
+            PID="${ITEM%%:*}"
+            TAG="${ITEM#*:}"
+            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID" --channel "$CHANNEL" --tag "$TAG")
             VER=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
             CARD_FILE=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["card_file"])')
+            PKG_ZIP="M6GA-Plugin-${PID}-v${VER}.zip"
+            if [ "$CHANNEL" = "beta" ] && [[ "$VER" != *-* ]]; then
+              PKG_ZIP="M6GA-Plugin-${PID}-${TAG#*@}.zip"
+            fi
 
-            echo "==> Building $TAG"
-            python3 -B scripts/build_plugin.py "$PID" --compile
-            python3 -B scripts/build_plugin.py --gen-changelogs --changelogs-dir build/changelogs "$PID"
+            echo "==> Building $TAG ($CHANNEL)"
+            python3 -B scripts/build_plugin.py "$PID" --channel "$CHANNEL" --compile
+            python3 -B scripts/build_plugin.py --gen-changelogs --channel "$CHANNEL" --changelogs-dir build/changelogs "$PID"
 
             STAGE_DIR="build/release/$PID"
+            rm -rf "$STAGE_DIR"
             mkdir -p "$STAGE_DIR"
             cp "build/$PID/$PID.wlm" "$STAGE_DIR/$CARD_FILE"
             cp "build/$PID/$PID.manifest.json" "$STAGE_DIR/manifest.json"
             cp "build/changelogs/$PID.json" "$STAGE_DIR/changelog.json"
 
-            # Copy declared assets (flattened by basename for GitHub Release attachments)
+            # Create single-plugin zip package and SHA256SUMS.txt
+            python3 -B -c 'import hashlib, json, sys, zipfile; from pathlib import Path; pid, card_file, pkg_zip, stage = sys.argv[1], sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]); m = json.loads((Path("plugins") / pid / "plugin.json").read_text(encoding="utf-8")); files = {f"FENESTRA/PLUGINS/{card_file}": (stage / card_file).read_bytes()}; [files.__setitem__(a["card_path"], (Path("plugins") / pid / a["source"]).read_bytes()) for a in m.get("assets", [])]; sums = "".join(f"{hashlib.sha256(files[k]).hexdigest()}  {k}\n" for k in sorted(files)).encode("utf-8"); zf = zipfile.ZipFile(pkg_zip, "w", zipfile.ZIP_DEFLATED); [zf.writestr(k, files[k]) for k in sorted(files)]; zf.writestr("SHA256SUMS.txt", sums); zf.close(); (stage / "SHA256SUMS.txt").write_bytes(sums + f"{hashlib.sha256(pkg_zip.read_bytes()).hexdigest()}  {pkg_zip.name}\n".encode("utf-8"))' "$PID" "$CARD_FILE" "$STAGE_DIR/$PKG_ZIP" "$STAGE_DIR"
+
+            # Copy declared assets flattened by basename for GitHub Release downloads
             python3 -B -c 'import json, shutil, sys; from pathlib import Path; pid, stage = sys.argv[1], Path(sys.argv[2]); m = json.loads((Path("plugins") / pid / "plugin.json").read_text(encoding="utf-8")); [shutil.copyfile(Path("plugins") / pid / a["source"], stage / Path(a["card_path"]).name) for a in m.get("assets", [])]' "$PID" "$STAGE_DIR"
 
             # Generate markdown release notes from parsed changelog
-            python3 -B -c 'import json, sys; from pathlib import Path; data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); ver = sys.argv[2]; entry = next(v for v in data["versions"] if v["version"] == ver); lines = ["## " + data["id"] + " v" + ver + " (" + entry["date"] + ")", ""] + ["- " + ("[" + c["type"] + "] " if c["type"] != "other" else "") + c["text"] for c in entry["changes"]]; Path(sys.argv[3]).write_text("\n".join(lines) + "\n", encoding="utf-8")' "build/changelogs/$PID.json" "$VER" "$STAGE_DIR/notes.md"
+            python3 -B -c 'import json, sys; from pathlib import Path; data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); ver, tag = sys.argv[2], sys.argv[3]; entry = next(v for v in data["versions"] if v["version"] == ver); lines = ["## " + data["id"] + " " + tag.split("@", 1)[-1] + (" (" + entry["date"] + ")" if entry.get("date") else ""), ""] + ["- " + ("[" + c["type"] + "] " if c["type"] != "other" else "") + c["text"] for c in entry["changes"]]; Path(sys.argv[4]).write_text("\n".join(lines) + "\n", encoding="utf-8")' "build/changelogs/$PID.json" "$VER" "$TAG" "$STAGE_DIR/notes.md"
 
             gh release create "$TAG" "$STAGE_DIR"/* \
               --target "${{ github.sha }}" \
-              --title "$PID v$VER" \
+              --title "$PID ${TAG#*@}" \
               --notes-file "$STAGE_DIR/notes.md" \
-              --latest=false
+              --latest=false \
+              $PRE_FLAG
 
-            python3 -B scripts/build_plugin.py --update-release build/catalog/release.json "$PID" \
-              --artifact "$STAGE_DIR/$CARD_FILE" \
-              --tag "$TAG" \
-              --release-url-base "$RELEASE_URL_BASE" \
-              --changelog-url-base "$CHANGELOG_URL_BASE"
-
-            # Upload updated catalog index and this plugin's full changelog
-            gh release upload catalog "build/catalog/release.json" "build/changelogs/$PID.json" --clobber
+            if [ "$CHANNEL" = "stable" ]; then
+              python3 -B scripts/build_plugin.py --update-release build/catalog/release.json "$PID" \
+                --channel stable --tag "$TAG" \
+                --artifact "$STAGE_DIR/$CARD_FILE" \
+                --package "$STAGE_DIR/$PKG_ZIP" \
+                --release-url-base "$RELEASE_URL_BASE" \
+                --changelog-url-base "$CHANGELOG_URL_BASE"
+              python3 -B scripts/build_plugin.py --update-release build/catalog/release-beta.json "$PID" \
+                --channel stable --base-release build/catalog/release.json --tag "$TAG" \
+                --artifact "$STAGE_DIR/$CARD_FILE" \
+                --package "$STAGE_DIR/$PKG_ZIP" \
+                --release-url-base "$RELEASE_URL_BASE" \
+                --changelog-url-base "$CHANGELOG_URL_BASE"
+              gh release upload catalog "build/catalog/release.json" "build/catalog/release-beta.json" "build/changelogs/$PID.json" --clobber
+            else
+              python3 -B scripts/build_plugin.py --update-release build/catalog/release-beta.json "$PID" \
+                --channel beta --base-release build/catalog/release.json --tag "$TAG" \
+                --artifact "$STAGE_DIR/$CARD_FILE" \
+                --package "$STAGE_DIR/$PKG_ZIP" \
+                --release-url-base "$RELEASE_URL_BASE" \
+                --changelog-url-base "$CHANGELOG_URL_BASE"
+              gh release upload catalog "build/catalog/release-beta.json" "build/changelogs/$PID.json" --clobber
+            fi
           done

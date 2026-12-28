@@ -44,10 +44,10 @@
 
 本仓库采用 **单仓库存放 + 每插件独立发版 + 聚合索引增量更新**，确保官网下载器与本地下载器始终拉取到准确、可校验、可追溯的插件元数据：
 
-1. **一插件一版本、独立 Tag**：
-   - 每个插件独立管理自己的正式 SemVer 版本号（`X.Y.Z`；`main` 仅收稳定版，拒绝 `-alpha`/`-beta`/`-rc` 预发布后缀）。
-   - 发布 Tag 格式固定为 **`<id>@v<version>`**（例如 `shutter@v0.3.1`），**禁止使用仓库级单一版本号强绑所有插件**。
-   - **Tag 与 Release 不可变**：已发布的 `<id>@vX.Y.Z` 严禁覆盖、删除重发或偷偷替换 `.wlm`；任何修复必须提升版本号后重新发版。
+1. **双常驻分支与三类不可变 Release**：
+   - `main` 仅收已真机验收的稳定版（对应 `catalog/release.json`）；`dev` 为唯一长期测试集成主干（对应 `catalog/release-beta.json`，以稳定版索引为底兜底）。
+   - 单插件发布 Tag 格式固定为 **`<id>@v<version>`**（测试版可带 `-alpha.N`/`-beta.N`/`-rc.N` 后缀）；统一插件合集包 Tag 格式固定为 **`vX.Y.Z`**（测试版 `vX.Y.Z-beta.N`）。
+   - **Tag 与 Release 不可变**：已发布的 Release 严禁覆盖、删除重发或偷偷替换 `.wlm`；任何修复必须提升版本号后重新发版。
 2. **`plugin.json` 清单规范（新插件与发版必须用 `m6ga.plugin/v2`）**：
    - 必填面向下载器的展示字段：`name_zh`（简洁中文名）、`name_en`、`description_zh`、`description_en`、`category`。
    - 必填结构化菜单字段：`menus.extensions_switch`（仅 `toggle`/`status` 或 `null`）与 `menus.native_menus[]`（原厂菜单路径、`i` 菜单路径、控件类型）。
@@ -62,7 +62,7 @@
    - 全量 `changelogs/<id>.json`（`m6ga.changelog/v1`）与 `release.json` 中的 `latest_notes` 由 `scripts/build_plugin.py` 自动从 `README.md` 解析生成。
 4. **聚合索引增量更新**：
    - 禁止在插件 PR 中手改 `release.json`。
-   - 合并到 `main` 后，由 `.github/workflows/release-plugin.yml` 检测变更的 `plugins/<id>/`，仅编译与发布有新版本的插件，并通过 `--update-release` **只替换该插件的条目**，不改动其他未更新插件。
+   - 合并到 `main` 后，由 `.github/workflows/release-plugin.yml` 检测变更的 `plugins/<id>/`，仅编译与发布有新版本的插件，并通过 `--update-release` **只替换该插件的条目**；统一合集包通过 `.github/workflows/release-bundle.yml` 发布并经 `--update-bundle` 更新顶层 `bundle` 指针。
    - 发现严重缺陷需要撤回时，使用 `--yank` 标记该条目 `yanked: true` 并附 `yanked_reason`，不篡改旧 Release 附件。
 
 ---

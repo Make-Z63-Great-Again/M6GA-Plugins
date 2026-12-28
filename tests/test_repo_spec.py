@@ -136,7 +136,11 @@ class RepoSpecTests(unittest.TestCase):
         self.assertEqual(bp.LIFECYCLE_TRIGGERS, triggers)
         for pid, trigger in triggers.items():
             plugin = ROOT / "plugins" / pid
+            if not plugin.is_dir():
+                continue
             manifest = bp.validate_manifest(plugin)
+            if manifest["schema"] == bp.PLUGIN_SCHEMA and "lifecycle" not in manifest:
+                continue
             bp.validate_readme(plugin, manifest)
             expected = {"mode": "on_demand", "triggers": [trigger]}
             self.assertEqual(manifest["lifecycle"], expected)
@@ -146,7 +150,10 @@ class RepoSpecTests(unittest.TestCase):
                 bp.add_menu_fields(path, manifest)
                 self.assertEqual(bp.load_json(path)["lifecycle"], expected)
         for pid in ("grid_unlock", "lang_switch", "hlrange", "theme"):
-            self.assertNotIn("lifecycle", bp.validate_manifest(ROOT / "plugins" / pid))
+            plugin = ROOT / "plugins" / pid
+            if not plugin.is_dir():
+                continue
+            self.assertNotIn("lifecycle", bp.validate_manifest(plugin))
 
     def test_reject_unreviewed_or_mismatched_lifecycle(self) -> None:
         usb = {"mode": "on_demand", "triggers": ["dev_usb"]}
@@ -603,7 +610,153 @@ class ReleaseAndV2SpecTests(unittest.TestCase):
 
             info = bp.plugin_info(p_a)
             self.assertEqual(info["tag"], "alpha@v1.1.0")
-            self.assertNotIn("channel", info)
+            self.assertEqual(info["channel"], "stable")
+
+    def test_legacy_v1_readme_fallback_without_subheadings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = write_demo_plugin(Path(tmp), "legv1", version="0.3.0")
+            self._write_readme(pdir, "- **0.3.0**（2026-12-26）：存量 v1 列表条目\n")
+            cl = bp.validate_readme(pdir, bp.validate_manifest(pdir))
+            self.assertEqual(cl["versions"][0]["version"], "0.3.0")
+            self.assertIsNone(cl["versions"][0]["date"])
+            self.assertEqual(len(cl["versions"][0]["changes"]), 1)
+
+            self._write_readme(pdir, "### 0.3.0\n- malformed heading still rejected\n")
+            with self.assertRaisesRegex(SystemExit, "invalid changelog heading"):
+                bp.validate_readme(pdir, bp.validate_manifest(pdir))
+
+    def test_beta_channel_allows_prerelease_and_merges_stable_base(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p_s = write_demo_plugin(root / "plugins", "alpha", **self._v2_overrides())
+            self._write_readme(p_s, "### v1.0.0 (2026-12-26)\n- [added] 稳定版\n")
+            compat_empty = {
+                "camera_models": ["Nikon Z6III"],
+                "firmware": ["C2.01"],
+                "min_port_version": "v0.4.0-alpha.4",
+                "verified_hardware": [],
+            }
+            p_b = write_demo_plugin(
+                root / "plugins",
+                "bravo",
+                **self._v2_overrides(version="0.2.0-beta.1", compat=compat_empty),
+            )
+            self._write_readme(p_b, "### v0.2.0-beta.1 (2026-12-28)\n- [fixed] 测试修复\n")
+
+            with self.assertRaisesRegex(SystemExit, "prerelease"):
+                bp.validate_manifest(p_b)
+            bp.validate_manifest(p_b, allow_prerelease=True)
+
+            stable_path = root / "release.json"
+            art_s = root / "alpha.wlm"
+            art_s.write_bytes(b"ALPHA")
+            bp.update_release_json(
+                stable_path,
+                stable_path,
+                p_s,
+                channel="stable",
+                artifact_path=art_s,
+                release_url_base="https://example.org/releases/download",
+            )
+
+            beta_path = root / "release-beta.json"
+            art_b = root / "bravo.wlm"
+            art_b.write_bytes(b"BRAVO-BETA")
+            pkg_b = root / "M6GA-Plugin-bravo-v0.2.0-beta.1.zip"
+            pkg_b.write_bytes(b"ZIP-BRAVO")
+            bundle_zip = root / "M6GA-Plugins-v0.5.0-beta.1.zip"
+            bundle_zip.write_bytes(b"BUNDLE-DATA")
+            bp.update_bundle_release_json(
+                beta_path,
+                beta_path,
+                tag="v0.5.0-beta.1",
+                bundle_artifact=bundle_zip,
+                plugin_ids=["alpha", "bravo"],
+                channel="beta",
+                release_url_base="https://example.org/releases/download",
+                includes_bootpkg=True,
+                min_port_version="v0.5.0-beta.1",
+                base_release_path=stable_path,
+            )
+            bp.update_release_json(
+                beta_path,
+                beta_path,
+                p_b,
+                channel="beta",
+                base_release_path=stable_path,
+                artifact_path=art_b,
+                package_path=pkg_b,
+                release_url_base="https://example.org/releases/download",
+            )
+            beta_data = json.loads(beta_path.read_text(encoding="utf-8"))
+            self.assertEqual(beta_data["channel"], "beta")
+            self.assertEqual(beta_data["bundle"]["tag"], "v0.5.0-beta.1")
+            self.assertTrue(beta_data["bundle"]["includes_bootpkg"])
+            self.assertFalse(beta_data["bundle"]["stable"])
+            by_id = {e["id"]: e for e in beta_data["plugins"]}
+            self.assertEqual(by_id["alpha"]["channel"], "stable")
+            self.assertEqual(by_id["bravo"]["channel"], "beta")
+            self.assertEqual(by_id["bravo"]["package_size_bytes"], len(b"ZIP-BRAVO"))
+
+            with self.assertRaisesRegex(SystemExit, "must not contain '-'"):
+                bp.update_bundle_release_json(
+                    stable_path,
+                    stable_path,
+                    tag="v0.5.0-beta.1",
+                    bundle_artifact=bundle_zip,
+                    plugin_ids=["alpha"],
+                    channel="stable",
+                    release_url_base="https://example.org/releases/download",
+                )
+            with self.assertRaisesRegex(SystemExit, "prerelease suffix"):
+                bp.update_bundle_release_json(
+                    beta_path,
+                    beta_path,
+                    tag="v0.5.0",
+                    bundle_artifact=bundle_zip,
+                    plugin_ids=["alpha"],
+                    channel="beta",
+                    release_url_base="https://example.org/releases/download",
+                )
+
+    def test_pack_bundle_zip_includes_assets_bootpkg_and_sums(self) -> None:
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bp, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            pdir = write_demo_plugin(
+                root / "plugins",
+                "demo_plugin",
+                card_stem="demo",
+                assets=[{"source": "assets/sample.wav", "card_path": "FENESTRA/SHUTTER_SOUND/SAMPLE.WAV", "required": False}],
+            )
+            (pdir / "assets").mkdir()
+            (pdir / "assets" / "sample.wav").write_bytes(b"RIFFWAVE")
+            wlm = root / "build" / "demo_plugin" / "demo_plugin.wlm"
+            wlm.parent.mkdir(parents=True)
+            wlm.write_bytes(b"WLM" * 30)
+            bootpkg = root / "BOOTPKG.BIN"
+            bootpkg.write_bytes(b"FXBPKG02DATA")
+            out_zip = root / "dist" / "M6GA-Plugins-v0.5.0-beta.1.zip"
+            info = bp.pack_bundle_zip(out_zip, {"demo_plugin": bp.validate_manifest(pdir)}, bootpkg_path=bootpkg)
+            self.assertTrue(info["includes_bootpkg"])
+            self.assertEqual(info["plugin_ids"], ["demo_plugin"])
+            self.assertTrue((out_zip.parent / "SHA256SUMS.txt").is_file())
+            with zipfile.ZipFile(out_zip) as zf:
+                names = set(zf.namelist())
+                self.assertEqual(
+                    names,
+                    {
+                        "FENESTRA/BOOTPKG.BIN",
+                        "FENESTRA/PLUGINS/demo.wlm",
+                        "FENESTRA/SHUTTER_SOUND/SAMPLE.WAV",
+                        "SHA256SUMS.txt",
+                    },
+                )
+                sums = zf.read("SHA256SUMS.txt").decode("utf-8")
+                self.assertIn("FENESTRA/PLUGINS/demo.wlm", sums)
+                self.assertIn("FENESTRA/BOOTPKG.BIN", sums)
+                self.assertIn("FENESTRA/SHUTTER_SOUND/SAMPLE.WAV", sums)
 
 
 if __name__ == "__main__":

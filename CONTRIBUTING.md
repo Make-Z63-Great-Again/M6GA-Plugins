@@ -15,17 +15,20 @@
    - **所有选择内容必须挂到对应的 Nikon 原厂菜单槽位**（`FX_Z63_MENU_PLACE_NATIVE_*` 或 Port 原生菜单扩展服务）；若原厂菜单同时存在 `i` 菜单入口，须保持双端行为与状态一致。
    - 若所需原厂槽位或 Port 接口尚未就绪，必须**先向 Port 侧补齐接口**，或在 PR / `README.md` 明确标记为**阻塞待验收（不得直接合入 `main`）**；严禁把选择内容退回「扩展功能」菜单并标记为已完成。
 6. **问号 `?` 详情说明通俗易懂（尼康风格）**：每个插件的 `plugin.json`（`menu.help_zh` / `menu.help_en`）以及通过 `z63_menu2_register` 注册的每一行菜单项，**都必须填写 `?` 详情说明**。表述简短直白，避免生僻缩写与内部术语，且 UTF-16 长度控制在 **30 字符以内**。
-7. **独立发版与不可变版本**：`main` 仅收录已真机验收的稳定版，插件按 `<id>@vX.Y.Z` 独立发布，已发布版本永不覆盖；下载器直接消费 `release.json` 中 `yanked: false` 的记录。
+7. **双常驻分支与双模式发版**：`main` 仅收录已真机验收的稳定版，`dev` 为唯一长期测试集成主干。支持单插件独立发版（`<id>@vX.Y.Z[-beta.N]`）与统一插件合集包发版（`vX.Y.Z[-beta.N]`），统一由固定 `catalog` Release 的 `release.json`（稳定）/ `release-beta.json`（测试）索引提供给安装器。
 
 ## 2. 分支与零冲突 PR 规则
 
-- **分支命名**：从最新 `main` 切出，命名为 `plugin/<id>`（首次收录）或 `plugin/<id>/<topic>`（后续更新/修复）。
-- **单目录修改约束**：插件 PR **只能改动 `plugins/<id>/` 内部文件**，严禁同时修改其他插件目录或根目录共享文件（`release.json`、`Makefile`、`scripts/`、`CONTRIBUTING.md`、`schemas/` 等）。不同插件的 PR 合并时互相零冲突。
-- **自动校验（CI 强制拦截）**：`.github/workflows/plugin-ci.yml` 会在每个针对 `main` 的 PR 上自动执行 `python3 -B scripts/build_plugin.py --check-pr origin/main`（未打 `infra` 标签的 PR 若越界修改，CI 直接失败）。提交前本地可先运行：
+- **两条常驻分支**：
+  - `main`：稳定主干，仅收已真机验收的 `plugin/<id>` 单目录 PR 和维护者 `infra` 基建 PR，对应 `stable` 通道（`release.json`）。
+  - `dev`：唯一长期测试集成主干，多插件联调、Bug 修复与内测均汇总于此，对应 `beta` 通道（`release-beta.json`）。
+- **短期分支命名**：从 `main` 或 `dev` 切出，命名为 `plugin/<id>`（首次收录）或 `plugin/<id>/<topic>`（后续更新/修复），合并即删。
+- **单目录修改约束**：面向 `main` 的插件 PR **只能改动 `plugins/<id>/` 内部文件**，严禁同时修改其他插件目录或根目录共享文件（`release.json`、`Makefile`、`scripts/`、`CONTRIBUTING.md`、`schemas/` 等）。不同插件的 PR 合并时互相零冲突。
+- **自动校验（CI 强制拦截）**：`.github/workflows/plugin-ci.yml` 会在每个针对 `main` 的 PR 上自动执行 `python3 -B scripts/build_plugin.py --check-pr origin/main`（未打 `infra` 标签的 PR 若越界修改，CI 直接失败）；在 `dev` 分支上使用 `--channel beta` 放行预发布版本与待真机验收清单。提交前本地可先运行：
   ```sh
   python3 -B scripts/build_plugin.py --check-pr main
   ```
-- **`release.json` 与 `changelogs/` 维护**：禁止在插件 PR 中手改 `release.json` 或提交 `changelogs/*.json`。合入 `main` 后由 `.github/workflows/release-plugin.yml` 自动解析 `README.md` 并增量更新聚合索引。
+- **`release.json` 与 `changelogs/` 维护**：禁止在插件 PR 中手改 `release.json` 或提交 `changelogs/*.json`。合入后由 `.github/workflows/release-plugin.yml`（单插件）或 `.github/workflows/release-bundle.yml`（合集包）自动更新固定 `catalog` Release 中的 `release.json` / `release-beta.json`。
 
 ## 3. 目录结构
 
@@ -118,18 +121,12 @@ plugins/<id>/
 - [added] 支持在原厂相机声音菜单中列出自定义 WAV。
 ```
 
-## 6. 独立发布流程（Monorepo Per-Plugin Release）
+## 6. 发布流程（单插件独立发版 + 统一合集包）
 
-1. 开发者在 `plugins/<id>/` 中完成改动，**升级 `plugin.json` 的 `version`**，在 `README.md` 的 `## 更新日志` 顶部追加对应的 `### vX.Y.Z (YYYY-MM-DD)`，提交单目录 PR。
-2. 合入 `main` 前必须完成真机验证并如实填入 `compat.verified_hardware`（`main` 仅接收稳定版，无测试版通道）。
-3. PR 合并进 `main` 后，`.github/workflows/release-plugin.yml` 自动执行：
-   - 检测本次变更涉及的 `plugins/<id>/`；
-   - 若 Tag `<id>@vX.Y.Z` 已存在则跳过（保证不可变）；
-   - 校验清单、更新日志、公开脱敏；
-   - 独立编译该插件 `.wlm`，解析生成 `changelogs/<id>.json`；
-   - 创建不可变 GitHub Release `<id>@vX.Y.Z`（含 `<card_file>`、`assets`、`manifest.json`、`changelog.json`）；
-   - 通过 `scripts/build_plugin.py --update-release` **增量更新**固定 `catalog` Release 中的 `release.json`（只替换该插件条目）。
-4. 紧急撤回：维护者可运行 `--update-release ... --yank --yank-reason "..."` 将该条目标记为已撤回，不删除或篡改历史 Release。
+1. **单插件稳定版（`main`）**：合并单目录 PR 进 `main` 后，`.github/workflows/release-plugin.yml` 自动检测变更的 `plugins/<id>/`，编译 `.wlm` 与单插件 zip，创建不可变 Release `<id>@vX.Y.Z`，增量更新 `catalog/release.json` 并同步回填 `catalog/release-beta.json` 兜底。
+2. **单插件测试版（`dev`）**：在 `dev` 分支手动触发 `release-plugin.yml`（选择 `channel=beta`，可选填 `beta_suffix` 如 `beta.1`），创建 Pre-release `<id>@vX.Y.Z-beta.N`，以 `catalog/release.json` 为底增量更新 `catalog/release-beta.json`（保留既有 `bundle` 与其他插件条目）。
+3. **统一插件合集包（`main` 或 `dev`）**：手动触发 `.github/workflows/release-bundle.yml`（填写 `tag` 如 `v0.5.0` 或 `v0.5.0-beta.2`、选择 `channel` 与可选 `include_bootpkg`），编译选定插件，通过 `scripts/build_plugin.py --pack-bundle` 生成确定性 `M6GA-Plugins-<tag>.zip` + `SHA256SUMS.txt`，创建不可变 Release `<tag>` 并通过 `--update-bundle` 更新对应通道索引的顶层 `bundle` 字段。
+4. **紧急撤回**：维护者可运行 `--update-release ... --yank --yank-reason "..."` 将该条目标记为已撤回，不删除或篡改历史 Release。
 
 ## 7. Portable EL0 接口边界
 

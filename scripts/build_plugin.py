@@ -14,6 +14,7 @@ import sys
 from datetime import date, datetime, timezone
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SCHEMA = "m6ga.plugin/v1"
@@ -153,6 +154,21 @@ def resolve_plugin_relpath(plugin_dir: Path, rel: str, label: str) -> Path:
 # Temporarily exempted while paused C40 work is in progress.
 EXTENSIONS_SWITCH_EXEMPT = {"burst_c40"}
 
+# Legacy m6ga.plugin/v1 entries already on main before card_stem became mandatory.
+LEGACY_V1_CARD_STEM_FALLBACK = {
+    "grid_unlock": "gridunlk",
+    "lang_switch": "langsw",
+}
+
+
+def resolve_card_stem(manifest: dict) -> str:
+    pid = manifest["id"]
+    if "card_stem" in manifest:
+        return manifest["card_stem"]
+    if manifest.get("schema") == PLUGIN_SCHEMA and pid in LEGACY_V1_CARD_STEM_FALLBACK:
+        return LEGACY_V1_CARD_STEM_FALLBACK[pid]
+    return pid
+
 
 def validate_menus(pid: str, menus: object) -> None:
     """Enforce AGENTS.md §0: extensions_switch required and allows only toggle/status controls."""
@@ -238,7 +254,7 @@ def validate_assets(plugin_dir: Path, pid: str, assets: object) -> None:
             raise SystemExit(f"build: {pid} assets[{idx}].description_zh must be string")
 
 
-def validate_compat(pid: str, compat: object) -> str:
+def validate_compat(pid: str, compat: object, *, allow_unverified: bool = False) -> str:
     if not isinstance(compat, dict):
         raise SystemExit(f"build: {pid} compat must be an object")
     for req in ("camera_models", "firmware", "min_port_version", "verified_hardware"):
@@ -270,14 +286,14 @@ def validate_compat(pid: str, compat: object) -> str:
             raise SystemExit(
                 f"build: {pid} compat.verified_hardware[{idx}].date invalid: {entry['date']!r}"
             ) from exc
-    if not verified:
+    if not verified and not allow_unverified:
         raise SystemExit(
             f"build: {pid} compat.verified_hardware must be non-empty (main accepts verified releases only)"
         )
     return mpv
 
 
-def validate_manifest(plugin_dir: Path) -> dict:
+def validate_manifest(plugin_dir: Path, *, allow_prerelease: bool = False) -> dict:
     manifest_path = plugin_dir / "plugin.json"
     if not manifest_path.is_file():
         raise SystemExit(f"build: missing {manifest_path}")
@@ -297,7 +313,11 @@ def validate_manifest(plugin_dir: Path) -> dict:
         trigger = LIFECYCLE_TRIGGERS.get(pid)
         if not trigger or manifest["lifecycle"] != {"mode": "on_demand", "triggers": [trigger]}:
             raise SystemExit(f"build: invalid lifecycle for {pid}")
-    if len(pid) > 8 and "card_stem" not in manifest:
+    if (
+        len(pid) > 8
+        and "card_stem" not in manifest
+        and not (schema == PLUGIN_SCHEMA and pid in LEGACY_V1_CARD_STEM_FALLBACK)
+    ):
         raise SystemExit(f"build: {pid} needs a FAT32 card_stem")
     if "card_stem" in manifest:
         stem = manifest["card_stem"]
@@ -381,7 +401,7 @@ def validate_manifest(plugin_dir: Path) -> dict:
         for field in REQUIRED_V2_FIELDS:
             if field not in manifest:
                 raise SystemExit(f"build: {pid} ({PLUGIN_SCHEMA_V2}) lacks required field '{field}'")
-        if is_prerelease(manifest["version"]):
+        if is_prerelease(manifest["version"]) and not allow_prerelease:
             raise SystemExit(
                 f"build: {pid} ({PLUGIN_SCHEMA_V2}) cannot use prerelease version {manifest['version']!r} on main"
             )
@@ -394,7 +414,7 @@ def validate_manifest(plugin_dir: Path) -> dict:
                 f"build: {pid} invalid category={manifest['category']!r} "
                 f"(expected one of {sorted(ALLOWED_CATEGORIES)})"
             )
-        compat_mpv = validate_compat(pid, manifest["compat"])
+        compat_mpv = validate_compat(pid, manifest["compat"], allow_unverified=allow_prerelease)
         if top_mpv is not None and top_mpv != compat_mpv:
             raise SystemExit(
                 f"build: {pid} min_port_version={top_mpv!r} != compat.min_port_version={compat_mpv!r}"
@@ -402,7 +422,13 @@ def validate_manifest(plugin_dir: Path) -> dict:
     return manifest
 
 
-def parse_changelog(readme_path: Path, pid: str, expected_version: str) -> dict:
+def parse_changelog(
+    readme_path: Path,
+    pid: str,
+    expected_version: str,
+    *,
+    allow_legacy_v1: bool = False,
+) -> dict:
     """Parse '## 更新日志' from README.md into m6ga.changelog/v1 format."""
     text = readme_path.read_text(encoding="utf-8")
     if "## 更新日志" not in text:
@@ -412,10 +438,13 @@ def parse_changelog(readme_path: Path, pid: str, expected_version: str) -> dict:
     current: dict | None = None
     in_unreleased = False
     seen: set[str] = set()
+    has_subheadings = False
+    legacy_changes: list[dict] = []
 
     for raw_line in section.splitlines():
         line = raw_line.strip()
         if line.startswith("### "):
+            has_subheadings = True
             if UNRELEASED_HEADING_RE.fullmatch(line):
                 in_unreleased = True
                 current = None
@@ -444,23 +473,37 @@ def parse_changelog(readme_path: Path, pid: str, expected_version: str) -> dict:
             }
             versions.append(current)
             continue
-        if in_unreleased or current is None:
+        if in_unreleased:
             continue
         if line.startswith(("- ", "* ")):
             body = line[2:].strip()
             if not body:
                 continue
             tm = CHANGE_TAG_RE.fullmatch(body)
-            if tm:
-                current["changes"].append({"type": tm.group(1).lower(), "text": tm.group(2).strip()})
+            item = (
+                {"type": tm.group(1).lower(), "text": tm.group(2).strip()}
+                if tm
+                else {"type": "other", "text": body}
+            )
+            if current is None:
+                legacy_changes.append(item)
             else:
-                current["changes"].append({"type": "other", "text": body})
+                current["changes"].append(item)
 
     if not versions:
-        raise SystemExit(
-            f"build: {readme_path} must contain at least one formal version heading "
-            "('### vX.Y.Z (YYYY-MM-DD)') under '## 更新日志'"
-        )
+        if allow_legacy_v1 and not has_subheadings and legacy_changes:
+            versions.append({
+                "version": expected_version,
+                "date": None,
+                "prerelease": is_prerelease(expected_version),
+                "tag": f"{pid}@v{expected_version}",
+                "changes": legacy_changes,
+            })
+        else:
+            raise SystemExit(
+                f"build: {readme_path} must contain at least one formal version heading "
+                "('### vX.Y.Z (YYYY-MM-DD)') under '## 更新日志'"
+            )
     for prev, curr in zip(versions, versions[1:]):
         if version_sort_key(prev["version"]) <= version_sort_key(curr["version"]):
             raise SystemExit(
@@ -496,7 +539,12 @@ def validate_readme(plugin_dir: Path, manifest: dict) -> dict:
     for handle in manifest["maintainers"]:
         if not re.search(r"(?<![\w-])" + re.escape(handle) + r"(?![a-zA-Z0-9-])", owners):
             raise SystemExit(f"build: {readme_path} must mention maintainer '{handle}'")
-    return parse_changelog(readme_path, manifest["id"], manifest["version"])
+    return parse_changelog(
+        readme_path,
+        manifest["id"],
+        manifest["version"],
+        allow_legacy_v1=(manifest["schema"] == PLUGIN_SCHEMA),
+    )
 
 
 def check_pr_paths(paths: list[str]) -> str | None:
@@ -583,7 +631,7 @@ def build_release_pointer(
     yanked_reason: str | None = None,
 ) -> dict:
     pid = manifest["id"]
-    stem = manifest.get("card_stem", pid)
+    stem = resolve_card_stem(manifest)
     card_file = f"{stem}.wlm"
     ver = manifest["version"]
     resolved_tag = tag or f"{pid}@v{ver}"
@@ -649,13 +697,17 @@ def build_catalog_entry(
     manifest: dict,
     changelog: dict,
     *,
+    channel: str = "stable",
     tag: str | None = None,
     artifact_path: Path | None = None,
+    package_path: Path | None = None,
     release_url_base: str | None = None,
     changelog_url_base: str | None = None,
     yanked: bool = False,
     yanked_reason: str | None = None,
 ) -> dict:
+    if channel not in ("stable", "beta"):
+        raise SystemExit(f"build: invalid channel {channel!r} (expected 'stable' or 'beta')")
     pid = manifest["id"]
     switch = manifest.get("switch") if isinstance(manifest.get("switch"), dict) else {}
     menu = manifest.get("menu") if isinstance(manifest.get("menu"), dict) else {}
@@ -692,9 +744,20 @@ def build_catalog_entry(
         yanked_reason=yanked_reason,
     )
 
+    package_url: str | None = None
+    package_sha256: str | None = None
+    package_size_bytes: int | None = None
+    if package_path is not None:
+        if not package_path.is_file():
+            raise SystemExit(f"build: package not found: {package_path}")
+        package_sha256, package_size_bytes = sha256_and_size(package_path)
+        if release_url_base:
+            package_url = f"{release_url_base.rstrip('/')}/{release['tag']}/{package_path.name}"
+
     entry = {
         "id": pid,
         "manifest_schema": manifest["schema"],
+        "channel": channel,
         "version": release["version"],
         "tag": release["tag"],
         "date": release["date"],
@@ -721,6 +784,10 @@ def build_catalog_entry(
         "latest_notes": release["latest_notes"],
         "yanked": release["yanked"],
     }
+    if package_path is not None:
+        entry["package_url"] = package_url
+        entry["package_sha256"] = package_sha256
+        entry["package_size_bytes"] = package_size_bytes
     if "yanked_reason" in release:
         entry["yanked_reason"] = release["yanked_reason"]
     return entry
@@ -730,6 +797,8 @@ def generate_changelogs(
     plugins_root: Path,
     out_dir: Path,
     plugin_ids: list[str] | None = None,
+    *,
+    allow_prerelease: bool = False,
 ) -> list[dict]:
     if plugin_ids:
         dirs = [plugins_root / pid for pid in plugin_ids]
@@ -738,27 +807,51 @@ def generate_changelogs(
     results = []
     out_dir.mkdir(parents=True, exist_ok=True)
     for plugin_dir in dirs:
-        manifest = validate_manifest(plugin_dir)
+        manifest = validate_manifest(plugin_dir, allow_prerelease=allow_prerelease)
         changelog = validate_readme(plugin_dir, manifest)
         write_json(out_dir / f"{manifest['id']}.json", changelog)
         results.append(changelog)
     return results
 
 
+def _merge_plugins_index(base_release_path: Path | None, existing_path: Path) -> tuple[dict[str, dict], dict | None]:
+    by_id: dict[str, dict] = {}
+    bundle: dict | None = None
+    for src_path in (base_release_path, existing_path):
+        if src_path is None or not src_path.is_file():
+            continue
+        data = load_json(src_path)
+        plugins_list = data.get("plugins", [])
+        if not isinstance(plugins_list, list):
+            raise SystemExit(f"build: invalid plugins array in {src_path}")
+        for entry in plugins_list:
+            if isinstance(entry, dict) and "id" in entry:
+                by_id[entry["id"]] = entry
+        if src_path == existing_path and "bundle" in data:
+            if data["bundle"] is None or isinstance(data["bundle"], dict):
+                bundle = data["bundle"]
+    return by_id, bundle
+
+
 def generate_release_json(
     plugins_root: Path,
     out_path: Path,
     *,
+    channel: str = "stable",
+    bundle: dict | None = None,
     release_url_base: str | None = None,
     changelog_url_base: str | None = None,
     updated_at: str | None = None,
 ) -> dict:
+    if channel not in ("stable", "beta"):
+        raise SystemExit(f"build: invalid channel {channel!r} (expected 'stable' or 'beta')")
+    allow_pre = channel == "beta"
     entries = []
     stems = set()
     for plugin_dir in discover_plugin_dirs(plugins_root):
-        manifest = validate_manifest(plugin_dir)
+        manifest = validate_manifest(plugin_dir, allow_prerelease=allow_pre)
         changelog = validate_readme(plugin_dir, manifest)
-        stem = manifest.get("card_stem", manifest["id"])
+        stem = resolve_card_stem(manifest)
         if stem in stems:
             raise SystemExit(f"build: duplicate card filename {stem}.wlm")
         stems.add(stem)
@@ -767,14 +860,17 @@ def generate_release_json(
                 plugin_dir,
                 manifest,
                 changelog,
+                channel=channel,
                 release_url_base=release_url_base,
                 changelog_url_base=changelog_url_base,
             )
         )
     payload = {
         "schema": RELEASE_SCHEMA,
+        "channel": channel,
         "generated_by": "scripts/build_plugin.py --gen-release",
         "updated_at": updated_at,
+        "bundle": bundle,
         "plugins": entries,
     }
     write_json(out_path, payload)
@@ -786,41 +882,37 @@ def update_release_json(
     out_path: Path,
     plugin_dir: Path,
     *,
+    channel: str = "stable",
+    base_release_path: Path | None = None,
     tag: str | None = None,
     artifact_path: Path | None = None,
+    package_path: Path | None = None,
     release_url_base: str | None = None,
     changelog_url_base: str | None = None,
     yanked: bool = False,
     yanked_reason: str | None = None,
 ) -> dict:
-    """Incrementally replace only one plugin's entry in release.json."""
-    if existing_path.is_file():
-        existing = load_json(existing_path)
-        plugins_list = existing.get("plugins", [])
-        if not isinstance(plugins_list, list):
-            raise SystemExit(f"build: invalid plugins array in {existing_path}")
-    else:
-        plugins_list = []
-
-    manifest = validate_manifest(plugin_dir)
+    """Incrementally replace only one plugin's entry in release.json / release-beta.json."""
+    if channel not in ("stable", "beta"):
+        raise SystemExit(f"build: invalid channel {channel!r} (expected 'stable' or 'beta')")
+    by_id, existing_bundle = _merge_plugins_index(base_release_path, existing_path)
+    manifest = validate_manifest(plugin_dir, allow_prerelease=(channel == "beta"))
     changelog = validate_readme(plugin_dir, manifest)
     pid = manifest["id"]
-    stem = manifest.get("card_stem", pid)
+    stem = resolve_card_stem(manifest)
 
-    by_id: dict[str, dict] = {}
-    for entry in plugins_list:
-        if not isinstance(entry, dict) or "id" not in entry:
-            continue
-        if entry["id"] != pid and entry.get("card_file") == f"{stem}.wlm":
+    for other_id, entry in by_id.items():
+        if other_id != pid and entry.get("card_file") == f"{stem}.wlm":
             raise SystemExit(f"build: duplicate card filename {stem}.wlm")
-        by_id[entry["id"]] = entry
 
     by_id[pid] = build_catalog_entry(
         plugin_dir,
         manifest,
         changelog,
+        channel=channel,
         tag=tag,
         artifact_path=artifact_path,
+        package_path=package_path,
         release_url_base=release_url_base,
         changelog_url_base=changelog_url_base,
         yanked=yanked,
@@ -829,19 +921,162 @@ def update_release_json(
 
     payload = {
         "schema": RELEASE_SCHEMA,
+        "channel": channel,
         "generated_by": "scripts/build_plugin.py --update-release",
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "bundle": existing_bundle,
         "plugins": [by_id[k] for k in sorted(by_id)],
     }
     write_json(out_path, payload)
     return payload
 
 
-def plugin_info(plugin_dir: Path) -> dict:
-    manifest = validate_manifest(plugin_dir)
+def _validate_bundle_tag(tag: str, channel: str) -> None:
+    if not isinstance(tag, str) or not tag.strip() or ".." in tag:
+        raise SystemExit(f"build: invalid bundle tag {tag!r}")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
+        raise SystemExit(f"build: bundle tag contains invalid characters: {tag!r}")
+    if channel == "stable" and "-" in tag:
+        raise SystemExit(f"build: stable bundle tag {tag!r} must not contain '-'")
+    if channel == "beta" and "-" not in tag:
+        raise SystemExit(f"build: beta bundle tag {tag!r} must contain a prerelease suffix (e.g. -beta.1)")
+
+
+def update_bundle_release_json(
+    existing_path: Path,
+    out_path: Path,
+    *,
+    tag: str,
+    bundle_artifact: Path,
+    plugin_ids: list[str],
+    channel: str = "stable",
+    release_url_base: str | None = None,
+    includes_bootpkg: bool = False,
+    min_port_version: str | None = None,
+    base_release_path: Path | None = None,
+) -> dict:
+    """Update the top-level bundle pointer in release.json / release-beta.json while preserving plugins[]."""
+    if channel not in ("stable", "beta"):
+        raise SystemExit(f"build: invalid channel {channel!r} (expected 'stable' or 'beta')")
+    _validate_bundle_tag(tag, channel)
+    if not bundle_artifact.is_file():
+        raise SystemExit(f"build: bundle artifact not found: {bundle_artifact}")
+    if not release_url_base:
+        raise SystemExit("build: --update-bundle requires --release-url-base")
+    mpv = validate_min_port_version("bundle", min_port_version) if min_port_version else None
+    sha256, size_bytes = sha256_and_size(bundle_artifact)
+    by_id, _ = _merge_plugins_index(base_release_path, existing_path)
+    now = datetime.now(timezone.utc)
+    bundle_obj = {
+        "tag": tag,
+        "stable": channel == "stable",
+        "date": now.strftime("%Y-%m-%d"),
+        "download_url": f"{release_url_base.rstrip('/')}/{tag}/{bundle_artifact.name}",
+        "sha256": sha256,
+        "size_bytes": size_bytes,
+        "includes_bootpkg": bool(includes_bootpkg),
+        "min_port_version": mpv,
+        "plugin_ids": sorted(set(plugin_ids)),
+    }
+    payload = {
+        "schema": RELEASE_SCHEMA,
+        "channel": channel,
+        "generated_by": "scripts/build_plugin.py --update-bundle",
+        "updated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "bundle": bundle_obj,
+        "plugins": [by_id[k] for k in sorted(by_id)],
+    }
+    write_json(out_path, payload)
+    return payload
+
+
+def _zip_write_deterministic(zf: zipfile.ZipFile, arcname: str, data: bytes) -> None:
+    info = zipfile.ZipInfo(filename=arcname, date_time=(2026, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    zf.writestr(info, data)
+
+
+def pack_bundle_zip(
+    out_zip: Path,
+    manifests: dict[str, dict],
+    *,
+    bootpkg_path: Path | None = None,
+    static_gates: bool = False,
+) -> dict:
+    """Create a deterministic unified bundle zip containing WLMs, declared assets, optional BOOTPKG.BIN, and SHA256SUMS.txt."""
+    if not manifests:
+        raise SystemExit("bundle: no plugins selected")
+    entries: dict[str, bytes] = {}
+    stems: set[str] = set()
+    for pid in sorted(manifests):
+        manifest = manifests[pid]
+        stem = resolve_card_stem(manifest)
+        if len(stem) > 8 or stem in stems:
+            raise SystemExit(f"bundle: {pid} needs a unique 8.3 card_stem")
+        stems.add(stem)
+        src = ROOT / "build" / pid / f"{pid}.wlm"
+        if not src.is_file():
+            raise SystemExit(f"bundle: missing compiled module {src}")
+        if static_gates:
+            static_gate_manifest(src, manifest, stem)
+        entries[f"FENESTRA/PLUGINS/{stem}.wlm"] = src.read_bytes()
+        plugin_dir = ROOT / "plugins" / pid
+        for asset in manifest.get("assets", []):
+            card_path = asset["card_path"]
+            if (
+                not isinstance(card_path, str)
+                or not CARD_PATH_RE.fullmatch(card_path)
+                or ".." in card_path.split("/")
+                or not card_path.startswith("FENESTRA/")
+            ):
+                raise SystemExit(f"bundle: {pid} invalid asset card_path {card_path!r}")
+            asset_src = resolve_plugin_relpath(plugin_dir, asset["source"], "asset")
+            if not asset_src.is_file():
+                raise SystemExit(f"bundle: {pid} missing asset {asset['source']}")
+            data = asset_src.read_bytes()
+            if card_path in entries and entries[card_path] != data:
+                raise SystemExit(f"bundle: conflicting asset card_path {card_path!r}")
+            entries[card_path] = data
+    if bootpkg_path is not None:
+        if not bootpkg_path.is_file():
+            raise SystemExit(f"bundle: BOOTPKG.BIN not found: {bootpkg_path}")
+        entries["FENESTRA/BOOTPKG.BIN"] = bootpkg_path.read_bytes()
+
+    sums_lines = [
+        f"{hashlib.sha256(entries[path]).hexdigest()}  {path}"
+        for path in sorted(entries)
+    ]
+    sums_bytes = ("\n".join(sums_lines) + "\n").encode("utf-8")
+
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(entries):
+            _zip_write_deterministic(zf, path, entries[path])
+        _zip_write_deterministic(zf, "SHA256SUMS.txt", sums_bytes)
+
+    z_sha, z_size = sha256_and_size(out_zip)
+    (out_zip.parent / "SHA256SUMS.txt").write_text(
+        f"{z_sha}  {out_zip.name}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return {
+        "path": str(out_zip),
+        "sha256": z_sha,
+        "size_bytes": z_size,
+        "includes_bootpkg": bootpkg_path is not None,
+        "plugin_ids": sorted(manifests),
+    }
+
+
+def plugin_info(plugin_dir: Path, *, channel: str = "stable", tag: str | None = None) -> dict:
+    if channel not in ("stable", "beta"):
+        raise SystemExit(f"build: invalid channel {channel!r} (expected 'stable' or 'beta')")
+    manifest = validate_manifest(plugin_dir, allow_prerelease=(channel == "beta"))
     changelog = validate_readme(plugin_dir, manifest)
     pid = manifest["id"]
-    stem = manifest.get("card_stem", pid)
+    stem = resolve_card_stem(manifest)
     min_port = (
         manifest["compat"]["min_port_version"]
         if manifest["schema"] == PLUGIN_SCHEMA_V2
@@ -850,8 +1085,9 @@ def plugin_info(plugin_dir: Path) -> dict:
     return {
         "id": pid,
         "schema": manifest["schema"],
+        "channel": channel,
         "version": manifest["version"],
-        "tag": f"{pid}@v{manifest['version']}",
+        "tag": tag or f"{pid}@v{manifest['version']}",
         "card_stem": stem,
         "card_file": f"{stem}.wlm",
         "min_port_version": min_port,
@@ -966,7 +1202,7 @@ def stage_plugins(dest: Path, manifests: dict[str, dict], *, static_gates: bool 
     # FAT32 discovery rejects mangled long names. Only the staged copies use 8.3 names.
     files = {}
     for pid, manifest in manifests.items():
-        stem = manifest.get("card_stem", pid)
+        stem = resolve_card_stem({**manifest, "id": pid})
         name = f"{stem}.wlm"
         if len(stem) > 8 or name in files:
             raise SystemExit(f"pack: {pid} needs a unique 8.3 card_stem")
@@ -1035,24 +1271,45 @@ def main() -> int:
     )
     parser.add_argument(
         "--update-release", type=Path, default=None,
-        help="incrementally update one plugin entry in an existing release.json",
+        help="incrementally update one plugin entry in an existing release.json / release-beta.json",
+    )
+    parser.add_argument(
+        "--update-bundle", type=Path, default=None,
+        help="update the top-level bundle entry in an existing release.json / release-beta.json",
+    )
+    parser.add_argument(
+        "--channel", choices=("stable", "beta"), default="stable",
+        help="release channel for validation and catalog generation (default: stable)",
+    )
+    parser.add_argument(
+        "--base-release", type=Path, default=None,
+        help="fallback release.json merged underneath when updating release-beta.json",
     )
     parser.add_argument("--plugin-info", metavar="ID", default=None, help="print release metadata JSON for one plugin")
     parser.add_argument("--artifact", type=Path, default=None, help="built .wlm file for sha256/size_bytes")
+    parser.add_argument("--package", type=Path, default=None, help="optional single-plugin .zip package")
     parser.add_argument("--tag", default=None, help="override release tag (default: <id>@v<version>)")
+    parser.add_argument("--bundle-tag", default=None, help="release tag for --update-bundle (e.g. v0.5.0 or v0.5.0-beta.2)")
+    parser.add_argument("--bundle-artifact", type=Path, default=None, help="bundle .zip path for --update-bundle")
+    parser.add_argument("--includes-bootpkg", action="store_true", help="mark bundle as containing FENESTRA/BOOTPKG.BIN")
+    parser.add_argument("--min-port-version", default=None, help="minimum Port version recorded for --update-bundle")
+    parser.add_argument("--pack-bundle", type=Path, default=None, help="create unified bundle .zip from compiled plugins")
+    parser.add_argument("--bootpkg", type=Path, default=None, help="optional BOOTPKG.BIN embedded into --pack-bundle")
     parser.add_argument("--release-url-base", default=None, help="base URL for release download links")
     parser.add_argument("--changelog-url-base", default=None, help="base URL for changelogs/<id>.json links")
-    parser.add_argument("--out", type=Path, default=None, help="output path for --gen-release or --update-release")
+    parser.add_argument("--out", type=Path, default=None, help="output path for --gen-release, --update-release, or --update-bundle")
     parser.add_argument("--yank", action="store_true", help="mark the updated channel pointer as yanked")
     parser.add_argument("--yank-reason", default=None, help="reason for yanking a release pointer")
     parser.add_argument("--stage", type=Path, help="stage compiled files under a local FENESTRA directory")
     parser.add_argument("--static-gates", action="store_true",
-                        help="with --stage, pair short-name WLMs with host manifests and omit burst_c40")
+                        help="with --stage or --pack-bundle, pair short-name WLMs with host manifests and omit burst_c40")
     args = parser.parse_args()
-    if args.static_gates and not args.stage:
-        parser.error("--static-gates requires --stage")
+    if args.static_gates and not (args.stage or args.pack_bundle):
+        parser.error("--static-gates requires --stage or --pack-bundle")
     if args.static_gates and len(set(args.plugin)) != len(args.plugin):
         parser.error("duplicate plugin id for --static-gates")
+
+    allow_pre = args.channel == "beta"
 
     if args.check_pr is not None:
         out = subprocess.check_output(
@@ -1070,13 +1327,33 @@ def main() -> int:
         pid = args.plugin_info
         if not PLUGIN_ID_RE.fullmatch(pid) or pid in RESERVED_NAMES:
             raise SystemExit(f"build: invalid plugin id {pid!r}")
-        print(json.dumps(plugin_info(ROOT / "plugins" / pid), ensure_ascii=False, indent=2))
+        print(json.dumps(plugin_info(ROOT / "plugins" / pid, channel=args.channel, tag=args.tag), ensure_ascii=False, indent=2))
         return 0
 
     if args.gen_changelogs:
         out_dir = args.changelogs_dir or (ROOT / "changelogs")
-        items = generate_changelogs(ROOT / "plugins", out_dir, args.plugin or None)
+        items = generate_changelogs(ROOT / "plugins", out_dir, args.plugin or None, allow_prerelease=allow_pre)
         print(f"build: wrote {len(items)} changelog file(s) in {out_dir}")
+        return 0
+
+    if args.update_bundle is not None:
+        if not args.bundle_tag or args.bundle_artifact is None:
+            raise SystemExit("build: --update-bundle requires --bundle-tag and --bundle-artifact")
+        out_path = args.out or args.update_bundle
+        plugin_ids = args.plugin or [p.name for p in discover_plugin_dirs(ROOT / "plugins")]
+        payload = update_bundle_release_json(
+            args.update_bundle,
+            out_path,
+            tag=args.bundle_tag,
+            bundle_artifact=args.bundle_artifact,
+            plugin_ids=plugin_ids,
+            channel=args.channel,
+            release_url_base=args.release_url_base,
+            includes_bootpkg=args.includes_bootpkg,
+            min_port_version=args.min_port_version,
+            base_release_path=args.base_release,
+        )
+        print(f"build: updated bundle {args.bundle_tag} in {out_path} ({len(payload['plugins'])} plugin(s))")
         return 0
 
     if args.update_release is not None:
@@ -1090,8 +1367,11 @@ def main() -> int:
             args.update_release,
             out_path,
             ROOT / "plugins" / pid,
+            channel=args.channel,
+            base_release_path=args.base_release,
             tag=args.tag,
             artifact_path=args.artifact,
+            package_path=args.package,
             release_url_base=args.release_url_base,
             changelog_url_base=args.changelog_url_base,
             yanked=args.yank,
@@ -1105,6 +1385,7 @@ def main() -> int:
         payload = generate_release_json(
             ROOT / "plugins",
             out_path,
+            channel=args.channel,
             release_url_base=args.release_url_base,
             changelog_url_base=args.changelog_url_base,
         )
@@ -1123,7 +1404,7 @@ def main() -> int:
 
     manifests = {}
     for plugin_dir in plugin_dirs:
-        manifest = validate_manifest(plugin_dir)
+        manifest = validate_manifest(plugin_dir, allow_prerelease=allow_pre)
         validate_readme(plugin_dir, manifest)
         manifests[plugin_dir.name] = manifest
     print(f"build: manifest and README validation ok for {sorted(manifests)}")
@@ -1136,6 +1417,14 @@ def main() -> int:
                 return status
     if args.stage:
         stage_plugins(args.stage, manifests, static_gates=args.static_gates)
+    if args.pack_bundle is not None:
+        info = pack_bundle_zip(
+            args.pack_bundle,
+            manifests,
+            bootpkg_path=args.bootpkg,
+            static_gates=args.static_gates,
+        )
+        print(json.dumps(info, ensure_ascii=False, indent=2))
     return 0
 
 

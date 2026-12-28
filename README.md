@@ -1,8 +1,8 @@
 # M6GA-Plugins
 
-本项目维护 Fenestra Portable（EL0）WLM 插件。`main` 仅收录通过真机验收的版本。开发分支的验证范围见各插件 README。
+本项目维护 Fenestra Portable（EL0）WLM 插件。仓库收敛为两条常驻分支：**`main`**（仅收录通过真机验收的稳定插件与基建，对应 `catalog/release.json`）与 **`dev`**（唯一长期测试集成主干，对应 `catalog/release-beta.json`）。支持单插件独立发版（`<id>@vX.Y.Z[-beta.N]`）与统一插件合集包发版（`vX.Y.Z[-beta.N]`）。
 
-> 历史未逐一验收的插件已归档至本地分支 `archive/pack2plus-20261225`，`main` 分支仅保留正式规范与已验收插件。
+> 临时开发/修复分支命名为 `plugin/<id>` 或 `plugin/<id>/<topic>`，合并即删。
 
 ## 核心规则
 

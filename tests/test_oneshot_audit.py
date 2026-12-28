@@ -29,14 +29,18 @@ class OneshotAudit(unittest.TestCase):
                              [ROOT / 'tests/oneshot_services.c', sdk / 'src/memory.c', ms / 'core/ui_theme_assets.c',
                               *(directory / name for directory in (ms, ms / 'core') for name in services)])
             for plugin in ('grid_unlock', 'lang_switch', 'hlrange', 'theme'):
+                if not (ROOT / 'plugins' / plugin).is_dir():
+                    continue
                 with self.subTest(plugin=plugin):
                     subprocess.run([exe, plugin], check=True, timeout=10)
 
     @unittest.skipUnless(os.getenv('FENESTRA_SDK_DIR'), 'set FENESTRA_SDK_DIR to the C2.01 source tree')
     def test_hlrange_native_events(self):
+        plugin = ROOT / 'plugins/hlrange'
+        if not plugin.is_dir():
+            self.skipTest('hlrange not present on this branch')
         sdk = Path(os.environ['FENESTRA_SDK_DIR'])
         native = sdk / 'src/platform/z63_c201/native_menus'
-        plugin = ROOT / 'plugins/hlrange'
         with tempfile.TemporaryDirectory() as tmp:
             exe = self.build(Path(tmp), [sdk / 'include', native, plugin / 'include',
                                          plugin / 'include/common', plugin / 'src'],
@@ -91,6 +95,8 @@ int main(void) {
 ''')
 
     def test_theme_stop_cancels_pending_change(self):
+        if not (ROOT / 'plugins/theme').is_dir():
+            self.skipTest('theme not present on this branch')
         self.run_plugin('theme', r'''
 int main(void) {
     reset_env();

@@ -1,14 +1,41 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/M6GA/M6GA-Plugins/schemas/release.schema.json",
+  "$id": "https://github.com/Make-Z63-Great-Again/M6GA-Plugins/schemas/release.schema.json",
   "title": "M6GA Plugins Aggregated Release Catalog (m6ga.release/v2)",
-  "description": "Lightweight stable-only index consumed by the website downloader and local desktop downloader. Updated incrementally per plugin release (<id>@vX.Y.Z).",
+  "description": "Lightweight per-channel index (catalog/release.json for stable, catalog/release-beta.json for beta) consumed by the website downloader and local desktop downloader. Supports both per-plugin releases (<id>@vX.Y.Z[-beta.N]) and unified bundle releases (vX.Y.Z[-beta.N]).",
   "type": "object",
   "required": ["schema", "generated_by", "plugins"],
   "properties": {
     "schema": { "const": "m6ga.release/v2" },
+    "channel": { "type": "string", "enum": ["stable", "beta"] },
     "generated_by": { "type": "string" },
     "updated_at": { "type": ["string", "null"] },
+    "bundle": {
+      "type": ["object", "null"],
+      "required": [
+        "tag",
+        "stable",
+        "download_url",
+        "sha256",
+        "size_bytes",
+        "includes_bootpkg",
+        "plugin_ids"
+      ],
+      "properties": {
+        "tag": { "type": "string" },
+        "stable": { "type": "boolean" },
+        "date": { "type": ["string", "null"] },
+        "download_url": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "includes_bootpkg": { "type": "boolean" },
+        "min_port_version": { "type": ["string", "null"] },
+        "plugin_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
     "plugins": {
       "type": "array",
       "items": {
@@ -42,6 +69,7 @@
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,14}$" },
           "manifest_schema": { "type": "string", "enum": ["m6ga.plugin/v1", "m6ga.plugin/v2"] },
+          "channel": { "type": "string", "enum": ["stable", "beta"] },
           "version": { "type": "string" },
           "tag": { "type": "string" },
           "date": { "type": ["string", "null"] },
@@ -70,6 +98,9 @@
           "size_bytes": { "type": ["integer", "null"], "minimum": 0 },
           "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
           "download_url": { "type": ["string", "null"] },
+          "package_url": { "type": ["string", "null"] },
+          "package_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "package_size_bytes": { "type": ["integer", "null"], "minimum": 0 },
           "changelog_url": { "type": ["string", "null"] },
           "assets": {
             "type": "array",
