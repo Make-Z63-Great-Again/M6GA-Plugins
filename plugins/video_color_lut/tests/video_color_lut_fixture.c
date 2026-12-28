@@ -157,7 +157,7 @@ static void test_packed_frame(void)
     }
     memcpy(before, y, 24);
     memcpy(before+24, uv, 24);
-    for (unsigned format = VCL_XV15; format <= VCL_BE10_420; ++format) {
+    for (unsigned format = VCL_XV15; format <= VCL_NV12; ++format) {
         f.packing = format;
         for (unsigned route = 0; route < 4; ++route) {
             f.route = route;
@@ -167,7 +167,7 @@ static void test_packed_frame(void)
             CHECK(out.monitor == ((route & 1) ? &dst : &src));
             CHECK(out.record == ((route & 2) ? &dst : &src));
             for (unsigned i = 0; i < 24; ++i) {
-                int visible = route && i % 12 < 8;
+                int visible = route && i % 12 < (format == VCL_NV12 ? 4u : 8u);
                 CHECK(ty[i] == (visible ? y[i] : 0xaa));
                 CHECK(tuv[i] == (visible && (i < 12 || format == VCL_XV20) ? uv[i] : 0xaa));
             }
@@ -185,6 +185,12 @@ static void test_packed_frame(void)
     f.log_type = f.grid_log;
     f.packing = 0;
     CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    f.packing = VCL_NV12;
+    dst.uv_bytes = 3;
+    CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    dst.uv_bytes = 4;
+    CHECK(vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
+    CHECK(memcmp(ty, y, 4) && memcmp(tuv, uv, 4));
     f.packing = VCL_XV20;
     dst.uv_bytes = 19;
     CHECK(!vcl_lut3d_render_frame(&g_lut, &f, &src, &dst, &out));
