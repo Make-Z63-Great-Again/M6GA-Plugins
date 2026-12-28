@@ -116,7 +116,7 @@ typedef struct {
 } FxZ63DebugControlPtpDrop;
 _Static_assert(sizeof(FxZ63DebugControlPtpDrop) == 24u, "debug control PTP drop ABI");
 
-/* Zero-copy bulk FD bridge descriptor (no card_fs policy in Port). */
+/* Bulk reply descriptor. SCREEN_READ_COMMIT uses handle as the frame token. */
 typedef struct {
     uint64_t session;
     uint64_t offset;       /* queued body offset (write) or file offset (read) */

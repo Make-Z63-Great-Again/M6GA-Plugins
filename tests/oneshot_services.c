@@ -14,6 +14,7 @@ static int shot_ready = 1;
 static uint64_t icons;
 
 int fx_z63_port_master_on(void) { return 1; }
+uint64_t fx_test_ticks(void) { return 0u; }
 const volatile uint8_t *fx_test_view(uint64_t address, uint64_t size) {
     static const uint32_t branch = 0x14000000;
     static const uint64_t colours = Z63_THEME_COLOUR_TABLE;
