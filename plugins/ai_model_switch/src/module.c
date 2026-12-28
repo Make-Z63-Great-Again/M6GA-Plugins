@@ -10,7 +10,8 @@
 typedef struct {
     FxSdkClient client;
     FxServiceReply reply;
-    uint32_t main_line, ui_line, action_line;
+    uint32_t main_line, ui_line, action_line, stop_line;
+    uint32_t stopping;
     uint64_t callback_binding, ai_binding, menu_binding;
     uint32_t m2_ext_handle, m2_ext_on, m2_ext_poll_turn, m2_ext_dirty;
     uint32_t list_handle, list_dirty, list_visible;
@@ -370,8 +371,11 @@ static void build_af_list(FxZ63Menu2ListChunk *list)
             list->selected = i;
             list->labels[i][0] = '*';
         }
+        const uint16_t *label = file ? model_label(file)
+            : (!g.active_mask && g.last_result != FX_OK
+               ? u"原厂模型(加载失败)" : u"原厂模型");
         copy_u16_ai(list->labels[i] + active, FX_Z63_MENU2_LIST_LABEL_UTF16 - active,
-                    file ? model_label(file) : u"原厂模型");
+                    label);
         ++list->count;
     }
     list->total = list->count;
@@ -550,6 +554,38 @@ next:
     return 0;
 }
 
+static int stop_step(const FxServiceModule *api)
+{
+    AI_TAKE();
+    AI_START(g.stop_line)
+    if (g.ai_binding && (g.active_mask || g.action_active) &&
+        ai_models_layout_present()) {
+        ai_copy_specs(g.specs);
+        AI_CALL(g.stop_line,
+                fx_sdk_z63_ai_restore_all(&g.client, api, g.ai_binding,
+                                          g.specs, FX_Z63_AI_SLOT_COUNT));
+        if (g.reply.result == FX_OK) {
+            g.active_mask = 0u;
+            g.action_active = 0u;
+            for (uint32_t i = 0u; i < FX_Z63_AI_SLOT_COUNT; ++i)
+                g.variants[i] = FX_Z63_AI_VARIANT_STOCK;
+        }
+    }
+    if (g.callback_binding) {
+        AI_CALL(g.stop_line,
+                fx_sdk_z63_callback_detach(&g.client, api, g.callback_binding,
+                                           FX_Z63_CB_AI_MODEL));
+        (void)g.reply.result;
+        g.callback_binding = 0u;
+    }
+    AI_CALL(g.stop_line,
+            fx_sdk_lifecycle(&g.client, api, FX_LIFE_FINISH, 0u));
+    g.stop_line = 0u;
+    g.stopping = 2u;
+    AI_END()
+    return 0;
+}
+
 int fenestra_module_entry(const FxModuleServices *base)
 {
     if (!base || base->abi != FX_ABI || base->bytes != sizeof(FxServiceModule))
@@ -558,6 +594,10 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (api->service_abi != FX_SERVICE_ABI || !api->exchange) return 2;
     const uint32_t required = FX_SDK_MENU | FX_SDK_BINDING | FX_SDK_QUERY;
     if ((api->capabilities & required) != required) return 3;
+    if (g.stopping || api->event == FX_EVENT_STOP) {
+        if (!g.stopping) g.stopping = 1u;
+        return g.stopping == 2u ? 0 : stop_step(api);
+    }
     if (g.action_active) return action_step(api);
     return main_step(api);
 }

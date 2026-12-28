@@ -2,6 +2,46 @@
 #include <string.h>
 #include "module.c"
 
+static void test_stop_and_fail_label(void)
+{
+    FxServiceExchange ex = {0};
+    FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
+        .service_abi = FX_SERVICE_ABI, .exchange = &ex, .capabilities = FX_SDK_CAPS};
+    /* Failure hint shows on stock row 0 when no custom model is active. */
+    memset(&g, 0, sizeof(g));
+    g.list_handle = 8u;
+    g.last_result = FX_IO;
+    FxZ63Menu2ListChunk list;
+    build_af_list(&list);
+    assert(list.selected == 0u && list.labels[0][0] == '*');
+    const uint16_t *want = u"原厂模型(加载失败)";
+    for (unsigned i = 0; want[i]; ++i) assert(list.labels[0][1u + i] == want[i]);
+    /* FX_EVENT_STOP restores active models, detaches callback, and sends FX_LIFE_FINISH. */
+    memset(&g, 0, sizeof(g));
+    g.ai_binding = 2u;
+    g.callback_binding = 1u;
+    g.active_mask = UINT32_C(1) << FX_Z63_AI_SLOT_BIRD;
+    g.variants[FX_Z63_AI_SLOT_BIRD] = FX_Z63_AI_VARIANT_BIRD_V3;
+    api.event = FX_EVENT_STOP;
+    unsigned restored = 0, detached = 0, finished = 0;
+    for (unsigned tick = 0; tick < 20 && g.stopping != 2u; ++tick) {
+        assert(fenestra_module_entry(&api.base) == 0);
+        FxServiceRequest *q = &ex.request;
+        if (q->sequence == ex.reply.sequence) continue;
+        if (q->operation == FX_S_PLATFORM && q->arg[1] == 2 && q->arg[2] == FX_Z63_AI_RESTORE_ALL)
+            ++restored;
+        else if (q->operation == FX_S_PLATFORM && q->arg[1] == 1 && q->arg[2] == FX_Z63_CB_DETACH)
+            ++detached;
+        else if (q->operation == FX_S_LIFECYCLE && q->arg[0] == FX_LIFE_FINISH)
+            ++finished;
+        ex.reply = (FxServiceReply){.sequence = q->sequence, .result = FX_OK};
+    }
+    assert(g.stopping == 2u && restored == (unsigned)ai_models_layout_present());
+    assert(detached == 1u && finished == 1u && !g.callback_binding);
+    assert((!g.active_mask) == (unsigned)ai_models_layout_present());
+    assert(fenestra_module_entry(&api.base) == 0);
+}
+
 /* Exercise the real SDK exchange, including idle polls and delayed replies. */
 int main(void)
 {
@@ -64,6 +104,7 @@ int main(void)
                     assert(list.selected == (applies && restores == 1 ? 3u : 0u));
                     if (restores == 2) {
                         assert(selections == 4 && applies == 1 && !g.active_mask);
+                        test_stop_and_fail_label();
                         return 0;
                     }
                 }
@@ -105,6 +146,7 @@ int main(void)
                 assert(strstr(g.status, applies ? "恢复原厂失败" : "未内置布局表"));
                 assert(m2_reg == 1);
                 assert(g.active_mask == (applies << FX_Z63_AI_SLOT_AIRPLANE));
+                test_stop_and_fail_label();
                 return 0;
             }
         } else if (q->arg[1] == 2) {

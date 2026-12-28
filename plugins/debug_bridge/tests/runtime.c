@@ -13,6 +13,8 @@ static MockFile g_files[16];
 static int g_fd_file[FX_Z63_DEBUG_FS_HANDLES + 1u];
 static int g_fd_pos[FX_Z63_DEBUG_FS_HANDLES + 1u];
 static int g_fail_bak_write;
+static int g_require_parent_dir;
+static int g_mkdir_calls;
 static int g_unlink_calls;
 static uint8_t g_last_commit[DBG_RESPONSE_MAX];
 static uint32_t g_last_commit_bytes;
@@ -38,7 +40,7 @@ static int mf_alloc(const char *name, int is_dir) {
 static void mf_reset(void) {
     memset(g_files, 0, sizeof(g_files));
     for (uint32_t i = 0u; i <= FX_Z63_DEBUG_FS_HANDLES; ++i) { g_fd_file[i] = -1; g_fd_pos[i] = 0; }
-    g_fail_bak_write = 0; g_unlink_calls = 0; g_last_commit_bytes = 0u;
+    g_fail_bak_write = 0; g_require_parent_dir = 0; g_mkdir_calls = 0; g_unlink_calls = 0; g_last_commit_bytes = 0u;
     memset(g_last_commit, 0, sizeof(g_last_commit));
 }
 static void assert_no_open_fds(void) {
@@ -89,9 +91,21 @@ static void mock_exec_io(const FxZ63DebugControlCall *c, FxServiceReply *rep) {
         put32(rep->data + 0u, total); put32(rep->data + 4u, count);
         rep->bytes = 8u + count * 64u;
     } else if (c->command == FX_Z63_DBG_IO_FS_MKDIR) {
+        ++g_mkdir_calls;
         (void)mf_alloc(rel, 1);
     } else if (c->command == FX_Z63_DBG_IO_FS_OPEN) {
         assert(c->arg0 != FX_Z63_FS_MODE_APPEND);
+        if (c->arg0 == FX_Z63_FS_MODE_CREATE && g_require_parent_dir) {
+            const char *slash = 0;
+            for (const char *q = rel; *q; ++q) if (*q == '/') slash = q;
+            if (slash) {
+                char parent[FX_Z63_DEBUG_FS_PATH_MAX];
+                uint32_t plen = (uint32_t)(slash - rel);
+                memcpy(parent, rel, plen); parent[plen] = '\0';
+                int pi = mf_find(parent);
+                if (pi < 0 || !g_files[pi].is_dir) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
+            }
+        }
         int i = c->arg0 == FX_Z63_FS_MODE_CREATE ? mf_alloc(rel, 0) : mf_find(rel);
         if (i < 0 || g_files[i].is_dir) { rep->value[0] = FX_Z63_DEBUG_NOT_FOUND; return; }
         if (c->arg0 == FX_Z63_FS_MODE_CREATE) g_files[i].size = 0u;
@@ -579,6 +593,35 @@ static void test_fs_list_subdir_and_dir_stat(void) {
     assert(get32(g_last_commit + 12u) != FX_Z63_DEBUG_OK);
     assert_no_open_fds();
 }
+static void test_write_creates_missing_parent_dirs(void) {
+    reset_module_state(); mf_reset();
+    g_require_parent_dir = 1;
+    static const char path[] = "MODELS/SUB/A.BIN";
+    static const uint8_t body[] = {0x11, 0x22, 0x33, 0x44, 0x55};
+    FxZ63DebugFsBegin bg; memset(&bg, 0, sizeof(bg));
+    bg.total_bytes = sizeof(body);
+    bg.crc32 = ~crc32_upd(0xffffffffu, body, sizeof(body));
+    bg.check_mode = FX_Z63_DEBUG_FS_CHECK_CRC32;
+    bg.name_len = (uint32_t)(sizeof(path) - 1u);
+    memcpy(bg.name, path, bg.name_len);
+    uint8_t frame[DBG_HEADER + sizeof(bg)];
+    make_fdbg(frame, FX_Z63_DEBUG_FS_WRITE_BEGIN, 1u, 0u, (uint32_t)sizeof(bg), &bg, (uint32_t)sizeof(bg));
+    drive_job(frame, DBG_HEADER + (uint32_t)sizeof(bg), 1u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    assert(g_mkdir_calls == 2 && mf_find("MODELS") >= 0 && g_files[mf_find("MODELS")].is_dir);
+    assert(mf_find("MODELS/SUB") >= 0 && g_files[mf_find("MODELS/SUB")].is_dir);
+    make_fdbg(frame, FX_Z63_DEBUG_FS_WRITE_CHUNK, 2u, 0u, (uint32_t)sizeof(body), body, (uint32_t)sizeof(body));
+    drive_job(frame, DBG_HEADER + (uint32_t)sizeof(body), 2u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    make_fdbg(frame, FX_Z63_DEBUG_FS_WRITE_COMMIT, 3u, 0u, 0u, 0, 0u);
+    drive_job(frame, DBG_HEADER, 3u);
+    assert(get32(g_last_commit + 12u) == FX_Z63_DEBUG_OK);
+    int fi = mf_find(path);
+    assert(fi >= 0 && !g_files[fi].is_dir && g_files[fi].size == sizeof(body));
+    assert(memcmp(g_files[fi].data, body, sizeof(body)) == 0);
+    g_require_parent_dir = 0;
+    assert_no_open_fds();
+}
 int main(void) {
     test_rejects_incompatible_service();
     test_logs_qii_header();
@@ -589,5 +632,6 @@ int main(void) {
     test_facts_default_active_and_write_enabled();
     test_screenshot_and_ui_state();
     test_fs_list_subdir_and_dir_stat();
+    test_write_creates_missing_parent_dirs();
     return 0;
 }

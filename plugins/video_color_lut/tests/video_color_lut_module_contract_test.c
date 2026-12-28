@@ -329,6 +329,8 @@ static void respond(const FxServiceRequest *request)
             reply.result = FX_CAPABILITY;
         if (cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT))
             ++m3_polls;
+        if (pending_mutex && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE))
+            check(0, "SET_VALUE must not run while a menu3 event is pending");
         if (pending_mutex && cmd == FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT)) {
             int stock = pending_mutex == FX_Z63_M3_ROW_H265_NLOG || pending_mutex == 1u;
             FxZ63Menu3Event ev = {log_handles[pending_mutex != FX_Z63_M3_TONE_HV_SLOG3],
@@ -1287,6 +1289,17 @@ int main(void)
                   "the refused row is tried again and registered once");
         }
     }
+
+    /* A pending native S-Log3 event must drain before SET_VALUE runs. */
+    reset_module();
+    gate_on = 1u;
+    app_ready = 1u;
+    file_type = VCL_LOG_FILE_H265_10;
+    pending_mutex = FX_Z63_M3_TONE_HV_SLOG3;
+    drive(240u);
+    check(!pending_mutex && m3_polls > 0u &&
+          published_view.log_type == VCL_LOG_SLOG3,
+          "menu3 S-Log3 event drains before SET_VALUE runs");
 
     check(max_request_bytes <= FX_SERVICE_BYTES && max_request_bytes > 0u,
           "every request stayed inside the fixed exchange payload");

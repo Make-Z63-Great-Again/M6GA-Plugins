@@ -25,13 +25,15 @@ Nikon Z6III（C2.01）IPU 主体识别模型切换插件，默认关闭。插件
 
 ## 测试记录
 
-- 宿主机运行 `python -B -m unittest discover -s plugins/ai_model_switch/tests -v`。设置 `FENESTRA_SDK_DIR` 后可同时验证原生列表事件、错句柄、越界、双盘回退、原厂恢复和无表拒绝。
+- 宿主机运行 `python -B -m unittest discover -s plugins/ai_model_switch/tests -v`。设置 `FENESTRA_SDK_DIR` 后可同时验证原生列表事件、错句柄、越界、双盘回退、原厂恢复、`FX_EVENT_STOP` 干净停机退出、加载失败标签提示和无表拒绝。
 - 本地生成五文件布局后已通过独立编译和 QEMU 冷启动，确认仅启用本插件时开关和原生列表均已注册。五份文件经 Port 宿主机模拟内存加载、读回并恢复原厂。真机仍需验证原生交互、识别率、合焦及休眠唤醒。
 
 ## 更新日志
 
 ### 未发布
 
+- [fixed] 处理 `FX_EVENT_STOP`：在停机阶段先恢复已激活或切换中的自定义模型（`restore_all`）、解除回调绑定并发送 `FX_LIFE_FINISH`，避免热启返回 `FX_STALE`。
+- [fixed] 无增强模型生效且最近一次加载失败时，原生列表第 0 项显示 `原厂模型(加载失败)`，避免静默回退原厂难以排查。
 - [added] 支持五文件布局。照片、视频和照片 i 菜单共享已校验模型列表。
 - [fixed] 按文件表映射主体和模型版本，修正原生列表使用档位序号导致的错误选择。
 - [compat] 设置 `FENESTRA_SDK_DIR`、`FENESTRA_Z63_ORIGINAL` 和 `FENESTRA_AI_MODELS_DIR` 后运行 `make -C plugins/ai_model_switch build`。配套 Port 的 `host/z63_ai_layout.py` 校验目标原件、5 个槽位和 5 或 8 个本地模型，生成表仅保留在构建目录。无表构建仍拒绝切换。

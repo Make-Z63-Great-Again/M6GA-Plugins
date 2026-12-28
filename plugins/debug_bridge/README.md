@@ -42,6 +42,10 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 
 ## 更新日志
 
+### 未发布
+
+- [added] `FS_WRITE_BEGIN` 写入嵌套子目录路径（如 `MODELS/BIRDFIND.BIN`）前自动逐级调用 `FS_MKDIR` 创建缺失的父目录，无需提前手动建目录即可通过 USB 写入子目录资源。
+
 ### v0.3.3 (2026-12-28)
 
 - [fixed] 修复 `FS_LIST` 子目录缓冲 `el0_list_dir` 仅 16 B 但校验已放宽导致的越界写入，扩至 `FX_Z63_DEBUG_FS_PATH_MAX`（128 B）并严格走 `valid_path` 校验；拒绝拼接后超过 47 B 的相对路径，杜绝截断成错误文件名或缓冲溢出。
