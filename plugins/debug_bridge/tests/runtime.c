@@ -365,6 +365,161 @@ static void test_facts_default_active_and_write_enabled(void) {
     fill_status_reply(out);
     assert(get32(out + 8u) == 0u);
 }
+static uint32_t g_last_subop, g_fs_calls, g_commit_calls, g_drop_calls;
+static void note_req(const FxServiceExchange *ex, int active) {
+    if (!active || ex->request.operation != FX_S_PLATFORM) return;
+    g_last_subop = (uint32_t)ex->request.arg[2];
+    if ((g_last_subop >= FX_Z63_DBG_IO_FS_STAT && g_last_subop <= FX_Z63_DBG_IO_FS_DIGEST_FD) ||
+        g_last_subop == FX_Z63_DBG_IO_BULK_READ_FD_COMMIT ||
+        g_last_subop == FX_Z63_DBG_IO_BULK_WRITE_FD)
+        ++g_fs_calls;
+    if (g_last_subop == FX_Z63_DBG_IO_PTP_COMMIT) ++g_commit_calls;
+    if (g_last_subop == FX_Z63_DBG_IO_PTP_DROP) ++g_drop_calls;
+}
+static void scr_req(FxServiceModule *api, FxServiceExchange *ex, uint32_t op, uint32_t req_id,
+                    uint32_t arg0, uint32_t arg1, uint64_t addr, uint32_t plen, uint32_t reserved) {
+    FxZ63DebugControlPtpRequest pr; memset(&pr, 0, sizeof(pr));
+    pr.session = 1u; pr.generation = 1u; pr.request_id = req_id; pr.reserved = reserved;
+    pr.frame_bytes = DBG_HEADER + plen;
+    make_fdbg(pr.frame, (uint16_t)op, req_id, arg0, arg1, plen ? "x" : 0, plen);
+    put64(pr.frame + 16u, addr);
+    dispatch_job(api, &pr);
+    note_req(ex, client.pending != 0u);
+}
+static void scr_rep(FxServiceModule *api, FxServiceExchange *ex, FxResult res,
+                    uint32_t v0, uint32_t v1, uint32_t bytes) {
+    assert(client.pending != 0u);
+    ex->reply.sequence = client.pending;
+    ex->reply.result = res;
+    ex->reply.value[0] = v0;
+    ex->reply.value[1] = v1;
+    ex->reply.bytes = bytes;
+    handle_reply(api);
+    note_req(ex, client.pending != 0u);
+}
+static void scr_drain(FxServiceModule *api, FxServiceExchange *ex) {
+    if (!client.pending && job_active && job_need_commit) { send_commit(api); note_req(ex, client.pending != 0u); }
+    for (uint32_t i = 0u; client.pending && i < 16u; ++i) {
+        uint32_t next = (g_last_subop == FX_Z63_DBG_IO_PTP_NEXT);
+        scr_rep(api, ex, FX_OK, next ? DBG_PTP_EMPTY : DBG_PTP_OK, 0u,
+                next ? (uint32_t)sizeof(FxZ63DebugControlPtpRequest) : 0u);
+    }
+    assert(!client.pending);
+}
+static void test_screenshot_and_ui_state(void) {
+    assert(FX_Z63_DEBUG_SCREENSHOT == 38u);
+    assert(FX_Z63_DBG_IO_SCREEN_CAPTURE == 64u);
+    assert(FX_Z63_DBG_IO_SCREEN_READ_COMMIT == 65u);
+    reset_module_state();
+    FxServiceExchange ex; memset(&ex, 0, sizeof(ex));
+    memset(&client, 0, sizeof(client));
+    FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
+        .service_abi = FX_SERVICE_ABI, .exchange = &ex, .event = FX_EVENT_TICK,
+        .time_ms = 5000u, .capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING};
+    pending = PENDING_NONE; binding = 1u; m2_ext_done = 1u; ui_ready = 1u; enabled = 1u;
+    g_fs_calls = g_commit_calls = g_drop_calls = g_last_subop = 0u;
+    uint32_t id = 100u;
+
+    /* Argument validation and FLAG_BULK / non-zero reserved rejection. */
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 0u, 0u, 1u, 0u);
+    assert(!client.pending && get32(response_frame + 12u) == FX_Z63_DEBUG_ARGUMENT);
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 1u, 0u, 0u, 0u, 0u);
+    assert(!client.pending && get32(response_frame + 12u) == FX_Z63_DEBUG_ARGUMENT);
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 0u, 1u, 0u, 0u);
+    assert(!client.pending && get32(response_frame + 12u) == FX_Z63_DEBUG_ARGUMENT);
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 32769u, 0x11223344u, 0u, 0u);
+    assert(!client.pending && get32(response_frame + 12u) == FX_Z63_DEBUG_ARGUMENT);
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 4u, UINT64_C(0x100000001), 0u, 0u);
+    assert(!client.pending && get32(response_frame + 12u) == FX_Z63_DEBUG_ARGUMENT);
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 4096u, 0u, 0u, 0u);
+    assert(!client.pending && get32(response_frame + 12u) == FX_Z63_DEBUG_ARGUMENT);
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 0u, 0u, 0u, FX_Z63_DEBUG_CONTROL_FLAG_BULK);
+    assert(!client.pending && get32(response_frame + 12u) == FX_Z63_DEBUG_ARGUMENT);
+    job_active = job_need_commit = 0u;
+
+    /* Capture envelope and <6I> pass-through. */
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 0u, 0u, 0u, 0u);
+    assert(pending == PENDING_IO && g_last_subop == FX_Z63_DBG_IO_SCREEN_CAPTURE);
+    FxZ63DebugControlCall cc; memcpy(&cc, ex.request.data, sizeof(cc));
+    assert(cc.command == 64u && !cc.arg0 && !cc.arg1 && !cc.address && !cc.bytes);
+    const uint32_t six[6] = {0x7abc1234u, 1024u, 682u, 2095104u, 0x7003u, 5u};
+    memcpy(ex.reply.data, six, sizeof(six));
+    g_commit_calls = 0u;
+    scr_rep(&api, &ex, FX_OK, FX_Z63_DEBUG_OK, 0u, 24u);
+    assert(g_commit_calls == 1u && response_bytes == DBG_HEADER + 24u);
+    assert(get32(response_frame + 12u) == FX_Z63_DEBUG_OK);
+    assert(memcmp(response_frame + DBG_HEADER, six, 24u) == 0);
+    scr_drain(&api, &ex);
+
+    /* Unexpected capture length and Port error propagation. */
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 0u, 0u, 0u, 0u);
+    scr_rep(&api, &ex, FX_OK, FX_Z63_DEBUG_OK, 0u, 20u);
+    assert(get32(response_frame + 12u) == FX_Z63_DEBUG_INTEGRITY && get32(response_frame + 16u) == 0u);
+    scr_drain(&api, &ex);
+    const uint32_t errs[] = {FX_Z63_DEBUG_UNSUPPORTED, FX_Z63_DEBUG_DENIED,
+                             FX_Z63_DEBUG_INTEGRITY, FX_Z63_DEBUG_NOT_READY};
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 0u, 0u, 0u, 0u);
+        scr_rep(&api, &ex, FX_OK, errs[i], 0u, 0u);
+        assert(get32(response_frame + 12u) == errs[i]);
+        scr_drain(&api, &ex);
+    }
+
+    /* Chunk read success: Port already committed; WLM must NOT commit twice. */
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 1024u, 4096u, 0x11223344u, 0u, 0u);
+    assert(pending == PENDING_SCREEN_READ && g_last_subop == FX_Z63_DBG_IO_SCREEN_READ_COMMIT);
+    FxZ63DebugBulkFd bf; memcpy(&bf, ex.request.data, sizeof(bf));
+    assert(bf.handle == 0x11223344u && bf.offset == 1024u && bf.length == 4096u);
+    assert(bf.opcode == 65u && bf.status == FX_Z63_DEBUG_SCREENSHOT && bf.flags == 0u);
+    g_commit_calls = 0u;
+    scr_rep(&api, &ex, FX_OK, FX_Z63_DEBUG_OK, DBG_PTP_OK, 0u);
+    assert(g_commit_calls == 0u && !job_active && !job_need_commit);
+    assert(g_last_subop == FX_Z63_DBG_IO_PTP_NEXT);
+    scr_drain(&api, &ex);
+
+    /* Pre-commit Port rejection sends normal WLM error commit. */
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 32768u, 0x11223344u, 0u, 0u);
+    g_commit_calls = 0u;
+    scr_rep(&api, &ex, FX_OK, FX_Z63_DEBUG_STALE, DBG_PTP_OK, 0u);
+    assert(g_commit_calls == 1u && get32(response_frame + 12u) == FX_Z63_DEBUG_STALE);
+    scr_drain(&api, &ex);
+
+    /* PTP commit failure issues PTP_DROP and never commits again. */
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 1024u, 0x11223344u, 0u, 0u);
+    g_commit_calls = g_drop_calls = 0u;
+    scr_rep(&api, &ex, FX_OK, FX_Z63_DEBUG_OK, 3u, 0u);
+    assert(g_commit_calls == 0u && g_drop_calls == 1u && pending == PENDING_SCREEN_DROP);
+    scr_drain(&api, &ex);
+
+    /* Service-level failure sends mapped WLM error without drop. */
+    scr_req(&api, &ex, FX_Z63_DEBUG_SCREENSHOT, ++id, 0u, 1024u, 0x11223344u, 0u, 0u);
+    g_commit_calls = g_drop_calls = 0u;
+    scr_rep(&api, &ex, FX_CAPABILITY, 0u, 0u, 0u);
+    assert(g_commit_calls == 1u && g_drop_calls == 0u);
+    assert(get32(response_frame + 12u) == FX_Z63_DEBUG_UNSUPPORTED);
+    scr_drain(&api, &ex);
+
+    /* UI_STATE preserves full 40 bytes and stays compatible with legacy 32 bytes. */
+    uint8_t ui40[40];
+    for (uint32_t i = 0u; i < 40u; ++i) ui40[i] = (uint8_t)(i + 1u);
+    put32(ui40 + 28u, 0x89abcdefu);
+    put64(ui40 + 32u, UINT64_C(0x000000a012345678));
+    scr_req(&api, &ex, FX_Z63_DEBUG_UI_STATE, ++id, 0u, 0u, 0u, 0u, 0u);
+    memcpy(ex.reply.data, ui40, sizeof(ui40));
+    scr_rep(&api, &ex, FX_OK, FX_Z63_DEBUG_OK, 0u, 40u);
+    assert(response_bytes == DBG_HEADER + 40u && memcmp(response_frame + DBG_HEADER, ui40, 40u) == 0);
+    scr_drain(&api, &ex);
+
+    uint8_t ui32[32]; memset(ui32, 0, sizeof(ui32));
+    put32(ui32 + 0u, 0x7000u); put32(ui32 + 24u, 1u);
+    scr_req(&api, &ex, FX_Z63_DEBUG_UI_STATE, ++id, 0u, 0u, 0u, 0u, 0u);
+    memcpy(ex.reply.data, ui32, sizeof(ui32));
+    scr_rep(&api, &ex, FX_OK, FX_Z63_DEBUG_OK, 0u, 32u);
+    assert(response_bytes == DBG_HEADER + 32u && memcmp(response_frame + DBG_HEADER, ui32, 32u) == 0);
+    scr_drain(&api, &ex);
+
+    assert(g_fs_calls == 0u);
+}
 int main(void) {
     test_rejects_incompatible_service();
     test_logs_qii_header();
@@ -373,5 +528,6 @@ int main(void) {
     test_delete_backup_failure_keeps_target();
     test_audit_appends_and_trims_without_truncating();
     test_facts_default_active_and_write_enabled();
+    test_screenshot_and_ui_state();
     return 0;
 }

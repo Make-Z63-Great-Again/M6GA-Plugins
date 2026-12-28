@@ -17,7 +17,9 @@
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "fenestra_memory.h"
-#include "fenestra_debug_control.h"
+/* Resolve the plugin's self-contained ABI contract first; Port's build_sdk_module.py
+ * places <sdk>/include before -I plugin/include, which otherwise shadows this header. */
+#include "../include/fenestra_debug_control.h"
 #include "dbg_sha256.h"
 
 #define DBG_BINDING FX_Z63_DEBUG_CONTROL_BINDING
@@ -62,6 +64,7 @@ enum {
     PENDING_FC_BAK_CLOSE, PENDING_FC_UNLINK, PENDING_UI, PENDING_EVENTS,
     PENDING_ACTION, PENDING_STATUS_FACTS,
     PENDING_M2_OPEN, PENDING_M2_REG, PENDING_M2_UPD, PENDING_M2_POLL,
+    PENDING_SCREEN_READ, PENDING_SCREEN_DROP,
 };
 
 enum { UI_PAGE = 1u, UI_STATUS, UI_ENABLE, UI_DISABLE, UI_INFO };
@@ -386,6 +389,33 @@ static void start_bulk_read(const FxServiceModule *api, uint32_t handle) {
         finish_err(FX_Z63_DEBUG_BUSY);
     }
 }
+static void start_screen_read(const FxServiceModule *api, uint32_t offset,
+                              uint32_t length, uint32_t token) {
+    FxZ63DebugBulkFd b;
+    memset(&b, 0, sizeof(b));
+    b.session = job_session; b.generation = job_generation; b.request_id = job_request_id;
+    b.handle = token; b.offset = (uint64_t)offset; b.length = length;
+    b.opcode = FX_Z63_DBG_IO_SCREEN_READ_COMMIT;
+    b.echoed_id = job_echoed_id; b.status = job_opcode;
+    pending = PENDING_SCREEN_READ;
+    if (fx_sdk_platform(&client, api, FX_BIND_CALL, binding, FX_Z63_DBG_IO_SCREEN_READ_COMMIT,
+                        0u, &b, (uint32_t)sizeof(b)) != FX_OK) {
+        pending = PENDING_NONE;
+        finish_err(FX_Z63_DEBUG_BUSY);
+    }
+}
+static void drop_screen_request(const FxServiceModule *api) {
+    FxZ63DebugControlPtpDrop dr;
+    memset(&dr, 0, sizeof(dr));
+    dr.session = job_session; dr.generation = job_generation; dr.request_id = job_request_id;
+    pending = PENDING_SCREEN_DROP;
+    if (fx_sdk_platform(&client, api, FX_BIND_CALL, binding, FX_Z63_DBG_IO_PTP_DROP,
+                        0u, &dr, (uint32_t)sizeof(dr)) != FX_OK) {
+        pending = PENDING_NONE;
+        job_active = 0u; job_need_commit = 0u; response_bytes = 0u;
+        next_poll_at = api->time_ms;
+    }
+}
 static void send_next_poll(const FxServiceModule *api) {
     pending = PENDING_NEXT;
     if (fx_sdk_platform(&client, api, FX_BIND_CALL, binding, FX_Z63_DBG_IO_PTP_NEXT, 0u, 0, 0u) != FX_OK)
@@ -500,6 +530,9 @@ static void dispatch_job_inner(const FxServiceModule *api, uint32_t req_reserved
     uint32_t plen = job_frame_bytes - DBG_HEADER;
 
     /* Bulk write path (request frame > 544 B sets FLAG_BULK). */
+    if (job_opcode == FX_Z63_DEBUG_SCREENSHOT && req_reserved) {
+        finish_err(FX_Z63_DEBUG_ARGUMENT); return;
+    }
     if ((req_reserved & FX_Z63_DEBUG_CONTROL_FLAG_BULK) && job_opcode == FX_Z63_DEBUG_FS_WRITE_CHUNK) {
         if (!wr_active || !arg1 || arg1 > FX_Z63_DEBUG_FS_BULK_CHUNK_MAX) {
             finish_err(wr_active ? FX_Z63_DEBUG_ARGUMENT : FX_Z63_DEBUG_STALE); return;
@@ -678,6 +711,18 @@ static void dispatch_job_inner(const FxServiceModule *api, uint32_t req_reserved
     }
     if (job_opcode == FX_Z63_DEBUG_UI_STATE) {
         (void)call_io(api, PENDING_IO, FX_Z63_DBG_IO_UI_STATE, 0u, 0u, 0u, 0, 0u); return;
+    }
+    if (job_opcode == FX_Z63_DEBUG_SCREENSHOT) {
+        if (plen) { finish_err(FX_Z63_DEBUG_ARGUMENT); return; }
+        if (!arg0 && !arg1 && !addr) {
+            (void)call_io(api, PENDING_IO, FX_Z63_DBG_IO_SCREEN_CAPTURE, 0u, 0u, 0u, 0, 0u);
+            return;
+        }
+        if (!arg1 || arg1 > FX_Z63_DEBUG_FS_BULK_CHUNK_MAX || !addr || (addr >> 32)) {
+            finish_err(FX_Z63_DEBUG_ARGUMENT); return;
+        }
+        start_screen_read(api, arg0, arg1, (uint32_t)addr);
+        return;
     }
     if (job_opcode == FX_Z63_DEBUG_UI_TAP) {
         (void)call_io(api, PENDING_IO, FX_Z63_DBG_IO_UI_TAP, arg0, arg1, 0u, 0, 0u); return;
@@ -997,9 +1042,45 @@ static void handle_reply(const FxServiceModule *api) {
             if (op_io_cmd == FX_Z63_DBG_IO_PTP_CAPS && rep.bytes == 16u) {
                 port_facts.negotiated_chunk = get32(rep.data);
                 port_facts.bulk_payload_cap = get32(rep.data + 4u);
+            } else if (op_io_cmd == FX_Z63_DBG_IO_UI_STATE && rep.bytes == 40u) {
+                finish_ok(rep.data, 40u); break;
+            } else if (op_io_cmd == FX_Z63_DBG_IO_SCREEN_CAPTURE) {
+                if (rep.bytes == 24u) finish_ok(rep.data, 24u);
+                else finish_err(FX_Z63_DEBUG_INTEGRITY);
+                break;
             }
             finish_ok(rep.data, rep.bytes);
         } else finish_err(st);
+        break;
+    case PENDING_SCREEN_READ:
+        if (rep.result == FX_OK && (uint32_t)rep.value[1] == (uint32_t)DBG_PTP_OK) {
+            if (st == FX_Z63_DEBUG_OK) {
+                /* Port already committed FDBR bulk success; never commit twice. */
+                job_active = 0u; job_need_commit = 0u; response_bytes = 0u;
+                next_poll_at = api->time_ms;
+                if (binding) {
+                    hot_until = api->time_ms + 5000u;
+                    send_next_poll(api);
+                }
+            } else {
+                /* Port rejected before PTP commit; send a normal WLM error reply. */
+                finish_err(st);
+            }
+        } else if (rep.result == FX_OK) {
+            /* Port attempted PTP commit and failed (value[1] != FX_PTP_OK): drop safely. */
+            drop_screen_request(api);
+        } else {
+            /* Service call failed before Port dispatch (no PTP commit ran). */
+            finish_err(st);
+        }
+        break;
+    case PENDING_SCREEN_DROP:
+        job_active = 0u; job_need_commit = 0u; response_bytes = 0u;
+        next_poll_at = api->time_ms;
+        if (binding) {
+            hot_until = api->time_ms + 5000u;
+            send_next_poll(api);
+        }
         break;
     case PENDING_COMMIT:
         job_active = 0u; job_need_commit = 0u; response_bytes = 0u;
