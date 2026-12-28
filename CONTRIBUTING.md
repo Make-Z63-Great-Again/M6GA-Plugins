@@ -2,7 +2,7 @@
 
 适用范围为基于 `M6GA-Fenestra` v0.4.x（ABI 3）的 Nikon Z6III C2.01 Portable（EL0）WLM 插件。
 
-> 核心硬约束与发版红线见 [AGENTS.md](AGENTS.md)，第三轮内测实时状态与协同交接见 [docs/handoff.md](docs/handoff.md)（每次更新必同步），下载器接口契约见 [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)。
+> 核心硬约束与发版红线见 [AGENTS.md](AGENTS.md)，第三轮内测实时状态与协同交接见 [docs/handoff.md](docs/handoff.md)（每次更新必同步），发布操作步骤见 [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)，下载器接口契约见 [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)。
 
 ## 1. 核心原则
 
@@ -124,9 +124,11 @@ plugins/<id>/
 
 ## 6. 发布流程（单插件独立发版 + 统一合集包）
 
-1. **单插件稳定版（`main`）**：合并单目录 PR 进 `main` 后，`.github/workflows/release-plugin.yml` 自动检测变更的 `plugins/<id>/`，编译 `.wlm` 与单插件 zip，创建不可变 Release `<id>@vX.Y.Z`，增量更新 `catalog/release.json` 并同步回填 `catalog/release-beta.json` 兜底。
-2. **单插件测试版（`dev`）**：在 `dev` 分支手动触发 `release-plugin.yml`（选择 `channel=beta`，可选填 `beta_suffix` 如 `beta.1`），创建 Pre-release `<id>@vX.Y.Z-beta.N`，以 `catalog/release.json` 为底增量更新 `catalog/release-beta.json`（保留既有 `bundle` 与其他插件条目）。
-3. **统一插件合集包（`main` 或 `dev`）**：手动触发 `.github/workflows/release-bundle.yml`（填写 `tag` 如 `v0.5.0` 或 `v0.5.0-beta.2`、选择 `channel` 与可选 `include_bootpkg`），编译选定插件，通过 `scripts/build_plugin.py --pack-bundle` 生成确定性 `M6GA-Plugins-<tag>.zip` + `SHA256SUMS.txt`，创建不可变 Release `<tag>` 并通过 `--update-bundle` 更新对应通道索引的顶层 `bundle` 字段。
+完整操作步骤、工作流参数与 `FXBPKG02` 边界见 [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)。
+
+1. **单插件稳定版（`main`）**：合并单目录 PR 进 `main` 后，`.github/workflows/release-plugin.yml` 自动检测变更的 `plugins/<id>/`，编译 `.wlm` 与单插件 zip，创建不可变 Release `<id>@vX.Y.Z`，增量更新 `catalog/release.json`（仅在 `release-beta.json` 未领先时回填）。
+2. **单插件测试版（`dev`）**：在 `dev` 分支手动触发 `release-plugin.yml`（选择 `channel=beta`，可选填 `beta_suffix` 如 `beta.1`、`sdk_ref` 与 `dry_run`），创建 Pre-release `<id>@vX.Y.Z-beta.N`，以 `catalog/release.json` 为底增量更新 `catalog/release-beta.json`（保留既有 `bundle` 与其他插件条目）。
+3. **统一插件合集包（`main` 或 `dev`）**：手动触发 `.github/workflows/release-bundle.yml`（填写 `tag` 如 `v0.5.0` 或 `v0.5.0-beta.2`、选择 `channel`，以及可选 `plugins`、`exclude_burst_c40`、`min_port_version`、`sdk_ref`、`dry_run`），编译选定插件，通过 `scripts/build_plugin.py --pack-bundle` 生成确定性 `M6GA-Plugins-<tag>.zip` + `SHA256SUMS.txt`，创建不可变 Release `<tag>` 并仅通过 `--update-bundle` 更新对应通道索引的顶层 `bundle` 字段（含 `BOOTPKG.BIN` 的本地打包流程见 [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)）。
 4. **紧急撤回**：维护者可运行 `--update-release ... --yank --yank-reason "..."` 将该条目标记为已撤回，不删除或篡改历史 Release。
 
 ## 7. Portable EL0 接口边界
