@@ -45,7 +45,7 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 
 - 宿主机运行 `python -B -m unittest discover -s plugins/video_color_lut/tests -v`。完整的六项测试需要带 10 位 libx265 的 FFmpeg。
 - `test_rgb16_video_routes` 用 33³ 测试表把纯红映射成黄色，检查品红、青色和中灰保持不变。覆盖关闭、仅监看、仅录制、双路四种输出，再对 10 位 H.265 无损编码逐帧解码比对。
-- RGB16 接口要求输入已经进入 LUT 空间。双平面参考接口 `vcl_lut3d_render_frame` 接受显式指定的 XV15、XV20 或 BE10 4:2:0，按有限范围 BT.709 或 BT.2020 非恒定亮度转换，按 2×1 或 2×2 块平均色度差。暂不支持压缩帧、自动格式识别或跨色域转换。
+- RGB16 接口要求输入已经进入 LUT 空间。双平面参考接口 `vcl_lut3d_render_frame` 接受显式指定的 8 位 NV12 或 10 位 XV15、XV20、BE10 4:2:0 / 4:2:2，按有限范围 BT.709 或 BT.2020 非恒定亮度转换，按 2×1 或 2×2 块平均色度差。暂不支持压缩帧、自动格式识别或跨色域转换。
 - 调用方须固定整帧的网格和 Log 绑定，等所有读者及重复帧完成后才能复用暂存区。当前 C2.01 Port 未提供取景和编码前的像素，机内仍使用原有预览拟合与录制曲线。
 - 构建校验：`python -B scripts/build_plugin.py video_color_lut --compile`（通过，portable EL0，`required=0x350000`）
 - 待 Port / 真机验证：需在含 `camera.video.color/tone/photo_log/log_display` 服务的扩展 Port 与 Nikon Z6III C2.01 真机上验证 `DIAG.TXT` 菜单槽位、View Assist 管线顺序、`.cube` 预览与录制链路。
@@ -53,6 +53,10 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 ## 更新日志
 
 ### 未发布
+
+- [added] 离线处理支持显式指定大端 10 位 4:2:2，逐行保留色度采样。机身字节排列尚待对照。
+
+- [added] 离线参考支持独立的 NV12 取景源。两路输入布局不同时分别处理，录像保留原位深。未自动识别机身格式。
 
 - [added] 增加 10 位双平面逐像素参考处理和格式、行跨度、照片模式、网格版本与 Log 绑定检查，仅供离线验证。
 

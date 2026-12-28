@@ -44,17 +44,30 @@ static int writable(const vcl_lut3d_state *grid, const vcl_planes *src,
            !overlaps(p, bytes, src->uv, src->uv_bytes);
 }
 
-static int sample(const uint8_t *p, uint32_t x, int be)
+static int sample(const uint8_t *p, uint32_t x, unsigned packing)
 {
+    if (packing == VCL_NV12)
+        return p[x] * 4;
+    int be = packing == VCL_BE10_420 || packing == VCL_BE10_422;
     uint32_t lane = x % 3u, shift = be ? 6u - lane * 2u : lane * 2u;
     p += (x / 3u) * 4u + lane;
     return ((p[be] | (p[!be] << 8)) >> shift) & 1023;
 }
 
-static void put(uint8_t *p, uint32_t x, int code, int64_t delta, uint32_t bits, int be)
+static void put(uint8_t *p, uint32_t x, int code, int64_t delta, uint32_t bits, unsigned packing)
 {
+    /* Round the signed difference only once, in native sample units. */
+    if (packing == VCL_NV12) {
+        bits += 2;
+        code >>= 2;
+    }
     int64_t half = (int64_t)1 << (bits - 1u);
     code += (int)(delta < 0 ? -((-delta + half) >> bits) : (delta + half) >> bits);
+    if (packing == VCL_NV12) {
+        p[x] = (uint8_t)(code < 0 ? 0 : code > 255 ? 255 : code);
+        return;
+    }
+    int be = packing == VCL_BE10_420 || packing == VCL_BE10_422;
     code = code < 0 ? 0 : code > 1023 ? 1023 : code;
     uint32_t lane = x % 3u, shift = be ? 6u - lane * 2u : lane * 2u;
     p += (x / 3u) * 4u + lane;
@@ -84,15 +97,17 @@ int vcl_lut3d_render_frame(const vcl_lut3d_state *grid, const vcl_frame_spec *sp
     out->monitor = out->record = NULL;
     if (!spec || spec->video != 1u || spec->log_type >= VCL_LOG_COUNT ||
         (spec->packing != VCL_XV15 && spec->packing != VCL_XV20 &&
-         spec->packing != VCL_BE10_420) ||
+         spec->packing != VCL_BE10_420 && spec->packing != VCL_NV12 &&
+         spec->packing != VCL_BE10_422) ||
         (spec->matrix != VCL_MATRIX_709 && spec->matrix != VCL_MATRIX_2020) ||
         spec->kind >= VCL_LUT3D_KIND_COUNT || spec->route >= VCL_VA_MODE_COUNT ||
         spec->strength > 100u || !spec->width || spec->width > UINT16_MAX ||
         (spec->width & 1u) || !spec->height || spec->height > UINT16_MAX)
         return 0;
-    int be = spec->packing == VCL_BE10_420;
-    uint32_t rows = spec->packing == VCL_XV20 ? 1u : 2u;
-    uint32_t row = (spec->width + 2u) / 3u * 4u, ch = spec->height / rows;
+    unsigned packing = spec->packing;
+    uint32_t rows = (packing == VCL_XV20 || packing == VCL_BE10_422) ? 1u : 2u;
+    uint32_t row = packing == VCL_NV12 ? spec->width : (spec->width + 2u) / 3u * 4u;
+    uint32_t ch = spec->height / rows;
     if (spec->height % rows || !valid(src, row, spec->height, ch))
         return 0;
     if (!spec->route || !spec->strength) {
@@ -121,14 +136,14 @@ int vcl_lut3d_render_frame(const vcl_lut3d_state *grid, const vcl_frame_spec *sp
                 scratch->y[line * scratch->y_pitch + i] = src->y[line * src->y_pitch + i];
         }
         for (uint32_t x = 0; x < spec->width; x += 2u) {
-            int u = sample(uv, x, be) - 512, v = sample(uv, x+1, be) - 512;
+            int u = sample(uv, x, packing) - 512, v = sample(uv, x+1, packing) - 512;
             int64_t du = 0, dv = 0;
             for (uint32_t j = 0; j < rows; ++j) {
                 uint32_t line = rows * y + j;
                 const uint8_t *luma = src->y + line * src->y_pitch;
                 uint8_t *dst = scratch->y + line * scratch->y_pitch;
                 for (uint32_t k = x; k < x + 2; ++k) {
-                    int code = sample(luma, k, be), t = (code - 64) * 306428;
+                    int code = sample(luma, k, packing), t = (code - 64) * 306428;
                     uint16_t r = rgb(t + m->r_cr * v), g = rgb(t + m->g_cb * u + m->g_cr * v);
                     uint16_t b = rgb(t + m->b_cb * u), mapped[3];
                     if (!vcl_lut3d_sample_mix_q16(grid, creative ? decode(curve, r) : r,
@@ -136,13 +151,13 @@ int vcl_lut3d_render_frame(const vcl_lut3d_state *grid, const vcl_frame_spec *sp
                             spec->strength, mapped))
                         return 0;
                     int dr = mapped[0] - r, dg = mapped[1] - g, db = mapped[2] - b;
-                    put(dst, k, code, m->yr * dr + m->yg * dg + m->yb * db, 20, be);
+                    put(dst, k, code, m->yr * dr + m->yg * dg + m->yb * db, 20, packing);
                     du += m->ur * dr + m->ug * dg + 7168 * db;
                     dv += 7168 * dr + m->vg * dg + m->vb * db;
                 }
             }
-            put(dst_uv, x, u + 512, du, rows == 2 ? 22 : 21, be);
-            put(dst_uv, x+1, v + 512, dv, rows == 2 ? 22 : 21, be);
+            put(dst_uv, x, u + 512, du, rows == 2 ? 22 : 21, packing);
+            put(dst_uv, x+1, v + 512, dv, rows == 2 ? 22 : 21, packing);
         }
     }
     out->monitor = (spec->route & VCL_VA_MODE_MONITOR) ? scratch : src;

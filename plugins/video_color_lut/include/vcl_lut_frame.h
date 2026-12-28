@@ -3,12 +3,13 @@
 
 #include "vcl_lut3d.h"
 
-/* Explicit host/producer contract only. Never infer packing from pitch. Three
- * samples per 32-bit word. XV15/20 use little-endian bits 0/10/20, BE10_420
- * uses big-endian bits 22/12/2. Chroma is interleaved Cb then Cr.
+/* Explicit host/producer contract only. Never infer packing from pitch. NV12
+ * uses one byte per sample. Three 10-bit samples per 32-bit word for the
+ * other formats. XV15/20 use little-endian bits 0/10/20, BE10_420/422
+ * use big-endian bits 22/12/2. Chroma is interleaved Cb then Cr.
  * Limited-range non-constant-luminance Y'CbCr. Input and output use the same
  * matrix. Chroma is shared within each 2x1 or 2x2 block. */
-enum { VCL_XV15 = 1, VCL_XV20 = 2, VCL_BE10_420 = 3 };
+enum { VCL_XV15 = 1, VCL_XV20 = 2, VCL_BE10_420 = 3, VCL_NV12 = 4, VCL_BE10_422 = 5 };
 enum { VCL_MATRIX_709 = 1, VCL_MATRIX_2020 = 2 };
 
 typedef struct {
