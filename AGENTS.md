@@ -24,19 +24,32 @@
 
 ## 1. 必读文档（动手前先读完）
 
-1. [README.md](README.md)：仓库定位、核心规则与常用命令。
-2. [CONTRIBUTING.md](CONTRIBUTING.md)：**仓库规范**（准入门槛、一插件一目录、零冲突 PR、`plugin.json` v2、`README.md` 五个必填章节、更新日志与独立发版流程）。
-3. [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)：新插件模板（`m6ga.plugin/v2` + 原厂菜单写法 + 标准 `## 更新日志`）。
-4. [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)：官网下载器与本地桌面下载器对接契约（`m6ga.release/v2`、`m6ga.changelog/v1`、`sha256`、`yanked`）。
-5. [docs/MENU_V3_GUIDE.md](docs/MENU_V3_GUIDE.md)：`z63.menu` v3 原生菜单抽象原语插件接入规范与最佳实践。
-6. [docs/PLUGIN_LIFECYCLE.md](docs/PLUGIN_LIFECYCLE.md)：插件分级与按需加载设计规范（阶段 A 已实现、阶段 B 试点、阶段 C/D 设计规范与验收契约）。
-7. [schemas/](schemas/)：`plugin.schema.json`、`release.schema.json`、`changelog.schema.json`。
-8. [.github/pull_request_template.md](.github/pull_request_template.md)：PR 提交前自查清单。
-9. [.github/CODEOWNERS](.github/CODEOWNERS)：根目录治理文件与已合入 `main` 插件的维护者归属。
-10. [Makefile](Makefile)、[scripts/build_plugin.py](scripts/build_plugin.py) 与 [.github/workflows/release-plugin.yml](.github/workflows/release-plugin.yml)：实际执行的校验、编译、更新日志解析、单插件独立发布与增量目录更新逻辑。
-11. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[LICENSE](LICENSE)：许可证与摄影用途额外许可。
+1. [docs/handoff.md](docs/handoff.md)：**第三轮内测与多 Agent 实时交接账本（置顶必读，每次更新必须同步更新）**。
+2. [README.md](README.md)：仓库定位、核心规则与常用命令。
+3. [CONTRIBUTING.md](CONTRIBUTING.md)：**仓库规范**（准入门槛、一插件一目录、零冲突 PR、`plugin.json` v2、`README.md` 五个必填章节、更新日志与双模式发版流程）。
+4. [docs/PLUGIN_TEMPLATE.md](docs/PLUGIN_TEMPLATE.md)：新插件模板（`m6ga.plugin/v2` + 原厂菜单写法 + 标准 `## 更新日志`）。
+5. [docs/DOWNLOADER_API.md](docs/DOWNLOADER_API.md)：官网下载器与本地桌面下载器对接契约（`m6ga.release/v2`、双通道 `release.json` / `release-beta.json`、统一合集包 `bundle`、`m6ga.changelog/v1`、`sha256`、`yanked`）。
+6. [docs/MENU_V3_GUIDE.md](docs/MENU_V3_GUIDE.md)：`z63.menu` v3 原生菜单抽象原语插件接入规范与最佳实践。
+7. [docs/PLUGIN_LIFECYCLE.md](docs/PLUGIN_LIFECYCLE.md)：插件分级与按需加载设计规范（阶段 A 已实现、阶段 B 试点、阶段 C/D 设计规范与验收契约）。
+8. [schemas/](schemas/)：`plugin.schema.json`、`release.schema.json`、`changelog.schema.json`。
+9. [.github/pull_request_template.md](.github/pull_request_template.md)：PR 提交前自查清单（覆盖 `dev` 第三轮内测与 `main` 稳定验收）。
+10. [.github/CODEOWNERS](.github/CODEOWNERS)：根目录治理文件与已合入 `main` 插件的维护者归属。
+11. [Makefile](Makefile)、[scripts/build_plugin.py](scripts/build_plugin.py) 与工作流 [.github/workflows/plugin-ci.yml](.github/workflows/plugin-ci.yml)、[.github/workflows/release-plugin.yml](.github/workflows/release-plugin.yml)、[.github/workflows/release-bundle.yml](.github/workflows/release-bundle.yml)：实际执行的双分支校验、编译、更新日志解析、单插件独立发布、统一合集包发布与增量目录更新逻辑。
+12. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[LICENSE](LICENSE)：许可证与摄影用途额外许可。
 
-> 若涉及与底座的 ABI / 服务接口对齐，还需同步阅读配套仓库 `M6GA-Fenestra` 的 `AGENTS.md`、`docs/dev/MODULE-SERVICES.md` 与 `docs/dev/MENU-V3-NATIVE-PRIMITIVES.md`。
+> 若涉及与底座的 ABI / 服务接口对齐，还需同步阅读配套仓库 `M6GA-Fenestra`（推荐 `0.5.1` 分支）的 `AGENTS.md`、`docs/dev/MODULE-SERVICES.md` 与 `docs/dev/MENU-V3-NATIVE-PRIMITIVES.md`。
+
+---
+
+## 1.5 自动化协同与交接硬约束（`docs/handoff.md`）
+
+为保证多人与多 AI Agent 在第三轮内测期间完全自动对齐，**以下规则强制执行**：
+
+1. **先读再动**：每次接手新任务前，必须先读取 [docs/handoff.md](docs/handoff.md)，核实当前 `dev` / `main` 分支状态、配套 `M6GA-Fenestra` 基线、第三轮内测重点与对应插件当前状态。
+2. **每次更新必须同步更新 `docs/handoff.md`**：
+   - 在 **`dev` 分支**（或维护者 `infra` 提交）上完成任何插件修复、版本升级、验证结论变化、打包或发版后，**必须在同一次改动中同步更新 `docs/handoff.md`**（第 5 节对应插件行 + 第 7 节交接更新日志）。
+   - 向 **`main` 分支**提交单插件稳定验收 PR（`plugin/<id>` 或 `plugin/<id>/<topic>`）时，仍严格遵守零冲突规则（**仅修改 `plugins/<id>/` 内部文件**，以通过 CI 的 `--check-pr origin/main`）；合入 `main` 后，在 `dev` 或单独的 `infra` 提交中补齐 `docs/handoff.md` 状态变更。
+3. **当前阶段口径**：仓库当前处于 **第三轮内测（Round 3 Beta）**，主联调与修 Bug 统一在 **`dev`** 分支推进（使用 `python3 -B scripts/build_plugin.py --channel beta` 校验），严禁将未真机验收插件直接强合入 `main`，严禁合入彩蛋提交。
 
 ---
 
@@ -45,9 +58,11 @@
 本仓库采用 **单仓库存放 + 每插件独立发版 + 聚合索引增量更新**，确保官网下载器与本地下载器始终拉取到准确、可校验、可追溯的插件元数据：
 
 1. **双常驻分支与三类不可变 Release**：
-   - `main` 仅收已真机验收的稳定版（对应 `catalog/release.json`）；`dev` 为唯一长期测试集成主干（对应 `catalog/release-beta.json`，以稳定版索引为底兜底）。
-   - 单插件发布 Tag 格式固定为 **`<id>@v<version>`**（测试版可带 `-alpha.N`/`-beta.N`/`-rc.N` 后缀）；统一插件合集包 Tag 格式固定为 **`vX.Y.Z`**（测试版 `vX.Y.Z-beta.N`）。
+   - `main` 仅收已真机验收的稳定版（对应 `catalog/release.json`，CI 运行 `make validate` 与单目录 PR 门禁）；`dev` 为唯一长期测试集成主干，承载当前第三轮内测全部 32 个插件（对应 `catalog/release-beta.json`，以 `release.json` 为底兜底防遮蔽，CI 运行 `scripts/build_plugin.py --channel beta`）。
+   - 短期开发/修复分支命名为 `plugin/<id>` 或 `plugin/<id>/<topic>`，合并即删；历史冗余临时分支已清理。
+   - 单插件发布 Tag 格式固定为 **`<id>@v<version>`**（测试版可带 `-alpha.N`/`-beta.N`/`-rc.N` 后缀）；统一插件合集包 Tag 格式固定为 **`vX.Y.Z`**（测试版 `vX.Y.Z-beta.N`）。两种模式并行写入固定 `catalog` Release，互不遮蔽。
    - **Tag 与 Release 不可变**：已发布的 Release 严禁覆盖、删除重发或偷偷替换 `.wlm`；任何修复必须提升版本号后重新发版。
+   - 云端自动编译需配置仓库变量 `FENESTRA_SDK_REPO` 与 `FENESTRA_SDK_REF`（第三轮内测配套 `0.5.1`）。
 2. **`plugin.json` 清单规范（新插件与发版必须用 `m6ga.plugin/v2`）**：
    - 必填面向下载器的展示字段：`name_zh`（简洁中文名）、`name_en`、`description_zh`、`description_en`、`category`。
    - 必填结构化菜单字段：`menus.extensions_switch`（仅 `toggle`/`status` 或 `null`）与 `menus.native_menus[]`（原厂菜单路径、`i` 菜单路径、控件类型）。

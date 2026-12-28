@@ -2,7 +2,7 @@
 
 本项目维护 Fenestra Portable（EL0）WLM 插件。仓库收敛为两条常驻分支：**`main`**（仅收录通过真机验收的稳定插件与基建，对应 `catalog/release.json`）与 **`dev`**（唯一长期测试集成主干，对应 `catalog/release-beta.json`）。支持单插件独立发版（`<id>@vX.Y.Z[-beta.N]`）与统一插件合集包发版（`vX.Y.Z[-beta.N]`）。
 
-> 临时开发/修复分支命名为 `plugin/<id>` 或 `plugin/<id>/<topic>`，合并即删。
+> **当前处于第三轮内测**：接手开发、修 Bug 或发版前请先读 [AGENTS.md](AGENTS.md) 与实时交接账本 [docs/handoff.md](docs/handoff.md)（每次更新必须同步更新）。短期开发/修复分支命名为 `plugin/<id>` 或 `plugin/<id>/<topic>`，合并即删。
 
 ## 核心规则
 
@@ -11,12 +11,13 @@
 - **两级 Makefile 构建**：每个插件目录内置独立的 `plugins/<id>/Makefile`，可进入目录直接 `make` / `make test` / `make validate` 单独编译与测试；根目录 `Makefile` 由维护者统一维护，决定全量/发布构建包含哪些插件。
 - **单文档规范**：每个插件只维护一份 `plugins/<id>/README.md`，内含「维护者」与「更新日志」等固定章节。
 
-详见 [AGENTS.md](AGENTS.md)、[M6GA-Plugins 仓库规范](CONTRIBUTING.md)、[插件模板](docs/PLUGIN_TEMPLATE.md) 与 [下载器接口契约](docs/DOWNLOADER_API.md)。
+详见 [docs/handoff.md](docs/handoff.md)、[AGENTS.md](AGENTS.md)、[M6GA-Plugins 仓库规范](CONTRIBUTING.md)、[插件模板](docs/PLUGIN_TEMPLATE.md) 与 [下载器接口契约](docs/DOWNLOADER_API.md)。
 
 ## 常用命令
 
 ```sh
-make validate       # 校验所有插件的 plugin.json、菜单边界与 README.md 更新日志
+make validate       # main 稳定校验（要求正式版本号与非空 verified_hardware）
+python3 -B scripts/build_plugin.py --channel beta  # dev 第三轮内测校验（放行预发布版本）
 make plugins        # 编译 plugins/ 下所有已收录插件（需设置 FENESTRA_SDK_DIR）
 make pack           # 将所选插件以 FAT32 短文件名放入 build/FENESTRA/PLUGINS
 make pack PLUGINS="guide shutter" PACK_DIR=build/subset  # 改选插件时用新的输出目录，保留旧包
@@ -25,8 +26,12 @@ make check          # 运行公开导出脱敏检查
 make release-json   # 从 plugins/*/ 全量生成聚合索引 release.json（m6ga.release/v2，维护者使用）
 
 # 单插件发布元数据与更新日志解析（供 CI / release-plugin.yml 使用）
-python3 -B scripts/build_plugin.py --plugin-info shutter
+python3 -B scripts/build_plugin.py --plugin-info shutter --channel stable
 python3 -B scripts/build_plugin.py --gen-changelogs --changelogs-dir build/changelogs shutter
+
+# 统一合集包打包与测试通道索引更新（供 release-bundle.yml 使用）
+python3 -B scripts/build_plugin.py --channel beta --compile --pack-bundle build/bundle/M6GA-Plugins-v0.5.0-beta.2.zip <plugin_ids...>
+python3 -B scripts/build_plugin.py --update-bundle build/release-beta.json --channel beta --base-release release.json --bundle-tag v0.5.0-beta.2 --bundle-artifact build/bundle/M6GA-Plugins-v0.5.0-beta.2.zip --release-url-base <URL>
 
 # 单独构建/测试某个插件（插件目录完全自包含）
 make -C plugins/lang_switch validate test build FENESTRA_SDK_DIR=/path/to/M6GA-Fenestra

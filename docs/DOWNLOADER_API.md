@@ -2,7 +2,7 @@
 
 本文档定义**官网下载器**与**本地桌面下载器（`M6GA-Installer`）**从 `M6GA-Plugins` 拉取插件目录、单插件独立产物、统一插件合集包、校验信息与更新日志的标准接口。
 
-> 分支管源码（`main` / `dev`），GitHub Release 管不可变分发通道；下载器不直接读取 Git 分支，而是读取固定 `catalog` Release 下的**双通道聚合索引**：
+> 分支管源码（`main` / `dev`），GitHub Release 管不可变分发通道；当前第三轮内测状态、配套底座基线与插件台账见 [handoff.md](handoff.md)（每次更新必同步）。下载器不直接读取 Git 分支，而是读取固定 `catalog` Release 下的**双通道聚合索引**：
 > - `release.json`：稳定版通道（由 `main` 分支发布，仅含已真机验收插件）
 > - `release-beta.json`：测试版通道（以稳定版 `release.json` 为底，叠加 `dev` 分支发布的测试版插件与测试合集包，避免单插件遮蔽其他插件）
 

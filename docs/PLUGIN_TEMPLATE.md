@@ -91,7 +91,9 @@
 }
 ```
 
-> `main` 仅收已真机验收的稳定版：`version` 不得带预发布后缀，`compat.verified_hardware` 必须填写至少一条真实实测记录（未验收插件请留在开发分支）。
+> **双分支差异**：
+> - **`main`（稳定验收）**：仅收已真机验收插件，`version` 不得带预发布后缀，`compat.verified_hardware` 必须填写至少一条真实实测记录，PR 仅允许修改 `plugins/<id>/`。
+> - **`dev`（当前第三轮内测）**：CI 使用 `scripts/build_plugin.py --channel beta`，允许预发布版本号（如 `0.1.0-beta.1`）与待补全的 `verified_hardware`；每次改动或测试状态变化必须同步更新 [handoff.md](handoff.md)。
 
 ## `plugins/<id>/README.md`
 
