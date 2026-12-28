@@ -815,8 +815,9 @@ int main(void)
           published_view.curve_type == VCL_LOG_SLOG3,
           "S-Log3 uses built-in preview without changing native settings");
 
-    check(display.selected == VCL_LOG_SLOG3 && text_eq((const char *)display.label[0], "S-Log3"),
-          "display service receives S-Log3");
+    check(display.selected == VCL_LOG_SLOG3 && text_eq((const char *)display.label[0], "N-Log") &&
+          text_eq((const char *)display.label[1], "S-Log3"),
+          "ProRes retains N-Log while H.265 shows S-Log3");
     uint32_t curves_before = curve_stage_calls;
     uint32_t commits_before = commit_calls;
     file_type = VCL_LOG_FILE_PRORES;
@@ -894,7 +895,8 @@ int main(void)
           published_view.lut_size == 17u &&
           text_eq(published_view.file_name, "red.cube"),
           "Log3G10 applies the LUT-derived curve and single View Assist record");
-    check(display.selected == VCL_LOG_LOG3G10 && text_eq((const char *)display.label[1], "Log3G10"),
+    check(display.selected == VCL_LOG_LOG3G10 && text_eq((const char *)display.label[0], "N-Log") &&
+          text_eq((const char *)display.label[1], "Log3G10"),
           "display service receives Log3G10 with custom LUT");
     check(published_view.lut_route == VCL_VA_MODE_BOTH &&
           published_view.lut_strength == VCL_LUT3D_STRENGTH_100 &&

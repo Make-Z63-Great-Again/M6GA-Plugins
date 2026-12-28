@@ -52,7 +52,9 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 
 ## 更新日志
 
-### 未发布
+### v0.1.4 (2026-12-29)
+
+- [fixed] 文件类型页分开提交两个原厂色调标签。H.265 10 位使用 S-Log3 或 Log3G10 时，ProRes 422 系列保留原厂 N-Log。只修改显示配置，曲线与 LUT 处理沿用原实现。
 
 - [fixed] `menu3` 注册完成后以及收到 `FX_OK` 事件后先持续 `POLL_EVENT` 排空队列至 `FX_EMPTY`，再执行 `SET_VALUE` 状态同步，防止在原厂选择事件被消费前误发 `SET_VALUE(0)` 把 S-Log3/Log3G10 闪回清零。
 - [fixed] 统一 `plugin.json` 中扩展菜单开关标题与帮助文案为「视频色彩 LUT」/「Video Color LUT」，与运行态 `videocol.gate` 保持一致，避免打开总开关时名称由「Log 格式」跳变为「视频色彩 LUT」。

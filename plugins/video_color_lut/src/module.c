@@ -1136,7 +1136,9 @@ static FxResult submit_display_config(const FxServiceModule *api)
     const char *label = vcl.requested_type == VCL_LOG_SLOG3 ? "S-Log3" :
                                                              "Log3G10";
     uint32_t n = text_length(label) + 1u;
-    copy_bytes(config.label[0], label, n);
+    /* File-type slots are per codec. Only H.265 10-bit carries a custom
+     * curve. Keep the separate ProRes donor and its 422 grades on N-Log. */
+    copy_bytes(config.label[0], "N-Log", sizeof "N-Log");
     copy_bytes(config.label[1], label, n);
     return fx_sdk_z63_video_log_display_config(&vcl.client, api,
                                                vcl.display_binding, &config);
