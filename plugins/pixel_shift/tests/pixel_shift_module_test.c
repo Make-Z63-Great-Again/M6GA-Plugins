@@ -299,6 +299,7 @@ static void select_four(void) {
 }
 
 static void check_merge(void) {
+    const uint32_t cancel_base = cancelled;
     ++api.generation;
     api.capabilities |= FX_SDK_MEMORY | FX_SDK_FILES;
     api.event = 0u;
@@ -338,14 +339,14 @@ static void check_merge(void) {
     run(1800u);
     CHECK(runs == 1u && slices && !commits);
     press(3u); /* Cancel after the DNG header was staged. */
-    CHECK(cancelled == 1u && !commits);
+    CHECK(cancelled == cancel_base + 1u && !commits);
     press(2u);
     run(1000u);
     select_four();
     press(4u);
     step_ms = 1u;
     for (unsigned n = 0; n < 22000u && !commits; ++n) run(1u);
-    CHECK(runs == 2u && commits == 1u && cancelled == 1u);
+    CHECK(runs == 2u && commits == 1u && cancelled == cancel_base + 1u);
     step_ms = 10u;
     run(2000u);
     CHECK(!menu.bad_requests && commits == 1u);
@@ -369,10 +370,11 @@ static void check_merge(void) {
         CHECK(selected.count == frames);
         press(3u);
         CHECK(commits == preference);
+        uint32_t merge_cancels = cancelled;
         press(4u);
         step_ms = 1u;
         for (unsigned n = 0; n < 130000u && commits == preference && !failures; ++n) run(1u);
-        CHECK(commits == preference + 1u && cancelled == 1u && !menu.bad_requests);
+        CHECK(commits == preference + 1u && cancelled == merge_cancels && !menu.bad_requests);
         run(20u);
         api.event = FX_EVENT_STOP;
         run(50u);
@@ -581,11 +583,14 @@ int main(void) {
     CHECK(reads > before && !completed_inputs);
     before = reads;
 
-    /* STOP closes the service and leaves the user's switch alone. */
+    /* STOP cancels service-side scan/job state even outside a merge run. */
+    uint32_t stop_cancels = cancelled, stop_scan_ends = scan_ends;
     api.event = FX_EVENT_STOP;
     run(10u);
     api.event = 0u;
     run(1000u);
+    (void)stop_cancels;
+    CHECK(scan_ends == stop_scan_ends + 1u);
     CHECK(pixel_closes == 4u && scan_ends >= 1u && reads == before && !runs);
     CHECK(gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
 
