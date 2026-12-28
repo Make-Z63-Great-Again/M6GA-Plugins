@@ -63,6 +63,43 @@ int main(void) {
     assert(vals[0] == 0xbeefu);
     assert(vals[6] == og_sync_words[6].stock);
 
+    /* N-RAW header: le32 IFD count and box >= 0x400. */
+    uint8_t nh[0x400];
+    for (uint32_t i = 0; i < sizeof(nh); ++i) nh[i] = 0u;
+    const uint32_t be_box = 0x00461000u;
+    nh[0] = (uint8_t)(be_box >> 24); nh[1] = (uint8_t)(be_box >> 16);
+    nh[2] = (uint8_t)(be_box >> 8); nh[3] = (uint8_t)be_box;
+    nh[4] = 'N'; nh[5] = 'R'; nh[6] = 'A'; nh[7] = 'W';
+    nh[11] = 12u;
+    nh[12] = 'N'; nh[13] = 'R'; nh[14] = 'F'; nh[15] = 'M';
+    uint32_t p = 0x1cu;
+    nh[p+3] = 17u; nh[p+4] = 'N'; nh[p+5] = 'R'; nh[p+6] = 'M'; nh[p+7] = 'T';
+    nh[p+8] = 1u; nh[p+9] = 0x10u; nh[p+10] = 1u; nh[p+11] = 1u;
+    uint16_t h6 = 3410u;
+    nh[p+15] = (uint8_t)(h6 >> 8); nh[p+16] = (uint8_t)h6;
+    p += 17u;
+    nh[p+3] = 17u; nh[p+4] = 'N'; nh[p+5] = 'R'; nh[p+6] = 'M'; nh[p+7] = 'T';
+    nh[p+8] = 1u; nh[p+9] = 0x90u; nh[p+11] = 0x0bu;
+    nh[p+12] = 0u; nh[p+13] = 6u; nh[p+14] = 6u; nh[p+15] = 4u; nh[p+16] = 4u;
+    p += 17u;
+    nh[p+3] = 31u; nh[p+4] = 'N'; nh[p+5] = 'R'; nh[p+6] = 'M'; nh[p+7] = 'T';
+    nh[p+8] = 2u; nh[p+11] = 1u;
+    nh[p+13] = 'I'; nh[p+14] = 'I';
+    nh[p+15] = 0x45u; nh[p+17] = 3u;
+    nh[p+19] = 4u; /* little-endian count=4; big-endian reader saw 0x04000000 */
+    nh[p+23] = 6u; nh[p+25] = 4u;
+    uint16_t w6 = 6048u, r6 = 3402u;
+    nh[p+27] = (uint8_t)w6; nh[p+28] = (uint8_t)(w6 >> 8);
+    nh[p+29] = (uint8_t)r6; nh[p+30] = (uint8_t)(r6 >> 8);
+    p += 31u;
+    uint32_t fh = p - 0x14u;
+    nh[0x17] = (uint8_t)fh; nh[0x16] = (uint8_t)(fh >> 8);
+    nh[0x18] = 'N'; nh[0x19] = 'R'; nh[0x1a] = 'F'; nh[0x1b] = 'H';
+    assert(fx_z63_opengate_fix_nraw_header(nh, sizeof(nh), OG_KIND_6K));
+    assert(nh[0x1c + 15] == (4040u >> 8) && nh[0x1c + 16] == (4040u & 0xffu));
+    nh[0] = 0u; nh[1] = 0u; nh[2] = 3u; nh[3] = 0xffu; /* box = 0x3ff < 0x400 */
+    assert(!fx_z63_opengate_fix_nraw_header(nh, sizeof(nh), OG_KIND_6K));
+
     printf("OPENGATE HOST TESTS PASS\n");
     return 0;
 }
