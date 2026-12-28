@@ -80,8 +80,8 @@ static int queue_ui_page(const FxServiceModule *api) {
     row.order = 30;
     copy_u16_d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_zh);
     copy_u16_d(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_en);
-    copy_u16_d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"后屏实时取景按倍率还原变形画面比例。");
-    copy_u16_d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"LCD live view desqueeze only.");
+    copy_u16_d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"后屏实时取景与机内回放按倍率还原比例。");
+    copy_u16_d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Live view & playback desqueeze");
     desq_fill_opts(row.options);
     row.option_count = FX_Z63_MENU2_OPTIONS;
     row.value = desq_ratio_to_idx(desq.gate_on ? desq.requested_ratio : FX_Z63_DESQ_OFF);
@@ -103,8 +103,8 @@ static int queue_ui_ext(const FxServiceModule *api) {
     row.order = 10;
     copy_u16_d(row.title_zh, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_zh);
     copy_u16_d(row.title_en, FX_Z63_MENU2_TEXT_UTF16, k_desq_title_en);
-    copy_u16_d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关变形镜头后屏反挤压功能。");
-    copy_u16_d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle LCD desqueeze feature.");
+    copy_u16_d(row.help_zh, FX_Z63_MENU2_HELP_UTF16, u"开关后屏与回放变形反挤压功能。");
+    copy_u16_d(row.help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle LCD/playback desqueeze");
     row.value = desq.gate_on ? 1u : 0u;
     row.visible = 1u;
     row.enabled = 1u;

@@ -3,7 +3,7 @@
   "id": "desqueeze",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "desq",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -31,7 +31,7 @@
     "id": "desqueeze",
     "card_stem": "desq",
     "name_zh": "变形反挤压监看",
-    "description": "使用变形宽银幕镜头时按所选倍率还原监看画面比例，默认关闭",
+    "description": "使用变形宽银幕镜头时按所选倍率还原监看与机内回放画面比例，默认关闭",
     "default": false,
     "group": "video"
   },
@@ -41,8 +41,8 @@
     "order": 30,
     "title_zh": "变形反挤压",
     "title_en": "Desqueeze",
-    "help_zh": "后屏实时取景按倍率还原变形画面比例。",
-    "help_en": "LCD live view desqueeze only."
+    "help_zh": "后屏实时取景与机内回放按倍率还原比例。",
+    "help_en": "Live view & playback desqueeze"
   },
   "always_keep": true,
   "native_stack_bytes": 32768,
@@ -51,8 +51,8 @@
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "变形镜头反挤压监看",
   "name_en": "Anamorphic Desqueeze",
-  "description_zh": "使用变形宽银幕镜头时，仅在后屏实时取景按所选倍率还原画面比例。",
-  "description_en": "Restore anamorphic framing proportions on rear LCD live view only.",
+  "description_zh": "使用变形宽银幕镜头时，在后屏实时取景与机内回放按所选倍率还原画面比例。",
+  "description_en": "Restore anamorphic framing proportions on rear LCD live view and in-camera video playback.",
   "category": "display",
   "menus": {
     "extensions_switch": {
@@ -69,7 +69,7 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "choice",
-        "note_zh": "仅作用于后屏 LCD 实时取景"
+        "note_zh": "作用于后屏 LCD 实时取景与机内回放，需配套支持回放反挤压的 Port"
       }
     ]
   }
