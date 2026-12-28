@@ -1,10 +1,24 @@
 {
-  "schema": "m6ga.release/v1",
+  "schema": "m6ga.release/v2",
+  "channel": "stable",
   "generated_by": "scripts/build_plugin.py --gen-release",
+  "updated_at": null,
+  "bundle": null,
   "plugins": [
     {
       "id": "grid_unlock",
+      "manifest_schema": "m6ga.plugin/v1",
+      "channel": "stable",
       "version": "0.1.0",
+      "tag": "grid_unlock@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "gridunlk.wlm",
+      "card_path": "FENESTRA/PLUGINS/gridunlk.wlm",
+      "name_zh": "参考线解锁",
+      "name_en": "grid_unlock",
+      "description_zh": "会话级覆盖拍照/视频参考线比例（含 2.35:1、1.85:1、4:3、1:1 等），不写闪存",
+      "description_en": "grid_unlock",
+      "category": "assist",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -13,12 +27,62 @@
         "service:camera.display.grid",
         "service:z63.menu"
       ],
+      "conflicts": [],
+      "min_port_version": null,
       "default_state": "disabled",
-      "source_dir": "plugins/grid_unlock"
+      "source_dir": "plugins/grid_unlock",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "初始版本，接入 M6GA-Plugins v1 规范与 `camera.display.grid` v1（`GRID_SET_UNLOCK`）。"
+        },
+        {
+          "type": "other",
+          "text": "交互对齐 `z63rt`：插件菜单仅提供「开启 / 关闭」开关，具体参考线在原厂 d16 / g17 菜单选择并自动记忆到 `GRID.CFG`。"
+        },
+        {
+          "type": "other",
+          "text": "开启状态文案精简为 `状态: d16/g17 已解锁`（避开 Z6III 原厂字库缺失的 `厂` 字与 `menu2` 选项槽位截断）。"
+        },
+        {
+          "type": "other",
+          "text": "菜单挂载到「拍摄辅助」（`FXH_PLACE_ASSIST`），并在旧版 Port 返回 `FX_ARGUMENT` 时自动回退到「照片功能」。"
+        },
+        {
+          "type": "other",
+          "text": "`GRID_SET_UNLOCK` 失败时补调 `GRID_STATUS` 区分 `GRID_TAKEN` 与 `GRID_FAILED`；旧版 Port 不支持时明确提示「需要新版 Port」。"
+        },
+        {
+          "type": "other",
+          "text": "随插件内置 `port_grid.h` 线协议头文件与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
     },
     {
       "id": "lang_switch",
+      "manifest_schema": "m6ga.plugin/v1",
+      "channel": "stable",
       "version": "0.1.0",
+      "tag": "lang_switch@v0.1.0",
+      "date": "2026-12-25",
+      "card_file": "langsw.wlm",
+      "card_path": "FENESTRA/PLUGINS/langsw.wlm",
+      "name_zh": "语言切换",
+      "name_en": "lang_switch",
+      "description_zh": "仅在内存中切换菜单语言并解锁 36 种语言选项，不写闪存",
+      "description_en": "lang_switch",
+      "category": "system",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -27,12 +91,54 @@
         "service:camera.system.language",
         "service:z63.menu"
       ],
+      "conflicts": [],
+      "min_port_version": null,
       "default_state": "disabled",
-      "source_dir": "plugins/lang_switch"
+      "source_dir": "plugins/lang_switch",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "初始版本，接入 M6GA-Plugins v1 规范与 `M6GA-Fenestra` v0.4.0-alpha.1。"
+        },
+        {
+          "type": "other",
+          "text": "移除未使用的 `preset_to_idx()`；在 `LANG_SET` 失败时补调 `LANG_STATUS` 获取准确的失败原因（如 `LANG_TAKEN`）。"
+        },
+        {
+          "type": "other",
+          "text": "支持自动记忆原厂 36 种语言菜单中手选的 `(prop, locale)` 并写入 `LANG.CFG`（配合 `LANG_SET_CUSTOM` 开机自动恢复，旧版 Port 自动降级为仅解锁）。"
+        },
+        {
+          "type": "other",
+          "text": "随插件内置 `port_language.h` 线协议头文件与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
     },
     {
       "id": "shutter",
+      "manifest_schema": "m6ga.plugin/v1",
+      "channel": "stable",
       "version": "0.3.0",
+      "tag": "shutter@v0.3.0",
+      "date": null,
+      "card_file": "shutter.wlm",
+      "card_path": "FENESTRA/PLUGINS/shutter.wlm",
+      "name_zh": "快门声",
+      "name_en": "shutter",
+      "description_zh": "在原厂声音类型菜单中列出 FENESTRA/SHUTTER_SOUND 下的 WAV 自定义快门声，并支持 3 种播放方式",
+      "description_en": "shutter",
+      "category": "assist",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -41,12 +147,48 @@
         "service:camera.photo.wav_shutter",
         "service:z63.menu"
       ],
+      "conflicts": [
+        "wav_shutter"
+      ],
+      "min_port_version": null,
       "default_state": "disabled",
-      "source_dir": "plugins/shutter"
+      "source_dir": "plugins/shutter",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "**0.3.0**（2026-12-26）：目录改为 `FENESTRA/SHUTTER_SOUND/`；接入原厂「相机声音 › 类型」菜单（Type A–E + 最多 13 个自定义 WAV）与即时试听；Fenestra 控制面板迁至「拍摄辅助」。"
+        },
+        {
+          "type": "other",
+          "text": "**0.2.2**：历史社区分支版本（`FENESTRA/SOUNDS/` + 8–48 kHz 重采样）。"
+        }
+      ],
+      "yanked": false
     },
     {
       "id": "vorient",
+      "manifest_schema": "m6ga.plugin/v1",
+      "channel": "stable",
       "version": "0.1.0",
+      "tag": "vorient@v0.1.0",
+      "date": null,
+      "card_file": "vorient.wlm",
+      "card_path": "FENESTRA/PLUGINS/vorient.wlm",
+      "name_zh": "视频方向数据",
+      "name_en": "vorient",
+      "description_zh": "录制开始时锁定机身姿态并在视频头写入带 tx/ty 平移的旋转矩阵，使竖拍视频自动正向显示",
+      "description_en": "vorient",
+      "category": "video",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -55,8 +197,29 @@
         "service:camera.video.orientation",
         "service:z63.menu"
       ],
+      "conflicts": [
+        "video_orientation"
+      ],
+      "min_port_version": null,
       "default_state": "disabled",
-      "source_dir": "plugins/vorient"
+      "source_dir": "plugins/vorient",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "**0.1.0**（2026-12-26）：按 `m6ga.plugin/v1` 规范迁入，接入 `M6GA-Fenestra` `camera.video.orientation` v1 三处写入时机 Hook。"
+        }
+      ],
+      "yanked": false
     }
   ]
 }

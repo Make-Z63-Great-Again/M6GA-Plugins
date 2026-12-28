@@ -1,3 +1,5 @@
 # scripts/build_plugin.py writes every compiled .wlm and module.json here.
 # Build artefacts never enter the repository.
 build/
+__pycache__/
+*.pyc

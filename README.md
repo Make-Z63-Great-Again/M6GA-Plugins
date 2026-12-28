@@ -1,8 +1,8 @@
 # M6GA-Plugins
 
-本项目收录**已通过验证、可正式发布**的 Fenestra Portable（EL0）WLM 插件。
+本项目维护 Fenestra Portable（EL0）WLM 插件。仓库收敛为两条常驻分支：**`main`**（仅收录通过真机验收的稳定插件与基建，对应 `catalog/release.json`）与 **`dev`**（唯一长期测试集成主干，对应 `catalog/release-beta.json`）。支持单插件独立发版（`<id>@vX.Y.Z[-beta.N]`）与统一插件合集包发版（`vX.Y.Z[-beta.N]`）。
 
-> 历史未逐一验收的插件已归档至本地分支 `archive/pack2plus-20261225`，`main` 分支仅保留正式规范与已验收插件。
+> 临时开发/修复分支命名为 `plugin/<id>` 或 `plugin/<id>/<topic>`，合并即删。
 
 ## 核心规则
 
@@ -11,19 +11,36 @@
 - **两级 Makefile 构建**：每个插件目录内置独立的 `plugins/<id>/Makefile`，可进入目录直接 `make` / `make test` / `make validate` 单独编译与测试；根目录 `Makefile` 由维护者统一维护，决定全量/发布构建包含哪些插件。
 - **单文档规范**：每个插件只维护一份 `plugins/<id>/README.md`，内含「维护者」与「更新日志」等固定章节。
 
-详见 [M6GA-Plugins 仓库规范 v1](CONTRIBUTING.md) 与 [插件模板](docs/PLUGIN_TEMPLATE.md)。
+详见 [AGENTS.md](AGENTS.md)、[M6GA-Plugins 仓库规范](CONTRIBUTING.md)、[插件模板](docs/PLUGIN_TEMPLATE.md) 与 [下载器接口契约](docs/DOWNLOADER_API.md)。
 
 ## 常用命令
 
 ```sh
-make validate       # 校验所有插件的 plugin.json 与 README.md
+make validate       # 校验所有插件的 plugin.json、菜单边界与 README.md 更新日志
 make plugins        # 编译 plugins/ 下所有已收录插件（需设置 FENESTRA_SDK_DIR）
+make pack           # 将所选插件以 FAT32 短文件名放入 build/FENESTRA/PLUGINS
+make pack PLUGINS="guide shutter" PACK_DIR=build/subset  # 改选插件时用新的输出目录，保留旧包
 make test           # 运行仓库规范与所有 plugins/*/tests 宿主机测试
 make check          # 运行公开导出脱敏检查
-make release-json   # 从 plugins/*/plugin.json 自动生成 release.json（维护者发版时使用）
+make release-json   # 从 plugins/*/ 全量生成聚合索引 release.json（m6ga.release/v2，维护者使用）
+
+# 单插件发布元数据与更新日志解析（供 CI / release-plugin.yml 使用）
+python3 -B scripts/build_plugin.py --plugin-info shutter
+python3 -B scripts/build_plugin.py --gen-changelogs --changelogs-dir build/changelogs shutter
 
 # 单独构建/测试某个插件（插件目录完全自包含）
-make -C plugins/lang_switch validate test build FENESTRA_SDK_DIR=../M6GA-Fenestra
+make -C plugins/lang_switch validate test build FENESTRA_SDK_DIR=/path/to/M6GA-Fenestra
+```
+
+## 分组验证
+
+`make pack` 使用清单中的 FAT32 短文件名，`release.json` 通过 `card_file` 列出对应关系。独立编译仍保留完整插件 ID。请勿直接把长文件名产物当作 FAT32 安装目录使用。切换插件组合时指定新的 `PACK_DIR`，防止混用旧文件。
+
+Z6III C2.01 的 Alpha 4 开发版在 QEMU 中一次枚举了 32 个插件，但出现 `FX_BUDGET`，仅 22 个进入运行态。下面两组分别冷启动时，13 个和 19 个插件均进入运行态。此结果只覆盖启动，功能效果仍需逐项验证。
+
+```sh
+make pack PACK_DIR=build/group-a PLUGINS="af_overlay ai_model_switch battery_guard blacklevel burst_c40 cfgmenu compose debug_bridge desqueeze facereg fn3 grid_unlock photo_look"
+make pack PACK_DIR=build/group-b PLUGINS="guide gyro_sidecar hlrange lang_switch nlog_nr nraw_tier opengate photo_enhance photo_tools pixel_shift r3d_ne raw_precapture recfx safe_format shutter theme video_color_lut vidrate vorient"
 ```
 
 ## 许可证

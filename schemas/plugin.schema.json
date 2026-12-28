@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/M6GA/M6GA-Plugins/schemas/plugin.schema.json",
+  "title": "M6GA Plugin Manifest (m6ga.plugin/v2)",
+  "description": "Schema for plugins/<id>/plugin.json on main (stable releases only). Enforces AGENTS.md §0: extensions_switch allows only toggle/status controls; all choice/list/radio/subpage controls must reside in native_menus.",
+  "type": "object",
+  "dependentSchemas": {
+    "lifecycle": {
+      "oneOf": [
+        {
+          "properties": {
+            "id": { "const": "pixel_shift" },
+            "lifecycle": { "const": { "mode": "on_demand", "triggers": ["native_menu"] } }
+          }
+        },
+        {
+          "properties": {
+            "id": { "const": "debug_bridge" },
+            "lifecycle": { "const": { "mode": "on_demand", "triggers": ["dev_usb"] } }
+          }
+        },
+        {
+          "properties": {
+            "id": {
+              "enum": [
+                "photo_look", "photo_tools", "photo_enhance", "raw_precapture",
+                "video_color_lut", "vidrate", "recfx", "gyro_sidecar", "opengate", "desqueeze",
+                "nraw_tier", "r3d_ne", "nlog_nr", "vorient", "compose", "af_overlay",
+                "guide", "shutter", "facereg", "ai_model_switch"
+              ]
+            },
+            "lifecycle": { "const": { "mode": "on_demand", "triggers": ["scene"] } }
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "kind",
+    "target",
+    "maintainers",
+    "entry",
+    "required",
+    "optional",
+    "name_zh",
+    "name_en",
+    "description_zh",
+    "description_en",
+    "category",
+    "menus",
+    "compat"
+  ],
+  "properties": {
+    "schema": {
+      "const": "m6ga.plugin/v2"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,14}$"
+    },
+    "card_stem": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,7}$",
+      "description": "FAT32 8.3 stem (required when len(id) > 8)."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+      "description": "Formal SemVer only; main accepts stable verified releases only."
+    },
+    "kind": {
+      "const": "portable"
+    },
+    "target": {
+      "const": "portable"
+    },
+    "name_zh": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 24,
+      "description": "Concise Simplified Chinese display name for website and local downloaders."
+    },
+    "name_en": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "description_zh": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "description_en": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "category": {
+      "type": "string",
+      "enum": ["photo", "video", "focus", "display", "audio", "system", "assist", "tools"]
+    },
+    "maintainers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+      }
+    },
+    "entry": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sources": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": []
+    },
+    "includes": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": []
+    },
+    "required": {
+      "type": "string",
+      "pattern": "^0[xX][0-9a-fA-F]{1,8}$"
+    },
+    "optional": {
+      "type": "string",
+      "pattern": "^0[xX][0-9a-fA-F]{1,8}$"
+    },
+    "feature_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requires": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": []
+    },
+    "provides": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": []
+    },
+    "conflicts": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": []
+    },
+    "switch": {
+      "type": "object",
+      "required": ["default"],
+      "properties": {
+        "id": { "type": "string" },
+        "card_stem": { "type": "string" },
+        "name_zh": { "type": "string" },
+        "description": { "type": "string" },
+        "default": { "const": false },
+        "group": { "type": "string" }
+      }
+    },
+    "menu": {
+      "type": "object",
+      "required": ["help_zh", "help_en"],
+      "properties": {
+        "id": { "type": "string" },
+        "place": { "type": "string" },
+        "order": { "type": "integer" },
+        "title_zh": { "type": "string" },
+        "title_en": { "type": "string" },
+        "help_zh": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "help_en": { "type": "string", "minLength": 1, "maxLength": 30 }
+      }
+    },
+    "menus": {
+      "type": "object",
+      "required": ["extensions_switch", "native_menus"],
+      "properties": {
+        "extensions_switch": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["path_zh", "path_en", "control"],
+              "properties": {
+                "place": {
+                  "type": "string",
+                  "pattern": "^cat_[a-z0-9_]+$"
+                },
+                "path_zh": { "type": "string", "minLength": 1 },
+                "path_en": { "type": "string", "minLength": 1 },
+                "control": {
+                  "type": "string",
+                  "enum": ["toggle", "status"],
+                  "description": "AGENTS.md §0: extensions menu only allows ON/OFF switch or read-only status."
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "native_menus": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["place", "path_zh", "path_en", "control"],
+            "properties": {
+              "place": {
+                "type": "string",
+                "minLength": 1,
+                "description": "native_* slot from z63.menu v2 or camera.* native extension service."
+              },
+              "path_zh": { "type": "string", "minLength": 1 },
+              "path_en": { "type": "string", "minLength": 1 },
+              "i_menu_path_zh": { "type": ["string", "null"] },
+              "i_menu_path_en": { "type": ["string", "null"] },
+              "control": {
+                "type": "string",
+                "enum": ["toggle", "choice", "list", "radio", "subpage", "action", "status"]
+              },
+              "note_zh": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "assets": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "required": ["source", "card_path", "required"],
+        "properties": {
+          "source": { "type": "string", "minLength": 1 },
+          "card_path": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+          },
+          "required": { "type": "boolean" },
+          "description_zh": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "compat": {
+      "type": "object",
+      "required": ["camera_models", "firmware", "min_port_version", "verified_hardware"],
+      "properties": {
+        "camera_models": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "firmware": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "min_port_version": {
+          "type": "string",
+          "pattern": "^v?(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(?:alpha|beta|rc)\\.[1-9]\\d*)?$"
+        },
+        "verified_hardware": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["model", "firmware", "port_version", "date"],
+            "properties": {
+              "model": { "type": "string", "minLength": 1 },
+              "firmware": { "type": "string", "minLength": 1 },
+              "port_version": { "type": "string", "minLength": 1 },
+              "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+              "note": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "min_port_version": { "type": "string" },
+    "always_keep": { "type": "boolean" },
+    "simd": { "type": "boolean" },
+    "optimize": { "type": "string", "enum": ["2", "s", "z"] },
+    "native_stack_bytes": { "type": "integer", "minimum": 32768, "maximum": 8388608 },
+    "user_stack_bytes": { "type": "integer", "minimum": 4096, "maximum": 8388608 },
+    "period_ms": { "type": "integer", "minimum": 8, "maximum": 5000 },
+    "budget_ms": { "type": "integer", "minimum": 10, "maximum": 2000 }
+  }
+}

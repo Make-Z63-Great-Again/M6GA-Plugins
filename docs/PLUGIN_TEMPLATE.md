@@ -1,16 +1,22 @@
-# 插件目录模板
+# 插件目录模板（`m6ga.plugin/v2`）
 
-新建插件时，复制以下三份文件到 `plugins/<id>/` 并替换占位符。参考仓库内已验收的模板插件：`plugins/lang_switch/` 与 `plugins/grid_unlock/`。
+新建插件时，复制以下三份文件到 `plugins/<id>/` 并替换占位符。严格遵守 [AGENTS.md](../AGENTS.md) §0：**「扩展功能」只放开关，所有选择内容必须放进原厂菜单（及对应 `i` 菜单）**。
 
 ## `plugins/<id>/plugin.json`
 
 ```json
 {
-  "schema": "m6ga.plugin/v1",
+  "schema": "m6ga.plugin/v2",
   "id": "example_plugin",
+  "card_stem": "example",
   "version": "0.1.0",
   "kind": "portable",
   "target": "portable",
+  "name_zh": "示例插件",
+  "name_en": "Example Plugin",
+  "description_zh": "一句话说明功能效果与是否写入机身闪存。",
+  "description_en": "Short description of what this plugin does.",
+  "category": "photo",
   "maintainers": [
     "@your-github-handle"
   ],
@@ -23,20 +29,69 @@
   "optional": "0x0",
   "feature_id": "org.m6ga.example_plugin",
   "requires": [
-    "card.files",
-    "z63.menu"
+    "service:card.files",
+    "service:z63.menu"
   ],
   "provides": [],
   "conflicts": [],
+  "min_port_version": "v0.4.0-alpha.4",
   "switch": {
     "id": "example_plugin",
     "name_zh": "示例插件",
-    "description": "一句话说明插件用途与是否写闪存",
+    "description": "扩展功能菜单仅保留开关，不写入闪存",
     "default": false,
-    "group": "system"
+    "group": "photo"
+  },
+  "menu": {
+    "id": "example.gate",
+    "place": "cat_photo",
+    "order": 100,
+    "title_zh": "示例插件",
+    "title_en": "Example plugin",
+    "help_zh": "开启后在原厂菜单使用示例功能。",
+    "help_en": "Enable options in stock menu."
+  },
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_photo",
+      "path_zh": "设定 › 扩展功能 › 照片 › 示例插件",
+      "path_en": "Setup > Extensions > Photo > Example",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_photo_image",
+        "path_zh": "照片拍摄菜单 › 图像品质",
+        "path_en": "Photo Shooting Menu > Image Quality",
+        "i_menu_path_zh": "i 菜单 › 图像品质",
+        "i_menu_path_en": "i menu > Image Quality",
+        "control": "choice",
+        "note_zh": "示例：所有档位/选项均挂入原厂菜单"
+      }
+    ]
+  },
+  "assets": [],
+  "compat": {
+    "camera_models": [
+      "Nikon Z6III"
+    ],
+    "firmware": [
+      "C2.01"
+    ],
+    "min_port_version": "v0.4.0-alpha.4",
+    "verified_hardware": [
+      {
+        "model": "Nikon Z6III",
+        "firmware": "C2.01",
+        "port_version": "v0.4.0-alpha.4",
+        "date": "YYYY-MM-DD"
+      }
+    ]
   }
 }
 ```
+
+> `main` 仅收已真机验收的稳定版：`version` 不得带预发布后缀，`compat.verified_hardware` 必须填写至少一条真实实测记录（未验收插件请留在开发分支）。
 
 ## `plugins/<id>/README.md`
 
@@ -52,16 +107,18 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01
-- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.2（ABI 3）
+- 最低底座：`M6GA-Fenestra` v0.4.0-alpha.4（ABI 3）
 - 依赖服务：`card.files`、`z63.menu`
 - 冲突插件：无
 - 闪存 / NVM：不写入，仅会话级生效
 
 ## 功能与使用
 
-- 菜单位置：设置 -> 扩展功能 -> ...
+- 扩展功能菜单开关：设定 › 扩展功能 › 照片 › 示例插件（仅 ON/OFF 开关，不含选择项）
+- 原厂菜单选择位置：照片拍摄菜单 › 图像品质
+- i 菜单入口：i 菜单 › 图像品质（与原厂菜单行为及状态一致）
 - 配置文件 / 资源路径：无
-- 停用与回滚：在扩展功能菜单中关闭开关或关闭总开关即可立即回滚
+- 停用与回滚：在扩展功能菜单中关闭开关即可恢复原厂状态
 
 ## 测试记录
 
@@ -72,7 +129,7 @@
 
 ### v0.1.0 (YYYY-MM-DD)
 
-- 初始版本，接入 M6GA-Plugins v1 规范。
+- [added] 初始版本，接入 M6GA-Plugins v2 清单与下载器规范。
 ```
 
 ## `plugins/<id>/Makefile`

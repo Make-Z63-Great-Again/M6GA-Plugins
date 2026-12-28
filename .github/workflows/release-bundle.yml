@@ -1,0 +1,181 @@
+name: Release Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Bundle release tag (stable: vX.Y.Z, beta: vX.Y.Z-beta.N)"
+        required: true
+        type: string
+      channel:
+        description: "Target release channel"
+        required: true
+        default: beta
+        type: choice
+        options:
+          - stable
+          - beta
+      plugins:
+        description: "Space-separated plugin ids (leave empty for all plugins)"
+        required: false
+        type: string
+      exclude_burst_c40:
+        description: "Exclude paused burst_c40 placeholder from the bundle"
+        required: false
+        default: true
+        type: boolean
+      min_port_version:
+        description: "Optional minimum Port version (e.g. v0.5.0-beta.1)"
+        required: false
+        type: string
+      sdk_ref:
+        description: "Optional M6GA-Fenestra branch/tag override"
+        required: false
+        type: string
+      dry_run:
+        description: "Validate and pack without creating a GitHub Release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_URL_BASE: "https://github.com/${{ github.repository }}/releases/download"
+      CHANGELOG_URL_BASE: "https://github.com/${{ github.repository }}/releases/download/catalog"
+      SDK_REPO: ${{ vars.FENESTRA_SDK_REPO }}
+      SDK_REF: ${{ inputs.sdk_ref || vars.FENESTRA_SDK_REF || 'main' }}
+      CHANNEL: ${{ inputs.channel }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Guard tag and channel rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = "stable" ] && [ "${{ github.ref_name }}" != "main" ]; then
+            echo "::error::Stable bundles must run from main branch."
+            exit 1
+          fi
+          if [ "$CHANNEL" = "stable" ] && [[ "$TAG" == *-* ]]; then
+            echo "::error::Stable bundle tag must not contain '-'."
+            exit 1
+          fi
+          if [ "$CHANNEL" = "beta" ] && [[ "$TAG" != *-* ]]; then
+            echo "::error::Beta bundle tag must contain a prerelease suffix (e.g. -beta.1)."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Immutable tag $TAG already exists."
+            exit 1
+          fi
+
+      - name: Resolve plugin list and validate
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW="${{ inputs.plugins }}"
+          if [ -z "$RAW" ]; then
+            RAW=$(find plugins -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\n' | sort | tr '\n' ' ' | sed 's/ *$//')
+          fi
+          if [ "${{ inputs.exclude_burst_c40 }}" = "true" ]; then
+            RAW=$(echo "$RAW" | tr ' ' '\n' | grep -vx 'burst_c40' | tr '\n' ' ' | sed 's/ *$//')
+          fi
+          echo "plugins=$RAW" >> "$GITHUB_OUTPUT"
+          python3 -B scripts/build_plugin.py --channel "$CHANNEL" $RAW
+          make check
+
+      - name: Prepare toolchain and Fenestra SDK
+        if: !inputs.dry_run
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$SDK_REPO" ]; then
+            echo "::error::Set repository variable FENESTRA_SDK_REPO to enable automated bundle builds."
+            exit 1
+          fi
+          sudo apt-get update -y
+          sudo apt-get install -y clang lld llvm
+          git clone --depth 1 --branch "$SDK_REF" "https://github.com/${SDK_REPO}.git" "$RUNNER_TEMP/fenestra-sdk"
+
+      - name: Compile, pack bundle, publish release, and update catalog
+        if: !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FENESTRA_SDK_DIR: ${{ runner.temp }}/fenestra-sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="build/bundle/$TAG"
+          BUNDLE_ZIP="$OUT_DIR/M6GA-Plugins-${TAG}.zip"
+          mkdir -p "$OUT_DIR" build/catalog build/changelogs
+
+          python3 -B scripts/build_plugin.py --channel "$CHANNEL" --compile --pack-bundle "$BUNDLE_ZIP" ${{ steps.resolve.outputs.plugins }}
+
+          if gh release view catalog >/dev/null 2>&1; then
+            gh release download catalog -p "release.json" -D build/catalog --clobber || cp release.json build/catalog/release.json
+            gh release download catalog -p "release-beta.json" -D build/catalog --clobber || cp build/catalog/release.json build/catalog/release-beta.json
+          else
+            cp release.json build/catalog/release.json
+            cp release.json build/catalog/release-beta.json
+            gh release create catalog --title "M6GA Plugins Catalog" --notes "Dual-channel release indexes (release.json / release-beta.json) and per-plugin changelogs." --latest=false
+          fi
+
+          PRE_FLAG=""
+          CATALOG_FILE="build/catalog/release.json"
+          if [ "$CHANNEL" = "beta" ]; then
+            PRE_FLAG="--prerelease"
+            CATALOG_FILE="build/catalog/release-beta.json"
+          fi
+
+          MPV_ARGS=()
+          if [ -n "${{ inputs.min_port_version }}" ]; then
+            MPV_ARGS=(--min-port-version "${{ inputs.min_port_version }}")
+          fi
+
+          for PID in ${{ steps.resolve.outputs.plugins }}; do
+            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID" --channel "$CHANNEL")
+            CARD_FILE=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["card_file"])')
+            python3 -B scripts/build_plugin.py --gen-changelogs --channel "$CHANNEL" --changelogs-dir build/changelogs "$PID"
+            python3 -B scripts/build_plugin.py --update-release "$CATALOG_FILE" "$PID" \
+              --channel "$CHANNEL" --base-release build/catalog/release.json --tag "$TAG" \
+              --artifact "build/$PID/$PID.wlm" \
+              --release-url-base "$RELEASE_URL_BASE" \
+              --changelog-url-base "$CHANGELOG_URL_BASE"
+          done
+
+          python3 -B scripts/build_plugin.py --update-bundle "$CATALOG_FILE" \
+            --channel "$CHANNEL" \
+            --base-release build/catalog/release.json \
+            --bundle-tag "$TAG" \
+            --bundle-artifact "$BUNDLE_ZIP" \
+            --release-url-base "$RELEASE_URL_BASE" \
+            "${MPV_ARGS[@]}" \
+            ${{ steps.resolve.outputs.plugins }}
+
+          {
+            echo "## M6GA-Plugins ${TAG} (${CHANNEL})"
+            echo ""
+            echo "包含插件：${{ steps.resolve.outputs.plugins }}"
+          } > "$OUT_DIR/notes.md"
+
+          gh release create "$TAG" "$BUNDLE_ZIP" "$OUT_DIR/SHA256SUMS.txt" \
+            --target "${{ github.sha }}" \
+            --title "M6GA-Plugins ${TAG}" \
+            --notes-file "$OUT_DIR/notes.md" \
+            --latest=false \
+            $PRE_FLAG
+
+          gh release upload catalog "$CATALOG_FILE" --clobber
