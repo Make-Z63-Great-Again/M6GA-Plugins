@@ -26,7 +26,7 @@ Nikon Z6III C2.01 的 N-RAW 3:2 画幅插件，默认关闭。开启后仍需选
 - 模块结构：
   - `include/opengate_policy.h` + `src/opengate_policy.c`：纯策略状态机（plan 选择、几何表同步与回退、N-RAW 头与 dims/sensor 规则、分类器、帧适配与 AF 映射）。
   - `include/opengate_config.h` + `src/opengate_config.c`：紧凑策略表，与 `fenestra_opengate_service.h` 中 `FxZ63OpenGatePolicy` 尺寸严格一致。
-  - `src/module.c`：运行时打开 `z63.opengate` v2，读取 `STATUS.revision` 后发布一次 `POLICY`；遇 `FX_STALE` / `FX_BUSY` 重读重试；退出时关闭绑定由 Port 还原 stock 几何。
+  - `src/module.c`：运行时打开 `z63.opengate` v2，读取 `STATUS.revision` 后发布一次 `POLICY`；遇 `FX_STALE` / `FX_BUSY` 重读重试；扩展菜单只注册 `m6ga_menu2_toggle` 总开关，不额外注册 menu3 i 菜单绑定或页面 hook（i 菜单 3:2 由 Port 原厂条扩展统一处理）；退出时关闭绑定由 Port 还原 stock 几何。
 - 停用与回滚：退出时关闭绑定，空闲态立即还原、录制中延迟到空闲；也可保持开关关闭或重命名为 `opengate.wlm.disabled`。
 
 ## 测试记录
@@ -34,15 +34,18 @@ Nikon Z6III C2.01 的 N-RAW 3:2 画幅插件，默认关闭。开启后仍需选
 - 清单校验：`python -B scripts/build_plugin.py opengate`（通过）
 - 编译产物：`python -B scripts/build_plugin.py opengate --compile`（通过，portable EL0，`required=0x310000`）
 - 宿主机测试：`python -B -m unittest discover -s plugins/opengate/tests -v`（设置 `FENESTRA_SDK_DIR` 后通过 3/3，含模拟 Port 启停）
-- 真机验证：未验证（需配合含 `z63.opengate` v2 服务的 Port）。
+- 真机验证：0.2.1 尚未验证（需配合含本轮 OG 修复的 Port 验证 4K/6K 进出菜单直接生效、N-RAW 文件头宽高、品质来回切换稳定性与机内回放显示）。
 
 ## 更新日志
 
-### 未发布
+### v0.2.1 (2026-12-28)
 
-- [fixed] 修正开关说明和支持范围，补测六个 N-RAW 画面尺寸与普通画幅的配对。配套 Port 负责原厂选项、录制几何和预算撤销后的回滚，尚未真机验收。
+- [fixed] 修正开关说明和支持范围，补测六个 N-RAW 画面尺寸与普通画幅的配对。配套 Port 负责原厂选项、录制几何和预算撤销后的回滚。
 - [fixed] 发布前检查状态应答，确认策略版本递增后才接受。忙或版本过期时保留绑定并延迟重试。
 - [compat] 仅发布 N-RAW 和 ProRes RAW 的候选帧率。6K ProRes RAW 限 25/24p，N-RAW 还需有效的压缩预算。H.265 和 ProRes 422 保持禁用，未完成真机录像验收。
+- [fixed] 修正 N-RAW 头解析：II 格式 IFD 条目 `count` 改用小端读取（原先按大端把 4 读成 0x04000000 导致整段头补丁被拒），首 box 长度改为接受 `>= 0x400` 的真机值（如 `payload_size + 0x400`），并同时限制在传入缓冲区字节数内。
+- [fixed] 移除插件侧多余的 menu3 `IMENU_BIND`（占用 `slot_index=0` 独占槽并与其他功能争用 `FX_BUSY`）与 `PAGE_HOOK`（每次进出画面尺寸页向全局共享事件环投递但插件从不消费的事件，可能挤掉其他插件事件）注册及对应停机反注册状态机；视频 i 菜单的 OG 项继续由 Port `imenu_strip` 提供。
+- [compat] 需配套本轮 `r3-opengate` 底座修复（选择不依赖克隆页已安装、plan 前按提交槽位刷新 latch、右侧值槽清理与录制头长度门），尚未真机验收。
 
 ### v0.2.0 (2026-12-26)
 

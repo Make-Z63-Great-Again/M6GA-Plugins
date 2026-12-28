@@ -87,6 +87,11 @@ python -B resource_index.py --port PORT --map bindings.json --theme carbon.json 
 
 ## 更新日志
 
+### v0.5.1 (2026-12-28)
+
+- [fixed] 修正 `plugin.json` 扩展菜单路径为实际显示的「设定 › 扩展功能 › 系统设置 › 显示风格」，日志版本串更新为 `theme 0.5.1`。
+- [compat] 中文字体开关反复启用报 `zh_font failed -6` 的根因在 Port 侧：`camera.assets.font` 仅 2 个保留块且未回收已不在固件缓存中的闲置块。需搭配回收闲置字体块的 Port 验证（另需完整复制第三轮包的 `FENESTRA/THEMES` 目录，包内 `THEME.Z6T` 与内嵌 `ZH_CN.HIF` 均已核对存在且版本为 0.5.x）。
+
 ### v0.5.0 (2026-12-28)
 
 - 开发版，未真机验收。支持目录主题、资源索引、具名样式转换、双语原厂菜单文字及普通颜色过渡与往返动画。扩展功能总开关仍默认关闭。

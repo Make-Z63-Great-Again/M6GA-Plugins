@@ -55,7 +55,7 @@ int main(void) {
             } else assert(op == FX_Z63_GATE_PERSIST);
         } else if (q->arg[1] == 2u) {
             if ((op >> 8) == 3u) {
-                r.value[0] = 0x80u;
+                assert(0 && "opengate must not register extra menu3 bindings or page hooks");
             } else if (op == 512u + FX_Z63_MENU2_REGISTER) r.value[0] = 4u;
             else if (op == 512u + FX_Z63_MENU2_EVENT) {
                 if (published == 2u) {

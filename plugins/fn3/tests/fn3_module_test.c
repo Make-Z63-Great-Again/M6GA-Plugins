@@ -2,10 +2,23 @@
 #include <string.h>
 #include "module.c"
 
+static size_t u16_len(const uint16_t *s)
+{
+    size_t n = 0u;
+    while (s[n]) ++n;
+    return n;
+}
+
 int main(void)
 {
     g.route_verified = g.gate_on = g.cfg_ready = 1u;
     assert(fn3_menu_status_code(1) == 3u); /* Older input service, no picker. */
+    FxZ63Menu2Row menu_row;
+    fn3_menu_build_gate(&menu_row);
+    assert(u16_len(menu_row.help_zh) <= 30u && u16_len(menu_row.help_en) <= 30u);
+    fn3_menu_build_native(&menu_row, 0, 3u);
+    assert(u16_len(menu_row.help_zh) <= 30u && u16_len(menu_row.help_en) <= 30u);
+    assert(menu_row.help_zh[0] == u'请');
     g.picker = 1u;
     const uint32_t counts[] = {6, 2, 3};
     for (unsigned i = 0; i < 3; ++i) {
@@ -19,6 +32,12 @@ int main(void)
     build_list(1);
     assert(g.list.selected == 0 && g.list.labels[0][0] == '*');
     assert(fn3_menu_status_code(0) == FN3_LIST);
+    fn3_menu_build_native(&menu_row, 0, FN3_LIST);
+    assert(u16_len(menu_row.help_zh) <= 30u && u16_len(menu_row.help_en) <= 30u);
+    assert(menu_row.help_zh[0] == u'未');
+    fn3_menu_build_native(&menu_row, 1, FN3_LIST + 1u);
+    assert(u16_len(menu_row.help_zh) <= 30u && u16_len(menu_row.help_en) <= 30u);
+    assert(menu_row.help_zh[0] == u'选');
     memset(&g, 0, sizeof(g));
     FxServiceExchange ex = {0};
     FxServiceReply cfg = {.result = FX_OK, .bytes = 1, .data = {'1'}};

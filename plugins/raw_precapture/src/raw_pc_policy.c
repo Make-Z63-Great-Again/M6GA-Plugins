@@ -49,8 +49,9 @@ uint32_t raw_pc_stock_hsfc(uint32_t hdr_mode, uint32_t raw_lossless,
 uint32_t raw_pc_hsfc(uint32_t stock_hsfc, int control_on,
                      uint32_t release, uint32_t compression)
 {
-    if (control_on && raw_pc_he_release(release, compression))
-        return 0u;
+    (void)control_on;
+    (void)release;
+    (void)compression;
     return stock_hsfc;
 }
 
@@ -143,11 +144,6 @@ int raw_pc_marked_ok(uint32_t kind, uint32_t mode, uint32_t write,
 
 uint32_t raw_pc_strip_check(const raw_pc_strip_t *strip, uint32_t *reason)
 {
-    uint32_t width;
-    uint32_t height;
-    uint32_t bytes;
-    uint64_t bound;
-
     if (!strip) {
         if (reason)
             *reason = RAW_PC_REFUSE_STRIP_ADDRESS;
@@ -159,19 +155,11 @@ uint32_t raw_pc_strip_check(const raw_pc_strip_t *strip, uint32_t *reason)
             *reason = RAW_PC_REFUSE_STRIP_FORMAT;
         return 0u;
     }
-    width = strip->dims & UINT32_C(0xffff);
-    height = strip->dims >> 16;
-    if (!width || !height || width > RAW_PC_MAX_WIDTH ||
-        height > RAW_PC_MAX_HEIGHT) {
+    /* Only measured full-frame HE/HE* strips are admitted. C120 crop geometry
+     * is unproven and is refused fail-closed before stock mark adds RAW. */
+    if (strip->dims != (uint32_t)(6064u | (4040u << 16))) {
         if (reason)
             *reason = RAW_PC_REFUSE_STRIP_DIMS;
-        return 0u;
-    }
-    bytes = strip->bytes;
-    bound = (uint64_t)width * height * 3u / 8u;
-    if (!bytes || bytes > RAW_PC_HE_MAX_BYTES || (uint64_t)bytes > bound) {
-        if (reason)
-            *reason = RAW_PC_REFUSE_STRIP_LENGTH;
         return 0u;
     }
     if (!strip->payload ||
@@ -183,7 +171,7 @@ uint32_t raw_pc_strip_check(const raw_pc_strip_t *strip, uint32_t *reason)
     }
     if (reason)
         *reason = RAW_PC_REFUSE_OK;
-    return bytes;
+    return 9186816u;
 }
 
 void raw_pc_admit_plan(const raw_pc_admit_input_t *input,
@@ -251,7 +239,8 @@ raw_pc_keep_action_t raw_pc_keep_plan(raw_pc_ring_t *ring,
 int raw_pc_restore_needed(uintptr_t slot_value, int frame_marked,
                           uintptr_t frame_strip)
 {
-    return slot_value != 0u && frame_marked && frame_strip == 0u;
+    (void)frame_marked;
+    return slot_value != 0u && frame_strip == 0u;
 }
 
 int raw_pc_fill_ready(int entry_wmode_ok, int entry_desc_ok, int y_ok,

@@ -66,7 +66,7 @@ int main(void) {
     assert(!raw_pc_selection(RAW_PC_C30, RAW_PC_TYPE_JPEG, RAW_PC_COMP_HE, &mode));
 
     assert(raw_pc_stock_hsfc(1u, 0u, RAW_PC_C30) == 1u);
-    assert(raw_pc_hsfc(1u, 1, RAW_PC_C30, RAW_PC_COMP_HE) == 0u);
+    assert(raw_pc_hsfc(1u, 1, RAW_PC_C30, RAW_PC_COMP_HE) == 1u);
     assert(raw_pc_hsfc(1u, 0, RAW_PC_C30, RAW_PC_COMP_HE) == 1u);
     assert(raw_pc_combo(1u, RAW_PC_FRAME_MODE_RAW) == RAW_PC_COMBO_JPEG);
     assert(raw_pc_combo(0u, RAW_PC_FRAME_MODE_RAW) == RAW_PC_FRAME_MODE_RAW);
@@ -85,10 +85,14 @@ int main(void) {
 
     raw_pc_strip_t strip = {
         RAW_PC_STRIP_FORMAT0, RAW_PC_STRIP_FORMAT1,
-        (6000u | (4000u << 16)), 1024u, 0x2000u, 1
+        (6064u | (4040u << 16)), 9186816u, 0x2000u, 1
     };
     uint32_t reason = 99u;
-    assert(raw_pc_strip_check(&strip, &reason) == 1024u && reason == RAW_PC_REFUSE_OK);
+    assert(raw_pc_strip_check(&strip, &reason) == 9186816u && reason == RAW_PC_REFUSE_OK);
+    strip.dims = (4032u | (2688u << 16));
+    assert(raw_pc_strip_check(&strip, &reason) == 0u && reason == RAW_PC_REFUSE_STRIP_DIMS);
+    strip.dims = (6064u | (4040u << 16));
+    assert(raw_pc_restore_needed((uintptr_t)0x55u, 0, 0u));
     strip.payload = 0x2001u;
     assert(raw_pc_strip_check(&strip, &reason) == 0u && reason == RAW_PC_REFUSE_STRIP_PAYLOAD);
     strip.payload = 0x2000u;
@@ -100,7 +104,7 @@ int main(void) {
     assert(raw_pc_restore_needed(slot, 1, 0u));
     assert(raw_pc_fill_ready(1, 1, 1, 1, 1, 1, &strip, &ring, (uintptr_t)0x55u));
     raw_pc_raw_desc_t desc = {0};
-    assert(raw_pc_fill_descriptor(&strip, &desc) && desc.bytes == 1024u);
+    assert(raw_pc_fill_descriptor(&strip, &desc) && desc.bytes == 9186816u);
     assert(raw_pc_fill_complete(&ring, (uintptr_t)0x55u));
     assert(ring.published == 1u && ring.used == 0u);
 

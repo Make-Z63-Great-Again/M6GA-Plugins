@@ -348,8 +348,8 @@ static void fn3_menu_build_gate(FxZ63Menu2Row *row)
     row->order = 50;
     fn3_menu_copy_u16(row->title_zh, FX_Z63_MENU2_TEXT_UTF16, u"Fn3 自定义控制");
     fn3_menu_copy_u16(row->title_en, FX_Z63_MENU2_TEXT_UTF16, u"Fn3 combo key");
-    fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"同时按 Fn1 和 Fn2 使用 Fn3。");
-    fn3_menu_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Toggle Fn1+Fn2 combo key.");
+    fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"开启后在自定义设定 f2/f3/g2 分配");
+    fn3_menu_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Assign in f2/f3/g2 once on");
     row->value = g.gate_on ? 1u : 0u;
     row->visible = 1u;
     row->enabled = 1u;
@@ -375,11 +375,15 @@ static void fn3_menu_build_native(FxZ63Menu2Row *row, uint32_t idx, uint32_t sta
     fn3_menu_copy_u16(row->title_en, FX_Z63_MENU2_TEXT_UTF16, u"Fn3 combo key");
     row->visible = 1u;
     if (list) {
-        fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"选择同时按下 Fn1 和 Fn2 时的功能。");
-        fn3_menu_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Choose an action for Fn1+Fn2.");
+        if (status_code == FN3_LIST)
+            fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"未分配：选功能并确认保存后生效");
+        else
+            fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"选 Fn1+Fn2 功能并确认保存后生效");
+        fn3_menu_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Confirm to save Fn1+Fn2 action");
         return; /* Enable only after the list has been accepted. */
     }
-    fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16, u"仅显示 Fn3 状态。");
+    fn3_menu_copy_u16(row->help_zh, FX_Z63_MENU2_HELP_UTF16,
+                      status_code == 3u ? u"请到自定义设定 f2/f3/g2 分配" : u"仅显示 Fn3 状态。");
     fn3_menu_copy_u16(row->help_en, FX_Z63_MENU2_HELP_UTF16, u"Show Fn3 combo key status.");
     row->option_count = 1u;
     fn3_menu_copy_u16(row->options[0], FX_Z63_MENU2_OPTION_UTF16, fn3_menu_status_text(status_code));

@@ -1,7 +1,7 @@
 {
   "schema": "m6ga.plugin/v1",
   "id": "fn3",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -41,8 +41,8 @@
     "order": 50,
     "title_zh": "Fn3 自定义控制",
     "title_en": "Fn3 combo key",
-    "help_zh": "同时按 Fn1 和 Fn2 使用 Fn3。",
-    "help_en": "Fn1+Fn2 combo as Fn3 key."
+    "help_zh": "开启后在自定义设定 f2/f3/g2 分配",
+    "help_en": "Assign in f2/f3/g2 once on"
   },
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "Fn3 组合按键",

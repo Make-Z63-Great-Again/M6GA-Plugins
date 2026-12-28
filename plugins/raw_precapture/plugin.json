@@ -3,7 +3,7 @@
   "id": "raw_precapture",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "rawprec",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
