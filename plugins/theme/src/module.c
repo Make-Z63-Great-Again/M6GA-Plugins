@@ -107,7 +107,7 @@ static void list(void)
 {
     const PortThemeInfo *c = theme_query(&camera) ? 0 : &camera;
     fxh_log_clear();
-    fxh_log("theme 0.5.0\r\n");
+    fxh_log("theme 0.5.1\r\n");
     if (!c) fxh_log("no camera.ui.theme service\r\n");
     count = 0;
     scan(c, FXD_FOLDERS);
@@ -296,7 +296,7 @@ static int32_t apply(uint32_t i)
     static uint32_t changes;
     uint32_t left = 0;
     uint32_t new_has_fonts = 0u, new_overrides_zh = 0u;
-    if (++changes % 8u == 0u) { fxh_log_clear(); fxh_log("theme 0.5.0 (log restarted)\r\n"); }     /* it must not fill up */
+    if (++changes % 8u == 0u) { fxh_log_clear(); fxh_log("theme 0.5.1 (log restarted)\r\n"); }     /* it must not fill up */
     show(i, "应用中...");
     fxh_sleep(1u); fxh_sleep(1u);                             /* so that rows are on their way */
     if (fxh_stopping()) return TH_STOPPED;
