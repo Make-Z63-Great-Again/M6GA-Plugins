@@ -97,8 +97,18 @@ jobs:
           python3 -B scripts/build_plugin.py --channel "$CHANNEL" $RAW
           make check
 
+      - name: Dry-run bundle catalog check
+        if: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for PID in ${{ steps.resolve.outputs.plugins }}; do
+            python3 -B scripts/build_plugin.py --plugin-info "$PID" --channel "$CHANNEL"
+          done
+          echo "Dry-run bundle validation completed cleanly."
+
       - name: Prepare toolchain and Fenestra SDK
-        if: !inputs.dry_run
+        if: ${{ !inputs.dry_run }}
         shell: bash
         run: |
           set -euo pipefail
@@ -111,7 +121,7 @@ jobs:
           git clone --depth 1 --branch "$SDK_REF" "https://github.com/${SDK_REPO}.git" "$RUNNER_TEMP/fenestra-sdk"
 
       - name: Compile, pack bundle, publish release, and update catalog
-        if: !inputs.dry_run
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           FENESTRA_SDK_DIR: ${{ runner.temp }}/fenestra-sdk
@@ -120,7 +130,7 @@ jobs:
           set -euo pipefail
           OUT_DIR="build/bundle/$TAG"
           BUNDLE_ZIP="$OUT_DIR/M6GA-Plugins-${TAG}.zip"
-          mkdir -p "$OUT_DIR" build/catalog build/changelogs
+          mkdir -p "$OUT_DIR" build/catalog
 
           python3 -B scripts/build_plugin.py --channel "$CHANNEL" --compile --pack-bundle "$BUNDLE_ZIP" ${{ steps.resolve.outputs.plugins }}
 
@@ -144,17 +154,6 @@ jobs:
           if [ -n "${{ inputs.min_port_version }}" ]; then
             MPV_ARGS=(--min-port-version "${{ inputs.min_port_version }}")
           fi
-
-          for PID in ${{ steps.resolve.outputs.plugins }}; do
-            INFO=$(python3 -B scripts/build_plugin.py --plugin-info "$PID" --channel "$CHANNEL")
-            CARD_FILE=$(echo "$INFO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["card_file"])')
-            python3 -B scripts/build_plugin.py --gen-changelogs --channel "$CHANNEL" --changelogs-dir build/changelogs "$PID"
-            python3 -B scripts/build_plugin.py --update-release "$CATALOG_FILE" "$PID" \
-              --channel "$CHANNEL" --base-release build/catalog/release.json --tag "$TAG" \
-              --artifact "build/$PID/$PID.wlm" \
-              --release-url-base "$RELEASE_URL_BASE" \
-              --changelog-url-base "$CHANGELOG_URL_BASE"
-          done
 
           python3 -B scripts/build_plugin.py --update-bundle "$CATALOG_FILE" \
             --channel "$CHANNEL" \

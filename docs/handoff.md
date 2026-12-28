@@ -70,7 +70,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 ## 3. 双通道与双模式发版要求（硬约束）
 
-本仓库采用**分支管源码（`main` / `dev`）、Release 管分发通道、固定 `catalog` 索引统一喂给安装器**的架构，同时支持**单插件独立发版**与**统一插件合集包发版**（详见 [DOWNLOADER_API.md](DOWNLOADER_API.md)）。
+本仓库采用**分支管源码（`main` / `dev`）、Release 管分发通道、固定 `catalog` 索引统一喂给安装器**的架构，同时支持**单插件独立发版**与**统一插件合集包发版**（操作步骤见 [RELEASE_GUIDE.md](RELEASE_GUIDE.md)，接口契约见 [DOWNLOADER_API.md](DOWNLOADER_API.md)）。
 
 ### 3.1 三类不可变 Release Tag
 
@@ -90,7 +90,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 |---|---|---|
 | `.github/workflows/plugin-ci.yml` | `main` 与 `dev` 的 `push` / `pull_request` | `main` PR 强制 `--check-pr origin/main`（`infra` 标签除外）与 `make validate`；`dev` 使用 `scripts/build_plugin.py --channel beta`；双分支均必跑 `make test` 与 `make check` |
 | `.github/workflows/release-plugin.yml` | `main` 推 `plugins/**` 自动触发；或手动 `workflow_dispatch`（选 `channel=stable` / `beta`） | 单插件独立编译、打包单插件 zip、发不可变 Release，增量更新 `catalog/release.json`（`stable` 同步回填 `release-beta.json`）或 `catalog/release-beta.json` |
-| `.github/workflows/release-bundle.yml` | 手动 `workflow_dispatch`（指定 `tag`、`channel`、可选 `exclude_burst_c40`、`min_port_version`、`sdk_ref`） | 编译选定插件、调用 `--pack-bundle` 生成确定性合集包并发布 Release，调用 `--update-release` 与 `--update-bundle` 更新对应通道索引的顶层 `bundle` 字段 |
+| `.github/workflows/release-bundle.yml` | 手动 `workflow_dispatch`（指定 `tag`、`channel`、可选 `exclude_burst_c40`、`min_port_version`、`sdk_ref`、`dry_run`） | 编译选定插件、调用 `--pack-bundle` 生成确定性合集包并发布 Release，仅调用 `--update-bundle` 更新对应通道索引的顶层 `bundle` 指针（保留既有单插件条目） |
 
 > 云端自动编译需在仓库 Settings › Actions › Variables 配置 `FENESTRA_SDK_REPO`（`Make-Z63-Great-Again/M6GA-Fenestra`）与 `FENESTRA_SDK_REF`（如 `0.5.1`）。
 
@@ -185,3 +185,4 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
 | 2026-12-28 | `main` / `dev` | 收敛远端为双常驻分支（清理 78 条历史分支，归档 `archive/dev-dehaze-20261221`）；合入双通道 `m6ga.release/v2` Schema、`release-plugin.yml` / `release-bundle.yml`；建立本文档并登记第三轮内测 32 插件基线。 |
+| 2026-12-28 | `main` / `dev` | 新增独立发布操作手册 [RELEASE_GUIDE.md](RELEASE_GUIDE.md) 并从 `AGENTS.md`/`CONTRIBUTING.md`/`README.md` 挂链；修复 `release-bundle.yml`（YAML `!inputs.dry_run` 解析失败、移除覆盖单插件链接的循环并补 `dry_run` 校验）、`release-plugin.yml`（`notes.md` 移出附件目录、稳定回填 beta 版本保护）与 `tests/test_oneshot_audit.py`（`main` 存量 `v1` 插件版本门控兼容）。 |

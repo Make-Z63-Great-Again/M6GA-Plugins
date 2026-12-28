@@ -118,7 +118,7 @@ jobs:
         run: make check
 
       - name: Generate changelogs and dry-run catalog
-        if: steps.plan.outputs.targets != '' && inputs.dry_run
+        if: ${{ steps.plan.outputs.targets != '' && inputs.dry_run }}
         shell: bash
         run: |
           set -euo pipefail
@@ -144,7 +144,7 @@ jobs:
           echo "Dry-run completed cleanly."
 
       - name: Prepare toolchain and Fenestra SDK
-        if: steps.plan.outputs.targets != '' && !inputs.dry_run
+        if: ${{ steps.plan.outputs.targets != '' && !inputs.dry_run }}
         shell: bash
         run: |
           set -euo pipefail
@@ -157,7 +157,7 @@ jobs:
           git clone --depth 1 --branch "$SDK_REF" "https://github.com/${SDK_REPO}.git" "$RUNNER_TEMP/fenestra-sdk"
 
       - name: Build, publish immutable per-plugin release, and update catalog
-        if: steps.plan.outputs.targets != '' && !inputs.dry_run
+        if: ${{ steps.plan.outputs.targets != '' && !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           FENESTRA_SDK_DIR: ${{ runner.temp }}/fenestra-sdk
@@ -208,13 +208,14 @@ jobs:
             # Copy declared assets flattened by basename for GitHub Release downloads
             python3 -B -c 'import json, shutil, sys; from pathlib import Path; pid, stage = sys.argv[1], Path(sys.argv[2]); m = json.loads((Path("plugins") / pid / "plugin.json").read_text(encoding="utf-8")); [shutil.copyfile(Path("plugins") / pid / a["source"], stage / Path(a["card_path"]).name) for a in m.get("assets", [])]' "$PID" "$STAGE_DIR"
 
-            # Generate markdown release notes from parsed changelog
-            python3 -B -c 'import json, sys; from pathlib import Path; data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); ver, tag = sys.argv[2], sys.argv[3]; entry = next(v for v in data["versions"] if v["version"] == ver); lines = ["## " + data["id"] + " " + tag.split("@", 1)[-1] + (" (" + entry["date"] + ")" if entry.get("date") else ""), ""] + ["- " + ("[" + c["type"] + "] " if c["type"] != "other" else "") + c["text"] for c in entry["changes"]]; Path(sys.argv[4]).write_text("\n".join(lines) + "\n", encoding="utf-8")' "build/changelogs/$PID.json" "$VER" "$TAG" "$STAGE_DIR/notes.md"
+            # Generate markdown release notes from parsed changelog outside STAGE_DIR
+            NOTES_FILE="build/release/${PID}.notes.md"
+            python3 -B -c 'import json, sys; from pathlib import Path; data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); ver, tag = sys.argv[2], sys.argv[3]; entry = next(v for v in data["versions"] if v["version"] == ver); lines = ["## " + data["id"] + " " + tag.split("@", 1)[-1] + (" (" + entry["date"] + ")" if entry.get("date") else ""), ""] + ["- " + ("[" + c["type"] + "] " if c["type"] != "other" else "") + c["text"] for c in entry["changes"]]; Path(sys.argv[4]).write_text("\n".join(lines) + "\n", encoding="utf-8")' "build/changelogs/$PID.json" "$VER" "$TAG" "$NOTES_FILE"
 
             gh release create "$TAG" "$STAGE_DIR"/* \
               --target "${{ github.sha }}" \
               --title "$PID ${TAG#*@}" \
-              --notes-file "$STAGE_DIR/notes.md" \
+              --notes-file "$NOTES_FILE" \
               --latest=false \
               $PRE_FLAG
 
@@ -225,13 +226,19 @@ jobs:
                 --package "$STAGE_DIR/$PKG_ZIP" \
                 --release-url-base "$RELEASE_URL_BASE" \
                 --changelog-url-base "$CHANGELOG_URL_BASE"
-              python3 -B scripts/build_plugin.py --update-release build/catalog/release-beta.json "$PID" \
-                --channel stable --base-release build/catalog/release.json --tag "$TAG" \
-                --artifact "$STAGE_DIR/$CARD_FILE" \
-                --package "$STAGE_DIR/$PKG_ZIP" \
-                --release-url-base "$RELEASE_URL_BASE" \
-                --changelog-url-base "$CHANGELOG_URL_BASE"
-              gh release upload catalog "build/catalog/release.json" "build/catalog/release-beta.json" "build/changelogs/$PID.json" --clobber
+              SHOULD_BACKFILL=$(python3 -B -c 'import json, sys; from pathlib import Path; sys.path.insert(0, "scripts"); from build_plugin import version_sort_key; path, pid, ver = Path(sys.argv[1]), sys.argv[2], sys.argv[3]; data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}; cur = next((p for p in data.get("plugins", []) if p.get("id") == pid), None); print("0" if cur and version_sort_key(cur["version"]) > version_sort_key(ver) else "1")' build/catalog/release-beta.json "$PID" "$VER")
+              if [ "$SHOULD_BACKFILL" = "1" ]; then
+                python3 -B scripts/build_plugin.py --update-release build/catalog/release-beta.json "$PID" \
+                  --channel stable --base-release build/catalog/release.json --tag "$TAG" \
+                  --artifact "$STAGE_DIR/$CARD_FILE" \
+                  --package "$STAGE_DIR/$PKG_ZIP" \
+                  --release-url-base "$RELEASE_URL_BASE" \
+                  --changelog-url-base "$CHANGELOG_URL_BASE"
+                gh release upload catalog "build/catalog/release.json" "build/catalog/release-beta.json" "build/changelogs/$PID.json" --clobber
+              else
+                echo "Skip backfilling release-beta.json for $PID: existing beta entry is newer than $VER"
+                gh release upload catalog "build/catalog/release.json" "build/changelogs/$PID.json" --clobber
+              fi
             else
               python3 -B scripts/build_plugin.py --update-release build/catalog/release-beta.json "$PID" \
                 --channel beta --base-release build/catalog/release.json --tag "$TAG" \

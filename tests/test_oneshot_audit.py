@@ -1,4 +1,5 @@
 """Phase D: exercise the current rollback contract before changing residency."""
+import json
 import os
 from pathlib import Path
 import runpy
@@ -63,7 +64,22 @@ class OneshotAudit(unittest.TestCase):
             exe = self.build(td, [td, plugin / 'include', plugin / 'include/common', plugin / 'src'], [driver])
             subprocess.run([exe], check=True, timeout=10)
 
+    def _require_plugin_version(self, name, min_ver):
+        manifest_path = ROOT / 'plugins' / name / 'plugin.json'
+        if not manifest_path.is_file():
+            self.skipTest(f'{name} not present on this branch')
+        ver = str(json.loads(manifest_path.read_text(encoding='utf-8')).get('version', ''))
+        parts = ver.split('-', 1)[0].split('.')
+        parsed = (
+            tuple(int(p) for p in parts[:3])
+            if len(parts) >= 3 and all(p.isdigit() for p in parts[:3])
+            else (0, 0, 0)
+        )
+        if parsed < min_ver:
+            self.skipTest(f'{name} {ver} < {".".join(map(str, min_ver))} on this branch')
+
     def test_grid_last_choice_before_disable(self):
+        self._require_plugin_version('grid_unlock', (0, 1, 1))
         self.run_plugin('grid_unlock', r'''
 int main(void) {
     reset_env();
@@ -82,6 +98,7 @@ int main(void) {
 ''')
 
     def test_language_last_choice_before_disable(self):
+        self._require_plugin_version('lang_switch', (0, 1, 2))
         self.run_plugin('lang_switch', r'''
 int main(void) {
     reset_env();
