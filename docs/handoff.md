@@ -132,7 +132,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | 插件 ID | 短名 | 版本 | 分类 | 当前状态 | 第三轮关注点 / 备注 |
 |---|---|---|---|---|---|
 | `af_overlay` | `afoverly` | `0.2.0` | `focus` | `dev` 第三轮内测 | 常规回归：单点 AF 主体框叠加 |
-| `ai_model_switch` | `aimodels` | `0.1.1` | `focus` | 第三轮修复待真机复测 | D2-07 已核对启动包内 5 个模型描述与文件名、版本、CRC。权重仅在本地配套包，缺失时保留原厂。配套安装器 0.3.5 build 8 支持资源同步，待实测安装、切换和恢复。 |
+| `ai_model_switch` | `aimodels` | `0.1.1` | `focus` | 第三轮修复待真机复测 | D2-07 已核对 5 个模型的文件名、版本和 CRC，调试桥模拟写入后逐字节一致。权重仅在本地配套包，缺失时保留原厂。配套安装器 0.3.5 build 8 支持资源同步，待实测安装、切换和恢复。 |
 | `battery_guard` | `batguard` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：低电量暂停写入保护 |
 | `blacklevel` | `blklvl` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：照片门控已归入照片分组 |
 | `burst_c40` | `burstc40` | `0.2.0` | `photo` | 暂停占位（未入包） | 暂未打入第三轮组合包，`extensions_switch` 临时豁免 |
@@ -158,7 +158,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
 | `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材 |
-| `shutter` | `shutter` | `0.3.2` | `audio` | `main` 存量已验收，新版待真机复测 | 配套安装器 0.3.5 build 8 支持 `SHUTSND` 和旧目录。Port 分配音频时保留连续内存并允许换池。D2-07 两种选择状态均能找到示例，已选时提交 218880 字节 PCM。待实测 USB 安装、机身试听、连拍及重启。 |
+| `shutter` | `shutter` | `0.3.2` | `audio` | `main` 存量已验收，新版待真机复测 | 配套安装器 0.3.5 build 8 支持 `SHUTSND` 和旧目录。Port 分配音频时保留连续内存并允许换池。D2-07 示例 WAV 经调试桥模拟写入后逐字节一致。两种选择状态均能找到示例，已选时提交 218880 字节 PCM。待实测 USB 安装、机身试听、连拍及重启。 |
 | `theme` | `theme` | `0.5.1` | `display` | 第三轮修复待真机复测 | 校正扩展开关路径说明为「设定 › 扩展功能 › 系统设置 › 显示风格」与日志版本串；`zh_font failed -6` 由 Port 字体块分配前回收未 pin 闲置块修复；需完整复制 THEMES/ 与 FONTS/ 后真机复测 |
 | `video_color_lut` | `videocol` | `0.1.3` | `video` | 第三轮修复待真机复测 | 统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测 |
 | `vidrate` | `vidrate` | `0.1.2` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x80001008` 子页误判与 `0x117` H.265 码率显隐/弹窗（宿主机测试通过，待真机复测）；常规回归：H.265 目标码率与 ProRes 422 档位 |
@@ -185,6 +185,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-07 补测） | #25、#27 配套安装器 `f915c24` 通过 69 项定向宿主测试与 12 项界面测试。调试桥单独模拟分块写入本包 WAV 和 5 个模型，回读一致。视频模式下本包默认配置、全开配置与原厂对照均在模拟器未实现的同一外设写入处停止，均未计通过。实机 USB 和视频待验。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（D2-07） | 按本轮要求重建 28 项启动包和菜单缓存，剔除 #9、#10、#15 及对应视频 LUT 示例。QEMU 照片模式 4 组自然冷启通过，默认 0、全开 24 个活动模块。受控调用覆盖顺序、逆序开关与按需进入润饰，全开时第 25 个模块启动。保留 D2-06。未发布，未真机验收。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（D2-06） | #3 合入 Port `a5e7a0a9`，卸载时撤销分类行绑定，阻止刷新前旧行切换新占用者。#35 在 `e1d898e1` 加入热恢复回归测试，原厂与配套模拟器都停在同一关机回调，尚未定位 U1 延迟恢复，未修改预设或快门。Port `ff76e98d` 只修正 Windows 测试编译。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（D2-03 至 D2-05） | #3、#8、#25 配套 Port `e5c0654d`、`70ce8229`。按需加载支持内存不足后重试，首次手动启用共享已有分配预算，快门声音频优先保留连续空间。未放宽合成的内存门槛。31 项包全开时仍可能需先关闭占用较大的插件。 |
