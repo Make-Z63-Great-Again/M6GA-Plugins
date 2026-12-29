@@ -128,8 +128,7 @@ static void transfer(const FxServiceRequest *q, FxServiceReply *a) {
         CHECK(staged == expected_size() && slices == frames * (frames < 16u ? 506u : frames == 16u ? 2020u : 2019u));
         a->value[0] = staged;
         ++commits;
-    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_CANCEL) ++cancelled;
-    else CHECK(0);
+    } else CHECK(0);
 }
 
 static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
@@ -205,6 +204,8 @@ static void pixel_call(const FxServiceRequest *q, FxServiceReply *a) {
         memcpy(a->data, nef + r.offset, r.bytes);
         a->bytes = r.bytes - short_reply;
         if (r.offset == FIX_SIZE - 2u) ++completed_inputs;
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_CANCEL) {
+        ++cancelled;
     } else if (pipeline && q->arg[2] >= FX_Z63_PIXEL_SHIFT_RUN) {
         transfer(q, a);
     } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_RUN) {
