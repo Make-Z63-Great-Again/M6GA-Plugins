@@ -23,6 +23,7 @@ static uint32_t scanning, running, steps;
 static uint32_t preference, frames, cursor, duplicate, bad_count, invalid_busy, runs, selections;
 static uint32_t done, incomplete, empty_file, wrong_type;
 static uint32_t reads, completed_inputs, old_port, short_reply, mixed, ordinary, runner_flag;
+static uint32_t cancel_fail, cancels_since_open;
 static FxZ63PixelShiftSelection selected;
 static unsigned checks, failures;
 
@@ -127,7 +128,11 @@ static void transfer(const FxServiceRequest *q, FxServiceReply *a) {
         CHECK(staged == expected_size() && slices == frames * (frames < 16u ? 506u : frames == 16u ? 2020u : 2019u));
         a->value[0] = staged;
         ++commits;
-    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_CANCEL) ++cancelled;
+    } else if (q->arg[2] == FX_Z63_PIXEL_SHIFT_CANCEL) {
+        ++cancelled;
+        ++cancels_since_open;
+        if (cancel_fail) a->result = FX_IO;
+    }
     else CHECK(0);
 }
 
@@ -237,12 +242,17 @@ static void answer(void) {
         } else if (strcmp(name, FX_Z63_PIXEL_SHIFT_BINDING) == 0 && gate_on) {
             a.value[0] = PIXEL_BINDING;
             ++pixel_opens;
+            cancels_since_open = 0u;
         } else {
             a.result = (uint32_t)FX_CAPABILITY;
         }
     } else if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_CLOSE) {
         a.result = (uint32_t)FX_OK;
-        if (q->arg[1] == PIXEL_BINDING) ++pixel_closes;
+        if (q->arg[1] == PIXEL_BINDING) {
+            CHECK(cancels_since_open > 0u);
+            ++pixel_closes;
+            cancels_since_open = 0u;
+        }
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FAKE_MENU_BINDING) {
         fake_menu_call(&menu, q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == GATE_BINDING) {
@@ -567,9 +577,15 @@ int main(void) {
     run(120u);
     CHECK(reads && !completed_inputs);
     before = reads;
-    gate_on = 0;
+    uint32_t close_before_gate_off = pixel_closes;
+    uint32_t cancel_before_gate_off = cancelled;
+    cancel_fail = 1u;
+    CHECK(fake_menu_press(&menu, "pxshift.gate", 0u));
     run(1500u);
-    CHECK(pixel_closes == 3u && !runs && reads == before);
+    CHECK(cancelled > cancel_before_gate_off && pixel_closes == close_before_gate_off);
+    cancel_fail = 0u;
+    run(2000u);
+    CHECK(pixel_closes == close_before_gate_off + 1u && !runs && reads == before);
     gate_on = 1;
     run(2000u);
     CHECK(reads == before);
