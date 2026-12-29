@@ -153,7 +153,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `photo_look` | `photlook` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：风格开关持久化与 LUT/柔焦 |
 | `photo_tools` | `phottool` | `0.1.4` | `photo` | 第三轮修复待真机复测 | 原厂影像区域单选保留选中和返回事件，插件先取完选择事件，再按实际裁切结果回显。复测 FX、DX 和宽幅互切、关闭清框及原厂外框是否叠加。 |
 | `pixel_shift` | `pixshift` | `0.1.2` | `photo` | 第三轮修复待真机复测 | 回放照片按 `i` 进入的润饰页和原有润饰页共用按需选片列表。复测首次开启、返回和再次进入、实际合成、退出后取景。 |
-| `r3d_ne` | `r3d_ne` | `0.1.0` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x10a` 行 `0x31b8` 图标型值控件 `"R3D NE"` Badge 显示与切回原厂还原；重点复测：仅持久化已确认 RAW 选择与重试 |
+| `r3d_ne` | `r3d_ne` | `0.1.1` | `video` | 第三轮修复待真机复测 | 先处理原厂选项事件再同步确认值，刷新父页标识和取景器图标，切回或关闭恢复原厂。仅调整 R3D 专属显示，LCD / EVF 与返回时机待真机复测。 |
 | `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
 | `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材 |
@@ -184,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #13 合入 `r3d_ne` 0.1.1，配套 Port `8c5c8e18`。原厂影像区域、回放润饰页、菜单和 R3D 显示合并后 20 项宿主及离线用例通过，未验收真机。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #7 / #8 合入 `photo_tools` 0.1.4 和 `pixel_shift` 0.1.2，配套 Port `7dec083b`。同时纳入等序开关按目录顺序显示、加载内存重试保留实际读包错误。已过宿主定向验证，待配套整包真机复测。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
