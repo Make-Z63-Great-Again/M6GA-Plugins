@@ -18,6 +18,7 @@ static unsigned tick_ms = 10u;
 static unsigned expired_menu;
 
 static uint32_t revision = 1u, tier = NRAW_TIER_NONE;
+static uint32_t protocol, selection, binds, bind_busy, bind_lost, pick_on_set;
 static uint32_t sets, sets_ok, clears, stale_ack, wrong_generation;
 static uint32_t writable = 1u, bound = 1u, report_frame;
 static FxResult set_result = FX_OK, status_result = FX_OK;
@@ -80,13 +81,24 @@ static void tier_call(uint32_t op, const FxServiceRequest *request,
         if (status_result == FX_OK) {
             memcpy(reply->data, &status, sizeof(status));
             reply->bytes = (uint32_t)sizeof(status);
+            if (protocol) { reply->value[3] = FX_Z63_NRAW_MENU_V1; reply->value[2] = selection; }
         }
+    } else if (op == FX_Z63_NRAW_MENU_BIND && protocol) {
+        FxZ63NrawPolicySet set;
+        CHECK(request->bytes == sizeof set && !menu.m3_live);
+        memcpy(&set, request->data, sizeof set);
+        CHECK(set.tier == NRAW_TIER_FINE && set.expected_revision == revision && policy_matches(&set));
+        ++binds;
+        if (bind_busy) { --bind_busy; ++revision; reply->result = FX_BUSY; }
+        else if (bind_lost && binds == 1u) reply->result = FX_INTERRUPTED;
+        else if (bind_lost && binds == 2u) reply->result = FX_STATE;
+        else reply->result = FX_OK;
     } else if (op == FX_Z63_NRAW_SET && request->bytes == sizeof(FxZ63NrawPolicySet)) {
         FxZ63NrawPolicySet set;
         memcpy(&set, request->data, sizeof(set));
         ++sets;
         reply->result = (uint32_t)set_result;
-        if (set.reserved || set.tier >= FX_Z63_NRAW_TIER_COUNT ||
+        if ((protocol && selection) || set.reserved || set.tier >= FX_Z63_NRAW_TIER_COUNT ||
             set.expected_revision != revision || !policy_matches(&set)) {
             reply->result = (uint32_t)FX_STALE;
         } else if (set_result == FX_OK && !stale_ack) {
@@ -94,9 +106,16 @@ static void tier_call(uint32_t op, const FxServiceRequest *request,
             ++revision;
             ++sets_ok;
         }
+        if (pick_on_set) {
+            selection = pick_on_set;
+            tier = selection == 2u ? NRAW_TIER_FINE : NRAW_TIER_BASIC;
+            ++revision;
+            pick_on_set = 0u;
+        }
     } else if (op == FX_Z63_NRAW_CLEAR && !request->bytes) {
         ++clears;
         tier = NRAW_TIER_NONE;
+        selection = 0u;
         ++revision;
         reply->result = (uint32_t)FX_OK;
     }
@@ -568,7 +587,86 @@ int main(int argc, char **argv) {
     api.generation = 3u;
     CHECK(fenestra_module_entry(&api.base) == (int)FX_CAPABILITY);
     api.capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING;
-    if (!strcmp(argv[1], "launch")) {
+    if (!strcmp(argv[1], "sync")) {
+        protocol = 1u; bind_busy = 2u;
+        boot();
+        CHECK(binds == 3u && !sets && !clears);
+        selection = 2u; tier = NRAW_TIER_FINE; ++revision;
+        queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_BASIC);
+        run_v3(120u);
+        CHECK(!sets && !clears && config.record[5] == NRAW_TIER_FINE);
+        CHECK(m3_active_opt == FX_Z63_M3_ROW_NRAW_FINE);
+        writable = 0u; selection = 4u; tier = NRAW_TIER_BASIC; ++revision;
+        queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_FINE);
+        run_v3(120u);
+        CHECK(!sets && !clears && config.record[5] == NRAW_TIER_FINE);
+        writable = 1u; run_v3(200u);
+        CHECK(config.record[5] == NRAW_TIER_BASIC && !sets && !clears);
+        selection = 3u; tier = NRAW_TIER_NONE; ++revision;
+        queue_mutex_ev(FX_Z63_M3_EV_STOCK_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_HIGH);
+        run_v3(120u);
+        CHECK(config.record[5] == 255u && !sets && !clears && !m3_active_opt);
+        selection = 2u; tier = NRAW_TIER_FINE; ++revision;
+        queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_FINE);
+        run_v3(120u);
+        CHECK(config.record[5] == NRAW_TIER_FINE && !sets && !clears);
+        selection = 1u; tier = NRAW_TIER_NONE; ++revision;
+        queue_mutex_ev(FX_Z63_M3_EV_STOCK_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_NORMAL);
+        run_v3(120u);
+        CHECK(config.record[5] == 255u && !sets && !clears && !m3_active_opt);
+    } else if (!strcmp(argv[1], "sync_boot_busy")) {
+        protocol = 1u;
+        writable = 0u;
+        status_result = FX_BUSY;
+        run_v3(120u);
+        CHECK(!binds && !menu.m3_live);
+        status_result = FX_OK;
+        run_v3(150u);
+        CHECK(!binds && !menu.m3_live);
+        writable = 1u;
+        run_v3(170u);
+        CHECK(binds == 1u && menu.m3_live == 3u && !sets);
+    } else if (!strcmp(argv[1], "sync_bind_lost")) {
+        protocol = bind_lost = 1u;
+        run_v3(250u);
+        CHECK(binds == 3u && service_closes == 1u && service_opens == 2u);
+        CHECK(menu.m3_live == 3u && !sets && !clears);
+    } else if (!strcmp(argv[1], "sync_restore_race")) {
+        protocol = 1u;
+        pick_on_set = 4u;
+        config = (FxZ63CardConfigRecord){.path=FX_Z63_CARD_CONFIG_PATH_PLUGIN,
+            .bytes=FX_Z63_CARD_CONFIG_RECORD_BYTES, .record={'N','R','T',1,1,NRAW_TIER_FINE,254,(uint8_t)~NRAW_TIER_FINE}};
+        run_v3(240u);
+        CHECK(binds == 1u && sets == 1u && !service_closes);
+        CHECK(tier == NRAW_TIER_BASIC && m3_active_opt == FX_Z63_M3_ROW_NRAW_BASIC);
+        CHECK(config.record[5] == NRAW_TIER_BASIC && config_writes == 1u);
+    } else if (!strcmp(argv[1], "sync_hot_launch")) {
+        protocol = launch_on = 1u;
+        tick_ms = 100u;
+        config = (FxZ63CardConfigRecord){.path=FX_Z63_CARD_CONFIG_PATH_PLUGIN,
+            .bytes=FX_Z63_CARD_CONFIG_RECORD_BYTES, .record={'N','R','T',1,1,NRAW_TIER_BASIC,254,(uint8_t)~NRAW_TIER_BASIC}};
+        run_v3(100u);
+        CHECK(!launch_on && binds == 1u && sets_ok == 1u && !clears);
+        CHECK(tier == NRAW_TIER_BASIC && config.record[5] == NRAW_TIER_BASIC && !config_writes);
+    } else if (!strcmp(argv[1], "sync_reopen_busy")) {
+        protocol = 1u;
+        boot();
+        selection = 2u; tier = NRAW_TIER_FINE; ++revision;
+        run_v3(150u);
+        CHECK(config.record[5] == NRAW_TIER_FINE);
+        writable = 0u;
+        run_v3(150u);
+        CHECK(fake_menu_press(&menu, "nrawtier.gate", 0u));
+        run_v3(100u);
+        CHECK(!menu.m3_live && !clears);
+        CHECK(fake_menu_press(&menu, "nrawtier.gate", 1u));
+        run_v3(100u);
+        CHECK(!menu.m3_live && !clears);
+        writable = 1u;
+        run_v3(250u);
+        CHECK(clears == 1u && !selection && tier == NRAW_TIER_NONE && !sets);
+        CHECK(binds == 1u && menu.m3_live == 3u && config.record[5] == 255u);
+    } else if (!strcmp(argv[1], "launch")) {
         launch_on = 1u;
         config = (FxZ63CardConfigRecord){.path=FX_Z63_CARD_CONFIG_PATH_PLUGIN,
             .bytes=FX_Z63_CARD_CONFIG_RECORD_BYTES, .record={'N','R','T',1,0,255,255,0}};

@@ -20,6 +20,7 @@ static const char *const prores_name[] = {"HQ, 原厂", "422", "LT", "Proxy"};
 static const uint32_t limit[KINDS] = {5u, 4u};
 static uint32_t set[KINDS], used[KINDS], saved[KINDS];      /* wanted; what the Port has; what the card has */
 static uint32_t failed[KINDS];                              /* the Port's last refusal, 0 none */
+static uint32_t sync_capable[KINDS], sync_bound[KINDS], sync_index[KINDS], sync_dirty[KINDS];
 static uint32_t clearing[KINDS];                            /* unconfirmed setting must be returned to stock */
 static uint64_t port[KINDS];
 static RwhqStatus h265;
@@ -35,6 +36,11 @@ static int ask(uint32_t kind, uint32_t op, const void *data, uint32_t bytes, voi
     if (e == FX_OK && r && r->bytes == room)
         for (uint32_t i = 0; i < room; ++i) ((uint8_t *)out)[i] = r->data[i];
     if (e == FX_OK && (!r || r->bytes != room)) { failed[kind] = FX_INTEGRITY; return 0; }
+    if (op == 0u && e == FX_OK) {
+        sync_capable[kind] = r->value[3] == VIDEO_MENU_SYNC_V1;
+        if (sync_capable[kind] && r->value[2] > limit[kind]) { failed[kind] = FX_INTEGRITY; return 0; }
+        sync_index[kind] = sync_capable[kind] ? (uint32_t)r->value[2] : 0u;
+    }
     if (kind == H265 && op == RWHQ_OP_STATUS && e == FX_OK) {
         history_available = r->value[0] == RWHQ_COPIES_VERSION && r->value[1] <= UINT32_MAX &&
                             ((const RwhqStatus *)out)->available == 1u;
@@ -80,6 +86,33 @@ static int matches(uint32_t kind, uint32_t choice)
         return prores.grade == choice && prores.active == (choice != 0u);
     return h265.size == sizeof h265 && h265.version == RWHQ_VERSION && !h265.restoring &&
            h265.percent == percent[choice] && h265.formats == (choice ? RWHQ_FORMATS_ALL : 0u);
+}
+
+/* The Port owns accepted menu picks; queued older events carry no authority. */
+static int adopt_menu(uint32_t kind)
+{
+    if (!sync_bound[kind] || !sync_index[kind]) return 0;
+    const uint32_t choice = sync_index[kind] - 1u;
+    if (!matches(kind, choice)) return 0;
+    if (set[kind] == choice && used[kind] == choice && !clearing[kind]) {
+        if (failed[kind] == FX_BUSY) failed[kind] = 0u;
+        return 0;
+    }
+    set[kind] = used[kind] = choice;
+    clearing[kind] = failed[kind] = 0u;
+    sync_dirty[kind] = 1u;
+    return 1;
+}
+
+static int bind_menu(uint32_t kind)
+{
+    if (!sync_capable[kind]) return 1;
+    RwprPolicyRecord policy;
+    rwpr_build_policy(&policy, 15u);
+    const void *data = kind == H265 ? (const void *)percent : (const void *)&policy;
+    const uint32_t bytes = kind == H265 ? sizeof percent : sizeof policy;
+    sync_bound[kind] = ask(kind, VIDEO_MENU_BIND, data, bytes, 0, 0u) ? 1u : 0u;
+    return sync_bound[kind] != 0u;
 }
 
 static int request(uint32_t kind, uint32_t choice)
@@ -131,18 +164,32 @@ static void apply(uint32_t kind)
             if (used[kind] && failed[kind] != FX_BUSY) clearing[kind] = 1u;
             break;
         }
+        if (sync_bound[kind] && sync_index[kind]) {
+            if (matches(kind, sync_index[kind] - 1u)) (void)adopt_menu(kind);
+            else failed[kind] = FX_BUSY;
+            return;
+        }
         if (clearing[kind] || (used[kind] && !matches(kind, used[kind]))) { withdraw(kind); return; }
+        if (sync_bound[kind] && choice && matches(kind, choice)) {
+            used[kind] = choice;
+            return;
+        }
         if (choice && !available(kind)) { failed[kind] = FX_CAPABILITY; break; }
         if (recording(kind)) { failed[kind] = FX_BUSY; break; }
         if (kind == H265 && choice && !h265.writable) { failed[kind] = FX_CAPABILITY; break; }
         const uint32_t before = h265.revision;
         if (!request(kind, choice)) {
-            if (kind == H265 && failed[kind] == FX_STALE) continue;
+            if ((kind == H265 || sync_bound[kind]) && failed[kind] == FX_STALE) continue;
             if (failed[kind] == FX_INTEGRITY || failed[kind] == FX_IO || failed[kind] == FX_TIMEOUT)
                 withdraw(kind);
             break;
         }
         if (!confirmed(kind, choice, before)) {
+            if (sync_bound[kind] && sync_index[kind] && matches(kind, sync_index[kind] - 1u)) {
+                (void)adopt_menu(kind);
+                return;
+            }
+            if (sync_bound[kind] && failed[kind] == FX_BUSY) return;
             /* A successful SET can leave an unconfirmed policy installed. */
             withdraw(kind);
             break;
@@ -151,6 +198,14 @@ static void apply(uint32_t kind)
         return;
     }
     if (failed[kind] != FX_BUSY) set[kind] = used[kind];
+}
+
+/* A busy binding is retried without withdrawing its peer's controls. */
+static int start_sync(uint32_t kind)
+{
+    if (!bind_menu(kind)) return failed[kind] == FX_BUSY ? -1 : 0;
+    if (set[kind]) apply(kind);
+    return !failed[kind] || failed[kind] == FX_BUSY;
 }
 
 /* Only a known missing file or a complete record gives us a safe base for edits. */
@@ -175,6 +230,8 @@ static int idle_for_write(const uint32_t *target)
         if (!edited && k != phase) continue;
         const uint32_t previous = failed[k];
         const int sampled = look(k);
+        if (target && sampled && sync_bound[k] && sync_index[k] &&
+            sync_index[k] - 1u != target[k]) { failed[k] = previous; return 0; }
         if (edited && (sampled ? !matches(k, target[k]) : failed[k] != FX_BUSY)) clearing[k] = 1u;
         failed[k] = previous;
         if (!sampled || recording(k) || (edited && clearing[k])) return 0;
@@ -252,14 +309,14 @@ static void observe_stock(void)
     observed_bps = 0u;
 }
 
-static void reflect_choices(uint32_t *allowed)
+static void reflect_choices(uint32_t *allowed, int initial)
 {
-    if ((*allowed & (1u << H265)) && !fxh_confirm_rate(used[H265])) {
+    if ((*allowed & (1u << H265)) && (!sync_bound[H265] || (initial && !sync_index[H265])) && !fxh_confirm_rate(used[H265])) {
         *allowed = fxh_rate_controls(*allowed & ~(1u << H265));
         if (used[H265]) withdraw(H265);
         failed[H265] = FX_CAPABILITY;
     }
-    if ((*allowed & (1u << PRORES)) && failed[PRORES] != FX_BUSY && !fxh_confirm_grade(used[PRORES])) {
+    if ((*allowed & (1u << PRORES)) && (!sync_bound[PRORES] || (initial && !sync_index[PRORES])) && failed[PRORES] != FX_BUSY && !fxh_confirm_grade(used[PRORES])) {
         *allowed = fxh_rate_controls(*allowed & ~(1u << PRORES));
         if (used[PRORES]) withdraw(PRORES);
         failed[PRORES] = FX_CAPABILITY;
@@ -281,21 +338,50 @@ static void run_enabled(void)
         if (look(k) && available(k)) allowed |= 1u << k;
         if (failed[k] == FX_BUSY) { fxh_sleep(200u); return; }
     }
-    /* A missing native control must never leave an invisible policy active. */
-    allowed = fxh_rate_controls(allowed);
-    if (fxh_stopping() || !fxh_gate_enabled()) return;
-    const int editable = allowed && load();
-    if (fxh_stopping() || (editable && !fxh_gate_enabled())) return;
+    const int synchronous = sync_capable[H265] || sync_capable[PRORES];
+    uint32_t binding_wait = 0u;
+    int editable;
+    if (synchronous) {
+        editable = allowed && load();
+        if (fxh_stopping() || (editable && !fxh_gate_enabled())) return;
+        for (uint32_t k = 0; k < KINDS; ++k) {
+            if (!(allowed & (1u << k))) continue;
+            if (!sync_capable[k]) {
+                if (set[k]) apply(k);
+                continue;
+            }
+            const int started = start_sync(k);
+            if (started <= 0) {
+                allowed &= ~(1u << k);
+                if (started < 0) binding_wait |= 1u << k;
+                if (used[k]) withdraw(k);
+            }
+        }
+        const uint32_t offered = allowed;
+        allowed = fxh_rate_controls(allowed);
+        for (uint32_t k = 0; k < KINDS; ++k)
+            if ((offered & (1u << k)) && !(allowed & (1u << k)) && used[k]) withdraw(k);
+    } else {
+        /* Legacy Port: do not restore policies without their native controls. */
+        allowed = fxh_rate_controls(allowed);
+        if (fxh_stopping() || !fxh_gate_enabled()) return;
+        editable = allowed && load();
+        if (fxh_stopping() || (editable && !fxh_gate_enabled())) return;
+        for (uint32_t k = 0; k < KINDS; ++k)
+            if ((allowed & (1u << k)) && set[k]) apply(k);
+    }
     uint32_t target[KINDS] = {saved[H265], saved[PRORES]};
     int uncertain = 0;
     begin_log();
     for (uint32_t k = 0; k < KINDS; ++k) {
-        if (!(allowed & (1u << k))) {
+        if (!((allowed | binding_wait) & (1u << k))) {
             if (!failed[k] && (set[k] || available(k))) failed[k] = FX_CAPABILITY;
             set[k] = 0u;
-        } else if (set[k]) apply(k);
+        }
     }
-    reflect_choices(&allowed);
+    for (uint32_t k = 0; k < KINDS; ++k)
+        if (sync_bound[k] && look(k)) (void)adopt_menu(k);
+    reflect_choices(&allowed, 1);
     note();
     show();
     uint32_t presses[KINDS], log_due = 0, save_tries = 0, turn = 0;
@@ -303,7 +389,8 @@ static void run_enabled(void)
     while (!fxh_stopping()) {
         const uint32_t on = set[H265] || set[PRORES] || used[H265] || used[PRORES] ||
                             clearing[H265] || clearing[PRORES] || save_tries || log_due ||
-                            (history_available && (allowed & (1u << H265)));
+                            (history_available && (allowed & (1u << H265))) ||
+                            sync_bound[H265] || sync_bound[PRORES] || binding_wait;
         fxh_sleep(200u);
         if (fxh_stopping() || !fxh_gate_enabled()) break;
         const uint32_t was = prores.recording, result = h265.row_result, ready = prores.ready;
@@ -311,6 +398,11 @@ static void run_enabled(void)
         for (uint32_t k = 0; k < KINDS; ++k) {
             const uint32_t p = fxh_presses(k), n = p - presses[k];
             if (!n || !(allowed & (1u << k))) continue;
+            if (sync_bound[k]) {
+                if (look(k) && adopt_menu(k)) changed |= 1u << k;
+                presses[k] = p;
+                continue;
+            }
             if (!used[k] && !clearing[k] && (!look(k) || !available(k))) {
                 if (failed[k] == FX_BUSY) continue; /* Leave the press pending until STATUS answers. */
                 /* Ignore queued clicks after the Port withdraws a capability. */
@@ -333,9 +425,31 @@ static void run_enabled(void)
         }
         if (!changed && (!on || ++turn % 2u)) continue;
         int sampled[KINDS] = {0};
+        int reflect_startup = 0;
         if (!changed) for (uint32_t k = 0; k < KINDS; ++k) {
+            if (binding_wait & (1u << k)) {
+                const int status_ok = look(k);
+                if (!status_ok && failed[k] == FX_BUSY) continue;
+                const int started = status_ok && available(k) ? start_sync(k) : 0;
+                if (started < 0) continue;
+                binding_wait &= ~(1u << k);
+                if (started) {
+                    allowed = fxh_rate_controls(allowed | (1u << k));
+                    presses[k] = fxh_presses(k);
+                    if (allowed & (1u << k)) {
+                        if (look(k)) (void)adopt_menu(k);
+                        reflect_startup = 1;
+                    } else if (used[k]) withdraw(k);
+                }
+                if (!(allowed & (1u << k))) {
+                    set[k] = 0u;
+                    if (!failed[k]) failed[k] = FX_CAPABILITY;
+                }
+                changed |= 1u << k;
+                continue;
+            }
             if (fxh_presses(k) != presses[k]) continue; /* Do not apply the older choice while a press waits. */
-            const int pending = failed[k] == FX_BUSY && used[k] != set[k];
+            const int pending = (failed[k] == FX_BUSY || sync_bound[k]) && used[k] != set[k];
             sampled[k] = look(k);
             if (!sampled[k]) {
                 if (failed[k] != FX_BUSY && (used[k] || pending)) {
@@ -345,20 +459,31 @@ static void run_enabled(void)
                 }
                 continue;
             }
+            if (sync_bound[k] && sync_index[k] && !matches(k, sync_index[k] - 1u)) {
+                failed[k] = FX_BUSY; /* A transient snapshot must not revoke a newer pick. */
+                continue;
+            }
+            if (sync_bound[k] && adopt_menu(k)) changed |= 1u << k;
             if (clearing[k] || (used[k] && !matches(k, used[k]))) {
                 withdraw(k);
                 changed |= 1u << k;
-            } else if (pending) {
+            } else if (pending && (!sync_bound[k] || !sync_index[k])) {
                 if (recording(k)) failed[k] = FX_BUSY;
-                else { apply(k); changed |= 1u << k; }
+                else {
+                    apply(k);
+                    if (sync_bound[k] && !failed[k]) reflect_startup = 1;
+                    changed |= 1u << k;
+                }
             }
         }
         if (fxh_stopping()) break;
+        for (uint32_t k = 0; k < KINDS; ++k)
+            if (sync_dirty[k]) { changed |= 1u << k; sync_dirty[k] = 0u; }
         for (uint32_t k = 0; k < KINDS; ++k) {
             if ((allowed & (1u << k)) && (sampled[k] || (changed & (1u << k))) && !available(k))
                 allowed = fxh_rate_controls(allowed & ~(1u << k));
         }
-        if (changed) reflect_choices(&allowed);
+        if (changed) reflect_choices(&allowed, reflect_startup);
         const uint32_t previous_bps = observed_bps;
         if (sampled[H265] && sampled[PRORES]) {
             if (line_phase && !prores.recording && (!history_available || prores.grade)) log_due = 2u;
@@ -379,7 +504,10 @@ static void run_enabled(void)
         }
         if (save_tries && idle_for_write(target)) {
             const int status = save(target);
-            if (status == FXH_BUSY) --save_tries; /* only a busy OPEN can be retried without another edit */
+            if (status == FXH_BUSY) {
+                if (sync_bound[H265] || sync_bound[PRORES]) save_tries = 1u;
+                else --save_tries;
+            }
             else {
                 save_tries = 0u;
                 uncertain = status != 0; /* a failed write or close may already have changed the file */
@@ -415,6 +543,8 @@ static void body(void)
         }
         (void)fxh_rate_controls(0u);
         for (uint32_t k = 0; k < KINDS; ++k) set[k] = used[k] = saved[k] = failed[k] = clearing[k] = 0u;
+        for (uint32_t k = 0; k < KINDS; ++k)
+            sync_capable[k] = sync_bound[k] = sync_index[k] = sync_dirty[k] = 0u;
         h265 = (RwhqStatus){0};
         prores = (ProresGradeStatus){0};
         reset_log();

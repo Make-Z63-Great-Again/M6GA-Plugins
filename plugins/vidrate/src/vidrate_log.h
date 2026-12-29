@@ -17,7 +17,7 @@ static void reset_log(void)
 
 static void begin_log(void)
 {
-    log_first = end = fxh_put(text, "VIDRATE 0.1.5\r\n"
+    log_first = end = fxh_put(text, "VIDRATE 0.1.6\r\n"
         "# ms=system counter timestamp at log time (ms, low 32 bits), ready/reason=ProRes 422 non-HQ support\r\n"
         "# used=target bit/s, row_applied=scaled, skipped=missed copies, file bitrate unknown\r\n");
 }

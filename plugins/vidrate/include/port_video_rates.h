@@ -12,6 +12,14 @@
 #define H265_RATE_NAME "camera.video.quality"
 #define H265_RATE_VERSION 2u
 
+/* Optional on both services. STATUS value[3] advertises this protocol.
+ * After BIND, STATUS value[2] is the most recent native choice + 1 (0 until
+ * a pick). The module supplies an ordered uint32_t percentage array, stock
+ * first, or a complete ProRes policy record. BIND replies have no payload.
+ * UI selection is synchronous. Persistence remains the module's job. */
+#define VIDEO_MENU_SYNC_V1 0x564d0101u
+#define VIDEO_MENU_BIND 16u
+
 #define PRORES_GRADE_NAME "camera.video.prores"
 #define PRORES_GRADE_VERSION 1u
 enum {

@@ -150,6 +150,9 @@ static FxhConfig g_cfg_seen;
 static FxServiceReply g_reply;
 static RwhqCopies batch;
 static uint32_t history_mode, history_calls, log_busy, log_attempts;
+static uint32_t g_sync, g_sync_idx[2], g_bind_count, g_bind_fail, g_sync_at, g_sync_choice[2], g_save_busy_count;
+static uint32_t g_bind_busy[2], g_set_busy[2], g_peer_live;
+static uint32_t g_sync_mask;
 
 char *fxh_put(char *o, const char *s) {
     while (*s) *o++ = *s++;
@@ -174,6 +177,11 @@ static void reset_env(void) {
     memset(saved, 0, sizeof(saved));
     memset(failed, 0, sizeof(failed));
     memset(clearing, 0, sizeof(clearing));
+    memset(sync_capable, 0, sizeof(sync_capable));memset(sync_bound, 0, sizeof(sync_bound));
+    memset(sync_index, 0, sizeof(sync_index));memset(sync_dirty, 0, sizeof(sync_dirty));
+    g_sync = g_bind_count = g_bind_fail = g_sync_at = g_save_busy_count = 0;memset(g_sync_idx, 0, sizeof(g_sync_idx));
+    memset(g_bind_busy, 0, sizeof g_bind_busy); memset(g_set_busy, 0, sizeof g_set_busy); g_peer_live = 0u;
+    g_sync_mask = 3u;
     memset(port, 0, sizeof(port));
     memset(&h265, 0, sizeof(h265));
     reset_log();
@@ -253,6 +261,17 @@ void fxh_sleep(uint32_t ms) {
         for (uint32_t i = 0; i < 2u; ++i) g_press_now[i] += g_press_step[g_sleep_count][i];
     }
     ++g_sleep_count;
+    if (g_sync && g_sleep_count == g_sync_at) {
+        if (g_sync_mask & 1u) {
+            g_sync_idx[H265] = g_sync_choice[H265] + 1u;
+            g_h265_st.percent=percent[g_sync_choice[0]];
+            g_h265_st.formats=g_sync_choice[0]?RWHQ_FORMATS_ALL:0;
+        }
+        if (g_sync_mask & 2u) {
+            g_sync_idx[PRORES] = g_sync_choice[PRORES] + 1u;
+            g_prores_st.grade=g_sync_choice[1];g_prores_st.active=g_sync_choice[1]!=0;
+        }
+    }
     if (g_sleep_count == g_stop_at) g_stop = 1;
     if (g_sleep_count == g_start_rec_at) {
         g_prores_st.recording = 1u;
@@ -289,6 +308,7 @@ int fxh_gate_enabled(void) {
 FxResult fxh_close_service(uint64_t binding) {
     assert(binding == 11u || binding == 22u);
     ++g_closes;
+    g_sync_idx[binding == 11u ? H265 : PRORES] = 0u;
     if (binding == 11u) { g_h265_st.percent = 100u; g_h265_st.formats = 0u; }
     else { g_prores_st.grade = 0u; g_prores_st.active = 0u; }
     return FX_OK;
@@ -319,6 +339,18 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
         g_busy_status_at = 0u; /* both STATUS calls share the Port lock */
         return FX_BUSY;
     }
+    if (g_sync && operation == VIDEO_MENU_BIND) {
+        const uint32_t kind = binding == 11u ? H265 : PRORES;
+        assert(!(g_controls & (1u << kind))); ++g_bind_count;
+        if (binding == 11u) { assert(bytes == sizeof percent && !memcmp(data, percent, bytes)); }
+        else { assert(binding == 22u && bytes == sizeof(RwprPolicyRecord)); assert(rwpr_policy_valid(data)); }
+        if (g_bind_fail == binding) return FX_CAPABILITY;
+        if (g_bind_busy[kind]) {
+            --g_bind_busy[kind]; g_peer_live |= g_controls;
+            return FX_BUSY;
+        }
+        if (reply) *reply=&g_reply; return FX_OK;
+    }
     if (binding == 11u) {
         if (operation == RWHQ_OP_COPIES) {
             ++history_calls;
@@ -336,6 +368,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             return FX_OK;
         }
         if (operation == RWHQ_OP_STATUS) {
+            if (g_sync) {g_reply.value[3]=VIDEO_MENU_SYNC_V1;g_reply.value[2]=g_sync_idx[0];}
             if (history_mode) {
                 g_reply.value[0] = RWHQ_COPIES_VERSION;
                 g_reply.value[1] = history_mode == 3u ? g_sleep_count / 2u : batch.next;
@@ -362,6 +395,8 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             assert(bytes == sizeof(q));
             memcpy(&q, data, sizeof(q));
             assert(rwhq_request_validate(&q, bytes) == RWHQ_REASON_NONE);
+            if (g_sync_idx[H265]) return FX_STALE;
+            if (g_set_busy[H265]) { --g_set_busy[H265]; return FX_BUSY; }
             if (g_inject_stale_once) {
                 g_inject_stale_once = 0;
                 g_h265_st.revision++;
@@ -403,6 +438,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
                 return FX_OK; /* the status read will disagree */
             }
             g_h265_st.percent = 100u;
+            g_sync_idx[H265] = 0u;
             g_h265_st.formats = 0u;
             g_h265_st.revision++;
             memcpy(g_reply.data, &g_h265_st, sizeof(g_h265_st));
@@ -413,6 +449,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
     }
     if (binding == 22u) {
         if (operation == PRORES_GRADE_STATUS) {
+            if (g_sync) {g_reply.value[3]=VIDEO_MENU_SYNC_V1;g_reply.value[2]=g_sync_idx[1];}
             assert(bytes == 0u);
             if (g_busy_status && g_h265_set_calls) { g_busy_status = 0; return FX_BUSY; }
             if (g_bad_readback == 1 && g_prores_set_calls) g_prores_st.active = 0u;
@@ -429,6 +466,8 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             memcpy(&rec, q.policy, sizeof(rec));
             assert(rwpr_policy_valid(&rec));
             assert(rec.grades == 0xFu);
+            if (q.grade && g_sync_idx[PRORES]) return FX_STALE;
+            if (g_set_busy[PRORES]) { --g_set_busy[PRORES]; return FX_BUSY; }
             if (g_prores_st.recording) {
                 g_reply.result = FX_BUSY;
                 if (reply) *reply = &g_reply;
@@ -437,6 +476,7 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
             ++g_prores_set_calls;
             g_last_prores_grade = q.grade;
             g_prores_st.grade = q.grade;
+            if (!q.grade) g_sync_idx[PRORES] = 0u;
             g_prores_st.active = q.grade != 0u;
             memcpy(g_reply.data, &g_prores_st, sizeof(g_prores_st));
             g_reply.bytes = (g_bad_readback == 3 && q.grade) ? 0u : (uint32_t)sizeof(g_prores_st);
@@ -461,6 +501,7 @@ int fxh_save(const char *path, const void *buf, uint32_t len) {
     assert(!g_stop && !g_prores_st.recording && g_h265_st.blocked_by != RWHQ_REASON_RECORDING);
     if (strcmp(path, "VIDRATE.CFG") == 0) {
         if (!g_save_attempts++) g_first_save_at = g_sleep_count;
+        if (g_save_busy_count) { --g_save_busy_count; return FXH_BUSY; }
         if (g_save_error) { int e = g_save_error; g_save_error = 0; return e; }
         assert(len < sizeof(g_cfg_data));
         memcpy(g_cfg_data, buf, len);
@@ -516,7 +557,7 @@ static void test_default_stock_boot(void) {
     assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
     assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 原厂码率") == 0);
-    assert(strstr(text, "VIDRATE 0.1.5"));
+    assert(strstr(text, "VIDRATE 0.1.6"));
     assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
 }
 
@@ -1162,7 +1203,7 @@ static void test_encoder_history(void) {
     g_sleep_limit = 160u; /* fill and rotate more than once */
     body();
     assert(history_calls == 80u && g_save_log_count == 80);
-    assert(strstr(g_log_data, "VIDRATE 0.1.5\r\n#") == g_log_data);
+    assert(strstr(g_log_data, "VIDRATE 0.1.6\r\n#") == g_log_data);
     assert(!strstr(g_log_data, "take 1 phase") && strstr(g_log_data, "take 71 phase"));
     assert(strstr(g_log_data, "take 80 phase") && g_log_len < sizeof g_log_data);
     for (char *p = g_log_data; *p;) {
@@ -1194,7 +1235,86 @@ static void test_encoder_history(void) {
     }
 }
 
+static void test_synchronous_menu(void) {
+    reset_env();g_sync=1;g_sleep_limit=10;g_sync_at=1;
+    g_sync_choice[0]=4;g_sync_choice[1]=3;
+    g_press_steps=1;g_press_step[0][0]=1;g_press_step[0][1]=1; /* stale events */
+    body();
+    assert(g_bind_count==2 && g_controls==3);
+    assert(used[H265]==4 && used[PRORES]==3);
+    assert(g_h265_set_calls==0 && g_prores_set_calls==0);
+    assert(g_save_cfg_count==1 && !memcmp(g_cfg_data,"43\r\n",4));
+
+    reset_env();g_sync=1;g_sleep_limit=10;g_sync_at=1;
+    g_sync_choice[0]=2;g_sync_choice[1]=2;
+    g_press_steps=1;g_press_step[0][0]=1;g_press_step[0][1]=1;
+    g_start_rec_at=1;g_end_rec_at=4;
+    body();
+    assert(g_bind_count==2 && used[H265]==2 && used[PRORES]==2);
+    assert(!g_h265_set_calls && !g_prores_set_calls);
+    assert(g_save_cfg_count==1 && g_first_save_at>=4 && !memcmp(g_cfg_data,"22\r\n",4));
+
+    reset_env();g_sync=1;g_sleep_limit=10;g_sync_at=1;
+    memcpy(g_cfg_data,"23",2);g_has_cfg=1;g_cfg_len=2;
+    g_sync_choice[0]=0;g_sync_choice[1]=0;
+    g_press_steps=1;g_press_step[0][0]=1;g_press_step[0][1]=1;body();
+    assert(!used[H265] && !used[PRORES] && g_h265_set_calls==1 && g_prores_set_calls==1);
+    assert(g_save_cfg_count==1 && !memcmp(g_cfg_data,"00\r\n",4));
+
+    reset_env();g_sync=1;g_sleep_limit=10;g_sync_at=1;
+    g_sync_choice[0]=4;g_sync_choice[1]=3;g_save_busy_count=3;
+    body(); /* status polling catches a lost event and retries a busy save */
+    assert(used[H265]==4 && used[PRORES]==3 && g_save_cfg_count==1);
+    assert(g_save_attempts==4 && !memcmp(g_cfg_data,"43\r\n",4));
+
+    reset_env();g_sync=1;g_bind_fail=11;g_sleep_limit=2;body();
+    assert(g_bind_count==2 && !(g_controls&1) && (g_controls&2));
+
+    reset_env();g_sync=1;g_bind_fail=22;g_sleep_limit=2;body();
+    assert(g_bind_count==2 && (g_controls&1) && !(g_controls&2));
+
+    reset_env();g_sync=1;g_deny_controls=3;g_sleep_limit=2;
+    memcpy(g_cfg_data,"23",2);g_has_cfg=1;g_cfg_len=2;body();
+    assert(g_controls==0 && g_h265_st.percent==100 && g_prores_st.grade==0);
+
+    for (uint32_t k = 0; k < KINDS; ++k) {
+        reset_env(); g_sync = 1; config("23"); g_sleep_limit = 12;
+        g_bind_busy[k] = 3;
+        body();
+        assert(g_bind_count == 5 && g_controls == 3 && (g_peer_live & (1u << (1u-k))));
+        assert(used[H265] == 2 && used[PRORES] == 3 && !g_save_cfg_count);
+
+        reset_env(); g_sync = 1; config("23"); g_sleep_limit = 12;
+        g_set_busy[k] = 3;
+        body();
+        assert(g_controls == 3 && used[H265] == 2 && used[PRORES] == 3 && !g_save_cfg_count);
+
+        reset_env(); g_sync = 1; config("23"); g_sleep_limit = 12;
+        g_set_busy[k] = 3; g_sync_at = 1; g_sync_choice[H265] = 4; g_sync_choice[PRORES] = 1;
+        body();
+        assert(g_controls == 3 && used[H265] == 4 && used[PRORES] == 1);
+        assert(g_save_cfg_count == 1 && !memcmp(g_cfg_data, "41\r\n", 4));
+
+        reset_env(); g_sync = 1; config("23"); g_sleep_limit = 12;
+        g_bind_busy[k] = 100;
+        g_sync_at = 1; g_sync_mask = 1u << (1u-k);
+        g_sync_choice[H265] = 4; g_sync_choice[PRORES] = 1;
+        body();
+        assert(g_controls == (1u << (1u-k)) && g_save_cfg_count == 1);
+        assert(!memcmp(g_cfg_data, k == H265 ? "21\r\n" : "43\r\n", 4));
+    }
+
+    reset_env(); g_sync = 1; config("23"); g_sleep_limit = 12;
+    g_sync_at = 1; g_sync_choice[H265] = 4; g_sync_choice[PRORES] = 1;
+    g_gate_off = 5; g_gate_on = 7;
+    body();
+    assert(g_bind_count == 4 && g_closes == 2 && g_load_count == 2);
+    assert(!g_sync_idx[H265] && !g_sync_idx[PRORES] && used[H265] == 4 && used[PRORES] == 1);
+    assert(g_save_cfg_count == 1 && !memcmp(g_cfg_data, "41\r\n", 4));
+}
+
 int main(void) {
+    test_synchronous_menu();
     test_encoder_history();
     test_gate_controls_service_lifetime();
     test_revoke_and_recheck();

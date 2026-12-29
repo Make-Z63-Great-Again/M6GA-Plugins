@@ -3,7 +3,7 @@
   "id": "nraw_tier",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "nrawtier",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "kind": "portable",
   "target": "portable",
   "maintainers": [

@@ -117,6 +117,7 @@ class NrawTierHostTests(unittest.TestCase):
             comp = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
             for mode in (
+                "sync", "sync_boot_busy", "sync_bind_lost", "sync_restore_race", "sync_hot_launch", "sync_reopen_busy",
                 "select", "launch", "partial", "stock_busy", "stock_during_ack",
                 "refused", "status", "disable", "rebind", "verify", "recover",
                 "corrupt", "lateoff", "hot_launch", "first_press", "budget",
