@@ -106,7 +106,7 @@ class R3dNeHostTests(unittest.TestCase):
             ],
             [PLUGIN_DIR / "include", TESTS_DIR, sdk_inc],
             ["-Wno-unused-function", "-Wno-unused-but-set-global"],
-            runs=(("early-action",), ("stock-before-load",), ()),
+            runs=(("early-action",), ("stock-before-load",), ("queued-pick",), ("inflight-pick",), ()),
         )
 
 

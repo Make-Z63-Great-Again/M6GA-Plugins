@@ -20,6 +20,7 @@ enum {
     WAIT_NONE = 0u,
     WAIT_UI_PUT,
     WAIT_UI_POLL,
+    WAIT_M3_SYNC_POLL,
     WAIT_R3D_OPEN,
     WAIT_R3D_STATUS,
     WAIT_R3D_ACTION,
@@ -158,6 +159,13 @@ static void copy_u16_r3d(uint16_t *dst, uint32_t cap, const uint16_t *src) {
     while (i < cap) dst[i++] = 0u;
 }
 
+static int submit_m3_poll(const FxServiceModule *api, uint32_t kind)
+{
+    return submit_result(
+        fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                        FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u, 0, 0u), kind);
+}
+
 static int submit_m3_unregister(const FxServiceModule *api, uint32_t kind)
 {
     uint32_t handle = m3_badge_handle ? m3_badge_handle : m3_mutex_handle;
@@ -169,7 +177,7 @@ static int submit_m3_unregister(const FxServiceModule *api, uint32_t kind)
 
 static void finish_m3_unregister(const FxServiceReply *reply)
 {
-    if (reply->result != FX_OK && reply->result != FX_STALE &&
+    if (reply->result != FX_OK && reply->result != FX_EMPTY && reply->result != FX_STALE &&
         reply->result != FX_ARGUMENT && reply->result != FX_CAPABILITY)
         return;
     if (m3_badge_handle) {
@@ -251,15 +259,9 @@ static int submit_ui_put(const FxServiceModule *api)
             fx_sdk_z63_menu2_register(&client, api, menu_binding, &row),
             WAIT_UI_PUT);
     }
-    if (m3_mutex_handle && have_status && m3_synced_val != (current_enabled ? 1u : 0u)) {
-        ui_stage = 3u;
-        FxZ63Menu3SetValue sv = {m3_mutex_handle, current_enabled ? 1 : 0};
-        return submit_result(
-            fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
-                            FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
-                            &sv, (uint32_t)sizeof(sv)),
-            WAIT_UI_PUT);
-    }
+    /* A queued native pick has already changed the mark and its linked badge. */
+    if (m3_mutex_handle && have_status && m3_synced_val != current_enabled)
+        return submit_m3_poll(api, WAIT_M3_SYNC_POLL);
     ui_stage = 4u;
     if (m2_ext_handle) {
         FxZ63Menu2Update upd = {0};
@@ -456,12 +458,8 @@ static FxResult handle_ui_event(const FxUiEvent *event)
 static int submit_ui_poll(const FxServiceModule *api)
 {
     if (menu_binding && (m3_mutex_handle || m2_ext_handle)) {
-        if (m3_mutex_handle && (!m2_ext_handle || !(++m2_ext_poll_turn & 1u))) {
-            return submit_result(
-                fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
-                                FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u, 0, 0u),
-                WAIT_UI_POLL);
-        }
+        if (m3_mutex_handle && (!m2_ext_handle || !(++m2_ext_poll_turn & 1u)))
+            return submit_m3_poll(api, WAIT_UI_POLL);
         return submit_result(
             fx_sdk_z63_menu2_event(&client, api, menu_binding, m2_ext_handle),
             WAIT_UI_POLL);
@@ -581,7 +579,16 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
         }
         return FX_OK;
 
+    case WAIT_M3_SYNC_POLL:
     case WAIT_UI_POLL: {
+        if (kind == WAIT_M3_SYNC_POLL && reply->result == FX_EMPTY) {
+            ui_stage = 3u;
+            FxZ63Menu3SetValue sv = {m3_mutex_handle, current_enabled ? 1 : 0};
+            return (FxResult)submit_result(
+                fx_sdk_platform(&client, api, FX_BIND_CALL, menu_binding,
+                                FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE), 0u,
+                                &sv, (uint32_t)sizeof(sv)), WAIT_UI_PUT);
+        }
         if (reply->result == FX_STALE) {
             m2_ext_handle = 0u;
             m2_ext_done = 0u;
@@ -593,8 +600,8 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
             uint32_t ro = read_u32_le(d + 16u);
             if (eh == m3_mutex_handle && ek == FX_Z63_M3_EV_MUTEX_SELECT &&
                 ro == FX_Z63_M3_FILE_SINGLE_ID && gate_enabled) {
-                /* Menu3 has already changed the check mark, even if SET later fails. */
-                m3_synced_val = 1u;
+                /* A pick can also race a SET_VALUE already in flight. */
+                m3_synced_val = 2u;
                 ui_dirty = 1u;
                 if (r3d_binding)
                     return (FxResult)submit_status(api, STATUS_JOB_PICK);
@@ -602,7 +609,7 @@ static FxResult handle_reply(const FxServiceModule *api, uint32_t kind,
                 return handle_ui_event(&event);
             }
             if (eh == m3_mutex_handle && ek == FX_Z63_M3_EV_STOCK_SELECT) {
-                m3_synced_val = 0u;
+                m3_synced_val = 2u;
                 ui_dirty = 1u;
                 /* The Port may already have cleared R3D, including on a 6-to-6 pick. */
                 config_load_pending = 0u;
