@@ -3,7 +3,7 @@
   "id": "photo_look",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "photlook",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -44,7 +44,7 @@
     "id": "photo_look",
     "card_stem": "photlook",
     "name_zh": "照片风格",
-    "description": "三合一照片处理：3D LUT（.cube）、镜头特效（微缩/柔光/留色）、影像风格（色调/噪点/通透去雾），单次读写流水线",
+    "description": "三合一照片处理：3D LUT（.cube）、镜头特效（微缩/柔光/留色）、影像风格（色调/噪点/通透去雾），逐行写回一次",
     "default": false,
     "group": "photo"
   },

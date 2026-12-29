@@ -141,7 +141,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `desqueeze` | `desq` | `0.1.1` | `display` | 第三轮修复待真机复测 | 修复机内回放仍为 16:9（Port 后屏回放框按比例收缩）；关机回「关」为倍率仅存 RAM 的设计行为；待真机复测回放画幅 |
 | `facereg` | `facereg` | `0.4.1` | `focus` | 第三轮修复待真机复测 | 修复开启人物侦测仍误报「请开启人物侦测」（读取 DSID 0x0600058d 区分 Auto/People/Off、空表去抖、冻结帧不残留误报；配合 Port AF 历史环最新帧/回溯方向修复）；待真机复测登记与自拍识别 |
 | `fn3` | `fn3` | `0.1.1` | `assist` | 第三轮修复待真机复测 | 明确未在 f2/f3/g2 确认分配前 Fn1+Fn2 走原厂功能；修复菜单 `GATE_SET` 路径改运行态未同步 `next_mask`/`dirty` 导致关机重启开关回退（Port 侧）；待真机验证组合键映射与冷热启动保持 |
-| `grid_unlock` | `gridunlk` | `0.1.1` | `assist` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.1`；待后续独立验收 PR |
+| `grid_unlock` | `gridunlk` | `0.1.1` | `assist` | `main` 存量已验收，配套 Port 待复测 | 插件版本不变。开机恢复 d16 / g17 后由原厂 UI 线程刷新可见参考线，复测首次取景无需切换 LCD / EVF 即可从 16:9 恢复 4:3。 |
 | `guide` | `guide` | `0.2.2` | `assist` | `dev` 第三轮内测 | 常规回归：手持稳定辅助常亮与方向提示 |
 | `gyro_sidecar` | `gyroside` | `0.2.1` | `video` | `dev` 第三轮内测 | 常规回归：录像同步导出陀螺仪动作数据 |
 | `hlrange` | `hlrange` | `0.2.0` | `photo` | `dev` 第三轮内测 | 常规回归：高光重点测光扩展范围 |
@@ -150,7 +150,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `nraw_tier` | `nrawtier` | `0.3.0` | `video` | `dev` 第三轮内测 | 重点复测：忙状态轮询下保留最新原厂档位 |
 | `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
 | `photo_enhance` | `photenh` | `0.1.0` | `photo` | `dev` 第三轮内测 | 常规回归：延时曝光平滑与长曝降噪计时 |
-| `photo_look` | `photlook` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：风格开关持久化与 LUT/柔焦 |
+| `photo_look` | `photlook` | `0.1.2` | `photo` | 第三轮修复待真机复测 | 黑白 F7 全幅行读写从 2016 次降到 252 次，宿主逐字节全等。配套 Port 在正常关机时允许当前已开始写入的照片用完现有租约。超时、故障或断电仍有局部写入风险。复测单张耗时及处理中关机。 |
 | `photo_tools` | `phottool` | `0.1.4` | `photo` | 第三轮修复待真机复测 | 原厂影像区域单选保留选中和返回事件，插件先取完选择事件，再按实际裁切结果回显。复测 FX、DX 和宽幅互切、关闭清框及原厂外框是否叠加。 |
 | `pixel_shift` | `pixshift` | `0.1.2` | `photo` | 第三轮修复待真机复测 | 回放照片按 `i` 进入的润饰页和原有润饰页共用按需选片列表。复测首次开启、返回和再次进入、实际合成、退出后取景。 |
 | `r3d_ne` | `r3d_ne` | `0.1.1` | `video` | 第三轮修复待真机复测 | 先处理原厂选项事件再同步确认值，刷新父页标识和取景器图标，切回或关闭恢复原厂。仅调整 R3D 专属显示，LCD / EVF 与返回时机待真机复测。 |
@@ -184,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #6 / #23 合入 `photo_look` 0.1.2 和 Port `7d1c7943`、`7dca47c2`。在宿主复现租约丢失导致部分黑白，覆盖写前停机、写中完成、超时退出和首次取景刷新。机身耗时和关机保存完整性均待验收。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #13 合入 `r3d_ne` 0.1.1，配套 Port `8c5c8e18`。原厂影像区域、回放润饰页、菜单和 R3D 显示合并后 20 项宿主及离线用例通过，未验收真机。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #7 / #8 合入 `photo_tools` 0.1.4 和 `pixel_shift` 0.1.2，配套 Port `7dec083b`。同时纳入等序开关按目录顺序显示、加载内存重试保留实际读包错误。已过宿主定向验证，待配套整包真机复测。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |

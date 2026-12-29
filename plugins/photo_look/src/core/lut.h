@@ -34,4 +34,6 @@ uint32_t lut_bake(LutTable *t, const LutFile *f, uint32_t percent, uint32_t cb);
 /* rows of a picture in place: full range BT.601, luma plane and Cb Cr pairs (swap: Cr Cb); even width */
 void lut_rows(const LutTable *t, uint8_t *y, uint8_t *c, uint32_t y_stride, uint32_t c_stride, uint32_t width,
               uint32_t rows, uint32_t swap);
+/* Packed pre-scan rows: only the pairs at x=0,8,... consumed by film_haze_row. */
+void lut_haze_rows(const LutTable *t, uint8_t *y, uint8_t *c, uint32_t width, uint32_t rows, uint32_t swap);
 #endif

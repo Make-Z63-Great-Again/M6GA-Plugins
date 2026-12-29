@@ -188,39 +188,63 @@ static inline V32 wide(const int16_t *p)
 #endif
     return __builtin_convertvector(v, V32);
 }
-/* 512 times the colour */
-static inline V32 look(const int16_t *cell, int32_t fb, int32_t fr, uint32_t y)
+/* Three bits per axis give 512 combinations of tetrahedral offsets and weights, independent of the LUT. */
+typedef struct { uint16_t s1, s2; uint8_t a, b, c, d; } Weights;
+static Weights weights[8][8][8];
+
+static void init_weights(void)
+{
+    for (int fb = 0; fb < 8; ++fb)
+        for (int fr = 0; fr < 8; ++fr) {
+            const int hi = fb >= fr ? fb : fr, lo = fb >= fr ? fr : fb;
+            const int chroma = fb >= fr ? SB : SR;
+            for (int fy = 0; fy < 8; ++fy) {
+                const int f1 = fy >= hi ? fy : hi, f3 = fy <= lo ? fy : lo;
+                const int f2 = fy >= hi ? hi : fy <= lo ? lo : fy;
+                const int s1 = fy >= hi ? SY : chroma;
+                const int s2 = fy >= lo ? SY + chroma : SB + SR;
+                weights[fb][fr][fy] = (Weights){(uint16_t)s1, (uint16_t)s2,
+                    (uint8_t)(8 - f1), (uint8_t)(f1 - f2), (uint8_t)(f2 - f3), (uint8_t)f3};
+            }
+        }
+}
+
+static inline V32 look(const int16_t *cell, const Weights *line, uint32_t y)
 {
     const int16_t *p = cell + (y >> 3) * SY;
-    const int32_t fy = (int32_t)(y & 7u);
-    int32_t f1, f2, f3; int s1, s2;
-    if (fy >= fb) {
-        if (fb >= fr)      { f1 = fy; f2 = fb; f3 = fr; s1 = SY; s2 = SY + SB; }
-        else if (fy >= fr) { f1 = fy; f2 = fr; f3 = fb; s1 = SY; s2 = SY + SR; }
-        else               { f1 = fr; f2 = fy; f3 = fb; s1 = SR; s2 = SY + SR; }
-    } else {
-        if (fy >= fr)      { f1 = fb; f2 = fy; f3 = fr; s1 = SB; s2 = SY + SB; }
-        else if (fb >= fr) { f1 = fb; f2 = fr; f3 = fy; s1 = SB; s2 = SB + SR; }
-        else               { f1 = fr; f2 = fb; f3 = fy; s1 = SR; s2 = SB + SR; }
-    }
-    return wide(p) * (8 - f1) + wide(p + s1) * (f1 - f2) + wide(p + s2) * (f2 - f3) + wide(p + SY + SB + SR) * f3;
+    const Weights *w = &line[y & 7u];
+    return wide(p) * w->a + wide(p + w->s1) * w->b + wide(p + w->s2) * w->c + wide(p + SY + SB + SR) * w->d;
 }
-static inline uint8_t clip(int32_t v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+static inline void apply_rows(const LutTable *t, uint8_t *y, uint8_t *c, uint32_t y_stride, uint32_t c_stride,
+                              uint32_t width, uint32_t rows, uint32_t swap, uint32_t step)
+{
+    if (!weights[0][0][0].a) init_weights();
+    const uint32_t ib = swap ? 1u : 0u, ir = ib ^ 1u;
+    for (uint32_t r = 0; r < rows; ++r, y += y_stride, c += c_stride)
+        for (uint32_t x = 0; x + 1u < width; x += step) {
+            const uint32_t cb = c[x + ib], cr = c[x + ir];
+            const int16_t *cell = t->at + (cb >> 3) * SB + (cr >> 3) * SR;
+            const Weights *line = weights[cb & 7u][cr & 7u];
+            const V32 a = look(cell, line, y[x]);
+            const V32 b = y[x + 1u] == y[x] ? a : look(cell, line, y[x + 1u]);
+            /* Double each luma and sum paired chroma for a single rounding and saturation step. */
+            V32 q = (__builtin_shufflevector(a, b, 0, 4, 1, 2) +
+                     __builtin_shufflevector(a, b, 0, 4, 5, 6) + 512) >> 10;
+            q &= q > 0;
+            q -= (q - 255) & (q > 255);
+            y[x] = (uint8_t)q[0]; y[x + 1u] = (uint8_t)q[1];
+            c[x + ib] = (uint8_t)q[2]; c[x + ir] = (uint8_t)q[3];
+        }
+}
 
 void lut_rows(const LutTable *t, uint8_t *y, uint8_t *c, uint32_t y_stride, uint32_t c_stride, uint32_t width,
               uint32_t rows, uint32_t swap)
 {
-    const uint32_t ib = swap ? 1u : 0u, ir = ib ^ 1u;
-    for (uint32_t r = 0; r < rows; ++r, y += y_stride, c += c_stride)
-        for (uint32_t x = 0; x + 1u < width; x += 2u) {
-            const uint32_t cb = c[x + ib], cr = c[x + ir];
-            const int16_t *cell = t->at + (cb >> 3) * SB + (cr >> 3) * SR;
-            const V32 a = look(cell, (int32_t)(cb & 7u), (int32_t)(cr & 7u), y[x]);
-            const V32 b = y[x + 1u] == y[x] ? a : look(cell, (int32_t)(cb & 7u), (int32_t)(cr & 7u), y[x + 1u]);
-            y[x] = clip((a[0] + 256) >> 9);
-            y[x + 1u] = clip((b[0] + 256) >> 9);
-            const V32 s = a + b;
-            c[x + ib] = clip((s[1] + 512) >> 10);
-            c[x + ir] = clip((s[2] + 512) >> 10);
-        }
+    apply_rows(t, y, c, y_stride, c_stride, width, rows, swap, 2u);
+}
+
+void lut_haze_rows(const LutTable *t, uint8_t *y, uint8_t *c, uint32_t width, uint32_t rows, uint32_t swap)
+{
+    apply_rows(t, y, c, width, width, width, rows, swap, 8u);
 }

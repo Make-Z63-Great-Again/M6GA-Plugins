@@ -16,6 +16,7 @@ static int log_missing;                      /* 1 once camera.photo.log returned
 static FxResult registered = FX_CAPABILITY;  /* FX_OK while the Port hands us pictures, else its last answer */
 static FxPhotoPicture now;                   /* the picture in work() */
 static uint32_t lost, wrote;                 /* interrupted lease, contiguous rows written */
+static int retry_done;                       /* finished work, but DONE was not acknowledged */
 static uint32_t next_sample, samples;
 
 uint32_t fxp_seen(void) { return seen; }
@@ -83,10 +84,18 @@ int fxp_next(FxpBand *b)
     return fxp_read(b->first, b->rows, 1u, b->y, b->c, b->stride);
 }
 
+static FxResult finish_picture(void)
+{
+    /* v1 retains rows already written. Downstream modules must see that fact. */
+    const FxPhotoDone q = {now.lease, wrote != 0u};
+    return fxh_call(finish_service, FX_PHOTO_DONE, &q, (uint32_t)sizeof q, 0);
+}
+
 static void on_picture(void)
 {
     Shot *s = &shots[seen % SHOTS];
     *s = (Shot){.p = now};
+    retry_done = 0;
     if (now.lease) {
         const uint32_t t0 = fxh_ms();
         lost = wrote = next_sample = samples = 0u;
@@ -94,9 +103,11 @@ static void on_picture(void)
             s->changed = m->work(&now, s->note) && wrote == now.height;
             if (wrote && !s->changed) lost = 1u;
         }
-        /* v1 retains rows already written. Downstream modules must see that fact. */
-        const FxPhotoDone q = {now.lease, wrote != 0u};
-        if (fxh_call(finish_service, FX_PHOTO_DONE, &q, (uint32_t)sizeof q, 0) != FX_OK) lost = 1u;
+        if (finish_picture() != FX_OK) {
+            /* A failed transfer with no writes may safely start over on a repeated TAKE. */
+            retry_done = wrote || !lost;
+            lost = 1u;
+        }
         if (samples) {
             s->luma = s->luma * 10u / samples;
             s->cb = s->cb * 10u / samples;
@@ -114,12 +125,20 @@ static void on_picture(void)
 
 static void pictures(void)
 {
+    /* STOP prevents a new TAKE. Once taken, keep the current lease through DONE, including
+     * a TAKE whose reply arrives with STOP. Row errors still end processing immediately. */
     while (registered == FX_OK && !fxh_stopping()) {
         const FxServiceReply *a;
         const FxResult r = fxh_call(finish_service, FX_PHOTO_TAKE, 0, 0u, &a);
         if (r == FX_STATE || r == FX_STALE) registered = FX_BUSY;
         if (r != FX_OK || a->bytes != sizeof now) return;
+        const uint32_t lease = now.lease, sequence = now.sequence;
         for (uint32_t i = 0; i < sizeof now; ++i) ((uint8_t *)&now)[i] = a->data[i];
+        /* Only retry the acknowledgement for the very same open lease. */
+        if (retry_done && now.lease && now.lease == lease && now.sequence == sequence) {
+            retry_done = finish_picture() != FX_OK;
+            return;
+        }
         on_picture();
     }
 }
@@ -275,6 +294,7 @@ void fxp_main(const FxpModule *module)
     for (uint32_t i = 0; i < m->rows; ++i) presses[i] = fxh_presses(i);
     while (!fxh_stopping()) {
         fxh_sleep(50u);
+        if (fxh_stopping()) break;
         int now_on = fxh_gate_enabled();
         if (now_on != was_on) {
             was_on = now_on;
@@ -289,6 +309,7 @@ void fxp_main(const FxpModule *module)
             show(memory);
         }
         if (was_on) pictures();
+        if (fxh_stopping()) break;   /* no queued settings, table rebuild or card I/O after the frame */
         uint32_t changed = 0u;
         for (uint32_t i = 0; i < m->rows; ++i) {
             uint32_t p = fxh_presses(i), n = p - presses[i], c = m->count(i);
