@@ -26,6 +26,7 @@ static uint32_t nfiles;
 static uint8_t pcm[CAP_BYTES] __attribute__((aligned(64)));
 static uint64_t port;
 static uint32_t pick;                     /* 0: stock camera sound, 1..nfiles: files[pick - 1] */
+static char chosen[FXD_NAME_MAX];          /* A rescan may reorder the rows or lose the file. */
 static int mode = 4;                      /* 4: after gap, 3: at once, 1: stock length */
 static int native_ok = 1;                 /* 0 if running on older Port without native 0x2f1 ops */
 static uint32_t last_native_seq;
@@ -82,7 +83,8 @@ static int list_sounds(void)
 /* SHUTSND.CFG: "<mode>s\r\n" or "<mode>s\r\n<file>\r\n" */
 static void load_choice(void)
 {
-    char b[FXD_NAME_MAX + 16u], name[FXD_NAME_MAX];
+    chosen[0] = 0;
+    char b[FXD_NAME_MAX + 16u];
     const int n = fxh_load("SHUTSND.CFG", b, (uint32_t)sizeof b - 1u);
     if (n <= 0) return;
     b[n] = 0;
@@ -91,19 +93,20 @@ static void load_choice(void)
     while (i < n && b[i] != '\n') ++i;
     if (i >= n) return;
     uint32_t k = 0;
-    while (++i < n && b[i] != '\r' && b[i] != '\n' && k + 1u < FXD_NAME_MAX) name[k++] = b[i];
-    name[k] = 0;
-    if (!k) return;
-    for (uint32_t j = 0; j < nfiles; ++j) {
-        if (same(files[j], name)) {
-            pick = j + 1u;
-            return;
-        }
-    }
+    while (++i < n && b[i] != '\r' && b[i] != '\n' && k + 1u < FXD_NAME_MAX) chosen[k++] = b[i];
+    chosen[k] = 0;
+}
+
+static uint32_t chosen_row(void)
+{
+    for (uint32_t j = 0; j < nfiles; ++j)
+        if (same(files[j], chosen)) return j + 1u;
+    return 0u;
 }
 
 static int save_choice(void)
 {
+    (void)fxh_put(chosen, pick ? files[pick - 1u] : "");
     char b[FXD_NAME_MAX + 8u], *o = b;
     *o++ = (char)('0' + mode);  /* the absent filename selects stock */
     o = fxh_put(o, "s\r\n");
@@ -181,7 +184,7 @@ static void apply(int64_t n)
     }
     query();
     fxh_log_clear();
-    fxh_log("SHUTTER 0.3.2\r\nfile "); fxh_log(pick ? files[pick - 1u] : "-"); fxh_log("\r\n");
+    fxh_log("SHUTTER 0.3.3\r\nfile "); fxh_log(pick ? files[pick - 1u] : "-"); fxh_log("\r\n");
     fxh_log_num("files ", nfiles);
     fxh_log_num("mode ", (uint64_t)mode);
     if (n >= 0) fxh_log_num("bytes ", (uint64_t)n);
@@ -277,6 +280,7 @@ static void body(void)
     if (!fxh_wait_ui(180000u)) return;
     const int listed = list_sounds();
     load_choice();
+    pick = chosen_row();
     (void)fxh_open_service(FX_Z63_WAV_SHUTTER_BINDING, WAVS_VERSION, &port);
     int was_on = fxh_gate_enabled();
     if (was_on) apply_choice(0, 0);
@@ -288,16 +292,28 @@ static void body(void)
     uint32_t seen[2] = {fxh_presses(0), fxh_presses(1)}, pressed_at = 0, pending = 0;
     while (!fxh_stopping()) {
         fxh_sleep(100u);
+        if (fxh_stopping()) break;
         int now_on = fxh_gate_enabled();
         if (now_on != was_on) {
             was_on = now_on;
             pending = 0u;
             if (!now_on) {
                 clear_off();
+                /* Unhook preserves the last event. Stock already took effect in the UI. */
+                int saved = 1;
+                if (poll_native(&ev) && ev.seq != last_native_seq && !ev.selected) {
+                    last_native_seq = ev.seq;
+                    pick = 0u;
+                    saved = save_choice();
+                }
                 show_choice();
-                fxh_row(2, "状态: 已关闭");
+                fxh_row(2, saved ? "状态: 已关闭" : "状态: 设置未保存");
             } else {
+                const int rescanned = list_sounds();
+                if (!rescanned) nfiles = 0u;
+                pick = chosen_row();
                 apply_choice(0, 0);
+                if (!rescanned && port) fxh_row(2, "状态: 目录读取失败");
             }
         }
         if (was_on && port && native_ok && poll_native(&ev) && ev.seq != last_native_seq) {

@@ -2,7 +2,7 @@
   "schema": "m6ga.plugin/v1",
   "id": "shutter",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
-  "version": "0.3.2",
+  "version": "0.3.3",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
