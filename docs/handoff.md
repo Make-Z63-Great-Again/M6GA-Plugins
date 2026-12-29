@@ -162,7 +162,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `shutter` | `shutter` | `0.3.0` | `audio` | **`main` 已验收** | 原厂声音菜单追加自定义 WAV（`main` 存量 `v1`） |
 | `theme` | `theme` | `0.5.1` | `display` | 第三轮修复待真机复测 | 校正扩展开关路径说明为「设定 › 扩展功能 › 系统设置 › 显示风格」与日志版本串；`zh_font failed -6` 由 Port 字体块分配前回收未 pin 闲置块修复；需完整复制 THEMES/ 与 FONTS/ 后真机复测 |
 | `video_color_lut` | `videocol` | `0.1.4` | `video` | 本地 R2 候选，QEMU 专项通过 | 独立设置 ProRes N-Log 与 H.265 自定义 Log 标签。统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测 |
-| `vidrate` | `vidrate` | `0.1.3` | `video` | 本地 R2 候选，QEMU 专项通过 | 配套 R2 Port 在视频文件类型中直接选择 H.265 双位深四档与 ProRes 422、LT、Proxy，原厂项可复原。显示、成片及回放待验。 |
+| `vidrate` | `vidrate` | `0.1.4` | `video` | 本地 R3 候选，QEMU 专项通过 | 配套 Port `v0.5.2-beta.6`。视频品质（H265）在视频品质（N-RAW）正下方，五档共用。文件类型保留 H.265 位深和 ProRes 422 档位。真机显示、录制及回放待验。 |
 | `vorient` | `vorient` | `0.1.0` | `video` | **`main` 已验收** | 视频方向标记（`main` 存量 `v1`） |
 
 ---
@@ -186,6 +186,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | 本地 R3，未发布 | 按指定布局新增视频品质（H265）同级单选列表，放在视频品质（N-RAW）之后。原厂无 H.265 品质同名控件。使用 `z63.menu` v2 位置 21，档位不占用扩展页，切换 8 位与 10 位保留比例，选 100% 恢复原厂。根页位置、勾选、返回、文件类型和编码参数已离线验证。 |
 | 2026-12-29 | 本地 R2，未发布 | 配套 Port `v0.5.2-beta.5`。保留 RAW 预拍摄 R1，更新 `vidrate`、`nraw_tier`、`gyro_sidecar` 和 `video_color_lut` 的格式标签。视频档位放入原厂列表，扩展分类仅提供开关与状态。AArch64 专项回放使用模拟设置、调度和传感器输入，不能代替整机启动、长录及回放验收。 |
 | 2026-12-29 | `raw_precapture` R1 本地联调 | 修复扩展开关迁移遗漏的图像品质页。WLM 由同一个异步状态机处理两处开关。配套 Port 仅在照片画质界面选择普通列表。QEMU virt 测试使用模拟设置及显示服务，未跑整机冷启动。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
