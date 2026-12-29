@@ -87,7 +87,7 @@ static FxSdkClient client;
 static uint64_t binding;
 static uint32_t pending;
 static uint64_t next_open_at, next_poll_at, next_ui_at, hot_until;
-static uint32_t enabled, preimage_ok, menu_ready, no_service;
+static uint32_t enabled, preimage_ok, menu_ready, no_service, manual_off, facts_valid;
 static uint32_t ui_ready, ui_unsupported, ui_dirty, ui_row, ui_action;
 static uint32_t ui_revision[UI_INFO + 1u];
 static uint64_t m2_binding;
@@ -436,6 +436,12 @@ static void send_commit(const FxServiceModule *api) {
     if (fx_sdk_platform(&client, api, FX_BIND_CALL, binding, FX_Z63_DBG_IO_PTP_COMMIT, 0u,
                         &cm, (uint32_t)sizeof(cm)) != FX_OK)
         pending = PENDING_NONE;
+}
+static void refresh_enabled(void) {
+    uint32_t next = facts_valid && !manual_off && port_facts.attached && port_facts.master_on &&
+                    port_facts.ptp_enabled && port_facts.preimage_ok;
+    if (enabled != next) m2_ext_dirty = ui_dirty = 1u;
+    enabled = next;
 }
 static void fill_status_reply(uint8_t out[56]) {
     uint32_t write_ok = (port_facts.attached && port_facts.master_on &&
@@ -894,6 +900,9 @@ static void del_fail(const FxServiceModule *api, uint32_t err) {
 }
 
 static void reset_transfer(void) {
+    facts_valid = 0u;
+    if (enabled) m2_ext_dirty = ui_dirty = 1u;
+    enabled = 0u;
     wr_active = wr_handle = wr_mkdir_pos = job_active = job_need_commit = response_bytes = 0u;
     del_src_h = del_dst_h = del_seq = del_max_seq = del_err = 0u;
     del_bak_created = del_txt_created = 0u;
@@ -990,8 +999,8 @@ static void handle_reply(const FxServiceModule *api) {
     if (taken == FX_BUSY) return;
     if (taken != FX_OK) {
         client.pending = pending = 0u;
-        binding = enabled = wr_active = job_active = job_need_commit = ui_action = 0u;
-        rd_cache_clear();
+        reset_transfer();
+        binding = enabled = ui_action = 0u;
         next_open_at = api->time_ms + 1000u;
         return;
     }
@@ -1022,8 +1031,9 @@ static void handle_reply(const FxServiceModule *api) {
     case PENDING_FACTS:
         if (st == FX_Z63_DEBUG_OK && rep.bytes == sizeof(port_facts)) {
             memcpy(&port_facts, rep.data, sizeof(port_facts));
+            facts_valid = 1u;
             preimage_ok = port_facts.preimage_ok; menu_ready = port_facts.menu_attached;
-            enabled = (port_facts.attached && port_facts.master_on && port_facts.ptp_enabled) ? 1u : 0u;
+            refresh_enabled();
             log_push(1u, (uint32_t)api->time_ms,
                      enabled ? "debug_bridge WLM ready; USB active" : "debug_bridge WLM ready; standby");
             if (!ui_unsupported) { ui_ready = 1u; ui_row = UI_PAGE; ui_dirty = 1u; next_ui_at = api->time_ms; }
@@ -1032,7 +1042,9 @@ static void handle_reply(const FxServiceModule *api) {
     case PENDING_STATUS_FACTS:
         if (st == FX_Z63_DEBUG_OK && rep.bytes == sizeof(port_facts)) {
             memcpy(&port_facts, rep.data, sizeof(port_facts));
+            facts_valid = 1u;
             preimage_ok = port_facts.preimage_ok; menu_ready = port_facts.menu_attached;
+            refresh_enabled();
             if (job_opcode == FX_Z63_DEBUG_REMOTE_TEST) {
                 uint8_t out[8]; put32(out, port_facts.module_count); put32(out + 4u, preimage_ok);
                 finish_ok(out, 8u);
@@ -1671,7 +1683,8 @@ static void handle_reply(const FxServiceModule *api) {
         ++el0_bk_idx; submit_bk_next(api);
         break;
     case PENDING_ACTION:
-        enabled = ui_action == 1u ? 1u : 0u;
+        manual_off = ui_action != 1u;
+        refresh_enabled();
         log_push(1u, (uint32_t)api->time_ms, enabled ? "USB debug enabled (WLM)" : "USB debug disabled (WLM)");
         ui_action = 0u; ui_dirty = 1u; m2_ext_dirty = 1u; ui_row = UI_PAGE; next_ui_at = api->time_ms;
         break;
@@ -1700,8 +1713,8 @@ static void handle_reply(const FxServiceModule *api) {
         if (tr == FX_OK && mev.handle == m2_ext_handle && !mev.reserved &&
             (mev.event == 1u || mev.event == FX_Z63_MENU2_CONTROL_TOGGLE) &&
             mev.value <= 1u) {
-            if (mev.value && !enabled) ui_action = 1u;
-            else if (!mev.value && enabled) ui_action = 2u;
+            manual_off = !mev.value;
+            ui_action = mev.value ? 1u : 2u;
         } else if (tr == FX_STALE || tr == FX_CAPABILITY) {
             m2_ext_handle = 0u;
         }
@@ -1721,8 +1734,8 @@ static void handle_reply(const FxServiceModule *api) {
         if (rep.result == FX_OK && rep.bytes == sizeof(FxUiEvent)) {
             FxUiEvent ev; memcpy(&ev, rep.data, sizeof(ev));
             if (ev.event == FX_INPUT_ACTIVATE && ev.control <= UI_INFO && ev.reserved == ui_revision[ev.control]) {
-                if (ev.control == UI_ENABLE && !enabled) ui_action = 1u;
-                else if (ev.control == UI_DISABLE && enabled) ui_action = 2u;
+                if (ev.control == UI_ENABLE && !enabled) { manual_off = 0u; ui_action = 1u; }
+                else if (ev.control == UI_DISABLE && enabled) { manual_off = 1u; ui_action = 2u; }
             }
         }
         next_ui_at = api->time_ms + 30u;
@@ -1757,7 +1770,8 @@ int fenestra_module_entry(const FxModuleServices *base) {
     }
     if (job_active && job_need_commit) { send_commit(api); return 0; }
     if (ui_action) {
-        enabled = ui_action == 1u ? 1u : 0u;
+        manual_off = ui_action != 1u;
+        refresh_enabled();
         log_push(1u, (uint32_t)api->time_ms, enabled ? "USB debug enabled (WLM)" : "USB debug disabled (WLM)");
         ui_action = 0u; ui_dirty = 1u; m2_ext_dirty = 1u; ui_row = UI_PAGE; next_ui_at = api->time_ms;
         return 0;

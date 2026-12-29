@@ -1,5 +1,8 @@
 #include <assert.h>
 #include <string.h>
+#undef memset
+#undef memcpy
+#undef memmove
 #include "../src/module.c"
 
 typedef struct {
@@ -206,10 +209,48 @@ static void drive_job(const uint8_t *frame, uint32_t frame_bytes, uint32_t req_i
 }
 static void reset_module_state(void) {
     no_service = enabled = ui_action = ui_dirty = m2_ext_dirty = 0u;
+    manual_off = facts_valid = 0u;
     memset(logs, 0, sizeof(logs));
     log_head = log_count = log_dropped = log_seq = 0u;
     trig_seq = trig_completed = trig_result = 0u;
     reset_transfer();
+}
+static void test_session_status_recovery(void) {
+    reset_module_state();
+    FxServiceExchange ex = {0};
+    FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
+        .service_abi = FX_SERVICE_ABI, .exchange = &ex, .event = FX_EVENT_TICK,
+        .time_ms = 5000u, .capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING};
+    FxZ63DebugPortFacts f = {.protocol = FX_Z63_DEBUG_PROTOCOL_VERSION,
+        .master_on = 1u, .dev_mode = 0u, .ptp_enabled = 1u,
+        .attached = 1u, .preimage_ok = 1u};
+    memset(&client, 0, sizeof(client));
+    binding = enabled = 1u; facts_valid = 1u; wr_active = 1u;
+    pending = PENDING_NEXT; client.pending = 1u; ex.reply.sequence = 1u;
+    ex.reply.result = FX_STATE;
+    handle_reply(&api);
+    assert(binding == 1u && !enabled && !facts_valid && !wr_active);
+    pending = PENDING_STATUS_FACTS; client.pending = 2u; ex.reply.sequence = 2u;
+    ex.reply.result = FX_OK; ex.reply.value[0] = FX_Z63_DEBUG_OK;
+    ex.reply.bytes = sizeof(f); memcpy(ex.reply.data, &f, sizeof(f));
+    handle_reply(&api);
+    assert(enabled && facts_valid && !f.dev_mode);
+    manual_off = 1u; refresh_enabled(); assert(!enabled);
+    reset_transfer(); facts_valid = 1u; refresh_enabled(); assert(!enabled);
+    manual_off = 0u;
+    port_facts.master_on = 0u; refresh_enabled(); assert(!enabled);
+    port_facts.master_on = 1u; port_facts.ptp_enabled = 0u; refresh_enabled(); assert(!enabled);
+    port_facts.ptp_enabled = 1u; port_facts.attached = 0u; refresh_enabled(); assert(!enabled);
+    port_facts.attached = 1u; port_facts.preimage_ok = 0u; refresh_enabled(); assert(!enabled);
+    port_facts.preimage_ok = 1u; refresh_enabled(); assert(enabled);
+    reset_transfer(); refresh_enabled(); assert(!enabled && !facts_valid);
+    binding = enabled = facts_valid = wr_active = job_active = 1u;
+    pending = PENDING_IO; client.pending = 3u; ex.reply.sequence = 2u;
+    handle_reply(&api);
+    assert(client.pending == 3u && enabled && wr_active && job_active);
+    ex.reply.sequence = 3u; ex.reply.bytes = FX_SERVICE_BYTES + 1u;
+    handle_reply(&api);
+    assert(!client.pending && !binding && !enabled && !facts_valid && !wr_active && !job_active);
 }
 static void test_rejects_incompatible_service(void) {
     reset_module_state();
@@ -630,6 +671,7 @@ int main(void) {
     test_delete_backup_failure_keeps_target();
     test_audit_appends_and_trims_without_truncating();
     test_facts_default_active_and_write_enabled();
+    test_session_status_recovery();
     test_screenshot_and_ui_state();
     test_fs_list_subdir_and_dir_stat();
     test_write_creates_missing_parent_dirs();

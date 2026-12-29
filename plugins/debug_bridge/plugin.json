@@ -3,7 +3,7 @@
   "id": "debug_bridge",
   "lifecycle": { "mode": "on_demand", "triggers": ["dev_usb"] },
   "card_stem": "dbgbrdg",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "kind": "portable",
   "target": "portable",
   "period_ms": 8,
