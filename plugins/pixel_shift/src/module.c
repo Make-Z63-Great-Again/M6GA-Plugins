@@ -61,6 +61,7 @@ enum {
     PX_OP_ABORT,
     PX_OP_ACTIVE,
     PX_OP_CLOSE_PIXEL,
+    PX_OP_CANCEL_CLOSE_PIXEL,
     PX_OP_STOP_CANCEL,
     PX_OP_STOP_SCAN,
     PX_OP_STOP_SELECT,
@@ -506,13 +507,8 @@ static void finish_reply(const FxServiceModule *api,
         if (result != FX_OK || reply->value[0] != 1u) {
             clear_local_state();
             if (px.pixel_binding && !px.stopping) {
-                if (fx_sdk_platform(&px.client, api, FX_BIND_CLOSE,
-                                    px.pixel_binding, 0u, 0u, 0, 0u) ==
-                    FX_OK) {
-                    px.op = PX_OP_CLOSE_PIXEL;
-                    break;
-                }
-                px.pixel_binding = 0u;
+                px.op = PX_OP_CANCEL_CLOSE_PIXEL;
+                break;
             }
             settle();
             break;
@@ -632,6 +628,10 @@ static void finish_reply(const FxServiceModule *api,
         break;
     }
     case PX_OP_ABORT:
+        if (result != FX_OK) {
+            px.retry_at = api->time_ms + PX_RETRY_MS;
+            break;
+        }
         /* CANCEL invalidates the service scan. Re-scan explicitly for the
          * next job, retaining the error until the user acts. */
         px.selected_mask = 0u;
@@ -642,8 +642,17 @@ static void finish_reply(const FxServiceModule *api,
     case PX_OP_ACTIVE:
         px.op = PX_OP_ACTIVE;
         break;
+    case PX_OP_CANCEL_CLOSE_PIXEL:
+        if (result == FX_OK)
+            px.op = PX_OP_CLOSE_PIXEL;
+        else
+            px.retry_at = api->time_ms + PX_RETRY_MS;
+        break;
     case PX_OP_STOP_CANCEL:
-        px.op = PX_OP_STOP_SCAN;
+        if (result == FX_OK)
+            px.op = PX_OP_STOP_SCAN;
+        else
+            px.retry_at = api->time_ms + PX_RETRY_MS;
         break;
     case PX_OP_STOP_SCAN:
         px.op = PX_OP_STOP_SELECT;
@@ -680,6 +689,7 @@ static void finish_reply(const FxServiceModule *api,
 
 static int stop_step(const FxServiceModule *api)
 {
+    if (api->time_ms < px.retry_at) return 0;
     for (;;) {
         switch (px.op) {
         case PX_OP_STOP_CANCEL:
@@ -690,6 +700,8 @@ static int stop_step(const FxServiceModule *api)
                 if (fx_sdk_z63_pixel_shift_cancel(
                         &px.client, api, px.pixel_binding) == FX_OK)
                     return 0;
+                px.retry_at = api->time_ms + PX_RETRY_MS;
+                return 0;
             }
             px.run_active = 0u;
             px.busy = 0u;
@@ -853,7 +865,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     if (was_on && !m2.gate_value && px.gate_on) {
         clear_local_state();
         px.retry_at = 0u;
-        px.op = px.pixel_binding ? PX_OP_CLOSE_PIXEL : PX_OP_GATE_GET;
+        px.op = px.pixel_binding ? PX_OP_CANCEL_CLOSE_PIXEL : PX_OP_GATE_GET;
     }
     if (menu_pending) return 0;
     if (native_menu(api)) return 0;
@@ -890,7 +902,7 @@ int fenestra_module_entry(const FxModuleServices *base)
     }
     case PX_OP_ABORT:
         if (fx_sdk_z63_pixel_shift_cancel(&px.client, api, px.pixel_binding) != FX_OK)
-            px.op = PX_OP_CLOSE_PIXEL;
+            px.retry_at = api->time_ms + PX_RETRY_MS;
         break;
     case PX_OP_READ:
         if (fx_sdk_z63_pixel_shift_read(&px.client, api, px.pixel_binding,
@@ -913,6 +925,11 @@ int fenestra_module_entry(const FxModuleServices *base)
     case PX_OP_CLOSE_PIXEL:
         (void)fx_sdk_platform(&px.client, api, FX_BIND_CLOSE,
                               px.pixel_binding, 0u, 0u, 0, 0u);
+        break;
+    case PX_OP_CANCEL_CLOSE_PIXEL:
+        if (fx_sdk_z63_pixel_shift_cancel(
+                &px.client, api, px.pixel_binding) != FX_OK)
+            px.retry_at = api->time_ms + PX_RETRY_MS;
         break;
     default:
         px.op = PX_OP_ACTIVE;
