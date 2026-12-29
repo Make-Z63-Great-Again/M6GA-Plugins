@@ -55,7 +55,15 @@ class NrawTierHostTests(unittest.TestCase):
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import build_plugin as bp
 
-        manifest = bp.validate_manifest(PLUGIN_DIR)
+        manifest = bp.validate_manifest(PLUGIN_DIR, allow_prerelease=True)
+        self.assertEqual(manifest["schema"], "m6ga.plugin/v2")
+        compat = manifest["compat"]
+        self.assertEqual(compat["camera_models"], ["Z6III"])
+        self.assertEqual(compat["firmware"], ["C2.01"])
+        self.assertEqual(compat["min_port_version"], manifest["min_port_version"])
+        if not compat["verified_hardware"]:
+            with self.assertRaisesRegex(SystemExit, r"compat\.verified_hardware"):
+                bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "nraw_tier")
         self.assertIn("service:camera.video.codec_nraw", manifest["requires"])

@@ -1,5 +1,5 @@
 {
-  "schema": "m6ga.plugin/v1",
+  "schema": "m6ga.plugin/v2",
   "id": "nraw_tier",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "nrawtier",
@@ -72,5 +72,11 @@
         "note_zh": "通过 z63.menu v3 MUTEX_OPTION 锚点插入原厂「视频品质（N-RAW）」页面 (2:0x0119)，中文显示为 高品质 → 精细 → 标准 → 基本（英文 High → Fine → Normal → Basic），继承原厂单选行样式、黄框选中态与点击即返回，并在 2:0x010a 行 0x31b5 右侧联动显示 Fine / Basic（选回原厂恢复 HIGH / NORM 并保留总开关 KEEP_GATE）"
       }
     ]
+  },
+  "compat": {
+    "camera_models": ["Z6III"],
+    "firmware": ["C2.01"],
+    "min_port_version": "v0.4.0-alpha.4",
+    "verified_hardware": []
   }
 }
