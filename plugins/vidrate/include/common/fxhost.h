@@ -9,7 +9,7 @@
  *
  * Files use "card.files" (or the read-only "z63.file" where only that exists). What a Port does not offer
  * fails like a file error: fxh_can_write() tells a read-only card service from a full card.
- * z63.menu v2 owns the switch and status. Only v3 can attach choices to the native file type.
+ * z63.menu v2 owns the switch, status and H.265 quality list. The file type uses v3 for ProRes.
  * A row text "name: value" is shown as a name with a value.
  */
 #ifndef FXHOST_H
@@ -38,7 +38,8 @@ enum {
     FXH_PLACE_NATIVE_PHOTO_TONE,
     FXH_PLACE_NATIVE_AF_ROW,
     FXH_PLACE_ASSIST = 18u,
-    FXH_PLACE_DEBUG = 19u
+    FXH_PLACE_DEBUG = 19u,
+    FXH_PLACE_NATIVE_VIDEO_H265 = 21u
 };   /* z63.menu v2 places */
 
 typedef struct {

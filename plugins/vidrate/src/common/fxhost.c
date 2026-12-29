@@ -455,8 +455,8 @@ typedef struct {
 } Row;
 static Row rows[3];
 static uint32_t shown, gate_handle, gate_wanted, status_visible;
-enum { RATE_STEPS = 4u, RATE_ROWS = 2u * RATE_STEPS };
-static uint32_t rates[RATE_ROWS], picked_rate, grades[3], picked_grade, controls;
+enum { RATE_COUNT = 5u };
+static uint32_t rate_place, rate_handle, picked_rate, published_rate, grades[3], picked_grade, controls;
 
 void fxh_rows2(uint32_t row, const char *a, const char *b)
 {
@@ -530,7 +530,7 @@ static int unbind(uint32_t *handle, int v3)
     return 0;
 }
 
-static FxResult menu2_event(uint32_t handle, uint32_t *value)
+static FxResult menu2_event(uint32_t handle, uint32_t count, uint32_t *value)
 {
     const uint32_t h[2] = {handle, 0u};
     const FxServiceReply *r;
@@ -539,7 +539,7 @@ static FxResult menu2_event(uint32_t handle, uint32_t *value)
     uint32_t event[4];
     if (r->bytes != sizeof event) return FX_INTEGRITY;
     for (uint32_t i = 0; i < sizeof event; ++i) ((uint8_t *)event)[i] = r->data[i];
-    if (event[0] != handle || event[1] != 1u || event[2] > 1u || event[3]) return FX_INTEGRITY;
+    if (event[0] != handle || event[1] != 1u || event[2] >= count || event[3]) return FX_INTEGRITY;
     *value = event[2];
     return FX_OK;
 }
@@ -565,8 +565,8 @@ static int remove_inactive(void)
 {
     int done = 1;
     if (!(controls & 1u)) {
-        picked_rate = 0u;
-        for (uint32_t i = 0; i < RATE_ROWS; ++i) done &= unbind(&rates[i], 1);
+        picked_rate = published_rate = 0u;
+        done &= unbind(&rate_handle, 0);
     }
     if (!(controls & 2u)) {
         picked_grade = 0u;
@@ -588,7 +588,7 @@ int fxh_gate_enabled(void)
     /* A pending OFF takes precedence over a choice already read by menu_step. */
     FxResult e = FX_BUSY;
     for (uint32_t n = 0; n < MENU_TRIES && !stop; ++n) {
-        e = menu2_event(gate_handle, &value);
+        e = menu2_event(gate_handle, 2u, &value);
         if (e != FX_BUSY) break;
         if (!status_visible) return 0;
         idle(100u);
@@ -607,46 +607,36 @@ int fxh_gate_enabled(void)
     return status_visible != 0u;
 }
 
-/* QUERY_TARGET distinguishes fixed, selectable file-type slots from a Port
- * which only accepts registry entries. Never restore a hidden choice. */
-static int fixed_option(uint32_t id)
+static int publish_rate(uint32_t rate)
 {
-    const FxZ63Menu3TargetQuery q = {sizeof q, FX_Z63_MENU3_VERSION, FX_Z63_M3_NATIVE_ROW,
-                                     2u, FX_Z63_M3_PAGE_VIDEO_FILE, id};
+    const Menu2ListChunk list = {.handle = rate_handle, .total = RATE_COUNT, .count = RATE_COUNT,
+        .selected = rate, .labels = {u"100%", u"60%", u"45%", u"30%", u"20%"}};
     for (uint32_t t = 0; t < MENU_TRIES && !stop; ++t) {
-        const FxServiceReply *r;
-        FxResult e = fxh_call(menu, FX_Z63_M3_CMD(FX_Z63_MENU3_QUERY_TARGET), &q, sizeof q, &r);
+        FxResult e = fxh_call(menu, MENU2_OP(MENU2_LIST_SET), &list, sizeof list, 0);
         if (e == FX_BUSY) { idle(100u); continue; }
-        FxZ63Menu3TargetInfo info;
-        if (e != FX_OK || r->bytes != sizeof info) return 0;
-        for (uint32_t i = 0; i < sizeof info; ++i) ((uint8_t *)&info)[i] = r->data[i];
-        return info.size == sizeof info && info.version == FX_Z63_MENU3_VERSION &&
-               (info.evidence & FX_Z63_M3_EVIDENCE_FIXED) && (info.ops_mask & FX_Z63_M3_CAP_MUTEX_OPTION);
+        if (e != FX_OK) return 0;
+        published_rate = rate;
+        return 1;
     }
     return 0;
 }
 
 static int bind_h265(void)
 {
-    static const char *const ids[] = {"vidrate.h10.60", "vidrate.h10.45", "vidrate.h10.30", "vidrate.h10.20",
-                                      "vidrate.h8.60", "vidrate.h8.45", "vidrate.h8.30", "vidrate.h8.20"};
-    static const char *const names[] = {"H.265 10位 60%", "H.265 10位 45%", "H.265 10位 30%", "H.265 10位 20%",
-                                        "H.265 8位 60%", "H.265 8位 45%", "H.265 8位 30%", "H.265 8位 20%"};
-    static const char *const english[] = {"H.265 10-bit 60%", "H.265 10-bit 45%", "H.265 10-bit 30%", "H.265 10-bit 20%",
-                                          "H.265 8-bit 60%", "H.265 8-bit 45%", "H.265 8-bit 30%", "H.265 8-bit 20%"};
-    for (uint32_t i = 0; i < RATE_ROWS; ++i)
-        if (rates[i] || !fixed_option(FX_Z63_M3_RATE_BASE + i)) return 0;
-    for (uint32_t i = 0; i < RATE_ROWS; ++i) {
-        FxZ63Menu3Mutex mx = {.size = sizeof mx, .version = FX_Z63_MENU3_VERSION, .group = 2u,
-            .page_id = FX_Z63_M3_PAGE_VIDEO_FILE, .group_key = FX_Z63_M3_RATE_GROUP,
-            .option_id = FX_Z63_M3_RATE_BASE + i, .order = (int32_t)(20u + i), .flags = FX_Z63_M3_FLAG_KEEP_GATE,
-            .help_zh = u"目标码率比例，部分格式受原厂下限限制。", .help_en = u"Target rate. Limits may apply."};
-        (void)copy(mx.id, sizeof mx.id, ids[i]);
-        utf16(mx.title_zh, FX_Z63_MENU3_TITLE_UTF16, MENU2_TITLE_MAX, names[i], length(names[i]));
-        utf16(mx.title_en, FX_Z63_MENU3_TITLE_UTF16, MENU2_TITLE_MAX, english[i], length(english[i]));
-        if (!bind_row(FX_Z63_M3_CMD(FX_Z63_MENU3_MUTEX_OPTION), &mx, sizeof mx, &rates[i])) return 0;
+    if (!rate_place || rate_handle) return 0;
+    /* Publish the row only once its complete list is available. */
+    const Menu2Row row = {.size = sizeof row, .version = MENU2_VERSION, .id = "vidrate.h265",
+        .place = FXH_PLACE_NATIVE_VIDEO_H265, .control = MENU2_LIST,
+        .title_zh = u"视频品质（H265）", .title_en = u"H.265 quality",
+        .help_zh = u"目标码率比例，部分格式受原厂下限限制。", .help_en = u"Target rate. Limits may apply."};
+    if (!bind_row(MENU2_OP(MENU2_REGISTER), &row, sizeof row, &rate_handle) || !publish_rate(0u)) return 0;
+    const Menu2Update show = {.handle = rate_handle, .visible = 1u, .enabled = 1u};
+    for (uint32_t t = 0; t < MENU_TRIES && !stop; ++t) {
+        FxResult e = fxh_call(menu, MENU2_OP(MENU2_UPDATE), &show, sizeof show, 0);
+        if (e != FX_BUSY) return e == FX_OK;
+        idle(100u);
     }
-    return 1;
+    return 0;
 }
 
 static int bind_grades(void)
@@ -679,7 +669,7 @@ uint32_t fxh_rate_controls(uint32_t mask)
 }
 
 uint32_t fxh_grade(void) { return picked_grade; }
-uint32_t fxh_rate(void) { return picked_rate ? (picked_rate - 1u) % RATE_STEPS + 1u : 0u; }
+uint32_t fxh_rate(void) { return picked_rate; }
 
 static int confirm_option(uint32_t choice, uint32_t *picked, const uint32_t *handles)
 {
@@ -704,10 +694,9 @@ int fxh_confirm_grade(uint32_t grade)
 
 int fxh_confirm_rate(uint32_t rate)
 {
-    if (!(controls & 1u) || rate > RATE_STEPS) return 0;
-    /* Both depths share a preference. Retain the clicked format when possible. */
-    uint32_t index = rate && picked_rate > RATE_STEPS ? rate + RATE_STEPS : rate;
-    return confirm_option(index, &picked_rate, rates);
+    if (!(controls & 1u) || rate >= RATE_COUNT) return 0;
+    /* The Port may have accepted another click while a prior SET was in flight. */
+    return published_rate == rate || publish_rate(rate);
 }
 
 static int grade_event(void)
@@ -718,18 +707,6 @@ static int grade_event(void)
         r->bytes != sizeof ev) return 0;
     for (uint32_t i = 0; i < sizeof ev; ++i) ((uint8_t *)&ev)[i] = r->data[i];
     if (ev.group != 2u || ev.page_id != FX_Z63_M3_PAGE_VIDEO_FILE || !ev.handle || ev.reserved) return 0;
-    if (controls & 1u) for (uint32_t i = 0; i < RATE_ROWS; ++i) {
-        if (ev.handle != rates[i]) continue;
-        if (ev.kind == FX_Z63_M3_EV_MUTEX_SELECT && ev.row_or_option == FX_Z63_M3_RATE_BASE + i)
-            picked_rate = i + 1u;
-        else if (ev.kind == FX_Z63_M3_EV_STOCK_SELECT &&
-                 (ev.row_or_option == FX_Z63_M3_ROW_H265_10 || ev.row_or_option == FX_Z63_M3_ROW_H265_8 ||
-                  ev.row_or_option == 0x30f8u || ev.row_or_option == 0x30f9u)) picked_rate = 0u;
-        else return 0;
-        ++rows[0].presses;
-        return 1;
-    }
-    if (!(controls & 2u)) return 0;
     for (uint32_t i = 0; i < 3u; ++i) {
         if (ev.handle != grades[i]) continue;
         if (ev.kind == FX_Z63_M3_EV_MUTEX_SELECT && ev.row_or_option == FX_Z63_M3_FILE_GRADE_BASE + i)
@@ -748,7 +725,12 @@ static int menu_step(void)
 {
     if (!shown || !status_visible || !gate_wanted || stop) return 0;
     if (rows[2].dirty) (void)update_row(2u, 1u);
-    return controls && grade_event();
+    if ((controls & 1u) && menu2_event(rate_handle, RATE_COUNT, &picked_rate) == FX_OK) {
+        published_rate = UINT32_MAX;
+        ++rows[0].presses;
+        return 1;
+    }
+    return (controls & 2u) && grade_event();
 }
 
 int fxh_rows_show(void)
@@ -760,6 +742,7 @@ int fxh_rows_show(void)
         if (e == FX_OK) e = fxh_call(menu, MENU2_OP(MENU2_PLACES), 0, 0u, &r);
         if (e == FX_BUSY) { idle(100u); continue; }
         if (e != FX_OK || !(r->value[0] & (1u << FXH_PLACE_VIDEO))) return 0;
+        rate_place = (uint32_t)r->value[0] & (1u << FXH_PLACE_NATIVE_VIDEO_H265);
         Menu2Row status = {.size = sizeof status, .version = MENU2_VERSION, .id = "vidrate.status",
             .place = FXH_PLACE_VIDEO, .control = MENU2_STATUS, .order = 101,
             .title_zh = u"码率状态", .title_en = u"Rate status", .option_count = 1u,

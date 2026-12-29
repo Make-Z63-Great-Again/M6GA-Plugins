@@ -490,7 +490,7 @@ static void test_default_stock_boot(void) {
     assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
     assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 原厂码率") == 0);
-    assert(strstr(text, "VIDRATE 0.1.3"));
+    assert(strstr(text, "VIDRATE 0.1.4"));
     assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
 }
 
@@ -1159,7 +1159,7 @@ class VidrateHostTests(unittest.TestCase):
                 str(PLUGIN_DIR / "src/prores_policy_build.c"), "-o", str(exe),
             ], check=True, timeout=60)
             subprocess.run([exe], check=True, timeout=10)
-            for fault in ("unregister", "hide", "locked", "percent", "poll-off", "poll-on"):
+            for fault in ("unregister", "hide", "locked", "percent", "no-slot", "poll-off", "poll-on"):
                 with self.subTest(fault=fault):
                     subprocess.run([exe, fault], check=True, timeout=10)
 

@@ -4,7 +4,7 @@
  * H.265 at a part of the camera's own rate, and the smaller grades of ProRes 422. The Port does the work
  * (include/port_video_rates.h); this module has the choices, the menu, the setting and the log.
  *
- * Extensions: enable and status. File type: ProRes grades and H.265 target for both bit depths.
+ * Extensions: enable and status. File type: ProRes grades. H.265 quality: one target for both bit depths.
  * Saved in A:\FENESTRA\VIDRATE.CFG (two digits). Both are the camera's own at first.
  * A:\FENESTRA\VIDRATE.LOG describes the recordings since power-on, for checking on the camera.
  */
@@ -271,7 +271,7 @@ static void observe_stock(void)
 
 static void reflect_choices(uint32_t *allowed)
 {
-    if ((*allowed & (1u << H265)) && failed[H265] != FX_BUSY && !fxh_confirm_rate(used[H265])) {
+    if ((*allowed & (1u << H265)) && !fxh_confirm_rate(used[H265])) {
         *allowed = fxh_rate_controls(*allowed & ~(1u << H265));
         if (used[H265]) withdraw(H265);
         failed[H265] = FX_CAPABILITY;
@@ -304,7 +304,7 @@ static void run_enabled(void)
     if (fxh_stopping() || (editable && !fxh_gate_enabled())) return;
     uint32_t target[KINDS] = {saved[H265], saved[PRORES]};
     int uncertain = 0;
-    end = fxh_put(end, "VIDRATE 0.1.3\r\n"
+    end = fxh_put(end, "VIDRATE 0.1.4\r\n"
                        "# ms=system counter timestamp (ms, low 32 bits), ready/reason=ProRes 422 non-HQ support\r\n"
                        "# used=encoder row target (bit/s), row_applied=copy scaled, file bitrate unknown\r\n");
     for (uint32_t k = 0; k < KINDS; ++k) {
@@ -449,6 +449,6 @@ int fenestra_module_entry(const FxModuleServices *base)
 {
     static const FxhConfig c = {.id = "vidrate", .body = run_and_release, .gate_place = FXH_PLACE_VIDEO,
         .title = "录像码率", .title_en = "Movie data rate",
-        .help_zh = "在视频文件类型中调 H.265 和 ProRes 422。", .help_en = "Set H.265 or ProRes 422 rate."};
+        .help_zh = "调整 H.265 目标码率和 ProRes 422 档位。", .help_en = "Set H.265 or ProRes 422 rate."};
     return fxh_entry(base, &c);
 }

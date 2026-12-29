@@ -13,9 +13,9 @@
 #define MENU2_OPTION 16u
 #define MENU2_TITLE_MAX 16u                  /* characters the Port accepts */
 #define MENU2_OPTION_MAX 12u
-enum { MENU2_REGISTER, MENU2_UPDATE, MENU2_UNREGISTER, MENU2_PLACES, MENU2_EVENT };
+enum { MENU2_REGISTER, MENU2_UPDATE, MENU2_UNREGISTER, MENU2_PLACES, MENU2_EVENT, MENU2_LIST_SET };
 enum { MENU2_OWN_PAGE = 5u };
-enum { MENU2_TOGGLE = 1u, MENU2_CHOICE, MENU2_ACTION, MENU2_STATUS, MENU2_SUBPAGE };
+enum { MENU2_TOGGLE = 1u, MENU2_CHOICE, MENU2_ACTION, MENU2_STATUS, MENU2_SUBPAGE, MENU2_LIST = 7u };
 typedef struct {
     uint32_t size, version;
     char id[MENU2_ID];
@@ -29,6 +29,11 @@ typedef struct {
     uint32_t handle, value, visible, enabled, reserved;
     uint16_t options[4][MENU2_OPTION];
 } Menu2Update;
+typedef struct {
+    uint32_t handle, total, offset, count, selected, reserved;
+    uint16_t labels[12][24];
+} Menu2ListChunk;
+_Static_assert(sizeof(Menu2ListChunk) == 600u, "z63.menu v2 list");
 _Static_assert(sizeof(Menu2Row) == 488u, "z63.menu v2 row");
 _Static_assert(sizeof(Menu2Update) == 148u, "z63.menu v2 update");
 #endif
