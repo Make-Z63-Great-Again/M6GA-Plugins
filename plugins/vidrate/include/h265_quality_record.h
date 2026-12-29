@@ -12,7 +12,7 @@
 #define RWHQ_PERCENT_STOCK 100u
 #define RWHQ_PERCENT_MIN 10u         /* anything lower is taken for a broken request */
 
-enum { RWHQ_OP_STATUS = 0u, RWHQ_OP_SET = 1u, RWHQ_OP_CLEAR = 2u };
+enum { RWHQ_OP_STATUS = 0u, RWHQ_OP_SET = 1u, RWHQ_OP_CLEAR = 2u, RWHQ_OP_COPIES = 3u };
 
 /* One bit per picture size and bit depth; all frame rates of that size are meant. */
 #define RWHQ_FORMAT_BIT(size, ten_bit) (1u << ((size) * 2u + (ten_bit)))
@@ -57,13 +57,31 @@ typedef struct {
 } RwhqRequest;
 _Static_assert(sizeof(RwhqRequest) == 24u, "h265 quality request v2");
 
+/* Optional on v2. A successful STATUS advertises the history version and
+ * newest ordinal in reply.value[0:2]. COPIES takes the last consumed ordinal
+ * (one uint32_t, initially zero) and returns oldest first. COPIES value[2]
+ * counts busy publishers since attach, separate from ring overflow.
+ * A row is an encoder
+ * copy, not evidence of a successful recording, file bitrate or playback. */
+#define RWHQ_COPIES_VERSION 1u
+#define RWHQ_COPIES_MAX 8u
+typedef struct {
+    uint32_t session, phase, percent, row, result, width, height, bits;
+    uint32_t fps_num, fps_den, stock_bps, target_bps;
+} RwhqCopy;
+typedef struct {
+    uint32_t version, next, count, skipped;
+    RwhqCopy rows[RWHQ_COPIES_MAX];
+} RwhqCopies;
+_Static_assert(sizeof(RwhqCopy) == 48u && sizeof(RwhqCopies) == 400u, "H.265 copy history v1");
+
 /* Reply to STATUS, SET and CLEAR. */
 typedef struct {
     uint32_t size, version;
     uint32_t revision;
     uint32_t available;          /* 0: the camera records as stock, see blocked_by */
     uint32_t writable;           /* a SET would be accepted now */
-    uint32_t percent;            /* requested percentage before the class floor, 100 = stock */
+    uint32_t percent;            /* requested percentage, 100 = stock */
     uint32_t formats;            /* 0 when nothing is set */
     uint32_t applied;            /* the encoder copy was lowered to target_bps */
     uint32_t restoring;          /* going back to stock once this recording ends */

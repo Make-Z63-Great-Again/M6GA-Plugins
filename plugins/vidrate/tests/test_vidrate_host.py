@@ -37,6 +37,7 @@ typedef int32_t FxResult;
 typedef struct {
     uint32_t result;
     uint32_t bytes;
+    uint64_t value[4];
     uint8_t data[1024];
 } FxServiceReply;
 
@@ -147,6 +148,8 @@ static uint32_t g_end_rec_at;
 static char g_rows[3][128];
 static FxhConfig g_cfg_seen;
 static FxServiceReply g_reply;
+static RwhqCopies batch;
+static uint32_t history_mode, history_calls, log_busy, log_attempts;
 
 char *fxh_put(char *o, const char *s) {
     while (*s) *o++ = *s++;
@@ -173,7 +176,9 @@ static void reset_env(void) {
     memset(clearing, 0, sizeof(clearing));
     memset(port, 0, sizeof(port));
     memset(&h265, 0, sizeof(h265));
-    observed_mbps = 0;
+    reset_log();
+    batch = (RwhqCopies){0};
+    history_mode = history_calls = log_busy = log_attempts = 0u;
     memset(&prores, 0, sizeof(prores));
     memset(text, 0, sizeof(text));
     end = text;
@@ -315,7 +320,26 @@ FxResult fxh_call(uint64_t binding, uint32_t operation, const void *data,
         return FX_BUSY;
     }
     if (binding == 11u) {
+        if (operation == RWHQ_OP_COPIES) {
+            ++history_calls;
+            uint32_t cursor = UINT32_MAX;
+            assert(bytes == sizeof cursor && history_mode);
+            memcpy(&cursor, data, sizeof cursor);
+            if (history_mode == 2u && history_calls == 1u) return FX_BUSY;
+            if (history_mode == 3u) {
+                assert(cursor == history_calls - 1u);
+                batch.next = batch.rows[0].session = history_calls;
+            } else assert(!cursor);
+            memcpy(g_reply.data, &batch, sizeof batch);
+            g_reply.bytes = sizeof batch - (history_mode == 4u);
+            *reply = &g_reply;
+            return FX_OK;
+        }
         if (operation == RWHQ_OP_STATUS) {
+            if (history_mode) {
+                g_reply.value[0] = RWHQ_COPIES_VERSION;
+                g_reply.value[1] = history_mode == 3u ? g_sleep_count / 2u : batch.next;
+            }
             assert(bytes == 0u);
             if (g_bad_readback == 10 && g_h265_set_calls) { g_bad_readback = 0; return FX_BUSY; }
             if (g_lose_status_at == g_sleep_count && g_lose_status_at) {
@@ -447,6 +471,8 @@ int fxh_save(const char *path, const void *buf, uint32_t len) {
         return 0;
     }
     if (strcmp(path, "VIDRATE.LOG") == 0) {
+        ++log_attempts;
+        if (log_busy) { --log_busy; return FXH_BUSY; }
         assert(len < sizeof(g_log_data));
         memcpy(g_log_data, buf, len);
         g_log_data[len] = '\0';
@@ -490,7 +516,7 @@ static void test_default_stock_boot(void) {
     assert(strcmp(g_rows[0], "H.265 目标: 100%, 原厂") == 0);
     assert(strcmp(g_rows[1], "ProRes 目标: HQ, 原厂") == 0);
     assert(strcmp(g_rows[2], "状态: 原厂码率") == 0);
-    assert(strstr(text, "VIDRATE 0.1.4"));
+    assert(strstr(text, "VIDRATE 0.1.5"));
     assert(strstr(text, "prores 0 ready 1 reason 0\r\n"));
 }
 
@@ -1081,7 +1107,95 @@ static void test_revoke_and_recheck(void) {
     assert(saved[H265] == 1u && !g_save_attempts);
 }
 
+static void short_record(uint32_t choice) {
+    reset_env();
+    if (choice == 1u) config("10");
+    history_mode = 1u;
+    g_sleep_limit = 8u;
+    batch = (RwhqCopies){.version = RWHQ_COPIES_VERSION, .next = 1u, .count = 1u,
+        .rows = {{7u, 1u, percent[choice], 47u, choice ? RWHQ_ROW_SCALED : RWHQ_ROW_FULL_RATE,
+                  3840u, 2160u, 10u, 60000u, 1001u, 400000000u, choice ? 240000000u : 400000000u}}};
+}
+
+static void test_encoder_history(void) {
+    short_record(0u); /* whole clip between polls, both controls at stock */
+    body();
+    assert(history_calls == 1u && g_save_log_count == 1 && !g_save_cfg_count);
+    assert(strstr(g_log_data, "take 7 phase 1 h265 100 row 47 result 2"));
+    assert(strstr(g_log_data, "stock 400000000 used 400000000 row_applied 0 bits 10 source copy"));
+    assert(!strcmp(g_rows[2], "状态: 上次目标400Mb/s"));
+
+    short_record(1u);
+    history_mode = 2u; /* service busy, then busy OPEN, without repeating a confirmed SET */
+    log_busy = 1u;
+    g_start_rec_at = 1u;
+    g_end_rec_at = 6u;
+    batch.rows[0].session = 17u;
+    body();
+    assert(history_calls == 2u && g_save_log_count == 1 && log_attempts == 2u);
+    assert(g_h265_set_calls == 1 && !g_save_cfg_count && !failed[H265]);
+    assert(strstr(g_log_data, "used 240000000 row_applied 1 bits 10 source copy seq 1 skipped 0"));
+
+    short_record(1u); /* retain the original setting after an edit */
+    batch.next = 5u;
+    batch.skipped = 3u;
+    batch.count = 2u;
+    batch.rows[1] = batch.rows[0];
+    batch.rows[1].session = 8u;
+    batch.rows[1].percent = 45u;
+    batch.rows[1].target_bps = 180000000u;
+    body();
+    assert(history_calls == 1u && g_save_log_count == 1);
+    assert(strstr(g_log_data, "take 7 phase 1 h265 60") && strstr(g_log_data, "seq 4 skipped 3"));
+    assert(strstr(g_log_data, "take 8 phase 1 h265 45") && strstr(g_log_data, "seq 5 skipped 0"));
+    assert(!strstr(g_rows[2], "Mb/s"));
+
+    short_record(1u);
+    batch.rows[0].row = 49u;
+    batch.rows[0].stock_bps = 187500000u;
+    batch.rows[0].target_bps = 112500000u;
+    body();
+    assert(!strcmp(g_rows[2], "状态: 上次目标112.5Mb/s"));
+
+    short_record(1u);
+    history_mode = 3u;
+    g_sleep_limit = 160u; /* fill and rotate more than once */
+    body();
+    assert(history_calls == 80u && g_save_log_count == 80);
+    assert(strstr(g_log_data, "VIDRATE 0.1.5\r\n#") == g_log_data);
+    assert(!strstr(g_log_data, "take 1 phase") && strstr(g_log_data, "take 71 phase"));
+    assert(strstr(g_log_data, "take 80 phase") && g_log_len < sizeof g_log_data);
+    for (char *p = g_log_data; *p;) {
+        assert(p == g_log_data || *p == '#' || !strncmp(p, "ms ", 3u));
+        char *next = strstr(p, "\r\n");
+        assert(next);
+        p = next + 2;
+    }
+
+    for (unsigned i = 0; i < 10u; ++i) {
+        short_record(1u);
+        if (i == 0u) history_mode = 4u;
+        if (i == 1u) ++batch.version;
+        if (i == 2u) ++batch.skipped;
+        if (i == 3u) batch.next = batch.count = RWHQ_COPIES_MAX + 1u;
+        if (i == 4u) batch.rows[0].phase = 3u;
+        if (i == 5u) batch.rows[0].bits = 9u;
+        if (i == 6u) batch.rows[0].target_bps = 0u;
+        if (i == 7u) batch.rows[0].row = 61u;
+        if (i == 8u) batch.rows[0].result = RWHQ_ROW_FULL_RATE;
+        if (i == 9u) {
+            batch.next = batch.count = 2u;
+            batch.rows[1] = batch.rows[0];
+            batch.rows[1].session = 0u;
+        }
+        body();
+        assert(history_calls && !g_save_log_count && !g_save_cfg_count && !failed[H265]);
+        assert(!strstr(text, "source copy") && !strstr(g_rows[2], "Mb/s"));
+    }
+}
+
 int main(void) {
+    test_encoder_history();
     test_gate_controls_service_lifetime();
     test_revoke_and_recheck();
     test_config_is_one_record();
@@ -1111,7 +1225,10 @@ class VidrateHostTests(unittest.TestCase):
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import build_plugin as bp
 
-        manifest = bp.validate_manifest(PLUGIN_DIR)
+        manifest = bp.validate_manifest(PLUGIN_DIR, allow_prerelease=True)
+        if not manifest["compat"]["verified_hardware"]:
+            with self.assertRaises(SystemExit):
+                bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "vidrate")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
