@@ -121,6 +121,7 @@ typedef struct {
     int preimage_ok;
     int routeb_preimage_ok;
     int ordinary_release;
+    uint32_t release_mode;
     int record_busy;
     int lock_busy;
     int routeb_buffer_busy;

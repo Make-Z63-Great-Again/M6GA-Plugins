@@ -258,6 +258,7 @@ static pt_state policy_state(const PhotoStatus *status)
     state.routeb_preimage_ok =
         (status->flags & FX_Z63_PT_F_ROUTEB_PREIMAGE) ? 1 : 0;
     state.ordinary_release = (status->flags & FX_Z63_PT_F_ORDINARY) ? 1 : 0;
+    state.release_mode = status->release_mode;
     state.record_busy = (status->flags & FX_Z63_PT_F_RECORD_BUSY) ? 1 : 0;
     state.routeb_buffer_busy =
         (status->flags & FX_Z63_PT_F_ROUTEB_BUFFER_BUSY) ? 1 : 0;
@@ -522,9 +523,17 @@ static int submit_m3_unreg(const FxServiceModule *api, uint32_t idx)
         PT_PH_M3_UNREG_REPLY);
 }
 
+/* Give polling one turn before retrying, even when every tick exceeds the backoff. */
+static int menu_retry_wait(const FxServiceModule *api, uint64_t *retry_at)
+{
+    if (!*retry_at) return 0;
+    if (api->time_ms >= *retry_at) *retry_at = 0u;
+    return 1;
+}
+
 static int m3_sync_step(const FxServiceModule *api)
 {
-    if (!photo.menu_binding || photo.m3_disabled || api->time_ms < photo.m3_retry_at)
+    if (!photo.menu_binding || photo.m3_disabled || menu_retry_wait(api, &photo.m3_retry_at))
         return 0;
     int wanted = pt_m3_wide_wanted();
     if (!photo.gate_on || (photo.status_valid && !wanted)) {
@@ -822,7 +831,7 @@ static int finish_nrow_reg(const FxServiceModule *api, FxServiceReply *reply)
         photo.nrow_handles[idx] = h;
     } else if (idx < PT_NROW_COUNT) {
         photo.nrow_handles[idx] = 0u;
-        schedule_retry(api, PT_RETRY_MS);
+        photo.nrow_retry_at = later(api, PT_RETRY_MS);
     }
     return 0;
 }
@@ -909,7 +918,7 @@ static int finish_nrow_event(const FxServiceModule *api, FxServiceReply *reply)
 /* Returns 1 after it sent a request; the caller must then stop for this turn. */
 static int nrow_sync_step(const FxServiceModule *api)
 {
-    if (!photo.menu_binding || api->time_ms < photo.nrow_retry_at)
+    if (!photo.menu_binding || menu_retry_wait(api, &photo.nrow_retry_at))
         return 0;
     for (uint32_t i = 0u; i < PT_NROW_COUNT; ++i) {
         uint32_t vis = 0u, val = 0u;
@@ -1041,6 +1050,15 @@ static int submit_pending_action(const FxServiceModule *api)
         policy_result = pt_select_sdr_result(&state, heif);
         if (photo.sdr_hide_pending || policy_result != PT_OK) {
             if (photo.sdr_heif) withdraw_sdr();
+            drop_pending(api);
+            return 0;
+        }
+        if (heif && !state.ordinary_release) {
+            /* A paused pick is a preference only. Never write tone from a
+             * burst selection. REPORT will withhold READY until eligible. */
+            photo.sdr_heif = 1u;
+            photo.report_dirty = 1u;
+            photo.dirty = 1u;
             drop_pending(api);
             return 0;
         }
@@ -1192,8 +1210,9 @@ static int finish_gate_get(const FxServiceModule *api,
         photo.next_gate_at = later(api, PT_POLL_MS);
         if (now_on) {
             photo.gate_on = 1u;
-            if (!photo.status_valid)
-                photo.next_status_at = api->time_ms;
+            /* A slow worker could otherwise recheck the gate forever. */
+            if (!photo.status_valid && photo.setup_done && !photo.need_restore && !photo.turn_off)
+                return submit_status(api);
         } else {
             if (photo.gate_on ||
                 (photo.menu_synced && photo.seen_menu_value != 0u))
@@ -1802,15 +1821,19 @@ static int active_step(const FxServiceModule *api)
             return submit_dispatch(api, value);
     }
 
-    if (api->time_ms >= photo.next_gate_at)
+    /* A slow worker may find every poll due. Service the oldest deadline first. */
+    int wide_first = pt_m3_active() && photo.m3_poll_at < photo.next_nrow_poll_at;
+    uint64_t menu_at = wide_first ? photo.m3_poll_at : photo.next_nrow_poll_at;
+    if (api->time_ms >= photo.next_gate_at && photo.next_gate_at <= menu_at &&
+        photo.next_gate_at <= photo.next_status_at)
         return submit_gate_get(api);
-    if (api->time_ms >= photo.next_status_at)
+    if (api->time_ms >= photo.next_status_at && photo.next_status_at <= menu_at)
         return submit_status(api);
+    if (wide_first)
+        return m3_poll_step(api);
     if (nrow_poll_step(api) || photo.client.pending)
         return 0;
-    if (m3_poll_step(api))
-        return 0;
-    return 0;
+    return m3_poll_step(api);
 }
 
 static int normal_step(const FxServiceModule *api)

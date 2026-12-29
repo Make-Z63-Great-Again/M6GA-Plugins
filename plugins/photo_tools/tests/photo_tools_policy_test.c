@@ -197,6 +197,17 @@ static void test_sdr_policy(void)
     state.ordinary_release = 0;
     CHECK(pt_select_sdr_result(&state, 0) == PT_OK);
     CHECK(pt_select_sdr_result(&state, 1) == PT_ERR_CAPABILITY);
+    for (uint32_t speed = 3u; speed <= 6u; ++speed) {
+        state.release_mode = speed;
+        CHECK(pt_select_sdr_result(&state, 1) == PT_OK);
+        state.sdr_heif = 1u;
+        CHECK(!pt_sdr_route_ready(&state));
+        state.tone_mode = PT_TONE_MODE_HLG;
+        CHECK(pt_select_sdr_result(&state, 1) == PT_ERR_CAPABILITY);
+        state.tone_mode = PT_TONE_MODE_SDR;
+    }
+    state.release_mode = UINT32_MAX;
+    CHECK(pt_select_sdr_result(&state, 1) == PT_ERR_CAPABILITY);
     state = base_state();
     state.sdr_wired = 0;
     CHECK(pt_select_sdr_result(&state, 0) == PT_ERR_CAPABILITY);

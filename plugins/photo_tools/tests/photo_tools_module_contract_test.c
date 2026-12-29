@@ -38,7 +38,7 @@ static FxServiceExchange exchange;
 static FxZ63PhotoToolsStatus status_now;
 static Row rows[ROW_COUNT];
 static uint32_t generation = 1u;
-static uint32_t current_time = 1000u;
+static uint32_t current_time = 1000u, delay_ms = 20u, immediate;
 static uint32_t failures, checks;
 
 static uint32_t gate_state, gate_set_calls, persist_calls;
@@ -499,7 +499,8 @@ static void turn(uint32_t event, uint32_t value)
             ++bad_requests;     /* Core wants one gapless series */
         respond(&submitted);
     }
-    current_time += 20u;
+    if (!immediate || exchange.request.sequence == previous || exchange.reply.result != FX_OK)
+        current_time += delay_ms;
 }
 
 static void run_ms(uint32_t ms)
@@ -611,6 +612,36 @@ static int option_is(const char *text)
         if (*o != c) return 0;
     }
     return !*o;
+}
+
+static void test_sdr_pick_during_high_speed(void)
+{
+    const uint32_t chosen = PT_REPORT_F_SDR_HEIF;
+    for (uint32_t release = 3u; release <= 6u; ++release) {
+        reset_module(1u);
+        status_now.tone_mode = PT_TONE_MODE_SDR;
+        status_now.release_mode = release;
+        status_now.flags &= ~FX_Z63_PT_F_ORDINARY;
+        run_ms(4000u);
+        press("phototls.sdr", 1u);
+        check(value_of("phototls.sdr") == 1u && last_report_flags == chosen &&
+              option_is("HEIF停:高速帧") && !tone_calls,
+              "high-speed pick keeps HEIF paused, without touching stock tone or arming");
+        status_now.release_mode = 0u;
+        status_now.flags |= FX_Z63_PT_F_ORDINARY;
+        run_ms(3000u);
+        check(last_report_flags == (chosen | PT_REPORT_F_SDR_READY) && option_is("HEIF"),
+              "ordinary release resumes a paused choice");
+        status_now.release_mode = release;
+        status_now.flags &= ~FX_Z63_PT_F_ORDINARY;
+        run_ms(3000u);
+        press("phototls.sdr", 0u);
+        status_now.release_mode = 0u;
+        status_now.flags |= FX_Z63_PT_F_ORDINARY;
+        run_ms(3000u);
+        check(!value_of("phototls.sdr") && !last_report_flags,
+              "JPEG reverses a paused choice before leaving the burst mode");
+    }
 }
 
 static void test_sdr_ack(void)
@@ -1103,11 +1134,57 @@ static void test_menu3_wide(void)
     check(m3_live == 0u, "stop unregisters all 3 v3 bindings");
 }
 
+static void test_slow_poll(uint32_t delay, uint32_t burst)
+{
+    reset_module(1u);
+    m3_enabled = 1u;
+    status_now.tone_mode = PT_TONE_MODE_SDR;
+    run_ms(4000u);
+    delay_ms = delay;
+    immediate = burst;
+    Row *sdr = row_of("phototls.sdr");
+    sdr->event = sdr->event_value = 1u;
+    uint32_t start = current_time, seq = exchange.request.sequence;
+    unsigned i = 0u;
+    while (i < 96u && !(last_report_flags & PT_REPORT_F_SDR_READY)) {
+        turn(FX_EVENT_TICK, 0u);
+        ++i;
+    }
+    printf("POLL delay=%u immediate=%u turns=%u requests=%u elapsed=%u ready=%u\n",
+           delay, burst, i, exchange.request.sequence - seq, current_time - start,
+           !!(last_report_flags & PT_REPORT_F_SDR_READY));
+    check(!sdr->event && tone_calls == 1u && (last_report_flags & PT_REPORT_F_SDR_READY),
+          "HEIF is applied once under delayed scheduling");
+    uint32_t before = status_calls;
+    m3_ev_ready = 1u;
+    for (i = 0u; i < 96u; ++i) turn(FX_EVENT_TICK, 0u);
+    check(!m3_ev_ready && status_calls > before + 1u, "v3 events and status both advance");
+    before = status_calls;
+    status_now.flags &= ~FX_Z63_PT_F_SDR_CONFIRMED;
+    sdr_update_busy = 100u;
+    for (i = 0u; i < 96u; ++i) turn(FX_EVENT_TICK, 0u);
+    check(sdr_update_busy < 99u && status_calls > before + 2u,
+          "a busy menu cannot block periodic status checks");
+    sdr_update_busy = 0u;
+    gate_state = 0u;
+    sdr->event = sdr->event_value = 1u;
+    before = tone_calls;
+    for (i = 0u; i < 96u; ++i) turn(FX_EVENT_TICK, 0u);
+    check(tone_calls == before && !shown("phototls.sdr") && !value_of("phototls.gate"),
+          "closed gate prevents queued writes and hides the selector");
+    stop_now();
+    check(closed_tools == 1u && closed_gate == 1u && closed_menu == 1u,
+          "delayed stop closes each service once");
+    immediate = 0u;
+    delay_ms = 20u;
+}
+
 int main(void)
 {
     test_capability_and_default_off();
     test_rows_and_raw();
     test_sdr_ack();
+    test_sdr_pick_during_high_speed();
     test_sdr_busy_hide();
     test_sdr();
     test_wide();
@@ -1116,6 +1193,11 @@ int main(void)
     test_switch_off();
     test_stop();
     test_menu3_wide();
+    for (uint32_t burst = 0u; burst <= 1u; ++burst) {
+        test_slow_poll(33u, burst);
+        test_slow_poll(125u, burst);
+        test_slow_poll(250u, burst);
+    }
     check(bad_requests == 0u, "every request was well formed and in sequence");
     printf("SUMMARY %u/%u passed\n", checks - failures, checks);
     return failures == 0u ? 0 : 1;

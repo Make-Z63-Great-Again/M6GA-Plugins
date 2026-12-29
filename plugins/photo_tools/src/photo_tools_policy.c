@@ -183,8 +183,12 @@ uint32_t pt_effective_image_area(const pt_state *state)
 pt_result pt_select_sdr_result(const pt_state *state, int heif)
 {
     if (!state) return PT_ERR_ARGUMENT;
+    /* C15..C120 can remember the preference while the stock burst path
+     * stays untouched. Other non-photo release values remain unsupported. */
+    int paused = state->tone_mode == PT_TONE_MODE_SDR &&
+                 state->release_mode >= 3u && state->release_mode <= 6u;
     if (!pt_sdr_menu_allowed(state) || !pt_common_selectable(state) ||
-        (heif && !pt_ordinary_photo_mode(state)))
+        (heif && !pt_ordinary_photo_mode(state) && !paused))
         return PT_ERR_CAPABILITY;
     if (state->lock_busy) return PT_ERR_BUSY;
     return PT_OK;
