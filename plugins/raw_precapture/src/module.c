@@ -54,6 +54,7 @@ typedef struct {
     uint32_t gate_on;
     uint32_t active;
     uint32_t stopped;
+    uint32_t no_standby;
     uint64_t retry_at;
     uint64_t raw_binding;
 } RawPcRuntime;
@@ -80,9 +81,16 @@ static void build_plan(RawPcRuntime *runtime)
         in->quality, in->compression, in->jpeg_tier, in->star
     };
     if (!runtime->gate_on || in->control_on != 1u ||
-        !raw_pc_stock_hsfc(in->hdr_mode, in->raw_lossless, in->release) ||
-        !raw_pc_combo_enabled(in->release, &shadow, 1) ||
-        !raw_pc_selection(in->release, in->quality, in->compression, &selected_mode))
+        !raw_pc_stock_hsfc(in->hdr_mode, in->raw_lossless, in->release))
+        return;
+    /* A confirmed C120 release lets the first frame use a subsequent native
+     * quality change. JPEG itself must never count as a RAW selection. */
+    if (in->release == RAW_PC_C120 && in->quality == RAW_PC_TYPE_JPEG) {
+        if (runtime->no_standby || !raw_pc_he_release(in->release, in->compression) ||
+            in->jpeg_tier > RAW_PC_JPEG_TIER_MAX || in->star > RAW_PC_STAR_MAX)
+            return;
+    } else if (!raw_pc_combo_enabled(in->release, &shadow, 1) ||
+               !raw_pc_selection(in->release, in->quality, in->compression, &selected_mode))
         return;
     plan->valid = plan->control_on = 1u;
     plan->hdr_mode = in->hdr_mode;
@@ -93,7 +101,7 @@ static void build_plan(RawPcRuntime *runtime)
     plan->jpeg_tier = in->jpeg_tier;
     plan->star = in->star;
     plan->hsfc_result = raw_pc_hsfc(1u, 1, in->release, in->compression);
-    plan->combo_enabled = plan->selected = 1u;
+    plan->combo_enabled = plan->selected = selected_mode != RAW_PC_FRAME_MODE_JPEG;
     plan->selected_mode = selected_mode;
     display = raw_pc_display_quality(in->release, in->quality,
                                      in->compression, in->jpeg_tier, 1);
@@ -172,7 +180,10 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
     if (reply->result == FX_OK) {
         if (op == PC_OP_RAW_SNAPSHOT && reply->bytes == sizeof(pc.inputs)) {
             decode_bytes(&pc.inputs, reply->data, sizeof(pc.inputs));
+            const int standby = pc.active && !pc.plan.selected;
             build_plan(&pc);
+            /* Do not submit stale JPEG requests across a picker change. */
+            if (standby && reply->value[0] == 1u && pc.plan.valid && !pc.plan.selected) return;
             if (pc.plan.valid) pc.op = PC_OP_RAW_CONFIGURE;
             else if (pc.active) clear_plan();
             return;
@@ -184,7 +195,7 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
         }
         if (op == PC_OP_CLEAR || op == PC_OP_RAW_CONFIGURE) {
             pc.active = pc.plan.valid;
-            if (pc.active) pc.op = PC_OP_RAW_STATUS;
+            if (pc.active && pc.plan.selected) pc.op = PC_OP_RAW_STATUS;
             return;
         }
         if (op == PC_OP_RAW_STATUS && reply->bytes == sizeof(FxZ63RawPrecaptureStatus)) {
@@ -193,6 +204,9 @@ static void finish_reply(const FxServiceModule *api, const FxServiceReply *reply
             if (evaluate_status(&pc, &status)) return;
         }
     }
+    /* Older v1 ports reject standby. Keep the ordinary RAW path available. */
+    if (op == PC_OP_RAW_CONFIGURE && !pc.plan.selected && reply->result == FX_ARGUMENT)
+        pc.no_standby = 1u;
     if (reply->result == FX_STALE) {
         pc.raw_binding = 0u;
         pc.active = 0u;

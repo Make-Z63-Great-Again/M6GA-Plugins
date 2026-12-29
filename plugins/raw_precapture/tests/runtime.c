@@ -5,14 +5,14 @@
 
 extern int fenestra_module_entry(const FxModuleServices *);
 
-static void scenario(unsigned stop, unsigned unsupported) {
+static void scenario(unsigned stop, unsigned unsupported, unsigned c120) {
     FxServiceExchange ex = {0};
     FxServiceModule api = {.base = {.abi = FX_ABI, .bytes = sizeof(api)},
-        .service_abi = FX_SERVICE_ABI, .owner = 2, .generation = stop + 1u + 3u * unsupported,
+        .service_abi = FX_SERVICE_ABI, .owner = 2, .generation = stop + 1u + 3u * unsupported + 6u * c120,
         .capabilities = FX_SDK_QUERY | FX_SDK_MENU | FX_SDK_BINDING,
         .event = FX_EVENT_TICK, .exchange = &ex};
     unsigned gate = 0, rows = 0, saves = 0, active = 0, status = 0, clears = 0;
-    unsigned closed = 0, snapshots = 0;
+    unsigned closed = 0, snapshots = 0, standby = 0;
     unsigned sequence = 0, grace = 0, lookups = 0;
     unsigned menu[2] = {0}, photo_attempts = 0, finishes = 0;
     unsigned rejected = 0, resynced = 0;
@@ -134,14 +134,23 @@ static void scenario(unsigned stop, unsigned unsupported) {
                 assert(gate);
                 FxZ63RawPrecaptureInputs in = {1, 1, 0, RAW_PC_C30, RAW_PC_TYPE_RAW, RAW_PC_COMP_HE, 2, 0};
                 ++snapshots;
-                if (snapshots == 2) in.quality = RAW_PC_TYPE_JPEG;
+                if (snapshots == 2) {
+                    in.quality = RAW_PC_TYPE_JPEG;
+                    if (c120) in.release = RAW_PC_C120;
+                }
                 if (snapshots > 2) in.quality = RAW_PC_TYPE_RAWJPEG;
                 memcpy(r.data, &in, sizeof(in));
                 r.bytes = sizeof(in);
             } else if (op == FX_Z63_RAW_PRECAPTURE_CONFIGURE) {
                 FxZ63RawPrecapturePlan plan;
                 memcpy(&plan, q->data, sizeof(plan));
-                if (plan.valid) {
+                if (plan.valid && plan.quality == RAW_PC_TYPE_JPEG) {
+                    assert(c120 && snapshots == 2 && gate && plan.control_on);
+                    assert(!plan.combo_enabled && !plan.selected && plan.release == RAW_PC_C120);
+                    assert(plan.selected_mode == RAW_PC_FRAME_MODE_JPEG && plan.status_frame_mode == RAW_PC_FRAME_MODE_JPEG);
+                    ++standby;
+                    if (c120 == 2) r.result = FX_ARGUMENT;
+                } else if (plan.valid) {
                     assert(gate && plan.control_on && plan.combo_enabled && plan.selected);
                     assert(snapshots != 2 && (snapshots == 1 || clears == 1u + closed));
                     assert(plan.selected_mode == (snapshots == 1 ? RAW_PC_FRAME_MODE_RAW : RAW_PC_FRAME_MODE_RAWJPEG));
@@ -150,7 +159,7 @@ static void scenario(unsigned stop, unsigned unsupported) {
                     assert(!plan.control_on && !plan.selected && !plan.combo_enabled);
                     if (active) ++clears;
                 }
-                active = plan.valid;
+                active = plan.valid && r.result == FX_OK;
             } else {
                 assert(op == FX_Z63_RAW_PRECAPTURE_STATUS && active);
                 FxZ63RawPrecaptureStatus s = {.allowed = 1, .release = RAW_PC_C30, .hsfc = 1,
@@ -171,6 +180,7 @@ static void scenario(unsigned stop, unsigned unsupported) {
     }
     assert(rows == 2 - unsupported && photo_attempts == 1u + (stop == 2));
     assert(menu[0] == gate && (unsupported || menu[1] == gate));
+    assert(standby == !!c120);
     assert(saves == 2 && status >= 2 && clears == 2 && !active);
     assert(closed == 1u + !!stop && gate == !!stop);
     assert(finishes == !!stop);
@@ -185,7 +195,9 @@ static void scenario(unsigned stop, unsigned unsupported) {
 }
 
 int main(void) {
-    for (unsigned stop = 0; stop < 3; ++stop) scenario(stop, 0);
-    scenario(0, 1);
+    for (unsigned stop = 0; stop < 3; ++stop) scenario(stop, 0, 0);
+    scenario(0, 1, 0);
+    scenario(0, 0, 1);
+    scenario(0, 0, 2);
     return 0;
 }
