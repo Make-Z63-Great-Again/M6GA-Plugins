@@ -158,8 +158,8 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
 | `photo_enhance` | `photenh` | `0.1.0` | `photo` | `dev` 第三轮内测 | 常规回归：延时曝光平滑与长曝降噪计时 |
 | `photo_look` | `photlook` | `0.1.3` | `photo` | 第三轮修复待真机复测 | 黑白全幅读写 252 次。在取得照片或首读时收到 STOP，未开始写回就原样交还。正常关机时已写回的照片继续处理至交还或租约到期。待真机核对耗时和保存完整性，超时、故障或断电仍可能局部写入。 |
-| `photo_tools` | `phottool` | `0.1.5` | `photo` | 第三轮修复待真机复测 | 配套 Port `7c6db163`，快速关开清理旧选择，撤销宽幅遇忙重试。D2-13 模拟关开后总开关独立。待真机复测 FX、DX 和宽幅互切、关闭清框、原厂外框及未裁切 RAW。 |
-| `pixel_shift` | `pixshift` | `0.1.2` | `photo` | 第三轮修复待真机复测 | 回放照片 `i` 和常规润饰页共用选片列表。手动启用只挂入口，首次打开时加载。内存不足且无任务时可关掉其他插件后重试。D2-13 启用六项后五个模块活动，触发润饰后第六项启动并取到 10 行选片列表，宿主复测两个入口各 100 轮及 4 / 8 / 16 / 32 张模拟合成。加载选片列表后逐一关开另五项，像素位移空闲回收后仍保留开关，待实测按键、重入和合成。 |
+| `photo_tools` | `phottool` | 0.1.6 | photo | 已合入当前集成分支，待真机复测 | STOP 注销 v3 裁切绑定和 v2 原厂菜单行遇到 FX_BUSY 时保留句柄并重试。宿主测试 4/4，模块契约 122/122，未替代真机验收。 |
+| `pixel_shift` | `pixshift` | 0.1.3 | photo | 已合入当前集成分支，待真机复测 | 关闭、STOP 和故障回退先完成 CANCEL 再释放 binding，取消失败重试。分带异常 fail-closed。宿主测试 7/7，含 SDK 模块契约和 native list，未替代真机验收。 |
 | `r3d_ne` | `r3d_ne` | `0.1.1` | `video` | 第三轮修复待真机复测 | 先处理原厂选项事件再同步确认值，刷新父页标识和取景器图标，切回或关闭恢复原厂。复测菜单确认、取消和 62 组关闭与重开时序。仅调整 R3D 专属显示，LCD / EVF 与返回时机待真机复测。 |
 | `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
@@ -191,6 +191,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-30 | integration/round3-debug2-20261229（PR #72 / #73） | 合入 photo_tools v0.1.6 与 pixel_shift v0.1.3。前者覆盖 FX_BUSY 注销重试并通过 4/4 宿主测试和 122/122 模块契约，后者覆盖取消先于 binding close、失败重试和分带 fail-closed，并在 SDK 环境下通过 7/7 宿主测试。未发布 alpha，未做真机验收。 |
 | 2026-12-30 | `integration/round3-debug2-20261229`（D2-13 补测） | #8 在像素位移已加载的状态下，逐个关闭再开启其余五项。10 次受控点击后，开关值均符合预期，像素位移空闲后回到按需状态。连同交付前 8 组，共验证 9 组 QEMU 场景，未修改交付文件。 |
 | 2026-12-30 | `integration/round3-debug2-20261229`（D2-13） | 已交付六项复测包并回下载核对 SHA-256。8 组 QEMU 通过，覆盖有无 USB 供电检测信号的设定页往返、正反序启用、12 次关开、按需进入润饰、保存后冷启、FAT32 和 exFAT。开关和润饰入口采用受控调用，未验收真机。Port 全量 CI 的失败项均可在 0.5.1 基线中找到。 |
 | 2026-12-30 | `integration/round3-debug2-20261229`（人脸登记） | #28 修正侦测状态查询失败后旧提示残留和超时原因截断。合成夹具恢复取景后可继续登记，未复现持续无法登记的现场现象。D2-12 仅内部验证了六项开关、菜单进出、重载和重启恢复。 |
