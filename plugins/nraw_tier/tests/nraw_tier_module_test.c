@@ -13,6 +13,10 @@ static uint32_t m3_active_opt;
 static unsigned finishes, drains, extension;
 static uint32_t m3_set_val_calls, sync_busy, unregister_busy, reject_badge, launch_on;
 
+static unsigned badge_busy, badge_budget, badge_attempts, premature_on_writes;
+static unsigned tick_ms = 10u;
+static unsigned expired_menu;
+
 static uint32_t revision = 1u, tier = NRAW_TIER_NONE;
 static uint32_t sets, sets_ok, clears, stale_ack, wrong_generation;
 static uint32_t writable = 1u, bound = 1u, report_frame;
@@ -134,9 +138,14 @@ static void answer_v3(void) {
         } else if (request->arg[0] == FX_BIND_CALL && request->arg[2] == FX_Z63_CARD_CONFIG_WRITE) {
             CHECK(request->bytes == sizeof(config));
             memcpy(&config, request->data, sizeof(config));
+            if (config.record[4] && menu.m3_live != 3u) ++premature_on_writes;
             ++config_writes;
         }
         exchange.reply = r;
+        return;
+    }
+    if (expired_menu && request->arg[0] == FX_BIND_CALL && request->arg[1] == FAKE_MENU_BINDING) {
+        exchange.reply = (FxServiceReply){.sequence=request->sequence, .result=FX_STALE};
         return;
     }
     if (request->operation == FX_S_PLATFORM && request->arg[0] == FX_BIND_CALL &&
@@ -148,6 +157,15 @@ static void answer_v3(void) {
             if (mop == FX_Z63_MENU3_SET_VALUE) --sync_busy;
             else --unregister_busy;
             exchange.reply = (FxServiceReply){.sequence=request->sequence, .result=FX_BUSY};
+            return;
+        }
+        if (mop == FX_Z63_MENU3_BADGE_BIND && badge_busy) {
+            --badge_busy;
+            exchange.reply = (FxServiceReply){.sequence=request->sequence, .result=FX_BUSY};
+            return;
+        }
+        if (mop == FX_Z63_MENU3_BADGE_BIND && ++badge_attempts <= badge_budget) {
+            exchange.reply = (FxServiceReply){.sequence=request->sequence, .result=FX_BUDGET};
             return;
         }
         if (reject_badge && mop == FX_Z63_MENU3_BADGE_BIND) {
@@ -174,12 +192,13 @@ static void answer_v3(void) {
             memcpy(&sv, request->data, sizeof(sv));
             ++m3_set_val_calls;
             uint32_t idx = sv.handle - FAKE_M3_HANDLE;
-            if (sv.value && idx == 0u) m3_active_opt = FX_Z63_M3_ROW_NRAW_FINE;
-            else if (sv.value && idx == 1u) m3_active_opt = FX_Z63_M3_ROW_NRAW_BASIC;
-            else if (!sv.value &&
-                     ((idx == 0u && m3_active_opt == FX_Z63_M3_ROW_NRAW_FINE) ||
-                      (idx == 1u && m3_active_opt == FX_Z63_M3_ROW_NRAW_BASIC)))
-                m3_active_opt = 0u;
+            if (idx >= menu.m3_count || !menu.m3_used[idx]) {
+                exchange.reply = (FxServiceReply){.sequence=request->sequence, .result=FX_EMPTY};
+                return;
+            }
+            CHECK(menu.m3_op[idx] == FX_Z63_MENU3_MUTEX_OPTION);
+            if (sv.value) m3_active_opt = menu.m3_key[idx];
+            else if (m3_active_opt == menu.m3_key[idx]) m3_active_opt = 0u;
             FxServiceReply reply;
             memset(&reply, 0, sizeof(reply));
             reply.sequence = request->sequence;
@@ -189,6 +208,7 @@ static void answer_v3(void) {
         }
     }
     answer(SERVICE, VERSION);
+    if (expired_menu && menu_opens > 1u) expired_menu = 0u;
     /* The loader only queues an explicit ON when a newly registered row is OFF. */
     if (launch_on && request->arg[1] == FAKE_MENU_BINDING &&
         request->arg[2] == 512u + FX_Z63_MENU2_REGISTER && !shown("nrawtier.gate")) {
@@ -201,7 +221,7 @@ static void run_v3(uint32_t ticks) {
     for (uint32_t i = 0u; i < ticks; ++i) {
         CHECK(fenestra_module_entry(&api.base) == 0);
         answer_v3();
-        api.time_ms += 10u;
+        api.time_ms += tick_ms;
     }
 }
 
@@ -383,6 +403,154 @@ static void mode_verify(void) {
     CHECK(clears == 1u && service_closes == 3u && menu_opens == 1u);
 }
 
+static uint32_t live_choice(uint32_t option) {
+    for (uint32_t i = 0; i < menu.m3_count; ++i)
+        if (menu.m3_used[i] && menu.m3_op[i] == FX_Z63_MENU3_MUTEX_OPTION &&
+            menu.m3_key[i] == option) return FAKE_M3_HANDLE + i;
+    return 0u;
+}
+
+static void mode_hot_launch(void) {
+    /* Exercise the manifest's 100 ms period, including a delayed resource attach. */
+    tick_ms = 100u;
+    launch_on = 1u;
+    service_open = FX_BUSY;
+    run_v3(8u);
+    CHECK(service_opens >= 2u && !menu_opens && !config_writes);
+    service_open = FX_STALE;
+    run_v3(6u);
+    CHECK(!menu_opens && !config_writes);
+    service_open = FX_OK;
+    badge_busy = 2u;
+    run_v3(40u);
+    CHECK(!launch_on && !badge_busy && menu.m3_live == 3u && !menu_open_before_service);
+    CHECK(config_writes == 1u && config.record[4] == 1u && config.record[5] == 255u);
+    CHECK(!premature_on_writes && !sets && !clears);
+}
+
+static void mode_first_press(void) {
+    /* The last status still describes the outgoing recording. A fresh read must
+     * resolve this click, without queuing a replay when the encoder is busy. */
+    writable = 0u;
+    launch_on = 1u;
+    run_v3(45u);
+    CHECK(menu.m3_live == 3u && !sets);
+    writable = 1u;
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_FINE);
+    run_v3(30u);
+    CHECK(sets_ok == 1u && tier == NRAW_TIER_FINE && m3_active_opt == FX_Z63_M3_ROW_NRAW_FINE);
+    CHECK(config.record[5] == NRAW_TIER_FINE);
+    writable = 0u;
+    run_v3(140u);
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE + 1u, FX_Z63_M3_ROW_NRAW_BASIC);
+    run_v3(30u);
+    writable = 1u;
+    run_v3(140u);
+    CHECK(sets == 1u && tier == NRAW_TIER_FINE && config.record[5] == NRAW_TIER_FINE);
+}
+
+static void mode_budget(unsigned persistent) {
+    launch_on = 1u;
+    badge_budget = persistent ? 100u : 1u;
+    unregister_busy = 2u;
+    run_v3(500u);
+    CHECK(!premature_on_writes && !unregister_busy && !sets && badge_attempts == 2u);
+    if (persistent) {
+        CHECK(!menu.m3_live && !shown("nrawtier.gate") && !config_writes);
+        badge_budget = 0u;
+        CHECK(fake_menu_press(&menu, "nrawtier.gate", 1u));
+        run_v3(160u);
+    }
+    CHECK(menu.m3_live == 3u && shown("nrawtier.gate") == 1u);
+    CHECK(config_writes == 1u && config.record[4] == 1u && config.record[5] == 255u);
+    CHECK(menu.m3_last_badge.handle == live_choice(FX_Z63_M3_ROW_NRAW_FINE));
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, live_choice(FX_Z63_M3_ROW_NRAW_BASIC),
+                   FX_Z63_M3_ROW_NRAW_BASIC);
+    run_v3(60u);
+    CHECK(sets_ok == 1u && tier == NRAW_TIER_BASIC && m3_active_opt == FX_Z63_M3_ROW_NRAW_BASIC);
+    CHECK(config.record[5] == NRAW_TIER_BASIC);
+}
+
+static void mode_rebind_saved(void) {
+    boot();
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_FINE);
+    run_v3(50u);
+    CHECK(sets_ok == 1u && config.record[5] == NRAW_TIER_FINE);
+    set_result = FX_BUSY;
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE + 1u, FX_Z63_M3_ROW_NRAW_BASIC);
+    run_v3(40u);
+    CHECK(sets == 2u && sets_ok == 1u && config.record[5] == NRAW_TIER_FINE);
+    set_result = FX_OK;
+    status_result = FX_STALE;
+    for (unsigned i = 0; i < 120u && !service_closes; ++i) run_v3(1u);
+    CHECK(service_closes == 1u);
+    /* A new Port lease starts in passthrough, even if the WLM survived. */
+    tier = NRAW_TIER_NONE;
+    writable = 0u;
+    ++revision;
+    status_result = FX_OK;
+    run_v3(150u);
+    CHECK(service_opens == 2u && menu_opens == 1u && sets == 2u && !m3_active_opt);
+    writable = 1u;
+    run_v3(170u);
+    CHECK(sets_ok == 2u && tier == NRAW_TIER_FINE && m3_active_opt == FX_Z63_M3_ROW_NRAW_FINE);
+    CHECK(config_writes == 1u && config.record[5] == NRAW_TIER_FINE);
+}
+
+static void mode_reopen_busy(void) {
+    boot();
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_FINE);
+    run_v3(50u);
+    CHECK(sets_ok == 1u && config.record[5] == NRAW_TIER_FINE);
+    writable = 0u;
+    run_v3(130u);
+    CHECK(fake_menu_press(&menu, "nrawtier.gate", 0u));
+    run_v3(40u);
+    CHECK(!menu.m3_live && !clears && config.record[4] == 0u && config.record[5] == 255u);
+    CHECK(fake_menu_press(&menu, "nrawtier.gate", 1u));
+    run_v3(50u);
+    CHECK(menu.m3_live == 3u && !clears && config.record[4] == 1u && config.record[5] == 255u);
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, live_choice(FX_Z63_M3_ROW_NRAW_BASIC),
+                   FX_Z63_M3_ROW_NRAW_BASIC);
+    run_v3(35u); /* A refused click must not erase the outstanding CLEAR. */
+    CHECK(sets == 1u && !clears);
+    writable = 1u;
+    run_v3(200u);
+    CHECK(clears == 1u && tier == NRAW_TIER_NONE && !m3_active_opt && sets == 1u);
+}
+
+static void mode_menu_loss(void) {
+    boot();
+    menu.live[0] = 0u;
+    --menu.live_count;
+    run_v3(160u);
+    CHECK(menu.live_count == 1u && shown("nrawtier.gate") == 1u && menu.m3_live == 3u);
+    menu.m3_used[0] = 0u;
+    --menu.m3_live;
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE + 1u, FX_Z63_M3_ROW_NRAW_BASIC);
+    run_v3(180u);
+    CHECK(menu.m3_live == 3u && live_choice(FX_Z63_M3_ROW_NRAW_FINE));
+    CHECK(menu.m3_last_badge.handle == live_choice(FX_Z63_M3_ROW_NRAW_FINE));
+    CHECK(sets_ok == 1u && tier == NRAW_TIER_BASIC && m3_active_opt == FX_Z63_M3_ROW_NRAW_BASIC);
+    CHECK(config.record[5] == NRAW_TIER_BASIC);
+}
+
+static void mode_menu_lease(void) {
+    boot();
+    queue_mutex_ev(FX_Z63_M3_EV_MUTEX_SELECT, FAKE_M3_HANDLE, FX_Z63_M3_ROW_NRAW_FINE);
+    run_v3(60u);
+    CHECK(sets_ok == 1u && config.record[5] == NRAW_TIER_FINE);
+    /* DETACH drops all v2/v3 registrations for the expired menu token. */
+    memset(&menu, 0, sizeof(menu));
+    m3_active_opt = 0u;
+    expired_menu = 1u;
+    run_v3(180u);
+    CHECK(!expired_menu && menu_opens == 2u && service_opens == 1u);
+    CHECK(menu.live_count == 1u && menu.m3_live == 3u && shown("nrawtier.gate") == 1u);
+    CHECK(m3_active_opt == FX_Z63_M3_ROW_NRAW_FINE && tier == NRAW_TIER_FINE);
+    CHECK(sets == 1u && !clears && config_writes == 1u);
+}
+
 static void mode_disable(void) {
     service_open = FX_CAPABILITY;
     run_v3(200u);
@@ -417,6 +585,7 @@ int main(int argc, char **argv) {
             .bytes=FX_Z63_CARD_CONFIG_RECORD_BYTES, .record={'N','R','T',1,1,NRAW_TIER_FINE,254,(uint8_t)~NRAW_TIER_FINE}};
         run_v3(150u);
         CHECK(!menu.m3_live && !sets && !config_writes && tier == NRAW_TIER_NONE);
+        CHECK(!shown("nrawtier.gate") && badge_attempts == 1u);
     } else if (!strcmp(argv[1], "lateoff")) {
         read_result = FX_INTERRUPTED;
         boot();
@@ -464,6 +633,14 @@ int main(int argc, char **argv) {
     else if (strcmp(argv[1], "rebind") == 0) mode_rebind();
     else if (strcmp(argv[1], "disable") == 0) mode_disable();
     else if (strcmp(argv[1], "verify") == 0) mode_verify();
+    else if (!strcmp(argv[1], "hot_launch")) mode_hot_launch();
+    else if (!strcmp(argv[1], "first_press")) mode_first_press();
+    else if (!strcmp(argv[1], "budget")) mode_budget(0u);
+    else if (!strcmp(argv[1], "budget_full")) mode_budget(1u);
+    else if (!strcmp(argv[1], "rebind_saved")) mode_rebind_saved();
+    else if (!strcmp(argv[1], "reopen_busy")) mode_reopen_busy();
+    else if (!strcmp(argv[1], "menu_loss")) mode_menu_loss();
+    else if (!strcmp(argv[1], "menu_lease")) mode_menu_lease();
     else return 2;
     printf("%s module-%s: %u/%u checks\n", failures ? "FAIL" : "PASS",
            argv[1], checks - failures, checks);

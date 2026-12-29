@@ -20,6 +20,7 @@ enum {
     PH_OPEN_SVC,
     PH_REBIND,
     PH_STATUS,
+    PH_PRESS_STATUS,
     PH_OPEN_MENU,
     PH_REG_GATE,
     PH_REG_M3,
@@ -47,7 +48,7 @@ static uint32_t m3_reg_idx;
 static uint32_t m3_sync_dirty;
 static uint32_t m3_sync_idx;
 static uint64_t menu_retry_at;
-static uint32_t m3_unsupported;
+static uint32_t m3_retried;
 static uint32_t phase;
 static uint32_t stopping;
 static uint64_t retry_at;
@@ -265,6 +266,23 @@ static int queue_ext_unreg_next(const FxServiceModule *api) {
     return 0;
 }
 
+/* Release partial registrations before one delayed rebuild. If the second
+ * attempt fails, leave the saved preference intact and show OFF until a
+ * new explicit ON. Never borrow another plugin's slots. */
+static int recover_menu(const FxServiceModule *api, int retryable) {
+    m3_reg_idx = m3_sync_idx = m3_sync_dirty = 0u;
+    ext_unreg_idx = NRAW_M3_ITEMS;
+    if (retryable && !m3_retried) {
+        m3_retried = 1u;
+        menu_retry_at = api->time_ms + NRAW_RETRY_MS;
+    } else {
+        ext_enabled = config_dirty = 0u;
+        config_restore = config_loaded = gate_update = 1u;
+        gate_retry_at = 0u;
+    }
+    return queue_ext_unreg_next(api);
+}
+
 /* NRT1 stores the explicit gate and tier. The redundant bytes reject a torn record. */
 static int config_step(const FxServiceModule *api) {
     FxResult r;
@@ -336,12 +354,16 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         return 0;
     }
     if (phase == PH_REBIND) {
-        if (reply->result == FX_OK || reply->result == FX_STALE)
+        if (reply->result == FX_OK || reply->result == FX_STALE) {
             svc_binding = 0u;
+            /* ATTACH resets the Port to passthrough. Restore only a previously
+             * confirmed choice, never a click rejected by the outgoing lease. */
+            if (ext_enabled && saved_tier != NRAW_TIER_NONE) config_restore = 1u;
+        }
         schedule(api, NRAW_RETRY_MS);
         return 0;
     }
-    if (phase == PH_STATUS) {
+    if (phase == PH_STATUS || phase == PH_PRESS_STATUS) {
         nraw_tier_codec_status_t st;
         int valid = reply->result == FX_OK &&
                     nraw_tier_parse_codec_status(reply->data, reply->bytes, &st);
@@ -381,6 +403,8 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         }
         next_status_at = api->time_ms > UINT64_MAX - NRAW_STATUS_MS
             ? UINT64_MAX : api->time_ms + NRAW_STATUS_MS;
+        if (phase == PH_PRESS_STATUS && writable && ext_enabled)
+            return queue_apply(api, applied_target);
         phase = PH_IDLE;
         return 0;
     }
@@ -389,6 +413,21 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
             menu_binding = reply->value[0];
             return queue_reg_gate(api);
         }
+        schedule(api, NRAW_RETRY_MS);
+        return 0;
+    }
+    /* A stale v2 row can be registered again on the same binding. STALE on
+     * REGISTER or any v3 call means the menu lease itself has expired. */
+    if (reply->result == FX_STALE && (phase == PH_REG_GATE || phase == PH_REG_M3 ||
+            phase == PH_SYNC_M3 || phase == PH_POLL_M3 || phase == PH_EXT_UNREG_M3)) {
+        menu_binding = gate_handle = ext_unreg_idx = 0u;
+        m3_reg_idx = m3_sync_idx = m3_sync_dirty = 0u;
+        zero_bytes(m3_handle, sizeof(m3_handle));
+        schedule(api, NRAW_RETRY_MS);
+        return 0;
+    }
+    if ((phase == PH_GATE_UPDATE || phase == PH_POLL_GATE) && reply->result == FX_STALE) {
+        gate_handle = 0u;
         schedule(api, NRAW_RETRY_MS);
         return 0;
     }
@@ -403,7 +442,6 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         if (fx_sdk_z63_menu2_take_register(&copy, &h) == FX_OK && h) {
             gate_handle = h;
             gate_update = 1u;
-            m3_reg_idx = ext_enabled ? 0u : NRAW_M3_ITEMS;
             /* Consume a fresh loader ON before an older private OFF can hide the choices. */
             return queue_poll_gate(api);
         }
@@ -418,9 +456,7 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
             m3_sync_dirty = 1u;
         } else if (reply->result == FX_CAPABILITY || reply->result == FX_ARGUMENT ||
                    reply->result == FX_BUDGET) {
-            m3_unsupported = 1u;
-            ext_unreg_idx = NRAW_M3_ITEMS;
-            return queue_ext_unreg_next(api);
+            return recover_menu(api, reply->result == FX_BUDGET);
         } else {
             menu_retry_at = api->time_ms + NRAW_RETRY_MS;
         }
@@ -434,15 +470,20 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
         return 0;
     }
     if (phase == PH_SYNC_M3) {
+        if (reply->result == FX_EMPTY) m3_handle[m3_sync_idx] = 0u;
+        if (reply->result != FX_OK) return recover_menu(api, reply->result == FX_EMPTY);
         if (++m3_sync_idx < 2u && m3_handle[m3_sync_idx])
             return queue_m3_sync(api, m3_sync_idx);
         m3_sync_idx = 0u;
-        m3_sync_dirty = 0u;
+        m3_sync_dirty = m3_retried = 0u;
         phase = PH_IDLE;
         return 0;
     }
     if (phase == PH_APPLY) {
-        if (config_restore && reply->result != FX_OK &&
+        /* Only an accepted new choice supersedes an outstanding stock restore. */
+        if (reply->result == FX_OK && applied_target != NRAW_TIER_NONE &&
+            applied_target != saved_tier) config_restore = 0u;
+        if (config_restore && applied_target == saved_tier && reply->result != FX_OK &&
             reply->result != FX_BUSY && reply->result != FX_STALE)
             config_restore = 0u;
         if (reply->result != FX_OK) {
@@ -462,16 +503,16 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
             ev.handle == gate_handle && !ev.reserved &&
             ev.event == FX_Z63_MENU2_CONTROL_TOGGLE && ev.value <= 1u) {
             ext_enabled = ev.value;
-            config_restore = 0u;
             config_loaded = config_dirty = 1u;
             if (!ext_enabled) {
+                /* A quick ON must not cancel an outstanding stock restore. */
+                config_restore = 1u;
                 saved_tier = NRAW_TIER_NONE;
+                m3_reg_idx = 0u;
                 ext_unreg_idx = NRAW_M3_ITEMS;
                 return queue_ext_unreg_next(api);
             }
-            m3_unsupported = 0u;
-            ext_unreg_idx = 0u;
-            if (!m3_handle[0u] || !m3_handle[1u] || !m3_handle[2u]) m3_reg_idx = 0u;
+            m3_retried = 0u;
         }
         phase = PH_IDLE;
         return 0;
@@ -484,12 +525,18 @@ static int handle_reply(const FxServiceModule *api, const FxServiceReply *reply)
             if (pg == FX_Z63_M3_PAGE_VIDEO_NRAW_QUALITY &&
                 (eh == m3_handle[0u] || eh == m3_handle[1u])) {
                 if (ek == FX_Z63_M3_EV_MUTEX_SELECT) {
-                    config_restore = 0u;
                     uint32_t want = ro == FX_Z63_M3_ROW_NRAW_FINE ? NRAW_TIER_FINE
                                   : (ro == FX_Z63_M3_ROW_NRAW_BASIC ? NRAW_TIER_BASIC : NRAW_TIER_NONE);
-                    if (want != NRAW_TIER_NONE && ext_enabled && writable)
-                        return queue_apply(api, want);
                     m3_sync_dirty = 1u;
+                    if (want != NRAW_TIER_NONE && ext_enabled && !pending_apply) {
+                        if (writable) return queue_apply(api, want);
+                        /* A cached busy status can outlive the previous recording.
+                         * Recheck once for this press. Never defer a refused SET. */
+                        applied_target = want;
+                        int rc = queue_status(api);
+                        if (!rc) phase = PH_PRESS_STATUS;
+                        return rc;
+                    }
                 } else if (ek == FX_Z63_M3_EV_STOCK_SELECT) {
                     /* A busy encoder still owns the old tier until CLEAR is confirmed. */
                     config_restore = 1u;
@@ -612,9 +659,13 @@ int fenestra_module_entry(const FxModuleServices *base) {
     if (!svc_binding) return queue_open_svc(api);
     if (!menu_binding) return queue_open_menu(api);
     if (!gate_handle) return queue_reg_gate(api);
-    if ((!config_loaded || config_dirty) && api->time_ms >= config_retry_at)
+    const int menu_ready = ext_enabled && !ext_unreg_idx && m3_handle[2u];
+    /* Never persist a fresh ON or acknowledge it to the loader until both
+     * options and their parent badge have registered and synchronized. */
+    const int publish = !ext_enabled || (menu_ready && !m3_sync_dirty);
+    if ((!config_loaded || (config_dirty && publish)) && api->time_ms >= config_retry_at)
         return config_step(api);
-    if (gate_update && api->time_ms >= gate_retry_at) {
+    if (gate_update && publish && api->time_ms >= gate_retry_at) {
         FxZ63Menu2Update change = {.handle = gate_handle, .value = ext_enabled, .visible = 1u, .enabled = 1u};
         gate_retry_at = api->time_ms + NRAW_STATUS_MS;
         if (fx_sdk_z63_menu2_update(&client, api, menu_binding, &change) == FX_OK) {
@@ -623,8 +674,7 @@ int fenestra_module_entry(const FxModuleServices *base) {
         }
     }
     if (ext_unreg_idx && api->time_ms >= menu_retry_at) return queue_ext_unreg_next(api);
-    const int menu_ready = ext_enabled && !m3_unsupported && m3_handle[2u];
-    if (ext_enabled && !m3_unsupported && m3_reg_idx < NRAW_M3_ITEMS && api->time_ms >= menu_retry_at)
+    if (ext_enabled && !ext_unreg_idx && m3_reg_idx < NRAW_M3_ITEMS && api->time_ms >= menu_retry_at)
         return queue_reg_m3(api, m3_reg_idx);
     if (menu_ready && m3_sync_dirty && api->time_ms >= menu_retry_at) {
         m3_sync_idx = 0u;

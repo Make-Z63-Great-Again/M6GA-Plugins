@@ -108,13 +108,19 @@ class NrawTierHostTests(unittest.TestCase):
             ]
             comp = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
-            for mode in ("select", "launch", "partial", "stock_busy", "stock_during_ack", "refused", "status", "disable", "rebind", "verify", "recover", "corrupt", "lateoff"):
-                run = subprocess.run([str(exe), mode], capture_output=True, text=True)
-                self.assertEqual(
-                    run.returncode, 0,
-                    f"mode {mode} failed:\n{run.stdout}\n{run.stderr}",
-                )
-                self.assertIn(f"PASS module-{mode}:", run.stdout)
+            for mode in (
+                "select", "launch", "partial", "stock_busy", "stock_during_ack",
+                "refused", "status", "disable", "rebind", "verify", "recover",
+                "corrupt", "lateoff", "hot_launch", "first_press", "budget",
+                "budget_full", "rebind_saved", "reopen_busy", "menu_loss", "menu_lease",
+            ):
+                with self.subTest(mode=mode):
+                    run = subprocess.run([str(exe), mode], capture_output=True, text=True)
+                    self.assertEqual(
+                        run.returncode, 0,
+                        f"mode {mode} failed:\n{run.stdout}\n{run.stderr}",
+                    )
+                    self.assertIn(f"PASS module-{mode}:", run.stdout)
 
 
 if __name__ == "__main__":
