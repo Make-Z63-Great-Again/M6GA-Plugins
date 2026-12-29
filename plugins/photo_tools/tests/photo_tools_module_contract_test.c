@@ -57,7 +57,7 @@ static void xmp_clear(void)
     xmp_committed_aspect = 0u;
 }
 static uint32_t bad_requests, closed_tools, closed_menu, closed_gate;
-static uint32_t sdr_update_busy;
+static uint32_t sdr_update_busy, unregister_busy;
 static uint32_t m3_enabled, m3_next_h, m3_live, m3_mutex_regs, m3_badge_regs;
 static uint32_t m3_unregs, m3_set_vals, m3_val[2], m3_h[3];
 static FxZ63Menu3Event m3_ev;
@@ -105,7 +105,7 @@ static void reset_module(uint32_t gate_on)
     xmp_received = xmp_committed_aspect = xmp_bad = 0u;
     memset(xmp_packet, 0, sizeof(xmp_packet));
     closed_tools = closed_menu = closed_gate = 0u;
-    sdr_update_busy = 0u;
+    sdr_update_busy = unregister_busy = 0u;
     m3_enabled = m3_live = m3_mutex_regs = m3_badge_regs = 0u;
     m3_unregs = m3_set_vals = m3_ev_ready = m3_overwrote_pick = m3_set_busy = 0u;
     m3_next_h = 0x80u;
@@ -188,9 +188,11 @@ static void respond_tools(const FxServiceRequest *request,
         memcpy(&config, request->data, sizeof(config));
         ++routeb_calls;
         if (config.selector == 0u) {
-            last_routeb = config;
             reply->result = (uint32_t)routeb_result;
-            if (routeb_result == FX_OK) xmp_clear();
+            if (routeb_result == FX_OK) {
+                last_routeb = config;
+                xmp_clear();
+            }
             return;
         }
         /* Port geometry checks: FX-width crop, even y, 8-aligned height,
@@ -435,6 +437,11 @@ static void respond_menu(const FxServiceRequest *request, FxServiceReply *reply)
         row->visible = item.visible;
         if (item.options[1][0]) memcpy(row->options, item.options, sizeof(row->options));
     } else if (op == FX_Z63_MENU2_UNREGISTER) {
+        if (unregister_busy) {
+            --unregister_busy;
+            reply->result = FX_BUSY;
+            return;
+        }
         memset(row, 0, sizeof(*row));
     } else if (op == FX_Z63_MENU2_EVENT) {
         if (!row->event) {
@@ -1036,6 +1043,24 @@ static void test_switch_off(void)
           "switching on again starts from stock");
 }
 
+static void test_queued_off(void)
+{
+    reset_module(1u);
+    run_ms(4000u);
+    Row *raw = row_of("phototls.raw"), *wide = row_of("phototls.xpan");
+    raw->event = wide->event = FX_Z63_MENU2_CONTROL_TOGGLE;
+    raw->event_value = wide->event_value = 1u;
+    unregister_busy = 10u;
+    gate_state = 0u;
+    run_ms(700u);
+    check(unregister_busy && unregister_busy < 10u, "menu busy while retiring old rows");
+    gate_state = 1u;
+    run_ms(4000u);
+    check(shown("phototls.raw") && shown("phototls.xpan") && !last_report_flags &&
+              !last_routeb.selector && !value_of("phototls.raw") &&
+              !value_of("phototls.xpan"), "unread RAW and wide clicks expire when disabled");
+}
+
 static void stop_now(void)
 {
     for (uint32_t i = 0u; i < 60u; ++i)
@@ -1111,8 +1136,14 @@ static void test_menu3_wide(void)
               (last_report_flags & PT_REPORT_F_RAW_UNCROPPED) && !area_calls &&
               !m3_val[0] && m3_val[1],
           "v3 switch to 65:24 preserves full RAW and leaves the stock area alone");
+    const uint32_t before_cancel = routeb_calls;
+    routeb_result = FX_BUSY;
     native_pick(1u, 1);
-    run_ms(1500u);
+    run_ms(1800u);
+    check(routeb_calls >= before_cancel + 3u && last_routeb.selector && !m3_val[1],
+          "a busy crop lock must not recheck 65:24 after a stock FX click");
+    routeb_result = FX_OK;
+    run_ms(2000u);
     check(!last_routeb.selector && !last_report_custom && !m3_val[0] && !m3_val[1] &&
               gate_state && !area_calls && (last_report_flags & PT_REPORT_F_RAW_UNCROPPED),
           "v3 stock select withdraws wide crop and clears checked state");
@@ -1190,6 +1221,33 @@ static void test_menu3_wide(void)
     check(m3_live == 0u, "stop unregisters all 3 v3 bindings");
 }
 
+static void test_interrupted_wide(void)
+{
+    reset_module(1u);
+    m3_enabled = 1u;
+    run_ms(4000u);
+    press("phototls.raw", 1u);
+    native_pick(1u, 0);
+    run_ms(2500u);
+    check(m3_val[1] && last_routeb.selector && last_report_custom, "65:24 active before revocation");
+    /* A gate cycle between polls revokes the Port crop and admission. */
+    last_routeb.selector = last_report_custom = last_report_flags = 0u;
+    xmp_clear();
+    status_now.flags &= ~(FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_SDR_CONFIRMED);
+    uint32_t calls = status_calls;
+    for (unsigned i = 0; i < 100u && calls == status_calls; ++i) turn(FX_EVENT_TICK, 0u);
+    status_now.flags |= FX_Z63_PT_F_ADMITTED | FX_Z63_PT_F_SDR_CONFIRMED;
+    run_ms(4000u);
+    check(status_calls > calls && m3_live == 3u && !m3_val[1] && !m3_val[0] &&
+              gate_state && !gate_set_calls && !persist_calls && !area_calls && !tone_calls &&
+              !value_of("phototls.raw") && !last_report_custom && !last_report_flags && !last_routeb.selector,
+          "revoked admission cannot leave a phantom 65:24 or RAW checkmark");
+    native_pick(1u, 0);
+    run_ms(2500u);
+    check(m3_val[1] && last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_6524 &&
+              last_routeb.selector == last_report_custom, "a fresh choice after re-enable works");
+}
+
 int main(void)
 {
     test_capability_and_default_off();
@@ -1201,6 +1259,8 @@ int main(void)
     test_wide_switch_with_raw();
     test_refusals();
     test_switch_off();
+    test_queued_off();
+    test_interrupted_wide();
     test_stop();
     test_menu3_wide();
     check(bad_requests == 0u, "every request was well formed and in sequence");

@@ -763,7 +763,7 @@ static void on_pressed(uint32_t row)
 static void body(void)
 {
     static const FxpModule m = {
-        .version = "photo-look 0.1.2",
+        .version = "photo-look 0.1.3",
         .cfg = PL_CFG,
         .rows = ROW_COUNT,
         .order = FX_PHOTO_ORDER_LUT,

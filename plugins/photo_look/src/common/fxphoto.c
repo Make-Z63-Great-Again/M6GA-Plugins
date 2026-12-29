@@ -45,6 +45,8 @@ FxResult fxp_log(uint32_t on)
 /* ---- rows of the picture ---- */
 static int rows_call(uint32_t op, uint32_t first, uint32_t rows, uint32_t every, const uint8_t *y, const uint8_t *c, uint32_t stride)
 {
+    /* STOP has a bounded call budget. Never start modifying an untouched lease during cleanup. */
+    if (!wrote && fxh_stopping()) return 0;
     const FxPhotoRows q = {.lease = now.lease, .first = first, .rows = rows, .every = every, .stride = stride,
                            .y = (uintptr_t)y, .c = (uintptr_t)c};
     if (!lost && fxh_call(finish_service, op, &q, (uint32_t)sizeof q, 0) != FX_OK) lost = 1u;
@@ -52,7 +54,7 @@ static int rows_call(uint32_t op, uint32_t first, uint32_t rows, uint32_t every,
 }
 int fxp_read(uint32_t first, uint32_t rows, uint32_t every, uint8_t *y, uint8_t *c, uint32_t stride)
 {
-    if (!rows_call(FX_PHOTO_READ, first, rows, every, y, c, stride)) return 0;
+    if (!rows_call(FX_PHOTO_READ, first, rows, every, y, c, stride) || (!wrote && fxh_stopping())) return 0;
     /* Gather the log's original colour samples on ordinary reads, once per row. */
     if (every == 1u && y && c && first <= next_sample) {
         Shot *s = &shots[seen % SHOTS];
@@ -125,8 +127,7 @@ static void on_picture(void)
 
 static void pictures(void)
 {
-    /* STOP prevents a new TAKE. Once taken, keep the current lease through DONE, including
-     * a TAKE whose reply arrives with STOP. Row errors still end processing immediately. */
+    /* A TAKE arriving with STOP still needs DONE. Only drain a frame already being written. */
     while (registered == FX_OK && !fxh_stopping()) {
         const FxServiceReply *a;
         const FxResult r = fxh_call(finish_service, FX_PHOTO_TAKE, 0, 0u, &a);

@@ -396,6 +396,22 @@ static void test_abi_and_metadata(void) {
     assert(is_on() == 0);
 }
 
+static void test_mono_setting_reload(void) {
+    reset_state();
+    fxp_set[ROW_LOOK] = 7u;
+    on_pressed(ROW_LOOK);
+    assert(apply() && is_on());
+    save_cfg();
+    assert(!g_save_failed && g_saved_cfg_len);
+    memcpy(g_load_cfg, g_saved_cfg, g_saved_cfg_len);
+    int len = (int)g_saved_cfg_len;
+    reset_state();
+    g_load_cfg_len = len;
+    load_cfg();
+    assert(fxp_set[ROW_LOOK] == 7u && !strcmp(row_choice(ROW_LOOK, fxp_set[ROW_LOOK]), "黑白"));
+    assert(apply() && is_on() && g_film_tables.look == 7u);
+}
+
 static void test_cfg_codec_and_corruption(void) {
     PlCfg c, out;
     char buf[256];
@@ -964,6 +980,7 @@ static void test_blur_capacity_and_weights(void) {
 int main(void) {
     test_blur_capacity_and_weights();
     test_abi_and_metadata();
+    test_mono_setting_reload();
     test_cfg_codec_and_corruption();
     test_cube_domain_and_haze_reads();
     test_optional_nlog_downgrade();

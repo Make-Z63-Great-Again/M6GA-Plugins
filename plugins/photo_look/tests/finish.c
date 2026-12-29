@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <string.h>
 #include "fxphoto.h"
-static unsigned stopping, stop_on_take, stop_after_write, applies, unregisters;
+static unsigned stopping, stop_on_take, stop_on_read, stop_before_write, stop_after_write, applies, unregisters;
 #define fxh_stopping() stopping
 #define fxh_gate_enabled() 1
 #define fxh_open_service(...) FX_CAPABILITY
@@ -45,7 +45,8 @@ FxResult fxh_call(uint64_t id, uint32_t op, const void *data, uint32_t bytes, co
         return FX_OK;
     }
     if (op == FX_PHOTO_UNREGISTER) {
-        assert(stopping && wrote == now.height && !last_cut);
+        assert(stopping && !last_cut);
+        assert(changed ? wrote == now.height : wrote == 0u);
         ++unregisters;
         return FX_OK;
     }
@@ -55,13 +56,17 @@ FxResult fxh_call(uint64_t id, uint32_t op, const void *data, uint32_t bytes, co
     }
     assert(op == FX_PHOTO_READ && r->every == 1u);
     ++reads;
+    if (stop_on_read) stopping = 1u;
     memset((void *)(uintptr_t)r->y, 80, r->rows * r->stride);
     memset((void *)(uintptr_t)r->c, 120, r->rows * r->stride);
     return FX_OK;
 }
 static uint32_t process(const FxPhotoPicture *p, uint32_t note[2]) {
     (void)p; (void)note;
-    for (FxpBand b = {0}; fxp_next(&b);) {}
+    for (FxpBand b = {0}; fxp_next(&b);) {
+        assert(!stop_on_read);
+        if (stop_before_write) stopping = 1u;
+    }
     return 1u;
 }
 static int apply(void) { ++applies; return 1; }
@@ -130,16 +135,32 @@ int main(void) {
     stop_after_write = writes + 1u;
     fxp_main(&mod);
     assert(stopping && offers == 1u && completions == 10u && writes == 21u && !last_cut);
+    assert(changed && wrote == offered.height);
     assert(applies == 1u && registered == FX_CAPABILITY && unregisters == 1u);
 
-    /* The pending TAKE can also return a valid lease together with STOP. */
+    /* A bounded STOP before the first WRITE must return an untouched lease. */
+    const unsigned prior_reads = reads, prior_done = done;
     stopping = 0u;
     stop_on_take = 1u;
     registered = FX_OK;
     ++offered.lease;
     offers = 2u;
     fxp_main(&mod);
-    assert(stopping && offers == 1u && completions == 11u && writes == 24u && !last_cut);
+    assert(stopping && offers == 1u && completions == 11u && reads == prior_reads && writes == 21u);
+    assert(!changed && !last_cut && done == prior_done);
     assert(applies == 2u && registered == FX_CAPABILITY && unregisters == 2u);
+    stop_on_take = 0u;
+    for (unsigned i = 0u; i < 2u; ++i) {
+        stopping = 0u;
+        stop_on_read = !i;
+        stop_before_write = i;
+        registered = FX_OK;
+        ++offered.lease;
+        offers = 2u;
+        fxp_main(&mod);
+        assert(stopping && offers == 1u && completions == 12u + i && reads == prior_reads + 1u + i);
+        assert(writes == 21u && !changed && !last_cut && done == prior_done);
+        assert(applies == 3u + i && registered == FX_CAPABILITY && unregisters == 3u + i);
+    }
     return 0;
 }
