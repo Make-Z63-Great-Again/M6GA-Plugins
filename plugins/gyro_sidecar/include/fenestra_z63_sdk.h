@@ -5,8 +5,7 @@
  *
  * - z63.menu v1/v2 and z63.gate v1 are aligned with M6GA-Fenestra
  *   v0.4.0-alpha.3 (src/platform/z63_c201/z63_ext_abi.h).
- * - camera.motion.gyro v1 is aligned with origin/dev-all-features-20261224
- *   (include/fenestra_z63_sdk.h).
+ * - camera.motion.gyro v1, including the R4 extensions in port_abi/port_gyro.h.
  * No firmware addresses or pointers cross this ABI. */
 
 #include <stdint.h>
@@ -253,7 +252,9 @@ enum {
     /* Backwards-compatible extensions for .gcsv fps/scale reporting. */
     FX_Z63_GYRO_CLIP_META = 14u,   /* empty or FxZ63GyroClipRequest(max_samples=0)
                                       -> FxZ63GyroClipMeta (88 B), value[0]=1/0 */
-    FX_Z63_GYRO_RATE_CONFIG = 15u  /* empty to query, or FxZ63GyroRateConfig (24 B) */
+    FX_Z63_GYRO_RATE_CONFIG = 15u, /* empty to query, or FxZ63GyroRateConfig (24 B) */
+    FX_Z63_GYRO_CLIP_RAW_SAMPLES = 16u, /* shares the clip cursor with op 12 */
+    FX_Z63_GYRO_CLIP_TIMING = 17u
 };
 #define FX_Z63_GYRO_HANDLE_ANY UINT32_C(0xffffffff)
 #define FX_Z63_GYRO_RESULT_NONE UINT32_C(0xffffffff)
@@ -261,6 +262,11 @@ enum {
 #define FX_Z63_GYRO_PATH_BYTES 96u
 #define FX_Z63_GYRO_WRITE_BYTES 752u
 #define FX_Z63_GYRO_MAX_READ_SAMPLES 48u
+#define FX_Z63_GYRO_MAX_RAW_SAMPLES  32u
+#define FX_Z63_GYRO_TIMING_VERSION   1u
+#define FX_Z63_GYRO_TIMING_OPEN      1u
+#define FX_Z63_GYRO_TIMING_SAMPLES   2u
+#define FX_Z63_GYRO_TIMING_STOP      4u
 #define FX_Z63_GYRO_META_VERSION 1u
 #define FX_Z63_GYRO_BASE_GSCALE_PPB 1000000u /* 0.001 rad/s/LSB */
 #define FX_Z63_GYRO_OPEN_FLAGS 0x302u
@@ -268,7 +274,8 @@ enum {
 enum {
     FX_Z63_GYRO_FPS_SRC_UNKNOWN = 0u,
     FX_Z63_GYRO_FPS_SRC_EXTERNAL = 1u,
-    FX_Z63_GYRO_FPS_SRC_MEASURED = 2u
+    FX_Z63_GYRO_FPS_SRC_MEASURED = 2u,
+    FX_Z63_GYRO_FPS_SRC_SETTING = 3u /* selected rate, not measured frame timestamps */
 };
 
 enum {
@@ -289,6 +296,16 @@ typedef struct {
 } FxZ63GyroStatus;
 typedef struct { uint64_t ticks; int16_t v[3]; } FxZ63GyroSampleWire;
 typedef struct { uint32_t max_samples, reserved; } FxZ63GyroReadRequest;
+/* EVR message 10 in firmware order. Physical units and axes unspecified. */
+typedef struct { uint64_t ticks; int16_t v[6]; uint32_t reserved; } FxZ63GyroRawWire;
+/* Counter observations only, never video PTS. Missing anchors are zero;
+ * flags (OPEN, SAMPLES, STOP) distinguish a valid counter value of zero. */
+typedef struct {
+    uint64_t open_ticks, first_ticks, last_ticks, stop_ticks;
+    uint32_t version, id, tick_hz, flags;
+} FxZ63GyroClipTiming;
+_Static_assert(sizeof(FxZ63GyroRawWire) == 24u, "Z63 gyro raw ABI");
+_Static_assert(sizeof(FxZ63GyroClipTiming) == 48u, "Z63 gyro timing ABI");
 typedef struct {
     uint32_t clips_done, rows, recording, last_error;
     uint32_t open_rc, write_rc, close_rc, commit_rc;
@@ -382,6 +399,19 @@ static inline FxResult fx_sdk_z63_gyro_clip_samples(FxSdkClient *c, const FxServ
     uint64_t binding, uint32_t id, uint32_t max_samples) {
     const FxZ63GyroClipRequest request = {id, max_samples};
     return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_CLIP_SAMPLES, 0u,
+                           &request, (uint32_t)sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_clip_raw_samples(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t id, uint32_t max_samples) {
+    if (!max_samples || max_samples > FX_Z63_GYRO_MAX_RAW_SAMPLES) return FX_ARGUMENT;
+    const FxZ63GyroClipRequest request = {id, max_samples};
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_CLIP_RAW_SAMPLES, 0u,
+                           &request, (uint32_t)sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_clip_timing(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t id) {
+    const FxZ63GyroClipRequest request = {id, 0u};
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_CLIP_TIMING, 0u,
                            &request, (uint32_t)sizeof(request));
 }
 static inline FxResult fx_sdk_z63_gyro_clip_release(FxSdkClient *c, const FxServiceModule *a,

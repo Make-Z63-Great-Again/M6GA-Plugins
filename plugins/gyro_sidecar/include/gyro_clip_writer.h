@@ -2,7 +2,7 @@
 #define M6GA_GYRO_CLIP_WRITER_H
 
 /*
- * Writes one Gyroflow .gcsv file next to each finished recording. Every step is
+ * Writes .gcsv and, when available, a raw EVR log from one cursor. Each step is
  * one copied request to camera.motion.gyro; the module submits it and hands the
  * reply back, so nothing here waits.
  *
@@ -21,6 +21,17 @@
 #define GYRO_WRITER_BUSY_MS 20u
 #define GYRO_WRITER_BUSY_TRIES 50u
 
+/* One raw reply also fits a single FILE_WRITE, with no extra framing. */
+#define GYRO_RAW_BATCH (FX_Z63_GYRO_WRITE_BYTES / sizeof(FxZ63GyroRawWire))
+_Static_assert(GYRO_RAW_BATCH <= FX_Z63_GYRO_MAX_RAW_SAMPLES, "raw batch size");
+
+typedef struct {
+    char magic[8];
+    FxZ63GyroClipMeta meta;
+    FxZ63GyroClipTiming timing;
+} GyroRawHeader;
+_Static_assert(sizeof(GyroRawHeader) == 144u, "raw file header");
+
 typedef struct {
     gyro_sidecar_clip_results results;
     uint64_t retry_at;
@@ -30,19 +41,17 @@ typedef struct {
     uint32_t busy_tries;
     uint32_t ending;
     uint64_t start_ticks, last_ticks;
-    uint64_t tscale_fs;
     uint32_t clip_samples;
     uint32_t clip_tick_hz;
     uint32_t clip_dropped;
-    uint32_t sample_rate_hz;
-    uint32_t fps_num;
-    uint32_t fps_den;
-    uint32_t gscale_ppb;
-    uint32_t scale_flags;
     uint32_t has_meta;
     uint32_t next_sample;
     uint32_t sample_count;
-    uint32_t fd;
+    uint32_t fd, raw_fd;
+    uint32_t raw, raw_pending;
+    GyroRawHeader raw_header;
+    char raw_path[GYRO_SIDECAR_PATH_MAX];
+    char raw_temp[GYRO_SIDECAR_PATH_MAX];
     uint32_t failed;
     uint32_t rows;
     uint32_t pending_rows;
@@ -55,7 +64,10 @@ typedef struct {
     char path[GYRO_SIDECAR_PATH_MAX];
     char temp[GYRO_SIDECAR_PATH_MAX];
     char header[GYRO_SIDECAR_HEADER_MAX];
-    FxZ63GyroSampleWire samples[GYRO_WRITER_READ_SAMPLES];
+    union {
+        FxZ63GyroSampleWire samples[GYRO_WRITER_READ_SAMPLES];
+        FxZ63GyroRawWire raw_samples[GYRO_RAW_BATCH];
+    };
     uint8_t batch[FX_Z63_GYRO_WRITE_BYTES];
 } GyroClipWriter;
 

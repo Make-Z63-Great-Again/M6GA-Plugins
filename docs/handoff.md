@@ -145,7 +145,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `fn3` | `fn3` | `0.1.1` | `assist` | 第三轮修复待真机复测 | 明确未在 f2/f3/g2 确认分配前 Fn1+Fn2 走原厂功能；修复菜单 `GATE_SET` 路径改运行态未同步 `next_mask`/`dirty` 导致关机重启开关回退（Port 侧）；待真机验证组合键映射与冷热启动保持 |
 | `grid_unlock` | `gridunlk` | `0.1.1` | `assist` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.1`；待后续独立验收 PR |
 | `guide` | `guide` | `0.2.2` | `assist` | `dev` 第三轮内测 | 常规回归：手持稳定辅助常亮与方向提示 |
-| `gyro_sidecar` | `gyroside` | `0.2.2` | `video` | 本地 R2 候选，QEMU 专项通过 | MOV、NEV、MP4 同名 GCSV 导出，修正帧率缺失时的标定标志，记录丢样。实机轴序、比例与同步待验。 |
+| `gyro_sidecar` | `gyroside` | `0.3.0` | `video` | 本地 R4，QEMU 专项通过 | 同名 GCSV 与六通道 GRAW、片段计数器、格式帧率和丢样。主机支持转角标定、视频 PTS 核对与画面运动估算。真机轴序、同步及各机构实际补偿待验。 |
 | `hlrange` | `hlrange` | `0.2.0` | `photo` | `dev` 第三轮内测 | 常规回归：高光重点测光扩展范围 |
 | `lang_switch` | `langsw` | `0.1.2` | `system` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.2`；待后续独立验收 PR |
 | `nlog_nr` | `nlog_nr` | `0.1.0` | `video` | `dev` 第三轮内测 | 常规回归：N-Log 高感降噪独立调节 |
@@ -186,6 +186,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | 本地 R4，未发布 | 配套 Port `v0.5.2-beta.7`。保留 R3 菜单和其他插件。三段 QEMU 合成片段共 2,201 条六通道样本逐行核对。复核争锁和重复时间戳丢样、反向留出转角、视频时间及 GCSV 读回。旧 Port 回退为四列 GCSV。实际减震机构输出与长录待真机验证。 |
 | 2026-12-29 | 本地 R3，未发布 | 按指定布局新增视频品质（H265）同级单选列表，放在视频品质（N-RAW）之后。原厂无 H.265 品质同名控件。使用 `z63.menu` v2 位置 21，档位不占用扩展页，切换 8 位与 10 位保留比例，选 100% 恢复原厂。根页位置、勾选、返回、文件类型和编码参数已离线验证。 |
 | 2026-12-29 | 本地 R2，未发布 | 配套 Port `v0.5.2-beta.5`。保留 RAW 预拍摄 R1，更新 `vidrate`、`nraw_tier`、`gyro_sidecar` 和 `video_color_lut` 的格式标签。视频档位放入原厂列表，扩展分类仅提供开关与状态。AArch64 专项回放使用模拟设置、调度和传感器输入，不能代替整机启动、长录及回放验收。 |
 | 2026-12-29 | `raw_precapture` R1 本地联调 | 修复扩展开关迁移遗漏的图像品质页。WLM 由同一个异步状态机处理两处开关。配套 Port 仅在照片画质界面选择普通列表。QEMU virt 测试使用模拟设置及显示服务，未跑整机冷启动。 |

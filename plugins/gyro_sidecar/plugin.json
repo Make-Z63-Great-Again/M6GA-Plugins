@@ -3,7 +3,7 @@
   "id": "gyro_sidecar",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "gyroside",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -33,7 +33,7 @@
     "id": "gyro_sidecar",
     "card_stem": "gyroside",
     "name_zh": "动作数据导出",
-    "description": "录像结束后在视频旁生成 Gyroflow .gcsv 数据（默认关闭）",
+    "description": "录像结束后在视频旁生成 .gcsv 与配套原始数据（默认关闭）",
     "default": false,
     "group": "video"
   },

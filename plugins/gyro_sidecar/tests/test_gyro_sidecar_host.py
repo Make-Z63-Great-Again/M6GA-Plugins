@@ -369,6 +369,10 @@ static void test_clip_writer_full_export(void) {
     memcpy(rep.data, &meta, sizeof(meta));
     gyro_writer_reply(&w, &api, &rep);
 
+    /* R3 provides op 14 but not op 17. Keep the original three-axis export. */
+    assert(gyro_writer_submit(&w, &c, &api, 42u));
+    assert(g_last_op == FX_Z63_GYRO_CLIP_TIMING);
+    gyro_writer_reply(&w, &api, &(FxServiceReply){.result = FX_ARGUMENT});
     assert(strstr(w.header, "# dropped_samples,3\n") != NULL);
     /* No pre-delete of a preexisting temporary file. */
     memset(&rep, 0, sizeof(rep));
@@ -627,7 +631,7 @@ class GyroSidecarHostTests(unittest.TestCase):
                 bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "gyro_sidecar")
-        self.assertEqual(manifest["version"], "0.2.2")
+        self.assertEqual(manifest["version"], "0.3.0")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertEqual(manifest["includes"], ["include"])
         self.assertEqual(
@@ -666,6 +670,9 @@ class GyroSidecarHostTests(unittest.TestCase):
             "FX_Z63_GYRO_CLIP_RELEASE = 13u",
             "FX_Z63_GYRO_CLIP_META = 14u",
             "FX_Z63_GYRO_RATE_CONFIG = 15u",
+            "FX_Z63_GYRO_CLIP_RAW_SAMPLES = 16u",
+            "FX_Z63_GYRO_CLIP_TIMING = 17u",
+            "FxZ63GyroRawWire", "FxZ63GyroClipTiming",
             "FX_Z63_GYRO_BASE_GSCALE_PPB 1000000u",
             "FxZ63GyroClipMeta",
             "FxZ63GyroRateConfig",
