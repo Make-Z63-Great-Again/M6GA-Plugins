@@ -6,22 +6,34 @@
 
 static uint32_t tick, native, clears, saves, previews, selected, scan_error;
 static uint32_t seq, cancel_during_read, empty_dir, restore, fills, publishes;
+static int both;
 static int64_t decoded;
 static FxResult publish;
 static char status[128];
 int (*fxd_keep)(const char *);
 int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap)
 {
-    (void)dir; (void)want; (void)sizes; (void)cap;
+    (void)want; (void)sizes;
+    assert(cap && (!strcmp(dir, "SHUTSND") || !strcmp(dir, "SHUTTER_SOUND")));
     if (tick && scan_error) return -1;
     if (empty_dir) return 0;
+    if (both) {
+        assert(cap >= 2u);
+        if (!strcmp(dir, "SHUTSND")) { strcpy(names[0], "CLICK.WAV"); return 1; }
+        if (both == 2) return -1;
+        strcpy(names[0], "click.wav");
+        strcpy(names[1], "A.WAV");
+        return 2;
+    }
+    if (!strcmp(dir, "SHUTSND") != (restore != 0u)) return 0;
     strcpy(names[0], "CLICK.WAV");
     return 1;
 }
 int64_t wav_load(const struct host *h, const char *path, uint8_t *out, uint32_t cap)
 {
     assert(h->autorun && out == pcm && cap == 288000u);
-    assert(!strcmp(path, "SHUTTER_SOUND/CLICK.WAV"));
+    assert(!strcmp(path, restore || (both && pick == 2u) ? "SHUTSND/CLICK.WAV" :
+                       both ? "SHUTTER_SOUND/A.WAV" : "SHUTTER_SOUND/CLICK.WAV"));
     if (cancel_during_read) { selected = 0u; ++seq; }
     return decoded;
 }
@@ -139,5 +151,14 @@ int main(void)
     assert(!strcmp(status, "状态: 未找到 WAV 文件"));
     mode = 3;
     assert(save_choice());
+    empty_dir = 0u;
+    both = 1;
+    assert(list_sounds() && nfiles == 2u);
+    pick = 1u;
+    apply_choice(0, 0);
+    both = 2;
+    assert(!list_sounds() && nfiles == 2u);
+    pick = 2u;
+    apply_choice(0, 0);
     return 0;
 }

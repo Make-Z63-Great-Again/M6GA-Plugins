@@ -1,7 +1,7 @@
 /* Custom Shutter Sound (快门声) as a portable Fenestra module (shutter.wlm), Nikon Z6III C2.01.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
- * WAV files (16 bit PCM, 8-48 kHz, mono or stereo, up to 1.5 s) go in <boot>:\FENESTRA\SHUTTER_SOUND\.
+ * WAV files (16 bit PCM, 8-48 kHz, mono or stereo, up to 1.5 s) go in <boot>:\FENESTRA\SHUTSND\.
  * On Ports supporting camera.photo.wav_shutter v2 native menu ops (0x2f1/0x2ef), discovered WAV files are
  * appended directly after stock Type A-E inside Nikon's native Shutter Sound Type menu with live preview.
  * Playback mode and status are under 相机声音 > 快门声:
@@ -16,10 +16,12 @@
 #include "wav.h"
 
 #define FILES     WAVS_NATIVE_MAX         /* 5 stock + 13 custom = 18 native rows */
-#define SOUND_DIR "SHUTTER_SOUND"
+#define SOUND_DIR "SHUTSND"
+#define OLD_DIR   "SHUTTER_SOUND"
 #define CAP_BYTES 288000u                 /* 1.5 s of 48 kHz 16 bit stereo */
 
 static char files[FILES][FXD_NAME_MAX];
+static uint8_t legacy[FILES];
 static uint32_t nfiles;
 static uint8_t pcm[CAP_BYTES] __attribute__((aligned(64)));
 static uint64_t port;
@@ -54,23 +56,25 @@ static int is_wav(const char *name)
 
 static int list_sounds(void)
 {
-    char names[FILES][FXD_NAME_MAX];
+    char names[2u * FILES][FXD_NAME_MAX];
     fxd_keep = is_wav;
     const int32_t n = fxd_list(SOUND_DIR, FXD_FILES, names, 0, FILES);
+    const int32_t old = n >= 0 && n < (int32_t)FILES ? fxd_list(OLD_DIR, FXD_FILES, names + n, 0, FILES) : 0;
     fxd_keep = 0;
-    if (n < 0) return 0;  /* a partial scan must not replace the live list */
-    nfiles = (uint32_t)n;
-    for (uint32_t i = 0u; i < nfiles; ++i) (void)fxh_put(files[i], names[i]);
-    /* Deterministic case-insensitive ASCII order across reboots. */
-    for (uint32_t i = 1u; i < nfiles; ++i) {
-        char tmp[FXD_NAME_MAX];
-        for (uint32_t k = 0u; k < FXD_NAME_MAX; ++k) tmp[k] = files[i][k];
-        uint32_t j = i;
-        while (j > 0u && cmp_ascii(files[j - 1u], tmp) > 0) {
-            for (uint32_t k = 0u; k < FXD_NAME_MAX; ++k) files[j][k] = files[j - 1u][k];
-            --j;
+    if (n < 0 || old < 0) return 0;  /* a partial scan must not replace the live list */
+    /* The saved choice is a basename. Prefer the short directory for duplicate names. */
+    nfiles = 0u;
+    for (int32_t i = 0; i < n + old && nfiles < FILES; ++i) {
+        uint32_t pos = 0u;
+        while (pos < nfiles && cmp_ascii(files[pos], names[i]) < 0) ++pos;
+        if (pos < nfiles && same(files[pos], names[i])) continue;
+        for (uint32_t j = nfiles; j > pos; --j) {
+            (void)fxh_put(files[j], files[j - 1u]);
+            legacy[j] = legacy[j - 1u];
         }
-        for (uint32_t k = 0u; k < FXD_NAME_MAX; ++k) files[j][k] = tmp[k];
+        (void)fxh_put(files[pos], names[i]);
+        legacy[pos] = i >= n;
+        ++nfiles;
     }
     return 1;
 }
@@ -177,7 +181,8 @@ static void apply(int64_t n)
     }
     query();
     fxh_log_clear();
-    fxh_log("SHUTTER 0.3.1\r\nfile "); fxh_log(pick ? files[pick - 1u] : "-"); fxh_log("\r\n");
+    fxh_log("SHUTTER 0.3.2\r\nfile "); fxh_log(pick ? files[pick - 1u] : "-"); fxh_log("\r\n");
+    fxh_log_num("files ", nfiles);
     fxh_log_num("mode ", (uint64_t)mode);
     if (n >= 0) fxh_log_num("bytes ", (uint64_t)n);
     else fxh_log_num("file error ", (uint64_t)-n);
@@ -234,9 +239,9 @@ static void apply_choice(int save, int native)
     int64_t n = 0;
     if (port && pick) {
         struct host host;
-        char path[sizeof(SOUND_DIR) + 2u + FXD_NAME_MAX];
+        char path[sizeof(OLD_DIR) + FXD_NAME_MAX];
         fxh_fill_host(&host);
-        (void)fxh_put(fxh_put(path, SOUND_DIR "/"), files[pick - 1u]);
+        (void)fxh_put(fxh_put(path, legacy[pick - 1u] ? OLD_DIR "/" : SOUND_DIR "/"), files[pick - 1u]);
         n = wav_load(&host, path, pcm, CAP_BYTES);
         /* Card reads yield to the UI. Leave a newer choice for the main loop. */
         if (save && poll_native(&ev) && ev.seq != last_native_seq) return;
