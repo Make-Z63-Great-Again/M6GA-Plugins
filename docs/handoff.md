@@ -151,8 +151,8 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
 | `photo_enhance` | `photenh` | `0.1.0` | `photo` | `dev` 第三轮内测 | 常规回归：延时曝光平滑与长曝降噪计时 |
 | `photo_look` | `photlook` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：风格开关持久化与 LUT/柔焦 |
-| `photo_tools` | `phottool` | `0.1.3` | `photo` | 第三轮修复待真机复测 | 修复扩展目录开关只写 `next_mask` 导致 `enabled_mask` 滞后、画幅行重启后才出现，以及关开关框线不消失与 65:24 LV 窗口原点偏移；原厂 FX 外框是否叠加待真机复核 |
-| `pixel_shift` | `pixshift` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 修复 Port 合成中断/介质抖动时文件与目录句柄泄漏，以及插件 STOP 时本地标志已清导致跳过服务侧 CANCEL/SCAN_END；另修 Port 列表页卸载清零 `list_origin` 与原地 memset 句柄；句柄/返回链与 Live View 黑屏的直接因果待真机复测 |
+| `photo_tools` | `phottool` | `0.1.4` | `photo` | 第三轮修复待真机复测 | 原厂影像区域单选保留选中和返回事件，插件先取完选择事件，再按实际裁切结果回显。复测 FX、DX 和宽幅互切、关闭清框及原厂外框是否叠加。 |
+| `pixel_shift` | `pixshift` | `0.1.2` | `photo` | 第三轮修复待真机复测 | 回放照片按 `i` 进入的润饰页和原有润饰页共用按需选片列表。复测首次开启、返回和再次进入、实际合成、退出后取景。 |
 | `r3d_ne` | `r3d_ne` | `0.1.0` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x10a` 行 `0x31b8` 图标型值控件 `"R3D NE"` Badge 显示与切回原厂还原；重点复测：仅持久化已确认 RAW 选择与重试 |
 | `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
@@ -184,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #7 / #8 合入 `photo_tools` 0.1.4 和 `pixel_shift` 0.1.2，配套 Port `7dec083b`。同时纳入等序开关按目录顺序显示、加载内存重试保留实际读包错误。已过宿主定向验证，待配套整包真机复测。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
 | 2026-12-28 | `dev` | 统一 `video_color_lut` `plugin.json` 扩展菜单开关标题/帮助文案与运行态 `videocol.gate`（「视频色彩 LUT」/「Video Color LUT」），消除开关后名称跳变；同步配套底座基线至 `M6GA-Fenestra` `v0.5.2-beta.2`（修复 `0x80001008` 原生列表子页误判、`0x117` `vidrate` H.265 码率行显隐/弹窗及 `0x10a` 行 `0x31b8` `r3d_ne` 图标型值控件 Badge 显示与还原）。宿主机测试通过，待真机复测。 |

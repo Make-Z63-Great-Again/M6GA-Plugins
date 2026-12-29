@@ -45,6 +45,14 @@ class PixelShiftHostTests(unittest.TestCase):
         self.assertIn("service:camera.photo.pixel_shift", manifest["requires"])
         self.assertIn("service:z63.gate", manifest["requires"])
         self.assertIn("service:z63.menu", manifest["requires"])
+        self.assertFalse(manifest["switch"]["default"])
+        self.assertEqual(manifest["lifecycle"], {"mode": "on_demand", "triggers": ["native_menu"]})
+        self.assertEqual(manifest["menus"]["extensions_switch"]["control"], "toggle")
+        retouch, = manifest["menus"]["native_menus"]
+        self.assertEqual(retouch["control"], "list")
+        self.assertEqual(retouch["place"], "native_page:2:0x033b")
+        self.assertEqual(retouch["i_menu_path_zh"], "回放照片 › i › 润饰 › 像素位移合成")
+        self.assertEqual(retouch["i_menu_path_en"], "Photo playback > i > Retouch > Pixel shift")
         self.assertIsNone(
             bp.check_pr_paths([
                 "plugins/pixel_shift/plugin.json",
