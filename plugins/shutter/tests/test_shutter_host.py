@@ -158,7 +158,7 @@ int main(void) {
 class ShutterHostTests(unittest.TestCase):
     def test_single_plugin_install_requires_sample_wav(self) -> None:
         manifest = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
-        target = "FENESTRA/SHUTTER_SOUND/HAJIMI.WAV"
+        target = "FENESTRA/SHUTSND/HAJIMI.WAV"
         samples = [a for a in manifest["assets"] if a["card_path"] == target]
         self.assertEqual(len(samples), 1)
         self.assertIs(samples[0]["required"], True)

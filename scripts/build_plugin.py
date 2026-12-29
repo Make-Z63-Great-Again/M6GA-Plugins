@@ -1223,7 +1223,7 @@ def stage_plugins(dest: Path, manifests: dict[str, dict], *, static_gates: bool 
         raise SystemExit("pack: unrelated manifests found, use a fresh PACK_DIR")
     copies = {target / name: src for name, src in files.items()}
     if "shutter" in manifests:
-        copies[dest / "SHUTTER_SOUND" / "HAJIMI.WAV"] = ROOT / "plugins/shutter/assets/HAJIMI.WAV"
+        copies[dest / "SHUTSND" / "HAJIMI.WAV"] = ROOT / "plugins/shutter/assets/HAJIMI.WAV"
     for path, src in copies.items():
         if ((isinstance(src, Path) and not src.is_file()) or path.is_symlink()
                 or path.parent.resolve() != dest.resolve() / path.parent.name):

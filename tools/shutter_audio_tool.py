@@ -3,7 +3,7 @@
 
 Uses only the Python standard library (wave, struct, math, pathlib, argparse).
 Converts arbitrary 8-48 kHz uncompressed PCM WAV inputs into the camera-ready
-format expected by FENESTRA/SHUTTER_SOUND/:
+format expected by FENESTRA/SHUTSND/:
   - 48000 Hz sample rate
   - 16-bit signed little-endian PCM
   - Stereo (2 channels)
@@ -34,7 +34,7 @@ MAX_FRAMES = int(TARGET_RATE_HZ * MAX_DURATION_MS / 1_000.0)
 MAX_PCM_BYTES = 524_288
 MAX_NAME_LEN = 31
 SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.wav$", re.IGNORECASE)
-DEST_SUBDIR = Path("FENESTRA") / "SHUTTER_SOUND"
+DEST_SUBDIR = Path("FENESTRA") / "SHUTSND"
 
 
 @dataclass(frozen=True)
@@ -89,7 +89,7 @@ def reject_traversal(path: Path, label: str) -> Path:
 
 
 def resolve_dest_path(card_root: Path, filename: str) -> Path:
-    """Resolve <card_root>/FENESTRA/SHUTTER_SOUND/<filename> without escaping root."""
+    """Resolve <card_root>/FENESTRA/SHUTSND/<filename> without escaping root."""
     reject_traversal(card_root, "目标根目录")
     safe_name = validate_safe_filename(filename)
     root_resolved = card_root.resolve()
@@ -388,10 +388,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_conv = sub.add_parser("convert", help="转换并校验输入 WAV 到目标路径或 FENESTRA/SHUTTER_SOUND/")
+    p_conv = sub.add_parser("convert", help="转换并校验输入 WAV 到目标路径或 FENESTRA/SHUTSND/")
     p_conv.add_argument("input", type=Path, help="输入 PCM WAV（8-48 kHz）")
     dest_group = p_conv.add_mutually_exclusive_group(required=True)
-    dest_group.add_argument("--card-root", type=Path, help="存储卡根目录，自动写入 FENESTRA/SHUTTER_SOUND/")
+    dest_group.add_argument("--card-root", type=Path, help="存储卡根目录，自动写入 FENESTRA/SHUTSND/")
     dest_group.add_argument("--output", type=Path, help="直接指定输出 .wav 文件路径")
     p_conv.add_argument("--name", help="输出文件名（ASCII 安全，<=31 字符，仅配合 --card-root）")
     p_conv.add_argument("--start-ms", type=float, default=None, help="起始裁剪时间（毫秒）")

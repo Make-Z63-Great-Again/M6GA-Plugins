@@ -131,7 +131,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | 插件 ID | 短名 | 版本 | 分类 | 当前状态 | 第三轮关注点 / 备注 |
 |---|---|---|---|---|---|
 | `af_overlay` | `afoverly` | `0.2.0` | `focus` | `dev` 第三轮内测 | 常规回归：单点 AF 主体框叠加 |
-| `ai_model_switch` | `aimodels` | `0.1.1` | `focus` | 第三轮修复待真机复测 | 保留停机恢复与失败提示。配套安装器 0.3.3 同步已校验的模型资源。五文件与编译布局表仅供配套本地包使用，缺失时保留原厂。复测安装、模型切换和恢复。 |
+| `ai_model_switch` | `aimodels` | `0.1.1` | `focus` | 第三轮修复待真机复测 | 保留停机恢复与失败提示。安装器 0.3.3 起可同步已校验的模型资源。五文件与编译布局表仅供配套本地包使用，缺失时保留原厂。复测安装、模型切换和恢复。 |
 | `battery_guard` | `batguard` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：低电量暂停写入保护 |
 | `blacklevel` | `blklvl` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：照片门控已归入照片分组 |
 | `burst_c40` | `burstc40` | `0.2.0` | `photo` | 暂停占位（未入包） | 暂未打入第三轮组合包，`extensions_switch` 临时豁免 |
@@ -157,7 +157,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
 | `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材 |
-| `shutter` | `shutter` | `0.3.1` | `audio` | `main` 存量已验收，新版待真机复测 | 单插件索引将随附 WAV 标为必需。安装器 0.3.3 修复 USB 遗漏外部资源，需复测单装、整包安装、原厂类型列表试听及拍摄发声。 |
+| `shutter` | `shutter` | `0.3.2` | `audio` | `main` 存量已验收，新版待真机复测 | 配套安装器 0.3.4 使用短目录 `SHUTSND`，保留旧目录读取。配套 Port 在首个内存池不足时尝试第二个池。复测 USB 安装、机身类型选择、试听、连拍及重启恢复。 |
 | `theme` | `theme` | `0.5.1` | `display` | 第三轮修复待真机复测 | 校正扩展开关路径说明为「设定 › 扩展功能 › 系统设置 › 显示风格」与日志版本串；`zh_font failed -6` 由 Port 字体块分配前回收未 pin 闲置块修复；需完整复制 THEMES/ 与 FONTS/ 后真机复测 |
 | `video_color_lut` | `videocol` | `0.1.3` | `video` | 第三轮修复待真机复测 | 统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测 |
 | `vidrate` | `vidrate` | `0.1.2` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x80001008` 子页误判与 `0x117` H.265 码率显隐/弹窗（宿主机测试通过，待真机复测）；常规回归：H.265 目标码率与 ProRes 422 档位 |
@@ -184,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地 D2-02） | 第三轮 #3 / #25 合入 `shutter` 0.3.2 和 Port `e0b71a8f`、`835f2081`。修复 FAT32 长目录打不开及音频分配失败，更新打包与转换工具。QEMU 照片模式冷启 31 项、27 个活动模块，未选样例时发现 1 个 WAV，已选时成功提交 218880 字节。视频模式遇到模拟器未实现的外设写入，未计通过。真机仍待复测。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #25 / #27 合入 `shutter` 0.3.1，配套安装器 `9c70a01` 在提交启动包前校验并传输所选资源。单装 WAV 清单、插件编译、模拟安装及失败回滚通过。模型权重不进公开仓，USB 实机传输待验收。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #6 / #23 合入 `photo_look` 0.1.2 和 Port `7d1c7943`、`7dca47c2`。在宿主复现租约丢失导致部分黑白，覆盖写前停机、写中完成、超时退出和首次取景刷新。机身耗时和关机保存完整性均待验收。 |
 | 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #13 合入 `r3d_ne` 0.1.1，配套 Port `8c5c8e18`。原厂影像区域、回放润饰页、菜单和 R3D 显示合并后 20 项宿主及离线用例通过，未验收真机。 |

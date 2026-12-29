@@ -383,6 +383,8 @@ int32_t fxd_list_from(const char *dir, uint32_t want, uint32_t skip, char (*name
         if (t) idle(10u);
         e = fxh_call(card, FX_FILE_DIRECTORY_OPEN, path, len + 1u, &r);
     }
+    /* C2.01 FAT32 rejects a long directory component before opening it. */
+    if (e == FX_IO && len > 8u && r->value[3] == UINT32_C(0x80001001)) return 0;
     if (e != FX_OK) return e == FX_EMPTY ? 0 : -1;
     const uint64_t handle = r->value[0];
     int32_t result = -1;
