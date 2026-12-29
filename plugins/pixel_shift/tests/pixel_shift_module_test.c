@@ -25,6 +25,7 @@ static uint32_t done, incomplete, empty_file, wrong_type;
 static uint32_t reads, completed_inputs, old_port, short_reply, mixed, ordinary, runner_flag;
 static FxZ63PixelShiftSelection selected;
 static unsigned checks, failures;
+static uint32_t require_cancel_before_close, close_cancel_base;
 
 #define CHECK(expr)                                                       \
     do {                                                                  \
@@ -242,7 +243,10 @@ static void answer(void) {
         }
     } else if (q->operation == FX_S_PLATFORM && q->arg[0] == FX_BIND_CLOSE) {
         a.result = (uint32_t)FX_OK;
-        if (q->arg[1] == PIXEL_BINDING) ++pixel_closes;
+        if (q->arg[1] == PIXEL_BINDING) {
+            if (require_cancel_before_close) CHECK(cancelled > close_cancel_base);
+            ++pixel_closes;
+        }
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == FAKE_MENU_BINDING) {
         fake_menu_call(&menu, q, &a);
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == GATE_BINDING) {
@@ -568,8 +572,12 @@ int main(void) {
     CHECK(reads && !completed_inputs);
     before = reads;
     gate_on = 0;
+    close_cancel_base = cancelled;
+    require_cancel_before_close = 1u;
     run(1500u);
+    require_cancel_before_close = 0u;
     CHECK(pixel_closes == 3u && !runs && reads == before);
+    CHECK(cancelled == close_cancel_base + 1u);
     gate_on = 1;
     run(2000u);
     CHECK(reads == before);
@@ -586,10 +594,13 @@ int main(void) {
     /* STOP cancels service-side scan/job state even outside a merge run. */
     uint32_t stop_cancels = cancelled, stop_scan_ends = scan_ends;
     api.event = FX_EVENT_STOP;
+    close_cancel_base = cancelled;
+    require_cancel_before_close = 1u;
     run(10u);
     api.event = 0u;
     run(1000u);
-    (void)stop_cancels;
+    require_cancel_before_close = 0u;
+    CHECK(cancelled == stop_cancels + 1u);
     CHECK(scan_ends == stop_scan_ends + 1u);
     CHECK(pixel_closes == 4u && scan_ends >= 1u && reads == before && !runs);
     CHECK(gate_on == 1u && gate_sets == 0u && gate_saves == 0u);
