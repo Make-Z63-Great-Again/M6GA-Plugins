@@ -16,8 +16,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 40,
     .title_zh = u"像素位移合成",
     .title_en = u"Pixel shift",
-    .help_zh = u"在润饰菜单选择照片，合成为DNG。",
-    .help_en = u"Merge HE photos in Retouch.",
+    .help_zh = u"回放照片时按 i，在润饰中合成 DNG。",
+    .help_en = u"In playback, use i > Retouch.",
 };
 
 #if defined(FX_FREESTANDING)
