@@ -177,7 +177,7 @@ static void apply(int64_t n)
     }
     query();
     fxh_log_clear();
-    fxh_log("SHUTTER 0.3.0\r\nfile "); fxh_log(pick ? files[pick - 1u] : "-"); fxh_log("\r\n");
+    fxh_log("SHUTTER 0.3.1\r\nfile "); fxh_log(pick ? files[pick - 1u] : "-"); fxh_log("\r\n");
     fxh_log_num("mode ", (uint64_t)mode);
     if (n >= 0) fxh_log_num("bytes ", (uint64_t)n);
     else fxh_log_num("file error ", (uint64_t)-n);

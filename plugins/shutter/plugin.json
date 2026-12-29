@@ -2,7 +2,7 @@
   "schema": "m6ga.plugin/v1",
   "id": "shutter",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
-  "version": "0.3.0",
+  "version": "0.3.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -79,7 +79,7 @@
     {
       "source": "assets/HAJIMI.WAV",
       "card_path": "FENESTRA/SHUTTER_SOUND/HAJIMI.WAV",
-      "required": false,
+      "required": true,
       "description_zh": "示例自定义快门声文件"
     }
   ]

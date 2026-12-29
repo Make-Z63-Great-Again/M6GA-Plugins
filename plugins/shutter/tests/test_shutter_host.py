@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
@@ -155,6 +156,15 @@ int main(void) {
 
 
 class ShutterHostTests(unittest.TestCase):
+    def test_single_plugin_install_requires_sample_wav(self) -> None:
+        manifest = json.loads((PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8"))
+        target = "FENESTRA/SHUTTER_SOUND/HAJIMI.WAV"
+        samples = [a for a in manifest["assets"] if a["card_path"] == target]
+        self.assertEqual(len(samples), 1)
+        self.assertIs(samples[0]["required"], True)
+        self.assertEqual(samples[0]["source"], "assets/HAJIMI.WAV")
+        self.assertTrue((PLUGIN_DIR / samples[0]["source"]).is_file())
+
     def test_menu_fallback_and_persistence(self) -> None:
         cc = shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
         sdk = Path(os.environ.get("FENESTRA_SDK_DIR") or PLUGIN_DIR.parents[2] / "M6GA-Fenestra")
