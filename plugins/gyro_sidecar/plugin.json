@@ -3,7 +3,7 @@
   "id": "gyro_sidecar",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "gyroside",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "kind": "portable",
   "target": "portable",
   "maintainers": [

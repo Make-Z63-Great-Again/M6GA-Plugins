@@ -5,7 +5,7 @@
  *
  * - z63.menu v1/v2 and z63.gate v1 are aligned with M6GA-Fenestra
  *   v0.4.0-alpha.3 (src/platform/z63_c201/z63_ext_abi.h).
- * - camera.motion.gyro v1, including the R4 extensions in port_abi/port_gyro.h.
+ * - camera.motion.gyro v1, including the R4/R5 extensions in port_abi/port_gyro.h.
  * No firmware addresses or pointers cross this ABI. */
 
 #include <stdint.h>
@@ -254,7 +254,10 @@ enum {
                                       -> FxZ63GyroClipMeta (88 B), value[0]=1/0 */
     FX_Z63_GYRO_RATE_CONFIG = 15u, /* empty to query, or FxZ63GyroRateConfig (24 B) */
     FX_Z63_GYRO_CLIP_RAW_SAMPLES = 16u, /* shares the clip cursor with op 12 */
-    FX_Z63_GYRO_CLIP_TIMING = 17u
+    FX_Z63_GYRO_CLIP_TIMING = 17u, /* value[1..3] = motion version, rows, overflow.
+                                      Version 2 puts result counts in the upper halves. */
+    FX_Z63_GYRO_CLIP_MOTION = 18u, /* independent clip cursor */
+    FX_Z63_GYRO_CLIP_RESULTS = 19u /* independent FxZ63GyroResultWire cursor */
 };
 #define FX_Z63_GYRO_HANDLE_ANY UINT32_C(0xffffffff)
 #define FX_Z63_GYRO_RESULT_NONE UINT32_C(0xffffffff)
@@ -263,6 +266,11 @@ enum {
 #define FX_Z63_GYRO_WRITE_BYTES 752u
 #define FX_Z63_GYRO_MAX_READ_SAMPLES 48u
 #define FX_Z63_GYRO_MAX_RAW_SAMPLES  32u
+#define FX_Z63_GYRO_MAX_MOTION_SAMPLES 8u
+#define FX_Z63_GYRO_MAX_RESULTS 4u
+#define FX_Z63_GYRO_MOTION_VERSION 1u
+#define FX_Z63_GYRO_MOTION_WITH_RESULTS 2u
+#define FX_Z63_GYRO_RESULT_VERSION 1u
 #define FX_Z63_GYRO_TIMING_VERSION   1u
 #define FX_Z63_GYRO_TIMING_OPEN      1u
 #define FX_Z63_GYRO_TIMING_SAMPLES   2u
@@ -296,8 +304,31 @@ typedef struct {
 } FxZ63GyroStatus;
 typedef struct { uint64_t ticks; int16_t v[3]; } FxZ63GyroSampleWire;
 typedef struct { uint32_t max_samples, reserved; } FxZ63GyroReadRequest;
-/* EVR message 10 in firmware order. Physical units and axes unspecified. */
+/* EVR samples in firmware order. Physical units and axes unspecified. */
 typedef struct { uint64_t ticks; int16_t v[6]; uint32_t reserved; } FxZ63GyroRawWire;
+enum {
+    GYRO_M_PRIMARY = 1u, GYRO_M_HISTORY = 2u, GYRO_M_MATCH = 4u,
+    GYRO_M_AUX = 8u, GYRO_M_GAP = 16u, GYRO_M_REPEAT = 32u,
+    GYRO_M_PROFILE = 64u, GYRO_M_SNAPSHOT = 128u,
+    GYRO_M_RATIO_SHIFT = 8u /* v2 primary only, zero unknown or 1..6 */
+};
+typedef struct {
+    uint64_t ticks, stamp, previous;
+    uint32_t index, flags;
+    int16_t v[6], history[5][3], aux[2];
+    uint8_t weight, count;
+    uint32_t mode, profile[3];
+} FxZ63GyroMotionWire;
+_Static_assert(sizeof(FxZ63GyroMotionWire) == 96u, "Z63 motion ABI");
+typedef struct {
+    uint64_t ticks;
+    uint32_t observed; /* accepted EVR samples so far, not an index */
+    uint8_t kind, flags;
+    uint16_t reserved;
+    int16_t v[6];
+    uint8_t context[16], data[132];
+} FxZ63GyroResultWire;
+_Static_assert(sizeof(FxZ63GyroResultWire) == 176u, "Z63 result ABI");
 /* Counter observations only, never video PTS. Missing anchors are zero;
  * flags (OPEN, SAMPLES, STOP) distinguish a valid counter value of zero. */
 typedef struct {
@@ -406,6 +437,20 @@ static inline FxResult fx_sdk_z63_gyro_clip_raw_samples(FxSdkClient *c, const Fx
     if (!max_samples || max_samples > FX_Z63_GYRO_MAX_RAW_SAMPLES) return FX_ARGUMENT;
     const FxZ63GyroClipRequest request = {id, max_samples};
     return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_CLIP_RAW_SAMPLES, 0u,
+                           &request, (uint32_t)sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_clip_motion(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t id, uint32_t max_samples) {
+    if (!max_samples || max_samples > FX_Z63_GYRO_MAX_MOTION_SAMPLES) return FX_ARGUMENT;
+    const FxZ63GyroClipRequest request = {id, max_samples};
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_CLIP_MOTION, 0u,
+                           &request, (uint32_t)sizeof(request));
+}
+static inline FxResult fx_sdk_z63_gyro_clip_results(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t id, uint32_t max_samples) {
+    if (!max_samples || max_samples > FX_Z63_GYRO_MAX_RESULTS) return FX_ARGUMENT;
+    const FxZ63GyroClipRequest request = {id, max_samples};
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_CLIP_RESULTS, 0u,
                            &request, (uint32_t)sizeof(request));
 }
 static inline FxResult fx_sdk_z63_gyro_clip_timing(FxSdkClient *c, const FxServiceModule *a,

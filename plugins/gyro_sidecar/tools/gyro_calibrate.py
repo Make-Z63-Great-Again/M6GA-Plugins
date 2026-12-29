@@ -58,19 +58,9 @@ class Clip:
         return {"rec_size": self.rec_size, "rec_file_type": self.rec_file_type, "fps": self.fps}
 
 
-def read_graw(path, fps=None):
-    """Read R4 little-endian M6GAGRY1; keep the six channels in firmware order."""
-    with Path(path).open("rb") as stream:
-        if stream.read(8) != b"M6GAGRY1":
-            raise ValueError("expected an R4 M6GAGRY1 file")
-        (start, duration, _, version, clip_id, hz, count, dropped, _, num, den,
-         source, _, _, _, size, kind, _, _) = struct.unpack("<3Q16I", stream.read(88))
-        opened, first, last, stopped, rev, ident, freq, flags = struct.unpack("<4Q4I", stream.read(48))
-        if (version != 1 or rev != 1 or ident != clip_id or not hz or hz != freq
-                or not flags & 2 or first != start or last - first != duration
-                or not 2 <= count <= 65535):
-            raise ValueError("invalid clip metadata or timing")
-        data = stream.read(count * 24 + 1)
+def read_raw_samples(stream, count, first, last):
+    """Read validated six-channel rows after a GRAW header."""
+    data = stream.read(count * 24 + 1)
     if len(data) != count * 24:
         raise ValueError("sample count and file length disagree")
     rows = list(struct.iter_unpack("<Q6hI", data))
@@ -78,6 +68,22 @@ def read_graw(path, fps=None):
     if (ticks[0] != first or ticks[-1] != last or any(row[-1] for row in rows)
             or any(a >= b for a, b in zip(ticks, ticks[1:]))):
         raise ValueError("invalid sample timestamps or reserved fields")
+    return ticks, [row[1:7] for row in rows]
+
+
+def read_graw(path, fps=None):
+    """Read R4 little-endian M6GAGRY1; keep the six channels in firmware order."""
+    with Path(path).open("rb") as stream:
+        if stream.read(8) != b"M6GAGRY1":
+            raise ValueError("expected an R4 M6GAGRY1 file")
+        (start, duration, _, version, clip_id, hz, count, dropped, _, num, den,
+         source, _, _, _, size, kind, _, reserved) = struct.unpack("<3Q16I", stream.read(88))
+        opened, first, last, stopped, rev, ident, freq, flags = struct.unpack("<4Q4I", stream.read(48))
+        if (version != 1 or rev != 1 or ident != clip_id or not hz or hz != freq
+                or reserved or flags & ~7 or not flags & 2 or first != start
+                or last - first != duration or not 1 <= count <= 65535):
+            raise ValueError("invalid clip metadata or timing")
+        ticks, values = read_raw_samples(stream, count, first, last)
     if num and not den:
         raise ValueError("invalid frame rate")
     rate = Fraction(num, den) if num else None
@@ -93,7 +99,7 @@ def read_graw(path, fps=None):
     timing = {"clip_id": clip_id, "open_ticks": opened if flags & 1 else None,
               "first_ticks": first, "last_ticks": last, "stop_ticks": stopped if flags & 4 else None,
               "fps_source": source}
-    return Clip(ticks, [row[1:7] for row in rows], hz, str(rate) if rate else None,
+    return Clip(ticks, values, hz, str(rate) if rate else None,
                 size, kind, dropped, timing)
 
 
@@ -103,7 +109,21 @@ def _number(value):
     return value
 
 
+def timing_error(timing):
+    stop = timing.get("stop_ticks")
+    if stop is not None:
+        if stop < timing["last_ticks"]:
+            return "stop precedes the last sample"
+        if timing["open_ticks"] is not None and stop < timing["open_ticks"]:
+            return "stop precedes file creation"
+    return None
+
+
 def _validate_clip(clip):
+    if len(clip.ticks) < 2:
+        raise ValueError("need at least two samples")
+    if error := timing_error(clip.timing):
+        raise ValueError(error)
     if not clip.fps:
         raise ValueError("unknown recording fps; supply --video or --fps")
     if clip.dropped:
@@ -320,7 +340,8 @@ def main(argv=None):
                 raise ValueError("video report references a different clip")
         if args.command == "inspect":
             result = {**clip.mode, **clip.timing, "tick_hz": clip.tick_hz,
-                      "samples": len(clip.ticks), "dropped": clip.dropped}
+                      "samples": len(clip.ticks), "dropped": clip.dropped,
+                      "timing_error": timing_error(clip.timing)}
             if args.csv:
                 with args.csv.open("x", encoding="ascii", newline="") as stream:
                     rows = csv.writer(stream)

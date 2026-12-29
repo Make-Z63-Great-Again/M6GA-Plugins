@@ -3,7 +3,7 @@
 
 Requires FFmpeg. The optional visual comparison requires vidstabdetect (ASCII).
 Use a static distant textured scene and calibrated focal length in pixels.
-See VIDEO.md for conventions and tests. Never labels raw EVR channels as VR.
+See VIDEO.txt for conventions and tests. Never labels raw EVR channels as VR.
 """
 import argparse
 from bisect import bisect_right

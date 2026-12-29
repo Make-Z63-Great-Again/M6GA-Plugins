@@ -609,6 +609,17 @@ static void test_clip_writer_empty_and_finish_cleanup(void) {
 }
 
 int main(void) {
+    FxSdkClient client = {0};
+    FxServiceModule api = {0};
+    assert(fx_sdk_z63_gyro_clip_results(&client, &api, 42u, 55u, 0u) == FX_ARGUMENT);
+    assert(fx_sdk_z63_gyro_clip_results(&client, &api, 42u, 55u, 5u) == FX_ARGUMENT);
+    assert(!g_call_count);
+    assert(fx_sdk_z63_gyro_clip_results(&client, &api, 42u, 55u, 4u) == FX_OK);
+    FxZ63GyroClipRequest request;
+    assert(g_last_op == 19u && g_last_bytes == sizeof(request));
+    memcpy(&request, g_last_data, sizeof(request));
+    assert(request.id == 55u && request.max_samples == 4u);
+    assert(sizeof(FxZ63GyroResultWire) == 176u && offsetof(FxZ63GyroResultWire, data) == 44u);
     test_policy_paths_and_gcsv_format();
     test_policy_ring_timeline_and_status();
     test_clip_writer_full_export();
@@ -631,7 +642,7 @@ class GyroSidecarHostTests(unittest.TestCase):
                 bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "gyro_sidecar")
-        self.assertEqual(manifest["version"], "0.3.0")
+        self.assertEqual(manifest["version"], "0.4.0")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertEqual(manifest["includes"], ["include"])
         self.assertEqual(
@@ -672,6 +683,9 @@ class GyroSidecarHostTests(unittest.TestCase):
             "FX_Z63_GYRO_RATE_CONFIG = 15u",
             "FX_Z63_GYRO_CLIP_RAW_SAMPLES = 16u",
             "FX_Z63_GYRO_CLIP_TIMING = 17u",
+            "FX_Z63_GYRO_CLIP_MOTION = 18u", "FxZ63GyroMotionWire",
+            "FX_Z63_GYRO_CLIP_RESULTS = 19u", "FxZ63GyroResultWire",
+            "FX_Z63_GYRO_MAX_RESULTS 4u", "fx_sdk_z63_gyro_clip_results",
             "FxZ63GyroRawWire", "FxZ63GyroClipTiming",
             "FX_Z63_GYRO_BASE_GSCALE_PPB 1000000u",
             "FxZ63GyroClipMeta",

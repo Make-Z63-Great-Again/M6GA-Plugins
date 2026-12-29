@@ -87,6 +87,7 @@ class CalibrationTest(unittest.TestCase):
     def test_bad_input_files(self):
         data = self.raw.read_bytes()
         for invalid in [data[1:], data[:-1], data + b"x", data[:168] + data[144:168] + data[192:],
+                        data[:92] + b"x" + data[93:], data[:140] + b"\x0f" + data[141:],
                         data[:164] + b"x" + data[165:], data[:104] + bytes(8) + data[112:]]:
             self.raw.write_bytes(invalid)
             with self.assertRaises(ValueError):

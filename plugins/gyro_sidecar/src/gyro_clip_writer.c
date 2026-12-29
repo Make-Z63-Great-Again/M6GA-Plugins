@@ -27,6 +27,8 @@ enum {
     GW_PUBLISH
 };
 
+enum { GVR_HISTORY = 1u, GVR_RESULTS = 2u };
+
 static void reset_clip(GyroClipWriter *w)
 {
     w->step = GW_POLL;
@@ -37,7 +39,8 @@ static void reset_clip(GyroClipWriter *w)
     w->clip_samples = 0u;
     w->clip_tick_hz = 0u;
     w->clip_dropped = 0u;
-    memset(&w->raw_header, 0, sizeof(w->raw_header));
+    w->motion = w->motion_left = 0u;
+    memset(&w->binary, 0, sizeof(w->binary));
     w->has_meta = 0u;
     w->next_sample = 0u;
     w->sample_count = 0u;
@@ -78,7 +81,8 @@ static void apply_finish(GyroClipWriter *w)
     case GW_SAMPLES:
     case GW_BATCH:
         w->failed = 1u;
-        w->step = GW_CLOSE;
+        if (w->motion) w->step = w->raw_pending ? GW_RAW_CLOSE : GW_RELEASE;
+        else w->step = GW_CLOSE;
         break;
     case GW_PUBLISH:
         w->step = GW_POLL;
@@ -120,7 +124,7 @@ static void note_result(GyroClipWriter *w, uint32_t *slot, uint32_t rc)
  * writing the temporary file. */
 static void prepare_clip_file(GyroClipWriter *w)
 {
-    const FxZ63GyroClipMeta *m = &w->raw_header.meta;
+    const FxZ63GyroClipMeta *m = &w->binary.base.meta;
     gyro_sidecar_header_meta hmeta;
     memset(&hmeta, 0, sizeof(hmeta));
     hmeta.tick_hz = w->clip_tick_hz;
@@ -177,10 +181,10 @@ static void begin_clip(GyroClipWriter *w, const FxZ63GyroClip *clip,
         uint32_t gscale_ppb = (uint32_t)reply->value[2];
         uint32_t sample_rate_hz = (uint32_t)reply->value[3];
         if (fps_packed != 0u || gscale_ppb != 0u || sample_rate_hz != 0u) {
-            w->raw_header.meta.fps_num = (uint32_t)(fps_packed >> 32);
-            w->raw_header.meta.fps_den = (uint32_t)(fps_packed & UINT32_MAX);
-            w->raw_header.meta.gscale_ppb = gscale_ppb;
-            w->raw_header.meta.sample_rate_hz = sample_rate_hz;
+            w->binary.base.meta.fps_num = (uint32_t)(fps_packed >> 32);
+            w->binary.base.meta.fps_den = (uint32_t)(fps_packed & UINT32_MAX);
+            w->binary.base.meta.gscale_ppb = gscale_ppb;
+            w->binary.base.meta.sample_rate_hz = sample_rate_hz;
             w->has_meta = 1u;
         }
     }
@@ -222,14 +226,28 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
         result = fx_sdk_z63_gyro_file_open(client, api, binding, w->raw_temp,
                                            FX_Z63_GYRO_OPEN_FLAGS, 0u);
         break;
-    case GW_RAW_HEADER:
+    case GW_RAW_HEADER: {
+        uint32_t size = sizeof(w->binary.base);
+        if (w->motion)
+            size = w->binary.result_version ? sizeof(w->binary) : offsetof(GyroMotionHeader, result_version);
         result = fx_sdk_z63_gyro_file_write(client, api, binding, w->raw_fd,
-                                            &w->raw_header, sizeof(w->raw_header));
+                                            &w->binary, size);
         break;
-    case GW_RAW_BATCH:
+    }
+    case GW_RAW_BATCH: {
+        const void *data = w->raw_samples;
+        uint32_t stride = sizeof(*w->raw_samples);
+        if (w->motion == GVR_HISTORY) {
+            data = w->packets;
+            stride = sizeof(*w->packets);
+        } else if (w->motion == GVR_RESULTS) {
+            data = w->outputs;
+            stride = sizeof(*w->outputs);
+        }
         result = fx_sdk_z63_gyro_file_write(client, api, binding, w->raw_fd,
-                                            w->raw_samples, w->sample_count * sizeof(FxZ63GyroRawWire));
+                                            data, w->sample_count * stride);
         break;
+    }
     case GW_RAW_CLOSE:
         result = fx_sdk_z63_gyro_file_close(client, api, binding, w->raw_fd);
         break;
@@ -251,6 +269,14 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
                                             w->header, w->header_length);
         break;
     case GW_SAMPLES:
+        if (w->motion == GVR_RESULTS) {
+            result = fx_sdk_z63_gyro_clip_results(client, api, binding, w->clip, GYRO_RESULT_BATCH);
+            break;
+        }
+        if (w->motion == GVR_HISTORY) {
+            result = fx_sdk_z63_gyro_clip_motion(client, api, binding, w->clip, GYRO_MOTION_BATCH);
+            break;
+        }
         result = w->raw
             ? fx_sdk_z63_gyro_clip_raw_samples(client, api, binding, w->clip, GYRO_RAW_BATCH)
             : fx_sdk_z63_gyro_clip_samples(client, api, binding, w->clip, GYRO_WRITER_READ_SAMPLES);
@@ -306,7 +332,7 @@ static void take_clip_meta(GyroClipWriter *w, const FxServiceReply *reply)
             (!meta.fps_num || meta.fps_den) &&
             (!(meta.scale_flags & FX_Z63_GYRO_SCALE_CALIBRATED) || meta.gscale_ppb)) {
             w->has_meta = 1u;
-            w->raw_header.meta = meta;
+            w->binary.base.meta = meta;
             prepare_clip_file(w);
             if (w->step == GW_OPEN) w->step = GW_TIMING;
             return;
@@ -317,26 +343,63 @@ static void take_clip_meta(GyroClipWriter *w, const FxServiceReply *reply)
     w->step = GW_RELEASE;
 }
 
+/* Both GVR cursors finish before the raw temporary slot can be reused. */
+static void start_binary(GyroClipWriter *w, uint32_t motion)
+{
+    size_t stem = 0;
+    while (w->path[stem]) ++stem;
+    stem -= sizeof(".gcsv") - 1u; /* prepare_clip_file validated stem and suffix space */
+    memcpy(w->raw_path, w->path, stem);
+    memcpy(w->raw_temp, w->path, stem);
+    if (motion) {
+        memcpy(w->raw_path + stem, ".gvr", sizeof(".gvr"));
+        memcpy(w->raw_temp + stem, ".gvt", sizeof(".gvt"));
+        memcpy(w->binary.base.magic, w->binary.result_version ? "M6GAVR02" : "M6GAVR01", 8u);
+    } else {
+        memcpy(w->raw_path + stem, ".graw", sizeof(".graw"));
+        memcpy(w->raw_temp + stem, ".grt", sizeof(".grt"));
+        memcpy(w->binary.base.magic, "M6GAGRY1", 8u);
+    }
+    w->motion = motion;
+    w->raw = 1u;
+    w->raw_fd = FX_Z63_GYRO_HANDLE_ANY;
+    w->failed = w->raw_pending = w->sample_count = 0u;
+    w->step = motion ? GW_RAW_OPEN : GW_OPEN;
+}
+
 static void take_timing(GyroClipWriter *w, const FxServiceReply *reply)
 {
-    FxZ63GyroClipTiming *t = &w->raw_header.timing;
+    FxZ63GyroClipTiming *t = &w->binary.base.timing;
     if (reply->value[0] == 1u && reply->bytes == sizeof(*t)) {
         memcpy(t, reply->data, sizeof(*t));
         if (t->version == FX_Z63_GYRO_TIMING_VERSION && t->id == w->clip &&
             t->tick_hz == w->clip_tick_hz && (t->flags & FX_Z63_GYRO_TIMING_SAMPLES) &&
             t->first_ticks == w->start_ticks && t->last_ticks >= t->first_ticks &&
-            t->last_ticks - t->first_ticks == w->raw_header.meta.duration_ticks) {
-            /* prepare_clip_file has validated the stem and both suffix lengths. */
-            size_t stem = 0;
-            while (w->path[stem]) ++stem;
-            stem -= sizeof(".gcsv") - 1u;
-            memcpy(w->raw_path, w->path, stem);
-            memcpy(w->raw_path + stem, ".graw", sizeof(".graw"));
-            memcpy(w->raw_temp, w->path, stem);
-            memcpy(w->raw_temp + stem, ".grt", sizeof(".grt"));
-            memcpy(w->raw_header.magic, "M6GAGRY1", 8u);
-            w->raw = 1u;
-            w->step = GW_OPEN;
+            t->last_ticks - t->first_ticks == w->binary.base.meta.duration_ticks) {
+            uint32_t rows = (uint32_t)reply->value[2];
+            uint32_t lost = (uint32_t)reply->value[3];
+            uint32_t results = (uint32_t)(reply->value[2] >> 32);
+            uint32_t result_lost = (uint32_t)(reply->value[3] >> 32);
+            int v2 = reply->value[1] == FX_Z63_GYRO_MOTION_WITH_RESULTS;
+            int v1 = reply->value[1] == FX_Z63_GYRO_MOTION_VERSION && !results && !result_lost;
+            if ((v1 || v2) && results <= 16383u && rows <= 65535u &&
+                (uint64_t)rows + lost <= 7ull * w->clip_samples &&
+                (uint64_t)rows + lost >= w->clip_samples) {
+                w->binary.version = (uint32_t)reply->value[1];
+                w->binary.stride = sizeof(FxZ63GyroMotionWire);
+                w->binary.rows = w->motion_left = rows;
+                w->binary.overflow = lost;
+                if (v2) {
+                    w->binary.result_version = FX_Z63_GYRO_RESULT_VERSION;
+                    w->binary.result_stride = sizeof(FxZ63GyroResultWire);
+                    w->binary.result_rows = results;
+                    w->binary.result_lost = result_lost;
+                }
+                start_binary(w, GVR_HISTORY);
+            } else {
+                if (reply->value[1]) note_result(w, &w->results.open_rc, FX_INTEGRITY);
+                start_binary(w, 0u);
+            }
             return;
         }
     }
@@ -379,6 +442,44 @@ static void fill_batch(GyroClipWriter *w)
 
 static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
 {
+    if (w->motion) {
+        int results = w->motion == GVR_RESULTS;
+        uint32_t size = results ? sizeof(*w->outputs) : sizeof(*w->packets);
+        uint32_t n = reply->bytes / size;
+        if (reply->bytes % size || n > (results ? GYRO_RESULT_BATCH : GYRO_MOTION_BATCH) ||
+            reply->value[0] != n || n > w->motion_left || (!n && w->motion_left))
+            goto malformed;
+        if (!n && !results && w->binary.result_version) {
+            /* An explicit EOF confirms each section, even if advertised empty. */
+            w->motion = GVR_RESULTS;
+            w->motion_left = w->binary.result_rows;
+            return;
+        }
+        if (results) {
+            memcpy(w->outputs, reply->data, reply->bytes);
+            for (uint32_t i = 0u; i < n; ++i) {
+                const FxZ63GyroResultWire *p = &w->outputs[i];
+                if (p->kind < 1u || p->kind > 3u || p->reserved || p->observed > w->clip_samples ||
+                    (p->flags & ~(p->kind == 1u ? 11u : 7u)))
+                    goto malformed;
+            }
+        } else {
+            memcpy(w->packets, reply->data, reply->bytes);
+            for (uint32_t i = 0u; i < n; ++i) {
+                const FxZ63GyroMotionWire *p = &w->packets[i];
+                uint32_t ratio = p->flags >> GYRO_M_RATIO_SHIFT;
+                if (p->index >= w->clip_samples || p->ticks < w->start_ticks ||
+                    p->ticks > w->binary.base.timing.last_ticks ||
+                    (ratio && (!w->binary.result_version || ratio > 6u || !(p->flags & GYRO_M_PRIMARY))) ||
+                    !(p->flags & (GYRO_M_PRIMARY | GYRO_M_HISTORY)))
+                    goto malformed;
+            }
+        }
+        w->motion_left -= n;
+        w->sample_count = n;
+        w->step = n ? GW_RAW_BATCH : GW_RAW_CLOSE;
+        return;
+    }
     uint32_t stride = w->raw ? sizeof(FxZ63GyroRawWire) : sizeof(FxZ63GyroSampleWire);
     uint32_t count = reply->bytes / stride;
     if (reply->bytes % stride || count > (w->raw ? GYRO_RAW_BATCH : GYRO_WRITER_READ_SAMPLES) ||
@@ -388,7 +489,7 @@ static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
     w->next_sample = 0u;
     w->sample_count = count;
     if (!count) {
-        if (w->raw && w->last_ticks != w->raw_header.timing.last_ticks) goto malformed;
+        if (w->raw && w->last_ticks != w->binary.base.timing.last_ticks) goto malformed;
         w->step = w->batch_bytes ? GW_BATCH : GW_CLOSE;
         return;
     }
@@ -405,7 +506,7 @@ static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
 malformed:
     note_result(w, &w->results.write_rc, FX_INTEGRITY);
     w->failed = 1u;
-    w->step = GW_CLOSE;
+    w->step = w->motion ? GW_RAW_CLOSE : GW_CLOSE;
 }
 
 static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
@@ -448,7 +549,8 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         if (rc || (int32_t)value < 0) {
             note_result(w, &w->results.open_rc, rc ? rc : value);
             w->failed = 1u;
-            w->step = w->step == GW_OPEN ? GW_RELEASE : GW_CLOSE;
+            if (w->motion) start_binary(w, 0u);
+            else w->step = w->step == GW_OPEN ? GW_RELEASE : GW_CLOSE;
             return;
         }
         note_result(w, &w->results.open_rc, 0u);
@@ -458,7 +560,7 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         } else {
             w->raw_fd = value;
             w->raw_pending = 1u;
-            w->step = GW_HEADER;
+            w->step = w->motion ? GW_RAW_HEADER : GW_HEADER;
         }
         return;
     case GW_SAMPLES:
@@ -474,7 +576,11 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         note_result(w, &w->results.write_rc, rc ? rc : value);
         if (rc || value) {
             w->failed = 1u;
-            w->step = GW_CLOSE;
+            w->step = w->motion ? GW_RAW_CLOSE : GW_CLOSE;
+            return;
+        }
+        if (w->motion) {
+            w->step = GW_SAMPLES;
             return;
         }
         if (w->step == GW_HEADER || w->step == GW_RAW_HEADER) {
@@ -493,7 +599,7 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
     case GW_RAW_CLOSE:
         if (w->step == GW_CLOSE || rc || value)
             note_result(w, &w->results.close_rc, rc ? rc : value);
-        if (rc || value || !w->rows) w->failed = 1u;
+        if (rc || value || (w->motion ? w->motion_left != 0u : !w->rows)) w->failed = 1u;
         if (w->step == GW_CLOSE && w->raw_pending) w->step = GW_RAW_CLOSE;
         else if (w->failed) w->step = w->raw_pending ? GW_RAW_REMOVE : GW_REMOVE_FAILED;
         else w->step = w->raw_pending ? GW_RAW_RENAME : GW_RENAME;
@@ -503,20 +609,29 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         if (rc || value) {
             note_result(w, &w->results.commit_rc, rc ? rc : value);
             w->step = GW_RAW_REMOVE;
-        } else w->step = GW_RENAME;
+        } else if (w->motion) start_binary(w, 0u);
+        else w->step = GW_RENAME;
         return;
     case GW_RENAME:
-        note_result(w, &w->results.commit_rc, rc ? rc : value);
-        (void)gyro_sidecar_commit_clip(!rc && !value, &w->clips_done);
+        if (rc || value || w->results.commit_rc == GYRO_SIDECAR_RESULT_NONE)
+            note_result(w, &w->results.commit_rc, rc ? rc : value);
+        (void)gyro_sidecar_commit_clip(!rc && !value && !w->last_error, &w->clips_done);
         w->step = rc || value ? GW_REMOVE_FAILED : GW_RELEASE;
         return;
     case GW_RAW_REMOVE:
-        w->step = GW_REMOVE_FAILED;
+        if (rc || value) note_result(w, &w->results.commit_rc, rc ? rc : value);
+        if (w->motion) {
+            /* Accepted REMOVE relinquishes the temporary even on a card error. */
+            if (rc) w->step = GW_RELEASE;
+            else start_binary(w, 0u);
+        } else w->step = GW_REMOVE_FAILED;
         return;
     case GW_REMOVE_FAILED:
+        if (rc || value) note_result(w, &w->results.commit_rc, rc ? rc : value);
         w->step = GW_RELEASE;
         return;
     case GW_RELEASE:
+        if (rc) note_result(w, &w->results.commit_rc, rc);
         w->step = GW_PUBLISH;
         return;
     default:

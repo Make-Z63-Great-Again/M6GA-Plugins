@@ -2,7 +2,7 @@
 #define M6GA_GYRO_CLIP_WRITER_H
 
 /*
- * Writes .gcsv and, when available, a raw EVR log from one cursor. Each step is
+ * Writes .gvr from its own cursor before the shared .gcsv/.graw pass. Each step is
  * one copied request to camera.motion.gyro; the module submits it and hands the
  * reply back, so nothing here waits.
  *
@@ -11,6 +11,7 @@
  * Port refuses them and no file is written.
  */
 
+#include <stddef.h>
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
 #include "gyro_sidecar_policy.h"
@@ -22,6 +23,10 @@
 #define GYRO_WRITER_BUSY_TRIES 50u
 
 /* One raw reply also fits a single FILE_WRITE, with no extra framing. */
+#define GYRO_MOTION_BATCH (FX_Z63_GYRO_WRITE_BYTES / sizeof(FxZ63GyroMotionWire))
+_Static_assert(GYRO_MOTION_BATCH <= FX_Z63_GYRO_MAX_MOTION_SAMPLES, "motion batch size");
+#define GYRO_RESULT_BATCH (FX_Z63_GYRO_WRITE_BYTES / sizeof(FxZ63GyroResultWire))
+_Static_assert(GYRO_RESULT_BATCH == FX_Z63_GYRO_MAX_RESULTS, "result batch size");
 #define GYRO_RAW_BATCH (FX_Z63_GYRO_WRITE_BYTES / sizeof(FxZ63GyroRawWire))
 _Static_assert(GYRO_RAW_BATCH <= FX_Z63_GYRO_MAX_RAW_SAMPLES, "raw batch size");
 
@@ -31,6 +36,14 @@ typedef struct {
     FxZ63GyroClipTiming timing;
 } GyroRawHeader;
 _Static_assert(sizeof(GyroRawHeader) == 144u, "raw file header");
+
+typedef struct {
+    GyroRawHeader base;
+    uint32_t version, stride, rows, overflow;
+    uint32_t result_version, result_stride, result_rows, result_lost;
+} GyroMotionHeader;
+_Static_assert(offsetof(GyroMotionHeader, result_version) == 160u, "motion v1 header");
+_Static_assert(sizeof(GyroMotionHeader) == 176u, "motion v2 header");
 
 typedef struct {
     gyro_sidecar_clip_results results;
@@ -49,7 +62,8 @@ typedef struct {
     uint32_t sample_count;
     uint32_t fd, raw_fd;
     uint32_t raw, raw_pending;
-    GyroRawHeader raw_header;
+    uint32_t motion, motion_left;
+    GyroMotionHeader binary;
     char raw_path[GYRO_SIDECAR_PATH_MAX];
     char raw_temp[GYRO_SIDECAR_PATH_MAX];
     uint32_t failed;
@@ -65,6 +79,8 @@ typedef struct {
     char temp[GYRO_SIDECAR_PATH_MAX];
     char header[GYRO_SIDECAR_HEADER_MAX];
     union {
+        FxZ63GyroMotionWire packets[GYRO_MOTION_BATCH];
+        FxZ63GyroResultWire outputs[GYRO_RESULT_BATCH];
         FxZ63GyroSampleWire samples[GYRO_WRITER_READ_SAMPLES];
         FxZ63GyroRawWire raw_samples[GYRO_RAW_BATCH];
     };
