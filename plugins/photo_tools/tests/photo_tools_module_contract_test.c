@@ -1134,6 +1134,39 @@ static void test_menu3_wide(void)
     check(m3_live == 0u, "stop unregisters all 3 v3 bindings");
 }
 
+/* Once MENU2 delivers an SDR activation, preserve all five exchanges while
+ * allowing the worker to use its existing successful-reply burst. */
+static void test_sdr_continuation(uint32_t delay, uint32_t burst)
+{
+    static const uint32_t ops[] = {
+        FX_Z63_GATE_GET, FX_Z63_PHOTO_TOOLS_STATUS, FX_Z63_PHOTO_TOOLS_WRITE_TONE,
+        FX_Z63_PHOTO_TOOLS_STATUS, FX_Z63_PHOTO_TOOLS_REPORT,
+    };
+    reset_module(1u);
+    m3_enabled = 1u;
+    status_now.tone_mode = PT_TONE_MODE_SDR;
+    run_ms(4000u);
+    delay_ms = delay;
+    immediate = burst;
+    Row *row = row_of("phototls.sdr");
+    row->event = row->event_value = 1u;
+    for (unsigned i = 0; i < 96u && row->event; ++i)
+        turn(FX_EVENT_TICK, 0u);
+    int ordered = !row->event && row->visible && !tone_calls;
+    for (unsigned i = 0; i < 5u; ++i) {
+        uint32_t seq = exchange.request.sequence;
+        turn(FX_EVENT_TICK, 0u);
+        ordered &= exchange.request.sequence == seq + 1u &&
+                   exchange.request.arg[1] == (i ? TOOLS_TOKEN : GATE_TOKEN) &&
+                   exchange.request.arg[2] == ops[i] && exchange.reply.result == FX_OK &&
+                   !!(last_report_flags & PT_REPORT_F_SDR_READY) == (i == 4u);
+    }
+    check(ordered && tone_calls == 1u, "SDR click advances gate/status/tone/status/report without an idle turn");
+    stop_now();
+    immediate = 0u;
+    delay_ms = 20u;
+}
+
 static void test_slow_poll(uint32_t delay, uint32_t burst)
 {
     reset_module(1u);
@@ -1194,6 +1227,9 @@ int main(void)
     test_stop();
     test_menu3_wide();
     for (uint32_t burst = 0u; burst <= 1u; ++burst) {
+        test_sdr_continuation(33u, burst);
+        test_sdr_continuation(125u, burst);
+        test_sdr_continuation(250u, burst);
         test_slow_poll(33u, burst);
         test_slow_poll(125u, burst);
         test_slow_poll(250u, burst);

@@ -153,7 +153,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
 | `photo_enhance` | `photenh` | `0.1.0` | `photo` | `dev` 第三轮内测 | 常规回归：延时曝光平滑与长曝降噪计时 |
 | `photo_look` | `photlook` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：风格开关持久化与 LUT/柔焦 |
-| `photo_tools` | `phottool` | `0.1.4` | `photo` | 第三轮修复待真机复测 | 配套 R12.5 保留 SDR 子页勾选，高速帧暂存 HEIF 偏好，慢速调度不再一直跳过菜单事件。修复扩展目录开关只写 `next_mask` 导致 `enabled_mask` 滞后、画幅行重启后才出现，以及关开关框线不消失与 65:24 LV 窗口原点偏移；原厂 FX 外框是否叠加待真机复核 |
+| `photo_tools` | `phottool` | `0.1.5` | `photo` | 第三轮修复待真机复测 | 配套 R12.9 缩短确认后的处理等待，保留 SDR 子页勾选，高速帧暂存 HEIF 偏好，慢速调度不再一直跳过菜单事件。修复扩展目录开关只写 `next_mask` 导致 `enabled_mask` 滞后、画幅行重启后才出现，以及关开关框线不消失与 65:24 LV 窗口原点偏移；原厂 FX 外框是否叠加待真机复核 |
 | `pixel_shift` | `pixshift` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 修复 Port 合成中断/介质抖动时文件与目录句柄泄漏，以及插件 STOP 时本地标志已清导致跳过服务侧 CANCEL/SCAN_END；另修 Port 列表页卸载清零 `list_origin` 与原地 memset 句柄；句柄/返回链与 Live View 黑屏的直接因果待真机复测 |
 | `r3d_ne` | `r3d_ne` | `0.1.0` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x10a` 行 `0x31b8` 图标型值控件 `"R3D NE"` Badge 显示与切回原厂还原；重点复测：仅持久化已确认 RAW 选择与重试 |
 | `raw_precapture` | `rawprec` | `0.1.2` | `photo` | R1 宿主及 QEMU 专项通过，待真机 | 恢复图像品质页，与扩展功能共用开关 39。照片 i 菜单由配套 Port 选择原厂 13 项列表，C120 仍为两项 JPEG。保留原四处拍摄处理和尺寸校验，NEF 配对、缓存估计与热重启待实测 |
@@ -186,6 +186,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-30 | 本地 R12.9，未发布 | `photo_tools` 0.1.5 在 SDR 选择成功回执后继续处理同一次选择，保留全部读回和授权步骤。未改变空闲轮询频率。真机延迟、拍摄与写卡仍需验收。 |
 | 2026-12-30 | 本地 R12.5，未发布 | `photo_tools` 0.1.4 修复慢速调度漏处理选择。在 SDR 的 C15、C30、C60、C120 下首次选择或重复确认 HEIF 时保留偏好，停用高速拍摄后才允许恢复编码。配套底座分开显示勾选、应用中、暂停与生效。宿主及离线回放通过，实际文件和菜单交互待验收。 |
 | 2026-12-29 | 本地 R12.3，未发布 | `vidrate` 0.1.6 与 `nraw_tier` 0.3.3 通过可选协议预先提供策略，原厂菜单确认时即生效。旧 Port 继续使用异步流程。QEMU 已核对立即录制、取消、忙期拒绝、停录保存与热重启。硬件编码、实际取景和成片仍待验证。 |
 | 2026-12-29 | 本地 R6，未发布 | `vidrate` 0.1.5、`nraw_tier` 0.3.2 配套 Port `v0.5.2-beta.9`。4K 59.94p 10 位与 8 位各五档取值、跨轮询短录、热开和关开在 QEMU 验证。保留 R5 动作数据及此前 RAW 预拍。未连接相机，未作硬件验收。 |

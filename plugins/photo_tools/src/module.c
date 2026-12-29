@@ -2202,7 +2202,24 @@ int fenestra_module_entry(const FxModuleServices *base)
             schedule_retry(api, PT_RETRY_MS);
             return 0;
         }
-        return finish_normal_reply(api, &reply);
+        /* The worker continues a successful exchange immediately. Use that
+         * turn to advance a confirmed SDR click, never an idle poll or retry.
+         * normal_step keeps the gate, status, tone readback and REPORT order.
+         * After REPORT, yield to mm2 as usual. */
+        uint32_t phase = photo.phase;
+        int tone = phase == PT_PH_APPLY_REPLY && photo.apply_kind == PT_APPLY_WRITE_TONE;
+        int rc = finish_normal_reply(api, &reply);
+        if (rc || reply.result != FX_OK || photo.client.pending || photo.retry_at ||
+            photo.need_restore || photo.turn_off || photo.sdr_hide_pending ||
+            !photo.nrow_vis[PT_NROW_SDR] || photo.nrow_val[PT_NROW_SDR] != UINT32_MAX)
+            return rc;
+        int sdr = photo.pending_action == PT_ACTION_SDR_JPEG ||
+                  photo.pending_action == PT_ACTION_SDR_HEIF;
+        if ((phase == PT_PH_NROW_EVENT_REPLY && sdr) || tone ||
+            (phase == PT_PH_STATUS_REPLY && photo.status_valid &&
+             (sdr || (!photo.pending_action && photo.report_dirty))))
+            return normal_step(api);
+        return rc;
     }
     if (photo.stopping)
         return stop_step(api);
