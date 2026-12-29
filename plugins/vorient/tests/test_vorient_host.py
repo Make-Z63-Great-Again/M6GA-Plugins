@@ -26,6 +26,7 @@ typedef int32_t FxResult;
 #define FX_BUSY 5
 #define FX_INTEGRITY 10
 #define FX_CAPABILITY 3
+#define FXH_FILE_MISSING (-2)
 
 typedef struct {
     uint32_t result;
@@ -99,6 +100,7 @@ HOST_DRIVER_C = r"""
 #include "module.c"
 
 static int g_has_cfg;
+static int g_gate;
 static char g_cfg_data[16];
 static uint32_t g_cfg_len;
 static int g_save_count;
@@ -135,6 +137,7 @@ static void reset_env(void) {
     port = 0u;
     now = (OrientationStatus){0u, ORIENTATION_FAILED, POSTURE_UNKNOWN, 0u};
     g_has_cfg = 0;
+    g_gate = 1;
     g_cfg_len = 0u;
     g_save_count = 0;
     g_no_write = 0;
@@ -221,7 +224,8 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data,
 
 int fxh_load(const char *path, void *buf, uint32_t cap) {
     assert(strcmp(path, "VORIENT.CFG") == 0);
-    if (!g_has_cfg || cap < g_cfg_len) return -1;
+    if (!g_has_cfg) return FXH_FILE_MISSING;
+    if (cap < g_cfg_len) return -1;
     memcpy(buf, g_cfg_data, g_cfg_len);
     return (int)g_cfg_len;
 }
@@ -245,12 +249,33 @@ void fxh_row(uint32_t row, const char *utf8) {
 
 int fxh_rows_show(void) { g_rows_shown = 1; return 1; }
 uint32_t fxh_presses(uint32_t row) { assert(row == 0u); return g_press_now; }
-int fxh_gate_enabled(void) { return 1; }
+int fxh_gate_enabled(void) { return g_gate; }
 void fxh_log_num(const char *text, uint64_t value) { (void)text; (void)value; }
 void fxh_log_save(void) { g_log_saved = 1; }
 
 int main(void) {
     FxModuleServices base = {1u};
+
+    /* A fresh install needs only the extension switch. Never persist an implicit default. */
+    reset_env();
+    g_cur_posture = POSTURE_NEEDS_CW90;
+    fenestra_module_entry(&base);
+    assert(g_set_count == 1u && g_cur_dir == ORIENTATION_AUTO && !g_save_count);
+    assert(strcmp(g_rows[1], "状态: 竖拍, 顺时针 90") == 0);
+    reset_env();
+    g_gate = 0;
+    fenestra_module_entry(&base);
+    assert(g_cur_dir == ORIENTATION_OFF && !g_save_count);
+
+    /* Empty, invalid and unreadable files do not imply a fresh install. */
+    reset_env();
+    g_has_cfg = 1;
+    assert(saved_mode() == ORIENTATION_OFF);
+    g_cfg_data[0] = '9';
+    g_cfg_len = 1u;
+    assert(saved_mode() == ORIENTATION_OFF);
+    g_cfg_len = sizeof g_cfg_data;
+    assert(saved_mode() == ORIENTATION_OFF);
 
     /* 1. Startup restore from VORIENT.CFG ('4' = ORIENTATION_AUTO) + live posture update */
     reset_env();
@@ -271,6 +296,9 @@ int main(void) {
 
     /* 2. Full mode cycle OFF -> AUTO -> CW90 -> CCW90 -> 180 -> OFF + persistence */
     reset_env();
+    g_has_cfg = 1;
+    g_cfg_data[0] = '0';
+    g_cfg_len = 1u;
     g_press_seq[0] = 1u;
     g_press_seq[1] = 1u;
     g_press_seq[2] = 1u;
@@ -309,7 +337,7 @@ int main(void) {
     g_no_write = 1;
     g_press_seq[0] = g_press_total = g_sleep_limit = 1u;
     fenestra_module_entry(&base);
-    assert(g_cur_dir == ORIENTATION_AUTO && g_save_count == 0);
+    assert(g_cur_dir == ORIENTATION_CW90 && g_save_count == 0);
     assert(strcmp(g_rows[1], "状态: 已生效, 未保存") == 0);
 
     /* 4. Missing Port service */
