@@ -59,7 +59,7 @@ static void xmp_clear(void)
 static uint32_t bad_requests, closed_tools, closed_menu, closed_gate;
 static uint32_t sdr_update_busy, unregister_busy;
 static uint32_t m3_enabled, m3_next_h, m3_live, m3_mutex_regs, m3_badge_regs;
-static uint32_t m3_unregs, m3_set_vals, m3_val[2], m3_h[3];
+static uint32_t m3_unregs, m3_unreg_busy, m3_set_vals, m3_val[2], m3_h[3];
 static FxZ63Menu3Event m3_ev;
 static uint32_t m3_ev_ready, m3_overwrote_pick, m3_set_busy;
 static FxResult tools_status_result, tone_result, area_result, restore_result;
@@ -107,7 +107,7 @@ static void reset_module(uint32_t gate_on)
     closed_tools = closed_menu = closed_gate = 0u;
     sdr_update_busy = unregister_busy = 0u;
     m3_enabled = m3_live = m3_mutex_regs = m3_badge_regs = 0u;
-    m3_unregs = m3_set_vals = m3_ev_ready = m3_overwrote_pick = m3_set_busy = 0u;
+    m3_unregs = m3_unreg_busy = m3_set_vals = m3_ev_ready = m3_overwrote_pick = m3_set_busy = 0u;
     m3_next_h = 0x80u;
     memset(m3_val, 0, sizeof(m3_val));
     memset(m3_h, 0, sizeof(m3_h));
@@ -352,6 +352,11 @@ static void respond_menu(const FxServiceRequest *request, FxServiceReply *reply)
         if (op3 == FX_Z63_MENU3_UNREGISTER && request->bytes == 4u) {
             uint32_t h = 0u;
             memcpy(&h, request->data, 4u);
+            if (m3_unreg_busy) {
+                --m3_unreg_busy;
+                reply->result = FX_BUSY;
+                return;
+            }
             reply->result = FX_EMPTY;
             for (uint32_t i = 0u; i < 3u; ++i) {
                 if (m3_h[i] != h) continue;
@@ -1095,6 +1100,21 @@ static void test_stop(void)
     check(exchange.request.sequence == sequence, "a stopped plugin is silent");
 }
 
+static void test_stop_busy_unregister(void)
+{
+    reset_module(1u);
+    m3_enabled = 1u;
+    run_ms(4000u);
+    m3_unreg_busy = 1u;
+    unregister_busy = 1u;
+    stop_now();
+    check(m3_unreg_busy == 0u && m3_live == 0u,
+          "STOP retries a busy v3 crop unregister");
+    check(!row_of("phototls.raw")->used && !row_of("phototls.sdr")->used &&
+              !row_of("phototls.239")->used && !row_of("phototls.xpan")->used,
+          "STOP retries a busy native row unregister");
+}
+
 /* The Port checks the selected radio immediately, before the worker sees the event. */
 static void native_pick(uint32_t slot, int stock_fx)
 {
@@ -1262,6 +1282,7 @@ int main(void)
     test_queued_off();
     test_interrupted_wide();
     test_stop();
+    test_stop_busy_unregister();
     test_menu3_wide();
     check(bad_requests == 0u, "every request was well formed and in sequence");
     printf("SUMMARY %u/%u passed\n", checks - failures, checks);

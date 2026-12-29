@@ -1921,6 +1921,18 @@ static void finish_stop_reply(const FxServiceModule *api,
         photo.stop_op = PT_ST_OP_HIDE;
         break;
     case PT_ST_OP_HIDE:
+        /* Keep the current handle until its unregister reply is no longer
+         * busy. stop_busy_retry() returns before this switch on FX_BUSY, so a
+         * retry submits the same handle instead of skipping it. */
+        if (photo.stop_m3_idx < 3u &&
+            *pt_m3_slot(2u - photo.stop_m3_idx)) {
+            *pt_m3_slot(2u - photo.stop_m3_idx) = 0u;
+            photo.stop_m3_idx++;
+        } else if (photo.stop_nrow_idx < PT_NROW_COUNT &&
+                   photo.nrow_handles[photo.stop_nrow_idx]) {
+            photo.nrow_handles[photo.stop_nrow_idx] = 0u;
+            photo.stop_nrow_idx++;
+        }
         if (reply && (reply->result == FX_OK ||
                       reply->result == FX_STALE)) {
             photo.menu_visible = 0u;
@@ -2011,8 +2023,6 @@ static int stop_step(const FxServiceModule *api)
                 photo.stop_m3_idx++;
             if (photo.menu_binding && photo.stop_m3_idx < 3u) {
                 uint32_t h = *pt_m3_slot(2u - photo.stop_m3_idx);
-                *pt_m3_slot(2u - photo.stop_m3_idx) = 0u;
-                photo.stop_m3_idx++;
                 photo.stop_attempts++;
                 result = fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
                                          photo.menu_binding,
@@ -2029,8 +2039,6 @@ static int stop_step(const FxServiceModule *api)
                 photo.stop_nrow_idx++;
             if (photo.menu_binding && photo.stop_nrow_idx < PT_NROW_COUNT) {
                 uint32_t h = photo.nrow_handles[photo.stop_nrow_idx];
-                photo.nrow_handles[photo.stop_nrow_idx] = 0u;
-                photo.stop_nrow_idx++;
                 photo.stop_attempts++;
                 result = fx_sdk_z63_menu2_unregister(
                     &photo.client, api, photo.menu_binding, h);
