@@ -7,6 +7,7 @@
 static uint32_t tick, native, clears, saves, previews, selected, scan_error;
 static uint32_t seq, cancel_during_read, empty_dir, restore, fills, publishes;
 static int both;
+static int filter_regression;
 enum { REOPEN = 1, STOCK_OFF, MISSING, REMOVED, INVALID, CUSTOM_OFF };
 static int cycle;
 static int64_t decoded;
@@ -17,6 +18,16 @@ int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], ui
 {
     (void)want; (void)sizes;
     assert(cap && (!strcmp(dir, "SHUTSND") || !strcmp(dir, "SHUTTER_SOUND")));
+    if (filter_regression) {
+        static const char *const short_names[] = {"._HAJIMI.WAV", ".hidden.wav", "CLICK.WAV", "bad.WAV.tmp"};
+        static const char *const old_names[] = {"._OLD.WAV", "Legacy.wAv"};
+        const char *const *list = !strcmp(dir, "SHUTSND") ? short_names : old_names;
+        const uint32_t total = !strcmp(dir, "SHUTSND") ? 4u : 2u;
+        uint32_t out = 0u;
+        for (uint32_t i = 0u; i < total; ++i)
+            if (!fxd_keep || fxd_keep(list[i])) strcpy(names[out++], list[i]);
+        return (int32_t)out;
+    }
     if (tick && scan_error) return -1;
     if (empty_dir) return 0;
     if (both) {
@@ -129,6 +140,15 @@ int main(void)
     publish = FX_OK;
     body();
     assert(selected == 1u && publishes == 1u && !clears && !saves && !previews);
+    /* Mac resource forks and dotfiles are ignored, while mixed-case WAV files
+       remain selectable and the restored basename uses the short directory. */
+    filter_regression = 1;
+    tick = fills = publishes = seq = selected = 0u;
+    restore = 1u;
+    body();
+    assert(nfiles == 2u && !strcmp(files[0], "CLICK.WAV") &&
+           !strcmp(files[1], "Legacy.wAv") && selected == 1u && publishes == 1u);
+    filter_regression = 0;
     restore = 0u;
     mode = 4;
     for (native = 0u; native <= 1u; ++native) {
