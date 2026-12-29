@@ -11,7 +11,7 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
 - 机型 / 固件：Nikon Z6III C2.01
 - 最低底座：M6GA-Fenestra Port `v0.4.0-alpha.4`（Core ABI 3）。
 - SDR 格式选择要求配套 Alpha 5 Port 和 WLM 同时支持原厂 SDR 子页确认值 `FX_Z63_PT_F_SDR_CONFIRMED`（8192）。仅凭 Alpha 5 版本号无法判断。与旧版（1024 或 4096）混配时保留原厂 SDR 和 HLG，不提供格式子页。RAW 和宽幅仍按各自能力判断。
-- 依赖服务：`service:camera.photo.tools` v2、`service:z63.menu` v2、`service:z63.gate` v1
+- 依赖服务：`service:camera.photo.tools` v2、`service:z63.menu` v2（原生宽幅单选另需 v3）、`service:z63.gate` v1
 - 冲突插件：无
 - 闪存 / NVM：不直接写入；插件自身选择通过 `REPORT` 发布给 Port hook，原厂画幅/色调由 Port 写原语负责并带回读与失败恢复。
 
@@ -25,6 +25,7 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
   - 两种选择均请求 SDR。只有底座核实拍摄和编码路径、画质包含压缩图且已确认选择后才显示 HEIF。RAW 保留完整画幅、录像或高速释放期间暂停覆盖，菜单同步后显示暂停原因。
   - 改选 JPEG、切换到原厂 HLG、改为纯 RAW 或失去必要能力会撤销 HEIF 选择。恢复条件后需要重新选择。底座确认最近一张 SDR HEIF 的同步编码或复制失败时也会撤销选择，当前出错文件不会自动重拍或改写。
   - **2.39:1 宽幅 / 65:24 超宽幅**（原厂单选行，位于照片拍摄菜单 › 影像区域 › 选择影像区域 `2:0x002C`）：配套 `z63.menu` v3 底座时，在 `16:9` 后插入互斥单选行并通过 `BADGE_BIND` 在影像区域父页 `2:0x002B` 行 `0x2A27` 显示徽章（点击即选中返回；选回原厂画幅即退出宽幅）；旧 Port 自动回退 v2 互斥开关。要求配套 Port 的四条宽幅路由均通过核验、设置和实际画幅都是 FX。仅对已核对的 6048×4032 双平面输入生效。输出区域为 6048×2528 或 6048×2232，取景和对焦框按相同比例调整。录像、高速释放、路由失配或输入不符时保留原厂处理。
+  - 宽幅使用原厂 FX 作为底图。确认后在「影像区域」父页查看比例，重进「选择影像区域」核对勾选。改选原厂 FX 也会退出宽幅，总开关和 RAW 保留设置不变。若拍摄条件不允许启用宽幅，勾选随实际生效的画幅恢复。
 - 已知问题：
   - **HEIF 真机失败**：在真机测试中，SDR HEIF 路线存在已知真机失败问题，目前尚未完成真机闭环验收；如遇编码/落盘异常，请切回 JPEG 或关闭插件总开关。
   - 拨杆在视频位置拍照时色调跟随视频设置。RAW 与压缩图同时记录时保留原厂 NEF 文件计划，实际 NEF 的压缩类型和预览仍待比对。
@@ -33,12 +34,19 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
 
 ## 测试记录
 
-- 构建校验：`python -B scripts/build_plugin.py photo_tools` / `--compile`（见本次适配验证结果）
+- 将 `FENESTRA_SDK_DIR` 指向配套 Port 根目录，用 `python -B scripts/build_plugin.py photo_tools --channel beta --compile` 校验并独立编译。
 - 宿主机测试：`python -B -m unittest discover -s plugins/photo_tools/tests -v`（覆盖清单/README 校验、`photo_tools_policy_test.c`、`xmp_meta_core_test.c`、`photo_tools_module_contract_test.c`）
 - 配套 Port 的离线回放覆盖文件规划、原厂容器分派、同步编码与复制的返回值、封装参数交接。编码器由替身提供结果。仍需用真机验收 10 位 SDR 成片、机内回放、JPEG 与 HLG 往返和 RAW 配对。
 - 宿主回归覆盖连续菜单繁忙期间切换纯 RAW 或开关、拒绝旧版能力、快速反选和暂停时撤销。配套 Port 的 `tests/replay_photo_sdr_native.py` 使用实际 Port 和 WLM，从原厂 SDR 行验证格式选择、返回、勾选请求与失效处理。集成树复测步骤见 `docs/z63-item51-sdr-heif-bringup.md`。
 
+- v0.1.4 宿主回放覆盖宽幅互切、保留 RAW、选回 FX、服务拒绝、重开后旧点击和菜单忙时快速改选。在配套 Port 根目录运行 `python -B -m unittest -v tests.test_photo_area_native`，用模拟的原厂页面和实际菜单代码检查确认事件、返回目标、勾选、父页徽章数据及 FX / DX 撤销。真机按键、触控、`i` 菜单、取景与成片仍待验收。
+
 ## 更新日志
+
+### v0.1.4 (2026-12-29)
+
+- [fixed] 配套 Port 恢复「选择影像区域」内两种宽幅的原厂单选和返回行为，选回 FX 或 DX 时撤销宽幅。此项需同时更新 Port 和插件。
+- [fixed] 同步勾选前先读取当前页面的最新有效选择，忽略开关重启前的旧点击。快速改选、菜单繁忙或拍摄服务拒绝时，按实际生效的画幅校正勾选和父页徽章。
 
 ### v0.1.3 (2026-12-28)
 
