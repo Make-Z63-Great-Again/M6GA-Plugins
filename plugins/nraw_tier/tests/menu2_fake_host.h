@@ -108,16 +108,10 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
                 memcpy(&menu->m3_last_badge, request->data, sizeof(FxZ63Menu3Badge));
                 dedup_key = (menu->m3_last_badge.page_id << 16) ^ menu->m3_last_badge.row_id;
                 ++menu->m3_badges;
-                for (uint32_t i = 0u; i < menu->m3_count; ++i) {
-                    if (menu->m3_used[i] && menu->m3_op[i] == mop && menu->m3_key[i] == dedup_key) {
-                        reply->value[0] = FAKE_M3_HANDLE + i;
-                        reply->result = (uint32_t)FX_OK;
-                        return;
-                    }
-                }
             } else if (mop == FX_Z63_MENU3_MUTEX_OPTION && request->bytes == sizeof(FxZ63Menu3Mutex)) {
                 memcpy(&menu->m3_last_mutex, request->data, sizeof(FxZ63Menu3Mutex));
                 ++menu->m3_mutexes;
+                dedup_key = menu->m3_last_mutex.option_id;
             } else if (mop == FX_Z63_MENU3_ATTACH_SUBPAGE && request->bytes == sizeof(FxZ63Menu3Subpage)) {
                 ++menu->m3_subpages;
             } else if (mop != FX_Z63_MENU3_ROW_STATE && mop != FX_Z63_MENU3_OVERRIDE_TEXT &&
@@ -126,6 +120,15 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
                        mop != FX_Z63_MENU3_LIST_EXTEND) {
                 ++menu->m3_bad;
                 return;
+            }
+            if (dedup_key) {
+                for (uint32_t i = 0u; i < menu->m3_count; ++i) {
+                    if (menu->m3_used[i] && menu->m3_op[i] == mop && menu->m3_key[i] == dedup_key) {
+                        reply->value[0] = FAKE_M3_HANDLE + i;
+                        reply->result = (uint32_t)FX_OK;
+                        return;
+                    }
+                }
             }
             menu->m3_used[menu->m3_count] = 1u;
             menu->m3_op[menu->m3_count] = mop;

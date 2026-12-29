@@ -149,7 +149,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `hlrange` | `hlrange` | `0.2.0` | `photo` | `dev` 第三轮内测 | 常规回归：高光重点测光扩展范围 |
 | `lang_switch` | `langsw` | `0.1.2` | `system` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.2`；待后续独立验收 PR |
 | `nlog_nr` | `nlog_nr` | `0.1.0` | `video` | `dev` 第三轮内测 | 常规回归：N-Log 高感降噪独立调节 |
-| `nraw_tier` | `nrawtier` | `0.3.1` | `video` | 本地 R2 候选，QEMU 专项通过 | 原厂视频品质单选。拒绝后还原勾选和父页显示，重开、停用与旧配置恢复已测，实录待验。 |
+| `nraw_tier` | `nrawtier` | `0.3.2` | `video` | 本地 R6，QEMU 专项通过 | 原厂四档顺序和预算不变。修复热开提前保存、停录后首次选择丢失及服务重连。重启前实机日志缺失，具体触发条件待复验。 |
 | `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
 | `photo_enhance` | `photenh` | `0.1.0` | `photo` | `dev` 第三轮内测 | 常规回归：延时曝光平滑与长曝降噪计时 |
 | `photo_look` | `photlook` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：风格开关持久化与 LUT/柔焦 |
@@ -162,7 +162,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `shutter` | `shutter` | `0.3.0` | `audio` | **`main` 已验收** | 原厂声音菜单追加自定义 WAV（`main` 存量 `v1`） |
 | `theme` | `theme` | `0.5.1` | `display` | 第三轮修复待真机复测 | 校正扩展开关路径说明为「设定 › 扩展功能 › 系统设置 › 显示风格」与日志版本串；`zh_font failed -6` 由 Port 字体块分配前回收未 pin 闲置块修复；需完整复制 THEMES/ 与 FONTS/ 后真机复测 |
 | `video_color_lut` | `videocol` | `0.1.4` | `video` | 本地 R2 候选，QEMU 专项通过 | 独立设置 ProRes N-Log 与 H.265 自定义 Log 标签。统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测 |
-| `vidrate` | `vidrate` | `0.1.4` | `video` | 本地 R3 候选，QEMU 专项通过 | 配套 Port `v0.5.2-beta.6`。视频品质（H265）在视频品质（N-RAW）正下方，五档共用。文件类型保留 H.265 位深和 ProRes 422 档位。真机显示、录制及回放待验。 |
+| `vidrate` | `vidrate` | `0.1.5` | `video` | 本地 R6，QEMU 专项通过 | 配套 Port `v0.5.2-beta.9`。视频品质（H265）紧随视频品质（N-RAW），保留位深和 ProRes 选项。修复高码率档位目标重叠和短录日志丢失，成片和回放待实机。 |
 | `vorient` | `vorient` | `0.1.0` | `video` | **`main` 已验收** | 视频方向标记（`main` 存量 `v1`） |
 
 ---
@@ -186,6 +186,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-29 | 本地 R6，未发布 | `vidrate` 0.1.5、`nraw_tier` 0.3.2 配套 Port `v0.5.2-beta.9`。4K 59.94p 10 位与 8 位各五档取值、跨轮询短录、热开和关开在 QEMU 验证。保留 R5 动作数据及此前 RAW 预拍。未连接相机，未作硬件验收。 |
 | 2026-12-29 | 本地 R5，未发布 | `gyro_sidecar` 0.4.0 配套 Port v0.5.2-beta.8，op 17 识别格式，op 18 和 19 分别读取历史与原厂结果。合成输入下核对 65 组三路历史值和 39 条原厂返回。文件分别提交，旧底座按原流程导出。只在原有开关启用后采集。无真机验收。 |
 | 2026-12-29 | 本地 R4，未发布 | 配套 Port `v0.5.2-beta.7`。保留 R3 菜单和其他插件。三段 QEMU 合成片段共 2,201 条六通道样本逐行核对。复核争锁和重复时间戳丢样、反向留出转角、视频时间及 GCSV 读回。旧 Port 回退为四列 GCSV。实际减震机构输出与长录待真机验证。 |
 | 2026-12-29 | 本地 R3，未发布 | 按指定布局新增视频品质（H265）同级单选列表，放在视频品质（N-RAW）之后。原厂无 H.265 品质同名控件。使用 `z63.menu` v2 位置 21，档位不占用扩展页，切换 8 位与 10 位保留比例，选 100% 恢复原厂。根页位置、勾选、返回、文件类型和编码参数已离线验证。 |

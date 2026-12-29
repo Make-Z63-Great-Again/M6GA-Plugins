@@ -23,7 +23,8 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
   - 先选择原厂「视频文件类型 › N-RAW 12 位（NEV）」。[尼康 Z6III 视频模式 g1 可分配项目](https://onlinemanual.nikonimglib.com/z6III/zh-cn/csmg_customize_i_menu_281.html)不含「视频品质（N-RAW）」，插件不占用其他 i 菜单位置。
 - 运行时行为：
   - 打开 `camera.video.codec_nraw` v2，先读 72 B STATUS，再以 `expected_revision` 发送 396 B `FxZ63NrawPolicySet`（完整参数由插件持有，Port 不保存第二份策略表）。
-  - 先注册菜单，再读取配置。选择 Fine / Basic 后发送 v2 SET，回读确认后保存。重启时等待编码器可写再恢复已保存的档位。配置损坏时不自动应用档位。
+  - 先注册扩展开关，再读取配置或接收开启事件。精细、基本和父页标记全部就绪后才保存新开启状态。选择 Fine / Basic 后发送 v2 SET，回读确认后保存。重启或编码服务重新绑定时，等待编码器可写再恢复已确认的档位。配置损坏时不自动应用档位。
+  - 停录后首次选档若上次状态仍显示忙，会立即复查一次。菜单空间不足时先撤回本次注册的选项，稍后重试一次。仍失败时开关回到关闭，保留原有配置，可在资源释放后手动重新开启。
   - 忙时新选的 Fine / Basic 需在空闲后重新选择。切回原厂 High / Normal 或关闭扩展开关会清除保存值，编码器忙时等可写后再发送 CLEAR。
 - 策略与数据（`include/nraw_tier_policy.h` / `src/nraw_tier_policy.c`，纯 C11）：
   - factor 表 `10,20,30,40,50,60,70,15,25`，按 `factor * width * height / 80` 向上对齐 512 B。
@@ -34,12 +35,20 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
 
 ## 测试记录
 
-- 宿主机测试：`python -B -m unittest discover -s plugins/nraw_tier/tests -v`（通过 3/3，模块测试含选择、拒绝、状态、停用、重新绑定）
-- 构建校验：`python -B scripts/build_plugin.py nraw_tier --compile`（通过，portable EL0，`required=0x310000`）
-- QEMU 专项执行实际 WLM、Port 的 v3 注册表与编码服务，以及 C2.01 原厂画质选择回调、帧预算函数和时长表。模拟按键、配置、设置服务与帧请求，核对精细、基本、回选原厂、46 行时长表和忙时勾选回滚。
-- 尚未验证整机启动、真机屏幕与按键、真实 N-RAW 录制码率、Open Gate 录速或回放。
+- 宿主机测试：`python -B -m unittest discover -s plugins/nraw_tier/tests -v`（通过 3/3，含 21 个模块场景，覆盖首次热开、菜单资源不足、失效重绑、忙时关开与原厂档位恢复）
+- 构建校验：`python -B scripts/build_plugin.py nraw_tier --channel beta --compile`（通过，portable EL0，`required=0x310000`）
+- QEMU 专项执行 v0.3.2 WLM、Port 的 v3 注册表与编码服务，以及 C2.01 原厂画质选择回调、帧预算函数和时长表。模拟按键、配置、设置服务与帧请求，核对精细、基本、回选原厂、46 行时长表和忙时勾选回滚。
+- QEMU 模拟 H.265 停录后切到 N-RAW。相同时序下，v0.3.1 在菜单同步前写入开启状态，停录后首次选择精细未生效。v0.3.2 首次选择生效，另通过菜单容量不足、忙时关闭再开启、失去绑定后恢复基本档的检查。
+- 本版仍待实机验证冷启动、关机唤醒、热开与关闭回滚、双卡槽、屏幕与按键、真实录制码率、Open Gate 录速和回放。
 
 ## 更新日志
+
+### v0.3.2 (2026-12-29)
+
+- [fixed] 热开时等两个档位和父页标记同步完成再保存开启状态。菜单位置不足时先回收已注册的部分，限一次重试。开关或菜单绑定失效后重新注册。
+- [fixed] 首次点击遇到缓存的忙状态时立即复查一次。编码器仍忙时撤回勾选，之后不补执行被拒绝的点击。
+- [fixed] 编码服务重新绑定后恢复已确认的档位。忙时关掉再开启，仍会在空闲后撤销旧档位。
+- [compat] 清单升级到 `m6ga.plugin/v2`，最低 Port 仍为 `v0.4.0-alpha.4`。原厂菜单顺序、四档预算和 NRT1 配置格式保持不变。实机偶发问题缺少重启前的日志，宿主机与 QEMU 复现的路径仍待实机复测。
 
 ### v0.3.1 (2026-12-29)
 
