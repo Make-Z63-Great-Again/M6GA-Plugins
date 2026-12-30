@@ -1,6 +1,6 @@
 # 像素位移合成（pixel_shift）
 
-在原厂润饰页选择一组 Z6III C2.01 像素位移原片，确认后生成一份独立的线性 DNG。默认关闭。已完成宿主合成和原厂帧码回放，仍待真实位移组和机身验收。
+在原厂润饰页选择一组 Z6III C2.01 像素位移原片，确认后生成一份独立的线性 DNG。默认关闭。已完成宿主合成和原厂帧码回放，仍待真实位移组和机身验收。 The plugin now rejects invalid frame indices, source ranges, and input windows before Port band I/O.
 
 ## 维护者
 
@@ -66,6 +66,11 @@ Port 只读所选原片。合成使用独占新建的 DNG，写入时先将文�
 - [added] 预检通过后在 EL0 复用一个 HE 解码器，按条带合成 4、8、16、32 帧并保存独立 DNG。按序号重排，拒绝相位覆盖不均和损坏的尾部数据。
 - [fixed] 目录超过 32 张时可以继续扫描，保留服务索引与真实文件之间的映射。关闭时等待在途回包，随后注销原厂列表。
 - [compat] 沿用 v2 服务和既有 Core ABI。旧服务、资源不足和缺少授权时不提交成品。保留宿主离线 HE 解码和 FNX1 事务测试。
+
+### v0.1.4 (2026-12-30)
+
+- [fixed] Validate source entries, frame indices, file ranges, and window arithmetic before band I/O. Invalid state fails closed before an untrusted address reaches Port.
+- [compat] This tightens the plugin boundary only. It does not establish whether the reported reboot is caused by the plugin or Port. Port logs and real-camera retest remain required.
 
 ### v0.1.3 (2026-12-30)
 
