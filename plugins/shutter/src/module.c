@@ -50,6 +50,7 @@ static int cmp_ascii(const char *a, const char *b)
 }
 static int is_wav(const char *name)
 {
+    if (!name || name[0] == '.') return 0;
     uint32_t n = 0;
     while (name[n]) ++n;
     return n > 4u && same(name + n - 4u, ".wav");

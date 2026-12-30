@@ -6,6 +6,7 @@
 
 static uint32_t tick, native, clears, saves, previews, selected, scan_error;
 static uint32_t seq, cancel_during_read, empty_dir, restore, fills, publishes;
+static uint32_t filter_probe;
 static int both;
 enum { REOPEN = 1, STOCK_OFF, MISSING, REMOVED, INVALID, CUSTOM_OFF };
 static int cycle;
@@ -15,8 +16,25 @@ static char status[128];
 int (*fxd_keep)(const char *);
 int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap)
 {
-    (void)want; (void)sizes;
+    (void)sizes;
+    assert(want == FXD_FILES);
     assert(cap && (!strcmp(dir, "SHUTSND") || !strcmp(dir, "SHUTTER_SOUND")));
+    if (filter_probe) {
+        static const struct { const char *name; int folder; } entries[] = {
+            {".TEMP.WAV", 0},
+            {"CLICK.WaV", 0},
+            {"README.TXT", 0},
+            {"NESTED.WAV", 1},
+        };
+        uint32_t out = 0u;
+        if (strcmp(dir, "SHUTSND")) return 0;
+        for (uint32_t i = 0u; i < sizeof(entries) / sizeof(entries[0]); ++i) {
+            if (entries[i].folder) continue; /* FXD_FILES excludes directory entries. */
+            if (fxd_keep && !fxd_keep(entries[i].name)) continue;
+            strcpy(names[out++], entries[i].name);
+        }
+        return (int32_t)out;
+    }
     if (tick && scan_error) return -1;
     if (empty_dir) return 0;
     if (both) {
@@ -124,6 +142,9 @@ int fxh_save(const char *path, const void *buf, uint32_t len)
 
 int main(void)
 {
+    filter_probe = 1u;
+    assert(list_sounds() && nfiles == 1u && !strcmp(files[0], "CLICK.WaV"));
+    filter_probe = 0u;
     restore = 1u;
     decoded = 288000;
     publish = FX_OK;
