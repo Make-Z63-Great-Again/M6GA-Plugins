@@ -2195,18 +2195,25 @@ int fenestra_module_entry(const FxModuleServices *base)
 
     if (photo.owner != api->owner ||
         photo.generation != api->generation) {
+        /* A new module generation can inherit a staged ROUTEB_CONFIG from a
+         * session that ended without delivering FX_EVENT_STOP.  Clear it
+         * through the existing Port RESTORE before publishing fresh state. */
+        uint32_t old_session = !photo.stopped &&
+            (photo.tools_binding || photo.menu_binding || photo.gate_binding ||
+             photo.dirty || photo.selected_custom || photo.report_published);
         photo = (PhotoRuntime){0};
         photo.owner = api->owner;
         photo.generation = api->generation;
         photo.phase = PT_PH_ACTIVE;
         photo.stop_op = PT_ST_OP_RESTORE;
         photo.m3_synced_custom = UINT32_MAX;
+        photo.need_restore = old_session;
     }
     if (api->event == FX_EVENT_STOP)
         start_stop();
     else if (api->event == FX_EVENT_ACTION &&
              api->event_value >= PT_ACTION_SDR_JPEG &&
-             api->event_value <= PT_ACTION_AREA_ENTER &&
+             api->event_value <= PT_ACTION_WIDE_OFF &&
              !photo.stopping) {
         photo.pending_action = api->event_value;
         photo.apply_attempts = 0u;

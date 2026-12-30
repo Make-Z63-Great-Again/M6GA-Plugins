@@ -64,6 +64,10 @@ static FxZ63Menu3Event m3_ev;
 static uint32_t m3_ev_ready, m3_overwrote_pick, m3_set_busy;
 static FxResult tools_status_result, tone_result, area_result, restore_result;
 static FxResult report_result, routeb_result, xmp_result;
+static uint32_t test_started;
+static uint32_t preserve_previous_session;
+
+static void turn(uint32_t event, uint32_t value);
 
 static void check(int condition, const char *name)
 {
@@ -75,6 +79,11 @@ static void check(int condition, const char *name)
 
 static void reset_module(uint32_t gate_on)
 {
+    if (test_started && !preserve_previous_session &&
+        api.capabilities == FX_SDK_CAPS) {
+        for (uint32_t i = 0u; i < 64u; ++i)
+            turn(FX_EVENT_STOP, 0u);
+    }
     memset(&api, 0, sizeof(api));
     memset(&exchange, 0, sizeof(exchange));
     memset(&status_now, 0, sizeof(status_now));
@@ -114,6 +123,7 @@ static void reset_module(uint32_t gate_on)
     memset(&m3_ev, 0, sizeof(m3_ev));
     tools_status_result = tone_result = area_result = FX_OK;
     restore_result = report_result = routeb_result = xmp_result = FX_OK;
+    test_started = 1u;
 }
 
 static void respond_tools(const FxServiceRequest *request,
@@ -1048,6 +1058,49 @@ static void test_switch_off(void)
           "switching on again starts from stock");
 }
 
+static void test_generation_restart_clears_staged_crop(void)
+{
+    reset_module(1u);
+    run_ms(4000u);
+    press("phototls.239", 1u);
+    check(last_routeb.selector == FX_Z63_PHOTO_TOOLS_AREA_239 &&
+              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_239,
+          "a wide selection reaches the capture service before restart");
+
+    /* Keep the Port's staged crop while replacing the plugin generation. */
+    FxZ63PhotoToolsRouteB stale_routeb = last_routeb;
+    uint32_t stale_custom = last_report_custom;
+    preserve_previous_session = 1u;
+    reset_module(1u);
+    preserve_previous_session = 0u;
+    last_routeb = stale_routeb;
+    last_report_custom = stale_custom;
+    run_ms(4000u);
+    check(restore_calls >= 1u && !last_routeb.selector &&
+              !last_report_custom && shown("phototls.239") &&
+              shown("phototls.xpan") && !value_of("phototls.239") &&
+              !value_of("phototls.xpan"),
+          "a new generation clears the old crop before remounting rows");
+    press("phototls.xpan", 1u);
+    check(last_routeb.selector == FX_Z63_PHOTO_TOOLS_AREA_6524 &&
+              last_report_custom == FX_Z63_PHOTO_TOOLS_AREA_6524,
+          "wide selection works again after generation restart");
+}
+
+static void test_direct_wide_off_action(void)
+{
+    reset_module(1u);
+    run_ms(4000u);
+    turn(FX_EVENT_ACTION, PT_ACTION_WIDE_239);
+    run_ms(2500u);
+    check(last_routeb.selector == FX_Z63_PHOTO_TOOLS_AREA_239,
+          "direct wide action arms the crop");
+    turn(FX_EVENT_ACTION, PT_ACTION_WIDE_OFF);
+    run_ms(2500u);
+    check(!last_routeb.selector && !last_report_custom,
+          "direct wide-off action withdraws the crop");
+}
+
 static void test_queued_off(void)
 {
     reset_module(1u);
@@ -1279,6 +1332,8 @@ int main(void)
     test_wide_switch_with_raw();
     test_refusals();
     test_switch_off();
+    test_generation_restart_clears_staged_crop();
+    test_direct_wide_off_action();
     test_queued_off();
     test_interrupted_wide();
     test_stop();
