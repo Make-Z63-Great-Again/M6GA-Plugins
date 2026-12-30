@@ -113,6 +113,13 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 - **当前阶段**：第三轮内测进行中（测试反馈登记在组织内部飞书「内测反馈收集系统 › 第三轮内测」，如需表格入口请联系仓库维护者）。
 - **测试包形态**：FPB1 单文件 `BOOT.BIN` + 31 插件 `FXBPKG02` 分级按需 `BOOTPKG.BIN`（内嵌简体中文字体，**不含暂停占位 `burst_c40`**；所有插件 `switch.default` 均为 `false`）。
+- **D2-13 六项复测包**（ZIP SHA-256 前 12 位 `2e700a89dcc1`）采用插件 `19e19ba` 和 Port `fa1bfbd8`，沿用 Loader `0.1.7`，包内不含 Loader。保留参考线、语言、自定义快门声和视频方向，新增照片画幅工具与像素位移合成。六项默认关闭，保留扩展入口、中文字体和格式化保护。未带照片风格、RAW 预拍、视频 Log 曲线、低码率或模型资源。先确认 D2-11 基线能正常冷启动和进入设定，再分项复测。
+- **D2-12 六项内部对照包**（ZIP SHA-256 前 12 位 `8a9b4afd7cfc`）在四项基础上新增照片风格和照片画幅工具。Port `fa1bfbd8` 含首次取景参考线恢复和画幅关闭清理，快门声仍为 `0.3.2`。保留对照，未向开发组分发。
+- **D2-11 四项复测包**（ZIP SHA-256 前 12 位 `f04632ab2209`）只换 D2-10 的 `BOOT.BIN`，Port `8d9f8082` 限制原厂文字回退范围。四项插件、默认开关、声音和字体均未变。仍使用 Loader `0.1.7`，未附任何 Loader。优先复测多次进出设定菜单。
+- **D2-10 四项复测包**（Z6III C2.01，ZIP SHA-256 前 12 位 `48a01660efee`）沿用已能启动的 Loader `0.1.7`，包内不含 Loader。采用基于 `0.5.2-beta.3` 的修复版 Port `6ee7f7e5`，和 D2-09 的旧底座不同。扩展入口、中文字体和格式化保护开启，参考线、语言、自定义快门声、视频方向四项默认关闭。保留旧包，在无素材的测试卡上整套使用新目录，不混用旧配置。待真机复测冷启动、进出设定菜单、开关互不干扰、重启保留和各原厂入口。
+- **D2-09 原底座全关对照包**只把 D2-08 的 `BOOT.BIN` 换回第三轮原包的 Core 和 Port（`0.5.1` 分支历史提交 `f1e9d80c`，内置版本 `v0.5.0-beta.1`，350 条路由）。其余 11 个文件逐字节不变，包括 28 项的 `BOOTPKG.BIN` 和全关 `GATE.CFG`。仅用于复测开机和设定菜单，勿打开功能或恢复默认设置。使用另一张能正常识别、无素材的测试卡，整目录复制。**安全格式化关闭，禁止在机内格式化。**
+- **D2-08 全关诊断包**沿用 D2-07 的两个启动文件和全部资源，只新增一份全关的 `GATE.CFG`。已收到整目录替换后开机仍无响应及卡识别异常的反馈，缺少故障当次日志，暂缓 D2-07 和 D2-08 扩大内测。停止使用异常卡，保留原始数据。
+- **D2-07 定向复测包**在 D2-06 的基础上只打入 28 项。去掉 `raw_precapture`、`video_color_lut`、`vidrate` 和 9 个视频 LUT 示例，因而没有 H.265 降码率和 ProRes 422 扩展档位。保留照片风格、N-Log 降噪、N-RAW 画质和 Open Gate。仅调整此包内容，仓库默认清单不变。两个启动文件按同版配套使用，D2-06 留作回退。
 - **严禁内容**：默认不合入、不打包任何彩蛋提交。
 - **本轮重点关注与待修/复测清单**：
   1. **`debug_bridge` v0.3.3**：配合 `M6GA-Fenestra` 的 USB 截图采集与远程菜单按键原生入队修复，重点验证 op 38 后屏截图代理、40 字节 `UI_STATE`、远程按键、GATE 持久化与 `FS_LIST` 子目录。
@@ -131,37 +138,37 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | 插件 ID | 短名 | 版本 | 分类 | 当前状态 | 第三轮关注点 / 备注 |
 |---|---|---|---|---|---|
 | `af_overlay` | `afoverly` | `0.2.0` | `focus` | `dev` 第三轮内测 | 常规回归：单点 AF 主体框叠加 |
-| `ai_model_switch` | `aimodels` | `0.1.1` | `focus` | 第三轮修复待真机复测 | 补齐 `FX_EVENT_STOP` 停机恢复（`restore_all` + `detach` + `FX_LIFE_FINISH`）防热启 `FX_STALE`，无增强模型且加载失败时第 0 项提示「原厂模型(加载失败)」；重点测试：V10 五模型与鸟类识别切换 |
+| `ai_model_switch` | `aimodels` | `0.1.2` | `focus` | 第三轮修复待真机复测 | 读取失败与恢复原厂失败分开提示，恢复结果不确定时不勾选旧模型。已核对 V10 本地构建的五个模型、版本和 CRC，补齐资源可重选。权重不进仓库，待实测安装、合焦和恢复。 |
 | `battery_guard` | `batguard` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：低电量暂停写入保护 |
 | `blacklevel` | `blklvl` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：照片门控已归入照片分组 |
 | `burst_c40` | `burstc40` | `0.2.0` | `photo` | 暂停占位（未入包） | 暂未打入第三轮组合包，`extensions_switch` 临时豁免 |
-| `cfgmenu` | `cfgmenu` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：扩展配置菜单开关记忆 |
+| `cfgmenu` | `cfgmenu` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：扩展配置菜单开关记忆。D2-08、D2-09 均保留底座入口，扩展状态为已关闭，插件目录未加载。D2-11 在扩展入口刚显示时限制原厂文字查询范围，插件未改。 |
 | `compose` | `compose` | `0.1.0` | `assist` | `dev` 第三轮内测 | 常规回归：多画幅构图框线与竖拍切换 |
-| `debug_bridge` | `dbgbrdg` | `0.3.3` | `tools` | 第三轮修复待真机复测 | 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；已修 FS_LIST 子目录溢出/长度限制、目录 FS_STAT 误报不存在；配合 0.5.1 底座测 op 38 截图、原厂入队 ui_key、GATE 持久化（真机待新包验收） |
-| `desqueeze` | `desq` | `0.1.1` | `display` | 第三轮修复待真机复测 | 修复机内回放仍为 16:9（Port 后屏回放框按比例收缩）；关机回「关」为倍率仅存 RAM 的设计行为；待真机复测回放画幅 |
-| `facereg` | `facereg` | `0.4.1` | `focus` | 第三轮修复待真机复测 | 修复开启人物侦测仍误报「请开启人物侦测」（读取 DSID 0x0600058d 区分 Auto/People/Off、空表去抖、冻结帧不残留误报；配合 Port AF 历史环最新帧/回溯方向修复）；待真机复测登记与自拍识别 |
-| `fn3` | `fn3` | `0.1.1` | `assist` | 第三轮修复待真机复测 | 明确未在 f2/f3/g2 确认分配前 Fn1+Fn2 走原厂功能；修复菜单 `GATE_SET` 路径改运行态未同步 `next_mask`/`dirty` 导致关机重启开关回退（Port 侧）；待真机验证组合键映射与冷热启动保持 |
-| `grid_unlock` | `gridunlk` | `0.1.1` | `assist` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.1`；待后续独立验收 PR |
+| `debug_bridge` | `dbgbrdg` | `0.3.3` | `tools` | 第三轮修复待真机复测 | 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；已修 FS_LIST 子目录溢出/长度限制、目录 FS_STAT 误报不存在；配合 0.5.1 底座测 op 38 截图、原厂入队 ui_key、GATE 持久化（真机待新包验收）。D2-08、D2-09 关闭 USB 调试和开发者模式，通过读卡器保留启动日志 |
+| `desqueeze` | `desq` | `0.1.1` | `display` | 第三轮修复待真机复测 | 修复机内回放仍为 16:9（Port 后屏回放框按比例收缩）；关机回「关」为倍率仅存 RAM 的设计行为；离线对照 1.33×、1.5×、2× 均居中，关闭恢复原框。待真机复测回放画幅 |
+| `facereg` | `facereg` | `0.4.2` | `focus` | 第三轮修复待真机复测 | 侦测状态读取失败时清除上次判断，避免误报关闭。登记超时原因缩短至原生状态栏宽度。合成数据验证冻结、短暂丢失和恢复，不改变识别阈值。待实测登记与优先对焦。 |
+| `fn3` | `fn3` | `0.1.1` | `assist` | 第三轮修复待真机复测 | 明确未在 f2/f3/g2 确认分配前 Fn1+Fn2 走原厂功能；修复菜单 `GATE_SET` 路径改运行态未同步 `next_mask`/`dirty` 导致关机重启开关回退（Port 侧）；宿主复测 11 个配置选项和双键触发。待真机验证组合键映射与冷热启动保持 |
+| `grid_unlock` | `gridunlk` | `0.1.1` | `assist` | `main` 存量已验收，配套 Port 待复测 | Port `fa1bfbd8` 分别保留 d16、g17 未完成的刷新。画面不可见或原厂暂拒时等待重试。D2-13 已验证保存后冷启恢复开关。机身开启参考线，复测首次取景无需切换 LCD / EVF 即可从 16:9 恢复 4:3。 |
 | `guide` | `guide` | `0.2.2` | `assist` | `dev` 第三轮内测 | 常规回归：手持稳定辅助常亮与方向提示 |
 | `gyro_sidecar` | `gyroside` | `0.2.1` | `video` | `dev` 第三轮内测 | 常规回归：录像同步导出陀螺仪动作数据 |
 | `hlrange` | `hlrange` | `0.2.0` | `photo` | `dev` 第三轮内测 | 常规回归：高光重点测光扩展范围 |
-| `lang_switch` | `langsw` | `0.1.2` | `system` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.2`；待后续独立验收 PR |
+| `lang_switch` | `langsw` | `0.1.2` | `system` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.2`；待后续独立验收 PR。D2-13 模拟重启后仍解锁，待真机复测连续开启六项后的语言列表和重启恢复。 |
 | `nlog_nr` | `nlog_nr` | `0.1.0` | `video` | `dev` 第三轮内测 | 常规回归：N-Log 高感降噪独立调节 |
 | `nraw_tier` | `nrawtier` | `0.3.0` | `video` | `dev` 第三轮内测 | 重点复测：忙状态轮询下保留最新原厂档位 |
 | `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
 | `photo_enhance` | `photenh` | `0.1.0` | `photo` | `dev` 第三轮内测 | 常规回归：延时曝光平滑与长曝降噪计时 |
-| `photo_look` | `photlook` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：风格开关持久化与 LUT/柔焦 |
-| `photo_tools` | `phottool` | `0.1.3` | `photo` | 第三轮修复待真机复测 | 修复扩展目录开关只写 `next_mask` 导致 `enabled_mask` 滞后、画幅行重启后才出现，以及关开关框线不消失与 65:24 LV 窗口原点偏移；原厂 FX 外框是否叠加待真机复核 |
-| `pixel_shift` | `pixshift` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 修复 Port 合成中断/介质抖动时文件与目录句柄泄漏，以及插件 STOP 时本地标志已清导致跳过服务侧 CANCEL/SCAN_END；另修 Port 列表页卸载清零 `list_origin` 与原地 memset 句柄；句柄/返回链与 Live View 黑屏的直接因果待真机复测 |
-| `r3d_ne` | `r3d_ne` | `0.1.0` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x10a` 行 `0x31b8` 图标型值控件 `"R3D NE"` Badge 显示与切回原厂还原；重点复测：仅持久化已确认 RAW 选择与重试 |
+| `photo_look` | `photlook` | `0.1.3` | `photo` | 第三轮修复待真机复测 | 黑白全幅读写 252 次。在取得照片或首读时收到 STOP，未开始写回就原样交还。正常关机时已写回的照片继续处理至交还或租约到期。待真机核对耗时和保存完整性，超时、故障或断电仍可能局部写入。 |
+| `photo_tools` | `phottool` | 0.1.6 | photo | 已合入当前集成分支，待真机复测 | STOP 注销 v3 裁切绑定和 v2 原厂菜单行遇到 FX_BUSY 时保留句柄并重试。新代际挂载清理残留 ROUTEB_CONFIG，撤销动作 12 允许直接取消画幅。宿主测试 4/4，模块契约 122/122，未替代真机验收。 |
+| `pixel_shift` | `pixshift` | 0.1.4 | photo | 已合入当前集成分支，待真机复测 | 关闭、STOP 和故障回退先完成 CANCEL 再释放 binding，取消失败重试。新增源文件范围、帧索引、窗口算术和分带状态校验，在 Port 分带 I/O 前 fail-closed。未取得 Port 日志或真机现场，不能把重启归因于插件。当前环境缺 C 编译器和 SDK，新增宿主 C 用例未运行。 |
+| `r3d_ne` | `r3d_ne` | `0.1.1` | `video` | 第三轮修复待真机复测 | 先处理原厂选项事件再同步确认值，刷新父页标识和取景器图标，切回或关闭恢复原厂。复测菜单确认、取消和 62 组关闭与重开时序。仅调整 R3D 专属显示，LCD / EVF 与返回时机待真机复测。 |
 | `raw_precapture` | `rawprec` | `0.1.1` | `photo` | 第三轮修复待真机复测 | 移除全局 HSFC(0x403bdd94) 与 0x2403/tier 劫持，收敛到 mark/keep/restore/fill 4 个挂点；修复 strip 缓冲池 pin 提前清零且无法归还导致的池泄漏死机与空描述符 0×0 NEF；非标准 strip 尺寸 fail-closed 拒预拍，C120 与 rXXX 真机计数待复测 |
 | `recfx` | `recfx` | `0.3.0` | `audio` | `dev` 第三轮内测 | 常规回归：录音通道、滤波与增益 |
-| `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材 |
-| `shutter` | `shutter` | `0.3.0` | `audio` | **`main` 已验收** | 原厂声音菜单追加自定义 WAV（`main` 存量 `v1`） |
+| `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材。D2-08、D2-09 均为 OFF，D2-09 回退后不含新版 Port 修复。仅核对开关状态，不执行格式化 |
+| `shutter` | `shutter` | 0.3.3 | `audio` | `main` 存量已验收，新版待真机复测 | 反选原厂声音后立即关闭也保存。重开时重新扫描，按文件名恢复，缺失或损坏回退机身原声。D2-10 起沿原厂页在 Type E 后追加 WAV，优先 `SHUTSND`，兼容旧目录。新增过滤点开头临时文件，仅保留大小写不敏感的 WAV 普通文件。D2-13 模拟选择示例后成功提交 218880 字节 PCM。待实测试听、拍摄与重启。 |
 | `theme` | `theme` | `0.5.1` | `display` | 第三轮修复待真机复测 | 校正扩展开关路径说明为「设定 › 扩展功能 › 系统设置 › 显示风格」与日志版本串；`zh_font failed -6` 由 Port 字体块分配前回收未 pin 闲置块修复；需完整复制 THEMES/ 与 FONTS/ 后真机复测 |
-| `video_color_lut` | `videocol` | `0.1.3` | `video` | 第三轮修复待真机复测 | 统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测 |
+| `video_color_lut` | `videocol` | `0.1.3` | `video` | 第三轮修复待真机复测 | 统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测; STOP/detach cleanup now unregisters menu3/menu2 handles and completes FX_LIFE_FINISH; host regression added, hardware pending |
 | `vidrate` | `vidrate` | `0.1.2` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x80001008` 子页误判与 `0x117` H.265 码率显隐/弹窗（宿主机测试通过，待真机复测）；常规回归：H.265 目标码率与 ProRes 422 档位 |
-| `vorient` | `vorient` | `0.1.0` | `video` | **`main` 已验收** | 视频方向标记（`main` 存量 `v1`） |
+| `vorient` | `vorient` | `0.1.1` | `video` | `main` 存量已验收，新版待真机复测 | D2-10 总开关默认关闭，首次启用且无方向配置时自动识别。保留已保存的关闭选项，读取异常保持关闭。D2-13 模拟首次启用及冷启均为自动。待对照新录竖拍原片和代理文件的方向标记及电脑播放。 |
 
 ---
 
@@ -184,6 +191,28 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-30 | integration/round3-debug2-20261229（PR #72 / #73） | 合入 photo_tools v0.1.6 与 pixel_shift v0.1.3。前者覆盖 FX_BUSY 注销重试并通过 4/4 宿主测试和 122/122 模块契约，后者覆盖取消先于 binding close、失败重试和分带 fail-closed，并在 SDK 环境下通过 7/7 宿主测试。未发布 alpha，未做真机验收。 |
+| 2026-12-30 | integration/round3-debug2-20261229 (development feedback audit) | [feedback] Audited debug_bridge and ai_model_switch with no new code defect. Added video_color_lut STOP/detach cleanup for menu3/menu2 unregister and FX_LIFE_FINISH, with host tests and public-export sanitization passing. No package release or hardware acceptance. |
+| 2026-12-30 | integration/round3-debug2-20261229 (development feedback fixes) | [feedback] Pixel shift now validates source range, frame index, window arithmetic and band state before Port I/O, then fails closed. Photo tools clears stale crop state on generation restart and accepts direct crop revoke. Shutter filters hidden temporary entries and keeps only regular case-insensitive WAV files. Commits are 8829739, a461a0d and 381b2a0. No package release or hardware acceptance. |
+| 2026-12-30 | `integration/round3-debug2-20261229`（D2-13 补测） | #8 在像素位移已加载的状态下，逐个关闭再开启其余五项。10 次受控点击后，开关值均符合预期，像素位移空闲后回到按需状态。连同交付前 8 组，共验证 9 组 QEMU 场景，未修改交付文件。 |
+| 2026-12-30 | `integration/round3-debug2-20261229`（D2-13） | 已交付六项复测包并回下载核对 SHA-256。8 组 QEMU 通过，覆盖有无 USB 供电检测信号的设定页往返、正反序启用、12 次关开、按需进入润饰、保存后冷启、FAT32 和 exFAT。开关和润饰入口采用受控调用，未验收真机。Port 全量 CI 的失败项均可在 0.5.1 基线中找到。 |
+| 2026-12-30 | `integration/round3-debug2-20261229`（人脸登记） | #28 修正侦测状态查询失败后旧提示残留和超时原因截断。合成夹具恢复取景后可继续登记，未复现持续无法登记的现场现象。D2-12 仅内部验证了六项开关、菜单进出、重载和重启恢复。 |
+| 2026-12-30 | `integration/round3-debug2-20261229`（声音与对焦） | #25 更新自定义快门声到 0.3.3，覆盖缺失、恢复、移除、损坏和原声反选。#27 更新 AI 对焦模型到 0.1.2，区分读取、加载及恢复失败。#13、#16、#22 已有修复通过离线复测。仓库 160 项含补跑的真实 Port 主题索引均通过。未验收机身播放、合焦或实际画面。 |
+| 2026-12-30 | `integration/round3-debug2-20261229`（照片与参考线） | #6 修复写回前收到 STOP 仍开始修改照片的问题。#7 清除重启插件前的菜单选择和宽幅状态。#8 原有入口回归通过。#23 修复首次取景隐藏或原厂暂拒时丢失刷新。三个照片插件 15 项宿主测试及 Port 11 项定向测试通过，含 AArch64 参考线用例。待真机复测。 |
+| 2026-12-30 | `integration/round3-debug2-20261229`（D2-11） | 修复设定页挂接期间的文字回退问题。宿主覆盖 29 个语言槽，AArch64 入口回归通过。QEMU 用 Loader 0.1.7 验证设定页往返、四项正反序启用和保存配置后冷启恢复。0.1.8 的启动时序对照未复现真机死机，独立 Loader 修复 `eff7dc3` 仅处理交接时 A 槽失效，未包含在测试包内。 |
+| 2026-12-30 | `integration/round3-debug2-20261229`（D2-10） | 四项复测包已交付。修正首次方向选择、快门声挂接和开关延迟回写。插件及底座 21 项定向宿主测试通过。Loader 0.1.7 搭配原包在 QEMU 中通过有无 USB 信号的设定菜单导航，另用模拟点击正序、倒序开启四项并核对保存值。内部 28 项对照由 22 项活动恢复为 24 项，余下两项由底座管理、两项按需启动。未确认 Loader 0.1.8 的真机死机原因，未作稳定发布。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-09） | D2-08 仍有开机死机反馈。改用第三轮原始组合启动文件，重编核验 Port 一致，以旧服务清单重打 28 项插件包也一致。QEMU 照片模式下 USB 供电检测信号关闭和开启各冷启一次，均零活动插件，设定首行文字正常，上下可移动。未模拟真实电脑会话，待真机复测，尚不能归因于单一组件。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-08） | D2-07 的 28 项启动包和资源保持不变，增加全关配置。QEMU 照片模式在 USB 供电检测信号关闭和开启两种条件下，总开关、自动加载和字体均关闭，零活动插件，首行正常且光标可移动。未模拟真实电脑会话，未真机验收。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-07 现场反馈） | 收到未接电脑时开机进入设定菜单无响应、首行文字空白的反馈。启动日志显示 24 项活动，没有记录到菜单卡住时的调用栈。QEMU 默认配置和全开配置均可显示首行并移动光标。原因未明，保留原包对照。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-07 补测） | #25、#27 配套安装器 `f915c24` 通过 69 项定向宿主测试与 12 项界面测试。调试桥单独模拟分块写入本包 WAV 和 5 个模型，回读一致。视频模式下本包默认配置、全开配置与原厂对照均在模拟器未实现的同一外设写入处停止，均未计通过。实机 USB 和视频待验。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-07） | 按本轮要求重建 28 项启动包和菜单缓存，剔除 #9、#10、#15 及对应视频 LUT 示例。QEMU 照片模式 4 组自然冷启通过，默认 0、全开 24 个活动模块。受控调用覆盖顺序、逆序开关与按需进入润饰，全开时第 25 个模块启动。保留 D2-06。未发布，未真机验收。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-06） | #3 合入 Port `a5e7a0a9`，卸载时撤销分类行绑定，阻止刷新前旧行切换新占用者。#35 在 `e1d898e1` 加入热恢复回归测试，原厂与配套模拟器都停在同一关机回调，尚未定位 U1 延迟恢复，未修改预设或快门。Port `ff76e98d` 只修正 Windows 测试编译。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（D2-03 至 D2-05） | #3、#8、#25 配套 Port `e5c0654d`、`70ce8229`。按需加载支持内存不足后重试，首次手动启用共享已有分配预算，快门声音频优先保留连续空间。未放宽合成的内存门槛。31 项包全开时仍可能需先关闭占用较大的插件。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地 D2-02） | 第三轮 #3 / #25 合入 `shutter` 0.3.2 和 Port `e0b71a8f`、`835f2081`。修复 FAT32 长目录打不开及音频分配失败，更新打包与转换工具。QEMU 照片模式冷启 31 项、27 个活动模块，未选样例时发现 1 个 WAV，已选时成功提交 218880 字节。视频模式遇到模拟器未实现的外设写入，未计通过。真机仍待复测。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #25 / #27 合入 `shutter` 0.3.1，配套安装器 `9c70a01` 在提交启动包前校验并传输所选资源。单装 WAV 清单、插件编译、模拟安装及失败回滚通过。模型权重不进公开仓，USB 实机传输待验收。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #6 / #23 合入 `photo_look` 0.1.2 和 Port `7d1c7943`、`7dca47c2`。在宿主复现租约丢失导致部分黑白，覆盖写前停机、写中完成、超时退出和首次取景刷新。机身耗时和关机保存完整性均待验收。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #13 合入 `r3d_ne` 0.1.1，配套 Port `8c5c8e18`。原厂影像区域、回放润饰页、菜单和 R3D 显示合并后 20 项宿主及离线用例通过，未验收真机。 |
+| 2026-12-29 | `integration/round3-debug2-20261229`（本地） | 第三轮 #7 / #8 合入 `photo_tools` 0.1.4 和 `pixel_shift` 0.1.2，配套 Port `7dec083b`。同时纳入等序开关按目录顺序显示、加载内存重试保留实际读包错误。已过宿主定向验证，待配套整包真机复测。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
 | 2026-12-28 | `dev` | 统一 `video_color_lut` `plugin.json` 扩展菜单开关标题/帮助文案与运行态 `videocol.gate`（「视频色彩 LUT」/「Video Color LUT」），消除开关后名称跳变；同步配套底座基线至 `M6GA-Fenestra` `v0.5.2-beta.2`（修复 `0x80001008` 原生列表子页误判、`0x117` `vidrate` H.265 码率行显隐/弹窗及 `0x10a` 行 `0x31b8` `r3d_ne` 图标型值控件 Badge 显示与还原）。宿主机测试通过，待真机复测。 |

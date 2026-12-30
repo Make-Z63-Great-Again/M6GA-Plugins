@@ -298,13 +298,16 @@ static void look_row(const FilmTables *t, uint8_t *restrict y, uint8_t *restrict
         v4 d = V(n[0]) * (32 - fl) + V(n[1]) * fl;
         v4 e = V(n[FILM_N]) * (32 - fl) + V(n[FILM_N + 1u]) * fl;
 #undef V
-        v4 v = (a * (16 - fb) + b * fb) * (16 - fr) + (d * (16 - fb) + e * fb) * fr;     /* node units << 13 */
+        a = a * 16 + (b - a) * fb;
+        d = d * 16 + (e - d) * fb;
+        v4 v = a * 16 + (d - a) * fr;     /* node units << 13 */
         v = (v + (1 << 17)) >> 18;                                                       /* 1/32 levels -> levels */
-        int32_t dy = v[0];
-        y[x] = (uint8_t)clampi(t->tone[y0] + dy, 0, 255);
-        y[x + 1u] = (uint8_t)clampi(t->tone[y1] + dy, 0, 255);
-        c[x + bi] = (uint8_t)clampi(v[1], 0, 255);
-        c[x + (bi ^ 1u)] = (uint8_t)clampi(v[2], 0, 255);
+        /* Apply the shared luma correction to both tones and clamp Y0, Y1, Cb, Cr together. */
+        v4 q = __builtin_shufflevector(v, v, 0, 0, 1, 2) + (v4){t->tone[y0], t->tone[y1], 0, 0};
+        q &= q > 0;
+        q -= (q - 255) & (q > 255);
+        y[x] = (uint8_t)q[0]; y[x + 1u] = (uint8_t)q[1];
+        c[x + bi] = (uint8_t)q[2]; c[x + (bi ^ 1u)] = (uint8_t)q[3];
     }
 }
 

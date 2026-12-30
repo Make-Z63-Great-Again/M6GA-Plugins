@@ -1,6 +1,6 @@
 # 像素位移合成（pixel_shift）
 
-在原厂润饰页选择一组 Z6III C2.01 像素位移原片，确认后生成一份独立的线性 DNG。默认关闭。已完成宿主合成和原厂帧码回放，仍待真实位移组和机身验收。
+在原厂润饰页选择一组 Z6III C2.01 像素位移原片，确认后生成一份独立的线性 DNG。默认关闭。已完成宿主合成和原厂帧码回放，仍待真实位移组和机身验收。 The plugin now rejects invalid frame indices, source ranges, and input windows before Port band I/O.
 
 ## 维护者
 
@@ -16,11 +16,13 @@
 ## 功能与使用
 
 1. 独立构建生成 `pixel_shift.wlm`。`make pack` 使用短文件名 `FENESTRA/PLUGINS/pixshift.wlm`。
-2. 在「设定 › 扩展功能 › 照片功能 › 像素位移合成」打开总开关。关闭时不访问照片目录。使用按需包时首次开启需重启，浏览开关和润饰页都不会加载插件。
-3. 进入「回放 › 润饰 › 像素位移合成」，选择「扫描照片」。原厂只有像素位移拍摄，没有机内合成选项，因此在润饰列表末尾追加此项。Port 只枚举启动盘 DCIM 及下两级目录，先读取文件名和大小。扫描期间可查看状态、旧点击不会选中照片，失败后请手动重试，关闭开关时撤回入口并停止排队中的查询。每组张数初始跟随相机设置，可在此切换 4、8、16 或 32 张。未确认独立的 i 菜单入口。
+2. 在「设定 › 扩展功能 › 照片功能 › 像素位移合成」打开总开关。关闭时不访问照片目录。配套 Port 支持运行中开启。若开机时此功能已启用，按需包会等到选中「像素位移合成」才加载插件，浏览润饰页不会触发加载。
+3. 回放静态照片时按 `i`，进入「润饰」，滚到列表末尾选择「像素位移合成」，再选择「扫描照片」。原厂只有像素位移拍摄，没有机内合成选项，因此在润饰列表末尾追加此项。Port 只枚举启动盘 DCIM 及下两级目录，先读取文件名和大小。扫描期间可查看状态、旧点击不会选中照片，失败后请手动重试，关闭开关时撤回入口并停止排队中的查询。每组张数初始跟随相机设置，可在此切换 4、8、16 或 32 张。
 4. 每页显示 4 张，每批最多 32 张。满批且未勾选时，在末页选择「更多照片」继续。若一组横跨两批，只勾选组内在当前目录顺序中最早的一张，选择「从所选照片开始扫描」，再重新勾选整组。每批内按路径排序。没有更多文件时可重新扫描。
 5. 选满后按「开始合成」，10 秒内另按「确认合成并保存」。单击、过期确认、旧页面的重复按键以及通用模块动作都不会写出成品。合成期间可按「取消合成」。
 6. 从启动盘 `FENESTRA/PXxxxxxx.DNG` 取出成品，六位十六进制数取自组内首帧的快门计数。同名时，输出前缀从 PX 依次改用 P1 至 P9，十个名称都已占用时不再写入。请用支持 LinearRaw 的软件打开。相机回放或 NX Studio 对此文件的兼容性尚未验证。
+
+回放照片的 `i` 菜单入口需要带本次修复的 C2.01 Port 和启用 `--static-gates --on-demand` 的包（可加 `--tiered`）。原厂「回放 › 润饰」页（`2/0x033B`）和「回放照片 › i › 润饰」页（`3/0x060E`）共用同一个选片列表，返回时回到进入列表的润饰页。无需进入「自定义润饰选项」。仅替换插件无法更新旧 Port 的挂点。
 
 ### 输入和输出限制
 
@@ -45,10 +47,11 @@ Port 只读所选原片。合成使用独占新建的 DNG，写入时先将文�
 
 ## 测试记录
 
+- 2026-12-29，配套 Port 运行 `python -B -m unittest tests.test_z63_menu_paging -v`。两种宿主构建各在 11 行和 17 行原厂页模型上跑了 100 轮按需加载、选片列表返回和回收。回放 `i` 页另测入口可见性、关闭隐藏、离页取消、已加载时跨组打开和原生导航事件保留。使用模拟 GUI 与加载回调，机身显示和按键手感待验。
 - AArch64 Unicorn 定向回归覆盖插件开关、Port 润饰页追加与返回、首次扫描失败重试、旧点击丢弃、恢复选片和关闭撤回。使用 C2.01 原厂行表，模拟 GUI 和目录回包，未覆盖整机启动或真机显示。
 
-- 设置 `FENESTRA_SDK_DIR` 指向配套 Port 源码，运行 `python -B scripts/build_plugin.py pixel_shift --compile` 和 `python -B -m unittest discover -s plugins/pixel_shift/tests -v`。`PXS_NEF_SAMPLE` 可指向本地原片备份，`PXS_HE_REFERENCE` 可指向对应的无头小端 16 位参考帧。
-- 在配套 Port 仓库运行 `python -B -m unittest tests.test_z63_pixel_shift -v`。设置 `FENESTRA_Z63_ORIGINAL` 可回放 C2.01 原厂帧码与位移命令。
+- 设置 `FENESTRA_SDK_DIR` 指向配套 Port 源码，运行 `python -B scripts/build_plugin.py --channel beta pixel_shift --compile` 和 `python -B -m unittest discover -s plugins/pixel_shift/tests -v`。`PXS_NEF_SAMPLE` 可指向本地原片备份，`PXS_HE_REFERENCE` 可指向对应的无头小端 16 位参考帧。
+- 在配套 Port 仓库运行 `python -B -m unittest tests.test_z63_pixel_shift -v`。设置 `FENESTRA_Z63_ORIGINAL` 可核对 C2.01 原厂回放润饰页的标题、行数和按键事件，并回放原厂帧码与位移命令。
 - 宿主测试覆盖真实普通 NEF 拒绝、原厂页交互、跨批扫描、四种组大小全图合成、取消与重试、内存不足、重名、短写、拔卡、停用和失败回滚。另用四份不同真实 HE 压缩数据、模拟的分组及位移记录做全图逐像素对照，通过 TIFF 和 LibRaw 读取。未使用真实位移组，未在机身执行合成或写卡。
 
 ## 更新日志
@@ -63,6 +66,22 @@ Port 只读所选原片。合成使用独占新建的 DNG，写入时先将文�
 - [added] 预检通过后在 EL0 复用一个 HE 解码器，按条带合成 4、8、16、32 帧并保存独立 DNG。按序号重排，拒绝相位覆盖不均和损坏的尾部数据。
 - [fixed] 目录超过 32 张时可以继续扫描，保留服务索引与真实文件之间的映射。关闭时等待在途回包，随后注销原厂列表。
 - [compat] 沿用 v2 服务和既有 Core ABI。旧服务、资源不足和缺少授权时不提交成品。保留宿主离线 HE 解码和 FNX1 事务测试。
+
+### v0.1.4 (2026-12-30)
+
+- [fixed] Validate source entries, frame indices, file ranges, and window arithmetic before band I/O. Invalid state fails closed before an untrusted address reaches Port.
+- [compat] This tightens the plugin boundary only. It does not establish whether the reported reboot is caused by the plugin or Port. Port logs and real-camera retest remain required.
+
+### v0.1.3 (2026-12-30)
+
+- [fixed] 关闭、STOP 和取消失败回退在释放像素位移绑定前先完成 `FX_Z63_PIXEL_SHIFT_CANCEL`，取消失败时保留绑定并重试。
+- [fixed] 合成分带在缓冲区、步长和平均除数异常时立即失败关闭，避免继续提交不完整输出。
+- [changed] 移除未被 WLM 运行路径引用的 HE 合成包装，避免把未使用接口当作运行路径。
+
+### v0.1.2 (2026-12-29)
+
+- [fixed] 配套按需 Port 在回放照片的 `i › 润饰` 列表末尾显示像素位移合成。首次加载和再次打开都返回原润饰页。保留旧润饰页及同一份选片列表。
+- [changed] 总开关的问号帮助和插件清单补充中英文回放路径。
 
 ### v0.1.1 (2026-12-28)
 

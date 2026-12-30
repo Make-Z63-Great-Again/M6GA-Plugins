@@ -2,7 +2,7 @@
   "schema": "m6ga.plugin/v1",
   "id": "shutter",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
-  "version": "0.3.0",
+  "version": "0.3.3",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -34,7 +34,7 @@
   "switch": {
     "id": "shutter",
     "name_zh": "快门声",
-    "description": "在原厂声音类型菜单中列出 FENESTRA/SHUTTER_SOUND 下的 WAV 自定义快门声，并支持 3 种播放方式",
+    "description": "在原厂声音类型菜单中列出 FENESTRA/SHUTSND 下的 WAV 自定义快门声，并支持 3 种播放方式",
     "default": false,
     "group": "assist"
   },
@@ -71,15 +71,15 @@
         "i_menu_path_zh": null,
         "i_menu_path_en": null,
         "control": "list",
-        "note_zh": "0x02F1 前 5 项保持原厂 Type A–E，其后列出 FENESTRA/SHUTTER_SOUND/ 下的 WAV 文件；0x02EF 调节播放方式与状态；关闭扩展总开关时清空 WAV 并还原空列表"
+        "note_zh": "0x02F1 前 5 项保持原厂 Type A–E，其后列出 SHUTSND 和兼容目录 SHUTTER_SOUND 下的 WAV 文件。0x02EF 调节播放方式与状态，关闭扩展总开关时恢复原厂。"
       }
     ]
   },
   "assets": [
     {
       "source": "assets/HAJIMI.WAV",
-      "card_path": "FENESTRA/SHUTTER_SOUND/HAJIMI.WAV",
-      "required": false,
+      "card_path": "FENESTRA/SHUTSND/HAJIMI.WAV",
+      "required": true,
       "description_zh": "示例自定义快门声文件"
     }
   ]

@@ -19,7 +19,7 @@ static FakeMenu menu;
 static r3d_ne_status_t camera = {1u, 1u, 0u, 0u, 0u, 0u};
 static uint8_t card[FX_Z63_CARD_CONFIG_RECORD_BYTES];
 static uint32_t app_ready, card_busy, saves, early_calls, sets;
-static uint32_t recording, reject_set, checked;
+static uint32_t recording, reject_set, checked, syncs;
 static uint32_t busy_pick, busy_verify;
 static uint32_t restored_type, legacy_set;
 static uint32_t reject_badge, rejected_badges;
@@ -104,6 +104,7 @@ static void answer(void) {
         if (q->arg[2] == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE) && a.result == FX_OK) {
             FxZ63Menu3SetValue sv;
             memcpy(&sv, q->data, sizeof(sv));
+            ++syncs;
             checked = (uint32_t)sv.value;
         }
     } else if (q->operation == FX_S_PLATFORM && q->arg[1] == CONFIG_BINDING) {
@@ -180,6 +181,50 @@ int main(int argc, char **argv) {
     api.time_ms = 1000u;
     api.capabilities = FX_SDK_QUERY | FX_SDK_FILES | FX_SDK_MENU | FX_SDK_BINDING;
     reject_badge = argc > 1 && strcmp(argv[1], "early-action") == 0;
+
+    if (argc > 1 && strcmp(argv[1], "inflight-pick") == 0) {
+        app_ready = 1u;
+        r3d_ne_config_encode(0u, 0u, card);
+        /* Pick after the queue check but before the initial SET_VALUE lands. */
+        for (unsigned i = 0u; i < 100u && !syncs; ++i) {
+            CHECK(fenestra_module_entry(&api.base) == 0);
+            if (exchange.request.arg[1] == FAKE_MENU_BINDING &&
+                exchange.request.arg[2] == FX_Z63_M3_CMD(FX_Z63_MENU3_SET_VALUE))
+                press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
+            answer();
+            api.time_ms += 10u;
+        }
+        CHECK(syncs == 1u && !checked && menu.m3_ev_ready);
+        run(1000u);
+        CHECK(checked && syncs == 2u && camera.enabled && saved(1u));
+        return failures ? 1 : 0;
+    }
+
+    if (argc > 1 && strcmp(argv[1], "queued-pick") == 0) {
+        app_ready = 1u;
+        r3d_ne_config_encode(0u, 0u, card);
+        for (unsigned i = 0u; i < 100u && !mutex_handle(); ++i) run(10u);
+        CHECK(mutex_handle());
+        /* The native row is already selectable before the first status sync. */
+        press_m3(FX_Z63_M3_EV_MUTEX_SELECT, FX_Z63_M3_FILE_SINGLE_ID);
+        run(1000u);
+        CHECK(camera.enabled && saved(1u) && sets == 1u);
+        CHECK(checked && syncs == 1u && menu.m3_last_badge.handle == mutex_handle());
+        press_m3(FX_Z63_M3_EV_STOCK_SELECT, 0x3184u);
+        run(1000u);
+        CHECK(!checked && syncs == 2u && !camera.enabled && saved(0u));
+
+        /* A retired badge must not prevent STOP from removing the option. */
+        for (unsigned i = 0u; i < menu.m3_count; ++i) {
+            if (menu.m3_op[i] != FX_Z63_MENU3_BADGE_BIND) continue;
+            menu.m3_used[i] = 0u;
+            --menu.m3_live;
+        }
+        api.event = FX_EVENT_STOP;
+        run(500u);
+        CHECK(!mutex_handle() && !menu.m3_live);
+        return failures ? 1 : 0;
+    }
 
     /* The last session left it on. Nothing touches the card before the camera
      * is ready, and a busy card is read later. */

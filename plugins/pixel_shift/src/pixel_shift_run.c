@@ -19,6 +19,8 @@ typedef struct {
 #define HISTORY_BYTES ((uint32_t)offsetof(Stream, he.cell[2]))
 _Static_assert(HISTORY_BYTES <= FX_Z63_PIXEL_SHIFT_HISTORY, "HE history capacity");
 _Static_assert(3u * BLOCK_MAX + PXS_HE_HEADER_BYTES <= FX_Z63_PIXEL_SHIFT_WINDOW, "first band");
+_Static_assert(2u * LINES * MAX_WIDTH * 3u * sizeof(uint16_t) >=
+               6u * MAX_WIDTH * 2u, "band buffer capacity");
 
 typedef struct {
     uint32_t index, strip, length, next, rows;
@@ -34,6 +36,16 @@ static struct {
     uint16_t rgb[LINES * MAX_WIDTH * 3u];
 } run;
 
+static int source_valid(const Input *src)
+{
+    if (!src || !src->length || src->index >= FX_Z63_PIXEL_SHIFT_MAX_FRAMES ||
+        src->strip > UINT32_MAX - src->length)
+        return 0;
+    const uint32_t end = src->strip + src->length;
+    return src->next >= src->strip && src->next <= end &&
+           src->rows <= PXS_HE_HEIGHT;
+}
+
 void pxs_run_frame(uint32_t index, const pxs_nef_frame *f)
 {
     if (f && f->ordinal && f->ordinal <= NEFX_MAX_FRAMES)
@@ -45,6 +57,8 @@ FxResult pxs_run_begin(const pxs_nef_burst *burst)
     if (!pxs_nef_job(burst, &run.job) || nefx_merge_plan(&run.job, &run.image) != NEFX_OK ||
         run.image.width > MAX_WIDTH || run.image.byte_count > UINT32_MAX - PXS_DNG_HEADER ||
         !pxs_dng_header((uint8_t *)run.rgb, &run.image, &burst->first)) return FX_INTEGRITY;
+    for (uint32_t i = 0u; i < run.job.frame_count; ++i)
+        if (!source_valid(&run.source[i])) return FX_INTEGRITY;
     run.number = burst->first.shutter - burst->first.ordinal + 1u;
     run.scale = run.image.layout == NEFX_LAYOUT_RGB_2X ? 2u : 1u;
     run.frame = run.row = run.rows = run.staged = run.sent = 0u;
@@ -53,21 +67,26 @@ FxResult pxs_run_begin(const pxs_nef_burst *burst)
     return FX_OK;
 }
 
-static void next_band(void)
+static FxResult next_band(void)
 {
     run.row += run.rows;
     if (run.row == run.image.height) {
         run.op = FX_Z63_PIXEL_SHIFT_COMMIT;
-        return;
+        return FX_OK;
     }
     run.rows = run.image.height - run.row;
     /* The first band also reads the header and a lookahead precinct. */
     const uint32_t limit = run.row && run.scale == 1u ? 2u * LINES : LINES;
     if (run.rows > limit) run.rows = limit;
+    if (!run.rows || run.rows > 2u * LINES ||
+        run.image.width > UINT32_MAX / (6u * run.rows)) return FX_BOUNDS;
     run.frame = run.sent = 0u;
     run.length = 6u * run.image.width * run.rows;
+    if (run.length > sizeof(run.rgb) || run.length % (3u * sizeof(uint16_t)))
+        return FX_BOUNDS;
     memset(run.rgb, 0, run.length);
     run.op = FX_Z63_PIXEL_SHIFT_SLICE;
+    return FX_OK;
 }
 
 static void add_row(const uint16_t *samples, uint32_t y)
@@ -86,9 +105,11 @@ static void add_row(const uint16_t *samples, uint32_t y)
     }
 }
 
-static void finish_band(void)
+static FxResult finish_band(void)
 {
     const uint32_t repeats = run.job.frame_count / (4u * run.scale * run.scale);
+    if (!repeats || run.length > sizeof(run.rgb) ||
+        run.length % (3u * sizeof(uint16_t))) return FX_BOUNDS;
     for (uint32_t i = 0; i < run.length / 2u; i += 3u) {
         uint16_t *rgb = run.rgb + i;
         rgb[0] = (uint16_t)((rgb[0] + repeats / 2u) / repeats);
@@ -96,16 +117,25 @@ static void finish_band(void)
         rgb[2] = (uint16_t)((rgb[2] + repeats / 2u) / repeats);
     }
     run.op = FX_Z63_PIXEL_SHIFT_STAGE;
+    return FX_OK;
 }
 
 static uint32_t input_window(Input *src)
 {
+    if (!source_valid(src) || run.row > run.image.height ||
+        run.rows > run.image.height - run.row ||
+        run.image.ref_y > UINT32_MAX - run.row ||
+        run.image.ref_y + run.row > UINT32_MAX - run.rows)
+        return 0u;
     uint32_t end = run.image.ref_y + run.row + run.rows;
     uint32_t shift = (uint32_t)-run.job.shift[run.frame].dy;
     /* Decode whole precincts, including the unused edge at EOF. */
+    if (end < shift) return 0u;
     uint32_t target = (end - shift + run.scale - 1u) / run.scale;
+    if (target > UINT32_MAX - 3u) return 0u;
     run.wanted = (target + 3u) & ~3u;
     if (run.row + run.rows == run.image.height) run.wanted = PXS_HE_HEIGHT;
+    if (run.wanted < src->rows || run.wanted > PXS_HE_HEIGHT) return 0u;
     uint32_t blocks = (run.wanted - src->rows) / 4u;
     uint32_t n = blocks * BLOCK_MAX + (src->rows ? 0u : BLOCK_MAX + PXS_HE_HEADER_BYTES);
     uint32_t left = src->strip + src->length - src->next;
@@ -168,9 +198,10 @@ FxResult pxs_run_send(FxSdkClient *client, const FxServiceModule *api, uint64_t 
         return fx_sdk_platform(client, api, FX_BIND_CALL, binding, run.op, 0, &q, sizeof(q));
     }
     case FX_Z63_PIXEL_SHIFT_SLICE: {
+        if (run.frame >= run.job.frame_count) return FX_INTEGRITY;
         Input *src = &run.source[run.frame];
         run.window = input_window(src);
-        if (run.wanted < src->rows || run.wanted > PXS_HE_HEIGHT || run.window > sizeof(run.data))
+        if (!run.window || run.window > sizeof(run.data))
             return FX_BOUNDS;
         const FxZ63PixelShiftSlice q = {(uintptr_t)&run.stream, (uintptr_t)run.data,
                                         src->index, src->next, run.window, 0u};
@@ -190,6 +221,7 @@ FxResult pxs_run_send(FxSdkClient *client, const FxServiceModule *api, uint64_t 
 
 FxResult pxs_run_take(const FxServiceReply *reply, uint32_t *percent, int *done)
 {
+    if (!reply || !percent || !done) return FX_ARGUMENT;
     *done = 0;
     if (reply->result != FX_OK) return (FxResult)reply->result;
     if (reply->bytes) return FX_INTEGRITY;
@@ -199,15 +231,19 @@ FxResult pxs_run_take(const FxServiceReply *reply, uint32_t *percent, int *done)
         run.op = FX_Z63_PIXEL_SHIFT_STAGE;
         break;
     case FX_Z63_PIXEL_SHIFT_SLICE:
-        if (reply->value[0] != run.window || decode_slice(&run.source[run.frame]) != FX_OK)
+        if (run.frame >= run.job.frame_count ||
+            !source_valid(&run.source[run.frame]) ||
+            reply->value[0] != run.window || decode_slice(&run.source[run.frame]) != FX_OK)
             return FX_INTEGRITY;
-        if (++run.frame == run.job.frame_count) finish_band();
+        if (++run.frame == run.job.frame_count && finish_band() != FX_OK)
+            return FX_BOUNDS;
         break;
     case FX_Z63_PIXEL_SHIFT_STAGE:
         if (reply->value[0] != run.chunk) return FX_IO;
         run.sent += run.chunk;
         run.staged += run.chunk;
-        if (run.sent == run.length) next_band();
+        if (run.sent == run.length && next_band() != FX_OK)
+            return FX_BOUNDS;
         break;
     case FX_Z63_PIXEL_SHIFT_COMMIT:
         if (reply->value[0] != run.staged) return FX_INTEGRITY;

@@ -1,8 +1,8 @@
 /* photo_look (照片风格): 3-in-1 portable Fenestra module combining 3D LUT (.cube), lens effects (miniature/mist/keep),
- * and film look (tone/grain/haze removal) in a single camera.photo.finish read/write pass.
+ * and film look (tone/grain/haze removal) in a single camera.photo.finish pipeline.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
- * Fixed pipeline order (reads picture rows once, writes back once):
+ * Fixed pipeline order (haze samples and blur look-ahead are read-only, one main write per row):
  *   1) 3D LUT (.cube) -> 2) Lens effects (miniature / mist / keep colour) -> 3) Film look (haze / tone / grain)
  *
  * Optional "camera.photo.log" is NOT required: on Ports that do not provide it (e.g. Z6III C2.01 per port_photo_finish.h),
@@ -432,7 +432,7 @@ static void save_cfg(void)
     g_save_failed = fxh_save(PL_CFG, buf, len) != 0;
 }
 
-/* ---- single-read / single-write 3-stage pipeline ---- */
+/* ---- 3-stage pipeline ---- */
 static uint32_t g_work_lut_on;                   /* set during work() for fetch_ahead() */
 
 static void fetch_ahead(uint32_t first, uint32_t rows, uint32_t every, uint8_t *y, uint8_t *c)
@@ -455,7 +455,7 @@ static int measure_haze(const FilmImage *im, int lut_on, FilmAir *air)
         const uint32_t n = lines - at < room ? lines - at : room;
         if (!fxp_read(at * 8u, n, 8u, PL_WINDOW, c, w)) return 0;
         if (lut_on)
-            lut_rows(&g_lut_table, PL_WINDOW, c, w, w, w, n, fxp_swap);
+            lut_haze_rows(&g_lut_table, PL_WINDOW, c, w, n, fxp_swap);
         for (uint32_t i = 0; i < n; ++i)
             film_haze_row(im, &PL_FILM, (at + i) * 8u, PL_WINDOW + (uint64_t)i * w, c + (uint64_t)i * w);
     }
@@ -469,7 +469,11 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
     const uint32_t is_kind = (p->flags & FX_PHOTO_LOG) ? 2u : 1u;
     const int lut_on = (g_lut_ready == is_kind) ? 1 : 0;
     const int fx_on = g_pfx_live && w >= PFX_MIN && h >= PFX_MIN && w <= PFX_MAX && h <= PFX_MAX;
-    const int film_on = g_film_live && w >= 16u && h >= 16u && w <= PFX_MAX && h <= PFX_MAX;
+    FilmImage fim = {.w = w, .h = h, .swap = fxp_swap};
+    FilmAir air = {0};
+    const int film = g_film_live && w >= 16u && h >= 16u && w <= PFX_MAX && h <= PFX_MAX;
+    const int haze = film && g_film_tables.haze && measure_haze(&fim, lut_on, &air);
+    const int film_on = film && (g_film_tables.look || g_film_tables.grain || haze);
     if (!lut_on && !fx_on && !film_on) {
         note[0] = 0u; note[1] = p->flags;
         return 0u;
@@ -479,14 +483,7 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
     if (lut_on) stages |= STAGE_LUT;
     if (fx_on) stages |= STAGE_FX;
     if (film_on) stages |= STAGE_FILM;
-
-    FilmImage fim = {.w = w, .h = h, .swap = fxp_swap};
-    FilmAir air = {0};
-    int haze = 0;
-    if (film_on && g_film_tables.haze) {
-        haze = measure_haze(&fim, lut_on, &air);
-        if (haze) stages |= STAGE_HAZE;
-    }
+    if (haze) stages |= STAGE_HAZE;
 
 #ifdef FXP_TEST_SEED
     const uint32_t seed = FXP_TEST_SEED;
@@ -495,7 +492,7 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
 #endif
 
     if (fx_on) {
-        /* Ring buffer path: reads each row once, applies 1) LUT -> 2) Lens FX -> 3) Film, writes back once. */
+        /* Lens blurs may also read ahead of the ring. Only the main pass writes rows. */
         uint32_t block = (uint32_t)sizeof(PL_WINDOW) / (6u * w);
         if (block > PL_ROW_BLOCK) block = PL_ROW_BLOCK;
         if (!block) return 0u;
@@ -519,20 +516,21 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
         /* Stage 1 on initial ring buffer rows */
         if (lut_on) {
             const uint32_t init_rows = ring < h ? ring : h;
-            for (uint32_t i = 0; i < init_rows; i += 4u) {
-                if (i) fxh_breathe();
+            for (uint32_t i = 0; i < init_rows; i += block) {
                 lut_rows(&g_lut_table, PL_WINDOW + (uint64_t)i * w, c + (uint64_t)i * w,
-                         w, w, w, init_rows - i < 4u ? init_rows - i : 4u, fxp_swap);
+                         w, w, w, init_rows - i < block ? init_rows - i : block, fxp_swap);
+                fxh_breathe();
             }
         }
         for (uint32_t r = 0; r < h; r += block) {
             const uint64_t at = (uint64_t)(r % ring) * w;
             const uint32_t n = h - r < block ? h - r : block;
             const uint32_t next = r + ring;
-            /* Stage 2: Lens FX in chunks of 4 rows */
-            for (uint32_t i = 0; i < n; i += 4u) {
+            /* Only the blur levels need shorter slices for look-ahead and filtering. */
+            const uint32_t slice = PL_PFX.used ? 4u : n;
+            for (uint32_t i = 0; i < n; i += slice) {
                 if (i) fxh_breathe();
-                pfx_rows(&PL_PFX, n - i < 4u ? n - i : 4u);
+                pfx_rows(&PL_PFX, n - i < slice ? n - i : slice);
             }
             /* Stage 3: Film look / grain / haze in place on the exact same rows */
             if (film_on) {
@@ -540,11 +538,8 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
                 fim.c = c + at;
                 fim.y_stride = fim.c_stride = w;
                 fim.top = r;
-                for (uint32_t i = 0; i < n; i += 4u) {
-                    fxh_breathe();
-                    film_rows(&fim, &g_film_tables, &PL_FILM, haze ? &air : 0, seed,
-                              r + i, n - i < 4u ? n - i : 4u);
-                }
+                fxh_breathe();
+                film_rows(&fim, &g_film_tables, &PL_FILM, haze ? &air : 0, seed, r, n);
             }
             /* Single write back for this block */
             if (!fxp_write(r, n, PL_WINDOW + at, c + at, w)) break;
@@ -552,11 +547,8 @@ static uint32_t work(const FxPhotoPicture *p, uint32_t note[2])
                 const uint32_t m = h - next < block ? h - next : block;
                 if (!fxp_read(next, m, 1u, PL_WINDOW + at, c + at, w)) break;
                 if (lut_on) {
-                    for (uint32_t i = 0; i < m; i += 4u) {
-                        if (i) fxh_breathe();
-                        lut_rows(&g_lut_table, PL_WINDOW + at + (uint64_t)i * w, c + at + (uint64_t)i * w,
-                                 w, w, w, m - i < 4u ? m - i : 4u, fxp_swap);
-                    }
+                    lut_rows(&g_lut_table, PL_WINDOW + at, c + at, w, w, w, m, fxp_swap);
+                    fxh_breathe();
                 }
                 pfx_have(&PL_PFX, next + m);
             }
@@ -771,13 +763,13 @@ static void on_pressed(uint32_t row)
 static void body(void)
 {
     static const FxpModule m = {
-        .version = "photo-look 0.1.1",
+        .version = "photo-look 0.1.3",
         .cfg = PL_CFG,
         .rows = ROW_COUNT,
         .order = FX_PHOTO_ORDER_LUT,
         .window = PL_WINDOW,
         .window_bytes = sizeof(PL_WINDOW),
-        .band = 4u,
+        .band = 32u,  /* no lens look-ahead here, use the normal fxphoto band */
         .count = row_count,
         .label = row_label,
         .choice = row_choice,

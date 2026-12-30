@@ -112,6 +112,7 @@ enum {
     PT_PH_DISPATCH_REPLY,
     PT_PH_GATE_OFF_REPLY,
     PT_PH_NROW_REG_REPLY,
+    PT_PH_NROW_UNREG_REPLY,
     PT_PH_NROW_UPD_REPLY,
     PT_PH_NROW_EVENT_REPLY,
     PT_PH_M3_REG_REPLY,
@@ -207,6 +208,8 @@ typedef struct {
     uint32_t m3_disabled;
     uint32_t m3_synced_custom;
     uint32_t m3_sync_step;
+    uint32_t m3_drained;
+    uint32_t m3_pick;
     uint32_t m3_op_idx;
     uint32_t stop_m3_idx;
     uint64_t m3_retry_at;
@@ -522,6 +525,25 @@ static int submit_m3_unreg(const FxServiceModule *api, uint32_t idx)
         PT_PH_M3_UNREG_REPLY);
 }
 
+static void invalidate_m3_selection(void)
+{
+    photo.m3_synced_custom = UINT32_MAX;
+    photo.m3_sync_step = 0u;
+    photo.m3_drained = 0u;
+    photo.m3_pick = 0u;
+}
+
+static int submit_m3_poll(const FxServiceModule *api)
+{
+    FxResult r = fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
+                                 photo.menu_binding,
+                                 FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
+                                 0, 0u);
+    if (r == FX_OK)
+        photo.m3_poll_at = later(api, PT_POLL_MS);
+    return stage_wait(api, r, PT_PH_M3_EVENT_REPLY);
+}
+
 static int m3_sync_step(const FxServiceModule *api)
 {
     if (!photo.menu_binding || photo.m3_disabled || api->time_ms < photo.m3_retry_at)
@@ -530,8 +552,7 @@ static int m3_sync_step(const FxServiceModule *api)
     if (!photo.gate_on || (photo.status_valid && !wanted)) {
         for (int i = 2; i >= 0; --i) {
             if (*pt_m3_slot((uint32_t)i)) {
-                photo.m3_synced_custom = UINT32_MAX;
-                photo.m3_sync_step = 0u;
+                invalidate_m3_selection();
                 (void)submit_m3_unreg(api, (uint32_t)i);
                 return 1;
             }
@@ -547,6 +568,12 @@ static int m3_sync_step(const FxServiceModule *api)
         }
     }
     if (photo.m3_synced_custom != photo.selected_custom) {
+        /* Each write or retry needs a fresh empty queue, including the second row. */
+        if (!photo.m3_drained) {
+            (void)submit_m3_poll(api);
+            return 1;
+        }
+        photo.m3_drained = 0u;
         uint32_t step = photo.m3_sync_step ? 1u : 0u;
         uint32_t expect = step == 0u ? (uint32_t)PT_IMAGE_AREA_239
                                      : (uint32_t)PT_IMAGE_AREA_6524;
@@ -565,29 +592,13 @@ static int m3_sync_step(const FxServiceModule *api)
     return 0;
 }
 
-static int m3_poll_step(const FxServiceModule *api)
-{
-    if (!photo.menu_binding || photo.m3_disabled || !photo.gate_on ||
-        (!photo.m3_wide_h[0] && !photo.m3_wide_h[1]) ||
-        api->time_ms < photo.m3_poll_at)
-        return 0;
-    FxResult r = fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
-                                 photo.menu_binding,
-                                 FX_Z63_M3_CMD(FX_Z63_MENU3_POLL_EVENT), 0u,
-                                 0, 0u);
-    if (r == FX_OK)
-        photo.m3_poll_at = later(api, PT_POLL_MS);
-    return stage_wait(api, r, PT_PH_M3_EVENT_REPLY);
-}
-
 static int finish_m3_reg(const FxServiceModule *api, const FxServiceReply *reply)
 {
     FxResult result = (FxResult)reply->result;
     if (result == FX_OK && reply->value[0] != 0u &&
         reply->value[0] <= UINT32_MAX && photo.m3_op_idx < 3u) {
         *pt_m3_slot(photo.m3_op_idx) = (uint32_t)reply->value[0];
-        photo.m3_synced_custom = UINT32_MAX;
-        photo.m3_sync_step = 0u;
+        invalidate_m3_selection();
     } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
         photo.m3_disabled = 1u;
     } else {
@@ -599,10 +610,9 @@ static int finish_m3_reg(const FxServiceModule *api, const FxServiceReply *reply
 static int finish_m3_unreg(const FxServiceModule *api, const FxServiceReply *reply)
 {
     FxResult result = (FxResult)reply->result;
-    if (result == FX_OK || result == FX_STALE) {
+    if (result == FX_OK || result == FX_STALE || result == FX_EMPTY) {
         if (photo.m3_op_idx < 3u) *pt_m3_slot(photo.m3_op_idx) = 0u;
-        photo.m3_synced_custom = UINT32_MAX;
-        photo.m3_sync_step = 0u;
+        invalidate_m3_selection();
     } else if (result == FX_ARGUMENT || result == FX_CAPABILITY) {
         if (photo.m3_op_idx < 3u) *pt_m3_slot(photo.m3_op_idx) = 0u;
         photo.m3_disabled = 1u;
@@ -632,24 +642,41 @@ static int finish_m3_set_val(const FxServiceModule *api, const FxServiceReply *r
 
 static int finish_m3_event(const FxServiceModule *api, const FxServiceReply *reply)
 {
-    if (reply->result != FX_OK || reply->bytes != (uint32_t)sizeof(FxZ63Menu3Event))
+    /* Radio choices are absolute. Only apply the last live pick in the queue. */
+    if (reply->result == FX_EMPTY) {
+        if (photo.m3_pick) {
+            photo.pending_action = photo.m3_pick;
+            photo.m3_pick = 0u;
+            photo.apply_attempts = 0u;
+            photo.status_valid = 0u;
+            photo.next_gate_at = api->time_ms;
+        } else if (photo.m3_synced_custom != photo.selected_custom) {
+            photo.m3_drained = 1u;
+        }
         return 0;
+    }
+    if (reply->result != FX_OK || reply->bytes != sizeof(FxZ63Menu3Event)) {
+        photo.m3_retry_at = later(api, PT_RETRY_MS);
+        return 0;
+    }
     FxZ63Menu3Event ev;
     memcpy(&ev, reply->data, sizeof(ev));
-    if (ev.page_id != FX_Z63_M3_PAGE_PHOTO_AREA)
+    if (ev.group != 2u || ev.page_id != FX_Z63_M3_PAGE_PHOTO_AREA || !ev.handle ||
+        (ev.handle != photo.m3_wide_h[0] && ev.handle != photo.m3_wide_h[1]))
         return 0;
     uint32_t act = 0u;
     if (ev.kind == FX_Z63_M3_EV_MUTEX_SELECT) {
-        if (ev.row_or_option == FX_Z63_M3_ROW_PHOTO_AREA_239) act = PT_ACTION_WIDE_239;
-        else if (ev.row_or_option == FX_Z63_M3_ROW_PHOTO_AREA_6524) act = PT_ACTION_WIDE_6524;
+        if (ev.handle == photo.m3_wide_h[0] && ev.row_or_option == FX_Z63_M3_ROW_PHOTO_AREA_239)
+            act = PT_ACTION_WIDE_239;
+        else if (ev.handle == photo.m3_wide_h[1] && ev.row_or_option == FX_Z63_M3_ROW_PHOTO_AREA_6524)
+            act = PT_ACTION_WIDE_6524;
     } else if (ev.kind == FX_Z63_M3_EV_STOCK_SELECT) {
         act = PT_ACTION_WIDE_OFF;
     }
     if (act) {
-        photo.pending_action = act;
-        photo.apply_attempts = 0u;
-        photo.status_valid = 0u;
-        photo.next_gate_at = api->time_ms;
+        /* The Port has already marked the click, even if capture will refuse it. */
+        invalidate_m3_selection();
+        photo.m3_pick = act;
     }
     return 0;
 }
@@ -921,6 +948,13 @@ static int nrow_sync_step(const FxServiceModule *api)
             }
             continue;
         }
+        /* Only SDR flushes queued clicks on hide. Retire other slots entirely. */
+        if (!vis && i != PT_NROW_SDR) {
+            photo.nrow_op_idx = i;
+            (void)stage_wait(api, fx_sdk_z63_menu2_unregister(&photo.client, api,
+                             photo.menu_binding, photo.nrow_handles[i]), PT_PH_NROW_UNREG_REPLY);
+            return 1;
+        }
         if (photo.nrow_vis[i] != (uint8_t)vis || photo.nrow_val[i] != val ||
             (i == PT_NROW_SDR && vis && photo.heif_note != heif_note())) {
             (void)submit_nrow_update(api, i, vis, val);
@@ -1175,6 +1209,20 @@ static int submit_pending_action(const FxServiceModule *api)
     return 0;
 }
 
+static void end_session(void)
+{
+    if (photo.gate_on || (photo.menu_synced && photo.seen_menu_value != 0u))
+        photo.stock_menu_pending = 1u;
+    photo.gate_on = 0u;
+    invalidate_sdr_row();
+    invalidate_m3_selection();
+    photo.pending_action = 0u;
+    photo.status_valid = 0u;
+    photo.report_published = 0u;
+    if (photo.dirty)
+        photo.need_restore = 1u;
+}
+
 static int finish_gate_get(const FxServiceModule *api,
                            const FxServiceReply *reply)
 {
@@ -1195,17 +1243,8 @@ static int finish_gate_get(const FxServiceModule *api,
             if (!photo.status_valid)
                 photo.next_status_at = api->time_ms;
         } else {
-            if (photo.gate_on ||
-                (photo.menu_synced && photo.seen_menu_value != 0u))
-                photo.stock_menu_pending = 1u;
-            photo.gate_on = 0u;
-            invalidate_sdr_row();
-            photo.pending_action = 0u;
-            photo.status_valid = 0u;
-            photo.report_published = 0u;
+            end_session();
             photo.next_status_at = later(api, PT_POLL_MS);
-            if (photo.dirty)
-                photo.need_restore = 1u;
         }
         return 0;
     }
@@ -1263,7 +1302,7 @@ static int finish_status(const FxServiceModule *api,
             }
         }
         if (!(decoded.flags & FX_Z63_PT_F_ADMITTED)) {
-            photo.pending_action = 0u;
+            end_session();
             return 0;
         }
         if (!(decoded.flags & FX_Z63_PT_F_RAW_WIRED) || !(decoded.flags & FX_Z63_PT_F_PREIMAGE) ||
@@ -1394,6 +1433,14 @@ static int apply_failed(const FxServiceModule *api, FxResult result)
 {
     if (result == FX_BUSY && photo.apply_attempts < PT_APPLY_RETRIES) {
         schedule_retry(api, PT_BUSY_RETRY_MS);
+        return 0;
+    }
+    if (result == FX_BUSY && photo.apply_kind == PT_APPLY_WIDE_SELECT &&
+        !photo.apply_value && photo.selected_custom) {
+        /* Keep a stock selection pending across contention, rechecking the gate and STATUS. */
+        photo.status_valid = 0u;
+        photo.apply_attempts = 0u;
+        schedule_retry(api, PT_RETRY_MS);
         return 0;
     }
     if (photo.apply_kind == PT_APPLY_WRITE_TONE && result == FX_INTERRUPTED) {
@@ -1560,8 +1607,7 @@ static int finish_restore(const FxServiceModule *api,
         photo.sdr_heif = 0u;
         photo.raw_uncropped = 0u;
         photo.selected_custom = 0u;
-        photo.m3_synced_custom = UINT32_MAX;
-        photo.m3_sync_step = 0u;
+        invalidate_m3_selection();
         photo.xmp_phase = PT_XMP_IDLE;
         photo.report_dirty = 0u;
         photo.dirty = 0u;
@@ -1621,15 +1667,9 @@ static int finish_gate_off(const FxServiceModule *api,
 {
     FxResult result = (FxResult)reply->result;
     if (result == FX_OK) {
-        photo.gate_on = 0u;
-        invalidate_sdr_row();
+        end_session();
         photo.turn_off = 0u;
         photo.disable_attempts = 0u;
-        photo.pending_action = 0u;
-        photo.status_valid = 0u;
-        photo.report_published = 0u;
-        if (photo.dirty)
-            photo.need_restore = 1u;
         photo.stock_menu_pending = 1u;
         photo.next_gate_at = later(api, PT_POLL_MS);
         return 0;
@@ -1688,6 +1728,12 @@ static int finish_normal_reply(const FxServiceModule *api,
         return finish_gate_off(api, reply);
     case PT_PH_NROW_REG_REPLY:
         return finish_nrow_reg(api, reply);
+    case PT_PH_NROW_UNREG_REPLY:
+        if (result == FX_OK || result == FX_STALE || result == FX_EMPTY)
+            photo.nrow_handles[photo.nrow_op_idx] = 0u;
+        else
+            photo.nrow_retry_at = later(api, PT_BUSY_RETRY_MS);
+        return 0;
     case PT_PH_NROW_UPD_REPLY:
         return finish_nrow_upd(api, reply);
     case PT_PH_NROW_EVENT_REPLY:
@@ -1761,6 +1807,9 @@ static int active_step(const FxServiceModule *api)
             return submit_dispatch(api, 0u);
         if (photo.stock_menu_pending)
             photo.stock_menu_pending = 0u;
+        /* Finish retiring old handles before a quick re-enable can reuse them. */
+        if (api->time_ms < photo.nrow_retry_at || api->time_ms < photo.m3_retry_at)
+            return 0;
         if (api->time_ms >= photo.next_gate_at)
             return submit_gate_get(api);
         return 0;
@@ -1808,8 +1857,9 @@ static int active_step(const FxServiceModule *api)
         return submit_status(api);
     if (nrow_poll_step(api) || photo.client.pending)
         return 0;
-    if (m3_poll_step(api))
-        return 0;
+    if (pt_m3_active() && pt_m3_wide_wanted() && api->time_ms >= photo.m3_poll_at &&
+        api->time_ms >= photo.m3_retry_at)
+        return submit_m3_poll(api);
     return 0;
 }
 
@@ -1871,6 +1921,18 @@ static void finish_stop_reply(const FxServiceModule *api,
         photo.stop_op = PT_ST_OP_HIDE;
         break;
     case PT_ST_OP_HIDE:
+        /* Keep the current handle until its unregister reply is no longer
+         * busy. stop_busy_retry() returns before this switch on FX_BUSY, so a
+         * retry submits the same handle instead of skipping it. */
+        if (photo.stop_m3_idx < 3u &&
+            *pt_m3_slot(2u - photo.stop_m3_idx)) {
+            *pt_m3_slot(2u - photo.stop_m3_idx) = 0u;
+            photo.stop_m3_idx++;
+        } else if (photo.stop_nrow_idx < PT_NROW_COUNT &&
+                   photo.nrow_handles[photo.stop_nrow_idx]) {
+            photo.nrow_handles[photo.stop_nrow_idx] = 0u;
+            photo.stop_nrow_idx++;
+        }
         if (reply && (reply->result == FX_OK ||
                       reply->result == FX_STALE)) {
             photo.menu_visible = 0u;
@@ -1961,8 +2023,6 @@ static int stop_step(const FxServiceModule *api)
                 photo.stop_m3_idx++;
             if (photo.menu_binding && photo.stop_m3_idx < 3u) {
                 uint32_t h = *pt_m3_slot(2u - photo.stop_m3_idx);
-                *pt_m3_slot(2u - photo.stop_m3_idx) = 0u;
-                photo.stop_m3_idx++;
                 photo.stop_attempts++;
                 result = fx_sdk_platform(&photo.client, api, FX_BIND_CALL,
                                          photo.menu_binding,
@@ -1979,8 +2039,6 @@ static int stop_step(const FxServiceModule *api)
                 photo.stop_nrow_idx++;
             if (photo.menu_binding && photo.stop_nrow_idx < PT_NROW_COUNT) {
                 uint32_t h = photo.nrow_handles[photo.stop_nrow_idx];
-                photo.nrow_handles[photo.stop_nrow_idx] = 0u;
-                photo.stop_nrow_idx++;
                 photo.stop_attempts++;
                 result = fx_sdk_z63_menu2_unregister(
                     &photo.client, api, photo.menu_binding, h);
@@ -2137,18 +2195,25 @@ int fenestra_module_entry(const FxModuleServices *base)
 
     if (photo.owner != api->owner ||
         photo.generation != api->generation) {
+        /* A new module generation can inherit a staged ROUTEB_CONFIG from a
+         * session that ended without delivering FX_EVENT_STOP.  Clear it
+         * through the existing Port RESTORE before publishing fresh state. */
+        uint32_t old_session = !photo.stopped &&
+            (photo.tools_binding || photo.menu_binding || photo.gate_binding ||
+             photo.dirty || photo.selected_custom || photo.report_published);
         photo = (PhotoRuntime){0};
         photo.owner = api->owner;
         photo.generation = api->generation;
         photo.phase = PT_PH_ACTIVE;
         photo.stop_op = PT_ST_OP_RESTORE;
         photo.m3_synced_custom = UINT32_MAX;
+        photo.need_restore = old_session;
     }
     if (api->event == FX_EVENT_STOP)
         start_stop();
     else if (api->event == FX_EVENT_ACTION &&
              api->event_value >= PT_ACTION_SDR_JPEG &&
-             api->event_value <= PT_ACTION_AREA_ENTER &&
+             api->event_value <= PT_ACTION_WIDE_OFF &&
              !photo.stopping) {
         photo.pending_action = api->event_value;
         photo.apply_attempts = 0u;

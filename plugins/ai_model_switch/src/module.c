@@ -16,7 +16,7 @@ typedef struct {
     uint32_t m2_ext_handle, m2_ext_on, m2_ext_poll_turn, m2_ext_dirty;
     uint32_t list_handle, list_dirty, list_visible;
     uint32_t ui_ready, ui_dirty;
-    uint32_t subject, variants[FX_Z63_AI_SLOT_COUNT], active_mask, last_result;
+    uint32_t subject, variants[FX_Z63_AI_SLOT_COUNT], active_mask, last_result, restore_failed;
     uint32_t request_sequence, request_kind;
     uint32_t action_active, action_mode, action_subject, action_slot;
     uint32_t action_variant, action_want_apply, action_drive_try, action_legacy_try;
@@ -223,7 +223,9 @@ static int action_step(const FxServiceModule *api)
     AI_CALL(g.action_line,
             fx_sdk_z63_ai_restore_all(&g.client, api, g.ai_binding,
                                       g.specs, FX_Z63_AI_SLOT_COUNT));
-    if (g.reply.result != FX_OK) {
+    /* A different slot may fail after the active one was restored. Keep the STOP rollback mask. */
+    g.restore_failed = g.reply.result != FX_OK;
+    if (g.restore_failed) {
         g.action_ack_result = (int32_t)g.reply.result;
         g.last_result = (uint32_t)g.reply.result;
         publish_status_text("恢复原厂失败");
@@ -240,6 +242,7 @@ static int action_step(const FxServiceModule *api)
                                          g.action_legacy_try ? 1 : 0,
                                          g.action_drive_try ? 'B' : 'A')) {
                 g.action_ack_result = (int32_t)FX_ARGUMENT;
+                g.last_result = FX_ARGUMENT;
                 publish_status_text(ai_slot_unavailable_hint(g.action_slot));
                 goto done;
             }
@@ -263,7 +266,8 @@ static int action_step(const FxServiceModule *api)
         if (g.reply.result != FX_OK) {
             g.action_ack_result = (int32_t)g.reply.result;
             g.last_result = (uint32_t)g.reply.result;
-            publish_status_text(ai_slot_unavailable_hint(g.action_slot));
+            publish_status_text(g.last_result == FX_IO ? "读取失败，请检查 MODELS 后重选" :
+                                ai_slot_unavailable_hint(g.action_slot));
             goto done;
         }
         g.variants[g.action_slot] = g.action_variant;
@@ -362,18 +366,21 @@ static void build_af_list(FxZ63Menu2ListChunk *list)
 {
     zero_bytes(list, (uint32_t)sizeof(*list));
     list->handle = g.list_handle;
+    list->selected = UINT32_MAX;
+    const uint16_t *stock = u"原厂模型";
+    if (g.restore_failed) stock = u"原厂模型(恢复失败)";
+    else if (g.last_result == FX_IO) stock = u"原厂模型(MODELS读取失败)";
+    else if (g.last_result != FX_OK) stock = u"原厂模型(加载失败)";
     for (uint32_t i = 0u; i < FX_Z63_MENU2_LIST_CHUNK; ++i) {
         const AiVariantFile *file = ai_model_choice(i);
         if (i && !file) break;
         /* Show the last acknowledged choice even on Ports that only draw labels. */
-        uint32_t active = file ? g.variants[file->slot] == file->variant : !g.active_mask;
+        uint32_t active = !g.restore_failed && (file ? g.variants[file->slot] == file->variant : !g.active_mask);
         if (active) {
             list->selected = i;
             list->labels[i][0] = '*';
         }
-        const uint16_t *label = file ? model_label(file)
-            : (!g.active_mask && g.last_result != FX_OK
-               ? u"原厂模型(加载失败)" : u"原厂模型");
+        const uint16_t *label = file ? model_label(file) : stock;
         copy_u16_ai(list->labels[i] + active, FX_Z63_MENU2_LIST_LABEL_UTF16 - active,
                     label);
         ++list->count;

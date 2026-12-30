@@ -57,6 +57,8 @@ static uint32_t confirm_ms, choice, choice_ms;              /* a second press de
 static const char *message;                                 /* of the last registration, sampling or deletion */
 static const char save_failed[] = "保存失败";
 static const char af_failed[] = "优先对焦不可用";
+static const char face_missing[] = "未看到人脸, 请正对镜头";
+static const char wrong_subject[] = "主体侦测请设为人物或自动";
 static Person fresh;
 static uint64_t fresh_birth;
 static int32_t fresh_id;
@@ -401,10 +403,9 @@ static int people_detection(uint32_t now)
     if (!detect_ms || (uint32_t)(now - detect_ms) >= DETECT_POLL_MS) {
         uint32_t key = SUBJECT_KEY, value = 0;
         detect_ms = now | 1u;
-        if (ask(events, EVENTS_SETTING_GET, &key, (uint32_t)sizeof key, &value, (uint32_t)sizeof value) == FX_OK) {
-            detect_val = value;
-            detect_known = 1;
-        }
+        detect_known = ask(events, EVENTS_SETTING_GET, &key, (uint32_t)sizeof key,
+                           &value, (uint32_t)sizeof value) == FX_OK;
+        if (detect_known) detect_val = value;
     }
     return detect_known && (detect_val == DETECT_AUTO || detect_val == DETECT_PEOPLE);
 }
@@ -413,12 +414,12 @@ static const char *no_person_hint(uint32_t now)
     (void)people_detection(now);
     if (detect_known) {
         if (detect_val == DETECT_OFF) return "请开启人物侦测";
-        if (detect_val > DETECT_PEOPLE && detect_val <= DETECT_LAST) return "主体侦测请设为人物或自动";
-        return "未看到人脸, 请正对镜头";        /* Auto or People is already on */
+        if (detect_val > DETECT_PEOPLE && detect_val <= DETECT_LAST) return wrong_subject;
+        return face_missing;
     }
     /* Without DSID access (older Port), still allow a clearly-off detection to be
      * reported once the empty view persists, but never for a brief dropout. */
-    return (uint32_t)(now - empty_ms) >= EMPTY_LEGACY_MS ? "请开启人物侦测" : "未看到人脸, 请正对镜头";
+    return !events && (uint32_t)(now - empty_ms) >= EMPTY_LEGACY_MS ? "请开启人物侦测" : face_missing;
 }
 static void release(void) { if (wished) (void)ask(wishes, PREFER_CLEAR, 0, 0u, &wish, (uint32_t)sizeof wish); wished = 0; }
 
@@ -500,7 +501,11 @@ static void register_step(uint32_t now)
 {
     if (now - work_ms > REGISTER_MS) {
         static char timeout[64];
-        (void)fxh_put(fxh_put(timeout, "未登记 "), message ? message : "请回到取景");
+        /* Menu2 leaves eight characters for the reason after the timeout prefix. */
+        const char *reason = message ? message : "请回到取景";
+        if (reason == face_missing) reason = "未看到人脸";
+        if (reason == wrong_subject) reason = "请设为人物或自动";
+        (void)fxh_put(fxh_put(timeout, "未登记 "), reason);
         finish(timeout);
         return;
     }
@@ -521,7 +526,7 @@ static void register_step(uint32_t now)
         /* Brief empty tables are normal right after a shutter release, focus
          * search, or returning from the menu. Do not report them as detection off. */
         if (!empty_ms) empty_ms = now ? now : 1u;
-        message = (uint32_t)(now - empty_ms) >= EMPTY_CONFIRM_MS ? no_person_hint(now) : "未看到人脸, 请正对镜头";
+        message = (uint32_t)(now - empty_ms) >= EMPTY_CONFIRM_MS ? no_person_hint(now) : face_missing;
         return;
     }
     empty_ms = 0;

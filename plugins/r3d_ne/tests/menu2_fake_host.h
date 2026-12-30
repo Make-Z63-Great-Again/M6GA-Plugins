@@ -89,6 +89,7 @@ static inline void fake_menu_call(FakeMenu *menu, const FxServiceRequest *reques
         if (mop == FX_Z63_MENU3_UNREGISTER && request->bytes == 4u) {
             uint32_t h = 0u;
             memcpy(&h, request->data, 4u);
+            reply->result = (uint32_t)FX_EMPTY;
             if (h >= FAKE_M3_HANDLE && h - FAKE_M3_HANDLE < menu->m3_count &&
                 menu->m3_used[h - FAKE_M3_HANDLE]) {
                 menu->m3_used[h - FAKE_M3_HANDLE] = 0u;

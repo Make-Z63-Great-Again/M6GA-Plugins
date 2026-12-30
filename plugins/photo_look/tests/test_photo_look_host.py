@@ -45,7 +45,7 @@ typedef struct {
 #endif
 """
 
-HOST_DRIVER_C = r"""
+HOST_MOCK_C = r"""
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,8 +53,6 @@ HOST_DRIVER_C = r"""
 #include "module.c"
 
 /* ---- minimal fxhost/fxphoto mock ---- */
-uint32_t fxp_set[FXP_ROWS];
-uint32_t fxp_swap;
 int (*fxd_keep)(const char *name);
 
 static uint8_t *g_img_y, *g_img_c;
@@ -99,7 +97,7 @@ void fxh_breathe(void) {
 }
 void fxh_sleep(uint32_t ms) { (void)ms; }
 uint32_t fxh_ms(void) { return 1000u; }
-int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return 1; }
+int fxh_wait_ui(uint32_t max_ms) { (void)max_ms; return !g_stop_flag; }
 int fxh_open(const char *path, int mode) {
     (void)mode;
     if (g_mock_cube_name[0] && strstr(path, g_mock_cube_name)) {
@@ -185,6 +183,12 @@ int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], ui
     return 0;
 }
 
+"""
+
+HOST_DRIVER_C = HOST_MOCK_C + r"""
+uint32_t fxp_set[FXP_ROWS];
+uint32_t fxp_swap;
+
 void fxp_main(const FxpModule *module) {
     g_mod_seen = module;
     if (module->load) module->load();
@@ -225,7 +229,7 @@ int fxp_write(uint32_t first, uint32_t rows, const uint8_t *y, const uint8_t *c,
 int fxp_next(FxpBand *b) {
     if (b->rows && !fxp_write(b->first, b->rows, b->y, b->c, b->stride)) return 0;
     uint32_t room = sizeof(PL_WINDOW) / (2u * g_img_w);
-    uint32_t most = 4u;
+    uint32_t most = g_mod_seen->band;
     uint32_t first = b->first + b->rows;
     uint32_t rows = room < most ? room : most;
     if (!rows || first >= g_img_h) return 0;
@@ -388,7 +392,24 @@ static void test_abi_and_metadata(void) {
     assert(g_cfg_seen.rows == 6u);
     assert(g_cfg_seen.status_rows == (1u << 5));
     assert(g_mod_seen->order == FX_PHOTO_ORDER_LUT);
+    assert(g_mod_seen->band == 32u && g_mod_seen->band <= FX_PHOTO_ROWS_MAX);
     assert(is_on() == 0);
+}
+
+static void test_mono_setting_reload(void) {
+    reset_state();
+    fxp_set[ROW_LOOK] = 7u;
+    on_pressed(ROW_LOOK);
+    assert(apply() && is_on());
+    save_cfg();
+    assert(!g_save_failed && g_saved_cfg_len);
+    memcpy(g_load_cfg, g_saved_cfg, g_saved_cfg_len);
+    int len = (int)g_saved_cfg_len;
+    reset_state();
+    g_load_cfg_len = len;
+    load_cfg();
+    assert(fxp_set[ROW_LOOK] == 7u && !strcmp(row_choice(ROW_LOOK, fxp_set[ROW_LOOK]), "黑白"));
+    assert(apply() && is_on() && g_film_tables.look == 7u);
 }
 
 static void test_cfg_codec_and_corruption(void) {
@@ -448,6 +469,7 @@ static void test_cfg_codec_and_corruption(void) {
 }
 
 static void test_cube_domain_and_haze_reads(void) {
+    reset_state();
     static const uint8_t bad[] = "DOMAIN_MIN -1e60 0 0\n";
     LutFile f;
     uint16_t rgb[24];
@@ -463,6 +485,30 @@ static void test_cube_domain_and_haze_reads(void) {
     film_tables(&g_film_tables, 0u, 0u, 2u);
     assert(measure_haze(&im, 0, &air));
     assert(air.y == 160);
+
+    /* A night scene needs the haze samples but no full-frame pass or changed flag. */
+    static uint32_t reads[2056], writes[2056];
+    g_read_cnt = reads; g_write_cnt = writes;
+    memset(y, 109, sizeof y);
+    g_cfg.haze = 2u;
+    assert(apply() && is_on());
+    FxPhotoPicture pic = {.lease = 1u, .width = im.w, .height = im.h};
+    uint32_t note[2] = {0};
+    assert(work(&pic, note) == 0u && note[0] == 0u);
+    for (uint32_t i = 0; i < im.h; ++i) assert(!reads[i] && !writes[i]);
+
+    /* Same configuration, next picture exactly at the air-light threshold. */
+    memset(y, 110, sizeof y);
+    ++pic.sequence;
+    assert(work(&pic, note) && note[0] == (STAGE_FILM | STAGE_HAZE));
+    for (uint32_t i = 0; i < im.h; ++i) assert(reads[i] == 1u && writes[i] == 1u);
+
+    /* A dark frame still needs the selected look. */
+    memset(y, 32, sizeof y);
+    g_cfg.look = 5u;
+    ++pic.sequence;
+    assert(apply() && work(&pic, note) && note[0] == STAGE_FILM);
+    for (uint32_t i = 0; i < im.h; ++i) assert(reads[i] == 2u && writes[i] == 2u);
 }
 
 static void test_optional_nlog_downgrade(void) {
@@ -573,6 +619,19 @@ static void test_lut_edges(void) {
     assert(apply() && g_lut_ready);
     lut_rows(&g_lut_table, y, c, sizeof y, sizeof c, sizeof y, 1u, 0u);
     assert(!memcmp(y, want_y, sizeof y) && !memcmp(c, want_c, sizeof c));
+
+    /* The haze pre-scan must transform exactly the same pixel pairs, including a short tail. */
+    for (uint32_t swap = 0; swap <= 1u; ++swap) {
+        uint8_t a[2*18], b[2*18], full_y[2*18], full_c[2*18];
+        fill_pattern(a, b, 18u, 2u);
+        memcpy(full_y, a, sizeof a); memcpy(full_c, b, sizeof b);
+        lut_rows(&g_lut_table, full_y, full_c, 18u, 18u, 18u, 2u, swap);
+        lut_haze_rows(&g_lut_table, a, b, 18u, 2u, swap);
+        for (uint32_t r = 0; r < 2; ++r) for (uint32_t x = 0; x < 18; x += 8) {
+            uint32_t i = 18u * r + x;
+            assert(!memcmp(a + i, full_y + i, 2) && !memcmp(b + i, full_c + i, 2));
+        }
+    }
 }
 
 static void test_band_pipeline_single_pass(void) {
@@ -921,6 +980,7 @@ static void test_blur_capacity_and_weights(void) {
 int main(void) {
     test_blur_capacity_and_weights();
     test_abi_and_metadata();
+    test_mono_setting_reload();
     test_cfg_codec_and_corruption();
     test_cube_domain_and_haze_reads();
     test_optional_nlog_downgrade();

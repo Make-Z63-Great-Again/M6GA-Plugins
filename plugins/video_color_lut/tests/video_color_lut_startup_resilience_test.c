@@ -17,6 +17,7 @@
 
 #include "fenestra_sdk.h"
 #include "fenestra_z63_sdk.h"
+#include "fenestra_z63_menu3.h"
 
 extern int fenestra_module_entry(const FxModuleServices *base);
 
@@ -51,6 +52,9 @@ typedef struct {
     uint32_t log_handle;
     uint32_t va_handle;
     uint32_t file_handle;
+    uint32_t menu2_unreg_calls;
+    uint32_t menu3_unreg_calls;
+    uint32_t lifecycle_finish_calls;
     uint32_t last_menu_update_val;
     int menu_update_count;
     int fail_color_commit;
@@ -171,13 +175,19 @@ static void pump_exchange(void) {
             out.value[1] = (uint64_t)FX_BIND_DEVICE;
             out.value[2] = (uint64_t)FX_CALL_DEVICE;
         }
+    } else if (req->operation == FX_S_LIFECYCLE &&
+               req->arg[0] == FX_LIFE_FINISH) {
+        ++g_sim.lifecycle_finish_calls;
     } else if (req->operation == FX_S_PLATFORM && req->arg[0] == FX_BIND_CALL) {
         MockBinding *b = find_binding(req->arg[1]);
         assert(b != NULL);
         uint32_t subop = (uint32_t)req->arg[2];
         if (strcmp(b->name, FX_Z63_MENU_BINDING) == 0) {
             uint32_t op = subop & 0xffu;
-            if (op == FX_Z63_MENU2_REGISTER) {
+            if ((subop >> 8) == FX_Z63_MENU3_VERSION &&
+                op == FX_Z63_MENU3_UNREGISTER) {
+                ++g_sim.menu3_unreg_calls;
+            } else if (op == FX_Z63_MENU2_REGISTER) {
                 FxZ63Menu2Row row;
                 memcpy(&row, req->data, sizeof(row));
                 if (strcmp(row.id, "videocol.log") == 0) {
@@ -230,6 +240,8 @@ static void pump_exchange(void) {
                     g_sim.lut_list_names[chunk.offset + i][k] = '\0';
                 }
                 ++g_sim.lut_list_packets;
+            } else if (op == FX_Z63_MENU2_UNREGISTER) {
+                ++g_sim.menu2_unreg_calls;
             } else if (op == FX_Z63_MENU2_UPDATE) {
                 FxZ63Menu2Update up;
                 memcpy(&up, req->data, sizeof(up));
@@ -950,6 +962,31 @@ static void run_nlog_first_choice_test(uint32_t gen) {
     free(cube);
 }
 
+static void run_stop_detaches_menus_test(uint32_t gen) {
+    memset(&g_sim, 0, sizeof(g_sim));
+    g_sim.gate_on = 1u;
+
+    FxServiceModule mod;
+    memset(&mod, 0, sizeof(mod));
+    mod.base.abi = FX_ABI;
+    mod.base.bytes = (uint32_t)sizeof(mod);
+    mod.service_abi = FX_SERVICE_ABI;
+    mod.owner = 42u;
+    mod.generation = gen;
+    mod.exchange = &g_sim.exchange;
+
+    step_sim(&mod, 160);
+    assert(g_sim.view_published);
+    mod.event = FX_EVENT_STOP;
+    step_sim(&mod, 240);
+
+    assert(g_sim.menu2_unreg_calls > 0u);
+    assert(g_sim.lifecycle_finish_calls > 0u);
+    printf("PASS stop_detaches_menu_rows (m2_unreg=%u m3_unreg=%u finish=%u)\n",
+           g_sim.menu2_unreg_calls, g_sim.menu3_unreg_calls,
+           g_sim.lifecycle_finish_calls);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     uint32_t gen = 1u;
@@ -970,6 +1007,7 @@ int main(void) {
     run_nlog_cold_start_test(gen);
     gen += 6u;
     run_nlog_first_choice_test(gen);
+    run_stop_detaches_menus_test(gen + 3u);
     printf("ALL videocol resilience + bulk LUT scenarios passed\n");
     return 0;
 }

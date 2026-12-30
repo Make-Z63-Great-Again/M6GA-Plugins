@@ -3,7 +3,7 @@
   "id": "ai_model_switch",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "aimodels",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -22,14 +22,15 @@
   "feature_id": "org.m6ga.ai_model_switch",
   "requires": [
     "service:camera.ai.model",
-    "service:camera.plugin.callback"
+    "service:camera.plugin.callback",
+    "service:z63.menu"
   ],
   "provides": [],
   "conflicts": [],
   "switch": {
     "id": "ai_model_switch",
     "card_stem": "aimodels",
-    "name_zh": "AI 模型切换",
+    "name_zh": "AI 对焦模型",
     "description": "AF 主体模型与多个模型版本（默认关闭）",
     "default": false,
     "group": "af"
@@ -49,13 +50,13 @@
   "min_port_version": "v0.4.0-alpha.4",
   "name_zh": "AI 主体识别模型切换",
   "name_en": "AI AF Model Switch",
-  "description_zh": "按拍摄题材切换人物、动物、鸟类、车辆和飞机的主体识别模型版本。",
-  "description_en": "Switch subject-detection model versions for people, animals, birds, vehicles, and airplanes.",
+  "description_zh": "切换人物、动物、鸟类、车辆和飞机识别模型。需配套插件和卡上 FENESTRA/MODELS/ 权重，V10 共五个文件。",
+  "description_en": "Switch AF models for people, animals, birds, vehicles and airplanes. Requires a matching build and weights in FENESTRA/MODELS/ (five files for V10).",
   "category": "focus",
   "menus": {
     "extensions_switch": {
       "place": "cat_focus",
-      "path_zh": "设定 › 扩展功能 › 对焦与模型 › AI 模型切换",
+      "path_zh": "设定 › 扩展功能 › 对焦与模型 › AI 对焦模型",
       "path_en": "Setup > Extensions > Focus > AI AF Model",
       "control": "toggle"
     },

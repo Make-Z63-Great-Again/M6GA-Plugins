@@ -41,6 +41,7 @@ static uint32_t saved_mode(void)
 {
     char b[8];
     const int n = fxh_load("VORIENT.CFG", b, sizeof b);
+    if (n == FXH_FILE_MISSING) return ORIENTATION_AUTO;
     return n > 0 && b[0] >= '0' && b[0] <= '4' ? (uint32_t)(b[0] - '0') : ORIENTATION_OFF;
 }
 

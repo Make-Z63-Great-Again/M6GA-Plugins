@@ -109,12 +109,34 @@ static uint32_t cell_at(uint32_t u, uint32_t y, uint32_t *part)
     return (uint32_t)n / (2u * u);
 }
 
-/* reads what row y needs; called for every row, so the source is always read before it is overwritten */
-static void read_ahead(PfxWork *k, PfxLevel *l, uint32_t y)
+static inline uint32_t blur_step(uint16_t v) { return v >> 9; }
+static inline int32_t blur_fraction(uint16_t v) { return v & 511; }
+
+/* Output cell r interpolates two seven-tap windows spanning r-3..r+4. A source cell c
+ * cannot contribute from centre c+4 onward. Check both weights until that boundary. */
+static int cell_used(const PfxWork *k, uint32_t level, uint32_t y)
 {
+    const PfxLevel *l = &k->level[level];
+    if (l->glow || k->across) return 1;
+    const uint32_t end = (l->next + 4u) * l->u + l->u / 2u;
+    for (; y < end && y < k->im.h; ++y) {
+        const uint32_t step = blur_step(k->blur[y]);
+        const int32_t f = blur_fraction(k->blur[y]);
+        if ((step == level && f) || (step == level + 1u && f < 256)) return 1;
+    }
+    return 0;
+}
+
+/* reads what row y needs; called for every row, so the source is always read before it is overwritten */
+static void read_ahead(PfxWork *k, uint32_t level, uint32_t y)
+{
+    PfxLevel *l = &k->level[level];
     uint32_t part, last = cell_at(l->u, y, &part) + 4u;
     if (last >= l->ch) last = l->ch - 1u;
-    while (l->next <= last) { read_cells(k, l, l->next); ++l->next; }
+    while (l->next <= last) {
+        if (cell_used(k, level, y)) read_cells(k, l, l->next);
+        ++l->next;
+    }
 }
 
 /* row y of a blurred copy at full size: out[0] w values, out[1] and out[2] w/2 */
@@ -136,7 +158,10 @@ static void expand(PfxWork *k, PfxLevel *l, uint32_t y, int16_t (*out)[PFX_MAX])
             if (i + 1u >= l->cw) { for (; x < n; ++x) o[x] = m[i]; break; }
             uint32_t from = (2u * i + 1u) * u, to = from + 2u * u;           /* centres of cells i and i+1, half pixels */
             int32_t v0 = m[i], d = m[i + 1u] - m[i];
-            for (; x < n && wide * (2u * x + 1u) < to; ++x)
+            /* First sample whose centre reaches the next cell, for luma or half-width chroma. */
+            uint32_t end = (to + wide - 1u) / (2u * wide);
+            if (end > n) end = n;
+            for (; x < end; ++x)
                 o[x] = (int16_t)(v0 + ((d * (((int32_t)(wide * (2u * x + 1u) - from) * scale) >> 8) + 128) >> 8));
             ++i;
         }
@@ -210,19 +235,23 @@ int pfx_begin(PfxWork *k, const PfxImage *im, const PfxSet *set, uint32_t top)
 }
 
 /* ---- one row ---- */
-static inline uint32_t blur_step(uint16_t v) { return v >> 9; }
-static inline int32_t blur_fraction(uint16_t v) { return v & 511; }
-
 static void miniature(PfxWork *k, uint32_t y)
 {
     uint32_t w = k->im.w, x = 0;
+    int blend = k->across != 0u;
     if (k->across) { for (uint32_t i = 0; i < 3; ++i) expand(k, &k->level[i], y, k->e[i]); }
-    else {
-        uint32_t s = blur_step(k->blur[y]);
-        if (s) expand(k, &k->level[s - 1u], y, k->e[s - 1u]);
-        if (k->blur[y]) expand(k, &k->level[s], y, k->e[s]);
+    else if (k->blur[y]) {
+        const uint32_t s = blur_step(k->blur[y]);
+        const int32_t f = blur_fraction(k->blur[y]);
+        if (!f) expand(k, &k->level[s - 1u], y, k->out);
+        else if (f == 256) expand(k, &k->level[s], y, k->out);
+        else {
+            blend = 1;
+            if (s) expand(k, &k->level[s - 1u], y, k->e[s - 1u]);
+            expand(k, &k->level[s], y, k->e[s]);
+        }
     }
-    if (k->across || k->blur[y])
+    if (blend)
         while (x < w) {                                                     /* runs with the same two copies */
             uint32_t s = blur_step(k->blur[k->across ? x : y]), e = w;
             if (k->across) for (e = x + 1u; e < w && blur_step(k->blur[e]) == s; ++e) {}
@@ -293,7 +322,7 @@ void pfx_rows(PfxWork *k, uint32_t count)
     for (; count && k->row < k->im.h; --count, ++k->row) {
         uint32_t y = k->row;
         uint8_t *yr = k->im.y + (uint64_t)place(&k->im, y) * k->im.y_stride, *cr = k->im.c + (uint64_t)place(&k->im, y) * k->im.c_stride;
-        for (uint32_t i = 0; i < PFX_LEVELS; ++i) if (k->used >> i & 1u) read_ahead(k, &k->level[i], y);
+        for (uint32_t i = 0; i < PFX_LEVELS; ++i) if (k->used >> i & 1u) read_ahead(k, i, y);
         if (k->used) for (uint32_t x = 0; x < w; ++x) k->out[0][x] = (int16_t)(yr[x] * ONE);
         for (uint32_t i = 0; i < w / 2u; ++i) {
             k->out[1][i] = (int16_t)((cr[2u * i + bi] - 128) * ONE);

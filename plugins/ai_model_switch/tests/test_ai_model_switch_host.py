@@ -43,6 +43,7 @@ class AiModelSwitchHostTests(unittest.TestCase):
         self.assertIn("@Ran-ying", manifest["maintainers"])
         self.assertIn("service:camera.ai.model", manifest["requires"])
         self.assertIn("service:camera.plugin.callback", manifest["requires"])
+        self.assertIn("service:z63.menu", manifest["requires"])
         for req in manifest["requires"]:
             self.assertTrue(req.startswith("service:"), req)
         for key in ("includes", "sources"):

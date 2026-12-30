@@ -155,21 +155,30 @@ static void registration_detection_hint(void)
     assert(message && strcmp(message, "请开启人物侦测") != 0);
     /* Off (0): persistent absence reports detection off only after confirmation delay. */
     dsid_value = 0u;
-    empty_ms = 0;
     empty_ms = 0; register_step(62000);
     register_step(62100);
     assert(!message || strcmp(message, "请开启人物侦测") != 0);
     empty_ms = 62000u;
     register_step(63300);
     assert(message && !strcmp(message, "请开启人物侦测"));
+    /* A failed refresh cannot confirm the previous Off value. */
+    dsid_value = 2u; dsid_ok = 0;
+    register_step(63900);
+    assert(!strcmp(message, "未看到人脸, 请正对镜头"));
+    register_step(65100);
+    assert(!strcmp(message, "未看到人脸, 请正对镜头"));
+    dsid_ok = 1;
     /* Animal detection: tell the user to choose People or Auto. */
     dsid_value = 3u;
-    register_step(63900);
+    register_step(65700);
     assert(message && !strcmp(message, "主体侦测请设为人物或自动"));
+    register_step(105001); show();
+    assert(!work && !strcmp(labels[ROW_STATE], "状态: 未登记 请设为人物或自动"));
 
     /* Menu/frozen frame: status must guide back to live view, not show a stale hint. */
+    pressed(ROW_REGISTER, 106000);
     message = "请开启人物侦测"; live = 0;
-    register_step(64000);
+    register_step(106200);
     show();
     assert(strstr(labels[ROW_STATE], "回到拍摄画面") != 0);
     assert(strstr(labels[ROW_STATE], "请开启人物侦测") == 0);
@@ -178,13 +187,11 @@ static void registration_detection_hint(void)
     has_events = 0; events = detect_known = 0; events_retry_ms = 0;
     live = 1;
     empty_ms = 0;
-    register_step(65000);
+    register_step(107000);
     assert(message && !strcmp(message, "未看到人脸, 请正对镜头"));
-    empty_ms = 65000u;
-    register_step(66500);
+    register_step(108500);
     assert(message && !strcmp(message, "未看到人脸, 请正对镜头"));
-    empty_ms = 65000u;
-    register_step(68500);
+    register_step(110500);
     assert(message && !strcmp(message, "请开启人物侦测"));
 
     /* Timeout prefers the last specific reason, never a leftover misleading one. */
@@ -193,8 +200,8 @@ static void registration_detection_hint(void)
     look.written = 0;
     register_step(2500);
     assert(work == REGISTERING && message && !strcmp(message, "未看到人脸, 请正对镜头"));
-    register_step(46500);
-    assert(!work && message && strstr(message, "未看到人脸"));
+    register_step(46500); show();
+    assert(!work && !strcmp(labels[ROW_STATE], "状态: 未登记 未看到人脸"));
 
     finish("已取消");
     has_events = 0; events = detect_known = empty_ms = 0;

@@ -111,6 +111,19 @@ class RepoSpecTests(unittest.TestCase):
                 bp.stage_plugins(dest, selected)
             self.assertEqual((target / "old.WLM").read_bytes(), b"keep")
 
+    def test_shutter_staging_matches_install_path(self) -> None:
+        manifest = bp.load_json(bp.ROOT / "plugins/shutter/plugin.json")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bp, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            sample = root / "plugins/shutter/assets/HAJIMI.WAV"
+            sample.parent.mkdir(parents=True)
+            sample.write_bytes(b"sample")
+            wlm = root / "build/shutter/shutter.wlm"
+            wlm.parent.mkdir(parents=True)
+            wlm.touch()
+            bp.stage_plugins(root / "FENESTRA", {"shutter": manifest})
+            self.assertEqual((root / manifest["assets"][0]["card_path"]).read_bytes(), b"sample")
+
     def test_card_names_must_be_unique(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.object(bp, "ROOT", Path(tmp)):
             root = Path(tmp)

@@ -183,7 +183,7 @@ static FxResult card_call(uint32_t operation, const void *data, uint32_t bytes, 
 }
 
 /* the service's handle, or 0. A name inside FENESTRA is passed as such, so read-only services take it too. */
-static uint64_t open_path(const char *path, uint32_t mode)
+static uint64_t open_path(const char *path, uint32_t mode, int *missing)
 {
     static const char root[] = "A:\\FENESTRA\\";
     const FxServiceReply *r;
@@ -204,6 +204,7 @@ static uint64_t open_path(const char *path, uint32_t mode)
         (void)copy(q.name, sizeof q.name, name);
         e = card_call(FX_FILE_OPEN_EXT, &q, (uint32_t)sizeof q, &r);
     }
+    if (missing) *missing = e == FX_EMPTY;
     return e == FX_OK ? r->value[0] : 0u;
 }
 
@@ -220,8 +221,9 @@ int fxh_open(const char *path, int mode)
     if (!path || i == FILES_MAX || (mode == HOST_WRITE && !fxh_can_write())) return -1;
     Open *f = &files[i];
     if (!copy(f->path, sizeof f->path, path)) return -1;
-    f->handle = open_path(f->path, mode == HOST_WRITE ? FX_FILE_WRITE_TRUNCATE : FX_FILE_READ_ONLY);
-    if (!f->handle) return -1;
+    int missing = 0;
+    f->handle = open_path(f->path, mode == HOST_WRITE ? FX_FILE_WRITE_TRUNCATE : FX_FILE_READ_ONLY, &missing);
+    if (!f->handle) return missing ? FXH_FILE_MISSING : -1;
     f->used = 1u; f->at = 0; f->write = mode == HOST_WRITE;
     return (int)i;
 }
@@ -284,7 +286,7 @@ static int64_t skip_to(Open *f, int64_t offset)
     static uint8_t waste[512];
     if (f->write) return f->at == offset ? offset : -1;
     if (offset < f->at) {
-        const uint64_t again = open_path(f->path, FX_FILE_READ_ONLY);
+        const uint64_t again = open_path(f->path, FX_FILE_READ_ONLY, 0);
         if (!again) return -1;
         (void)close_handle(f->handle);
         f->handle = again; f->at = 0;
@@ -335,7 +337,7 @@ int fxh_rename(const char *from, const char *to)
 int fxh_load(const char *path, void *buf, uint32_t cap)
 {
     const int fd = fxh_open(path, HOST_READ);
-    if (fd < 0) return -1;
+    if (fd < 0) return fd;
     const int n = fxh_read(fd, buf, cap);
     (void)fxh_close(fd);
     return n;

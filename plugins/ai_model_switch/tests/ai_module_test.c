@@ -2,6 +2,56 @@
 #include <string.h>
 #include "module.c"
 
+#ifdef TEST_BIRDFIND
+static void test_missing_and_retry(FxServiceModule *api)
+{
+    FxZ63Menu2ListChunk list;
+    FxServiceExchange *ex = api->exchange;
+    for (unsigned i = 1; i <= FX_Z63_AI_SLOT_COUNT; ++i) {
+        for (unsigned retry = 0; retry <= 1; ++retry) {
+            select_af_model(i);
+            assert(g.action_active && fenestra_module_entry(&api->base) == 0);
+            assert(ex->request.arg[2] == FX_Z63_AI_RESTORE_ALL);
+            ex->reply = (FxServiceReply){.sequence = ex->request.sequence, .result = FX_OK};
+            for (unsigned drive = 0; drive < 2; ++drive) {
+                assert(fenestra_module_entry(&api->base) == 0);
+                FxZ63AiApply req;
+                assert(ex->request.arg[2] == FX_Z63_AI_APPLY && ex->request.bytes == sizeof(req));
+                memcpy(&req, ex->request.data, sizeof(req));
+                assert(req.spec.slot == i - 1u && req.path[0] == (drive ? 'B' : 'A'));
+                ex->reply = (FxServiceReply){.sequence = ex->request.sequence,
+                    .result = retry && drive ? FX_OK : FX_IO};
+            }
+            assert(fenestra_module_entry(&api->base) == 0 && !g.action_active && g.list_dirty);
+            build_af_list(&list);
+            assert(list.selected == (retry ? i : 0u));
+            assert(g.active_mask == (retry ? 1u << (i - 1u) : 0u));
+            if (!retry) {
+                assert(strstr(g.status, "MODELS"));
+                assert(!memcmp(list.labels[0], u"*原厂模型(MODELS读取失败)", sizeof(u"*原厂模型(MODELS读取失败)")));
+            } else assert(!memcmp(list.labels[0], u"原厂模型", sizeof(u"原厂模型")));
+            for (unsigned j = 0; j < list.count; ++j)
+                assert((list.labels[j][0] == '*') == (j == list.selected));
+        }
+    }
+    /* RESTORE_ALL can restore the active slot yet report another slot's error. */
+    select_af_model(1u);
+    assert(fenestra_module_entry(&api->base) == 0 && ex->request.arg[2] == FX_Z63_AI_RESTORE_ALL);
+    ex->reply = (FxServiceReply){.sequence = ex->request.sequence, .result = FX_STATE};
+    assert(fenestra_module_entry(&api->base) == 0 && !g.action_active && g.active_mask);
+    build_af_list(&list);
+    assert(list.selected == UINT32_MAX);
+    assert(!memcmp(list.labels[0], u"原厂模型(恢复失败)", sizeof(u"原厂模型(恢复失败)")));
+    for (unsigned j = 0; j < list.count; ++j) assert(list.labels[j][0] != '*');
+    select_af_model(0u);
+    assert(fenestra_module_entry(&api->base) == 0 && ex->request.arg[2] == FX_Z63_AI_RESTORE_ALL);
+    ex->reply = (FxServiceReply){.sequence = ex->request.sequence, .result = FX_OK};
+    assert(fenestra_module_entry(&api->base) == 0 && !g.action_active && !g.active_mask);
+    build_af_list(&list);
+    assert(list.selected == 0u && !memcmp(list.labels[0], u"*原厂模型", sizeof(u"*原厂模型")));
+}
+#endif
+
 static void test_stop_and_fail_label(void)
 {
     FxServiceExchange ex = {0};
@@ -10,7 +60,7 @@ static void test_stop_and_fail_label(void)
     /* Failure hint shows on stock row 0 when no custom model is active. */
     memset(&g, 0, sizeof(g));
     g.list_handle = 8u;
-    g.last_result = FX_IO;
+    g.last_result = FX_CAPABILITY;
     FxZ63Menu2ListChunk list;
     build_af_list(&list);
     assert(list.selected == 0u && list.labels[0][0] == '*');
@@ -99,11 +149,14 @@ int main(void)
                 memcpy(&list, q->data, sizeof(list));
                 assert(list.handle == 8 && list.count == list.total);
                 assert(list.count == (ai_uses_birdfind() ? 6u : 9u));
-                assert(list.labels[list.selected][0] == '*');
+                assert(list.selected < list.count && list.labels[list.selected][0] == '*');
                 if (ai_uses_birdfind()) {
                     assert(list.selected == (applies && restores == 1 ? 3u : 0u));
                     if (restores == 2) {
                         assert(selections == 4 && applies == 1 && !g.active_mask);
+#ifdef TEST_BIRDFIND
+                        test_missing_and_retry(&api);
+#endif
                         test_stop_and_fail_label();
                         return 0;
                     }

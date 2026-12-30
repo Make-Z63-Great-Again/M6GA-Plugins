@@ -4,6 +4,7 @@
 #include "common/fxhost.c"
 
 static int full, opens, queries, gates, pages;
+static FxResult open_result;
 
 void fxh_switch(void **save, void *load)
 {
@@ -48,6 +49,7 @@ void fxh_switch(void **save, void *load)
         FxFileRequest req;
         memcpy(&req, q->data, sizeof req);
         assert(req.mode == FX_FILE_READ_ONLY);
+        r->result = open_result;
         r->value[0] = 2u;
     }
     else if (q->arg[2] == FX_FILE_READ) {
@@ -71,6 +73,10 @@ int main(void)
     card = card_asked = 0u;
     assert(fxh_wait_ui(3000u) && fxh_can_write() && fxd_supported());
     assert(opens == 2 && queries == 2);
+    open_result = FX_EMPTY;
+    assert(fxh_load("VORIENT.CFG", buf, sizeof buf) == FXH_FILE_MISSING);
+    open_result = FX_IO;
+    assert(fxh_load("VORIENT.CFG", buf, sizeof buf) == -1);
     static const FxhConfig conf = {.id="vorient", .title="Video direction", .rows=1u,
         .place=FXH_PLACE_NATIVE_VIDEO_EXTRA, .gate_place=FXH_PLACE_VIDEO};
     cfg = &conf;
