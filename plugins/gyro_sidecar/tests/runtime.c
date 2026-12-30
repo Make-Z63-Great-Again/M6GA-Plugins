@@ -10,7 +10,7 @@ enum { EXPORT = 1, STOP_OPEN, LOST_OPEN, STOP_ATTACH, DUAL, LOST_RAW_OPEN, STOP_
        RAW_BAD_SAMPLE, RAW_WRITE_ERROR, RAW_CLOSE_ERROR, RAW_RENAME_ERROR, CSV_RENAME_ERROR,
        VR_OK, VR_FULL, VR_SHORT, VR_BAD_INDEX, VR_WRITE, VR_CLOSE, VR_RENAME, VR_OPEN,
        VR_REMOVE_ERROR, VR_REMOVE_REFUSED, VR_LOST_OPEN, VR_STOP, VR_BAD_V1_RATIO,
-       VR2_OK, VR2_BUSY, VR2_NO_HISTORY, VR2_NO_RESULTS, VR2_EMPTY,
+       VR2_OK, VR2_BUSY, VR2_NO_HISTORY, VR2_NO_RESULTS, VR2_REPEAT, VR2_GAP, VR2_EMPTY,
        VR2_BAD_HEADER, VR2_BAD_RATIO, VR2_CATCHUP_RATIO, VR2_BAD_KIND, VR2_BAD_FLAGS1,
        VR2_BAD_FLAGS2, VR2_RESERVED, VR2_OBSERVED, VR2_SHORT, VR2_EXTRA, VR2_BAD_BYTES,
        VR2_READ_ERROR, VR2_WRITE_ERROR, VR2_STOP };
@@ -42,9 +42,13 @@ static void run(unsigned scenario) {
         .rec_file_type = 2, .sample_rate_hz = 1000, .gscale_ppb = 1000000,
         .fps_num = 30000, .fps_den = 1001, .fps_source = FX_Z63_GYRO_FPS_SRC_SETTING};
     const FxZ63GyroClipTiming timing = {500, 1000, 49000, 51000, 1, 8, 24000000, 7};
-    const FxZ63GyroRawWire data[] = {
+    FxZ63GyroRawWire data[] = {
         {1000, {1,-2,3,-32768,5,32767}, 0}, {25000, {4,-5,6,7,8,9}, 0},
         {49000, {7,-8,9,10,-11,12}, 0}};
+    if (scenario == VR2_REPEAT) {
+        memcpy(data[1].v, data[0].v, sizeof(data[0].v));
+        memcpy(data[2].v, data[0].v, sizeof(data[0].v));
+    }
     FxZ63GyroMotionWire packets[8] = {0};
     for (unsigned i = 0; i < 8; ++i) {
         FxZ63GyroMotionWire *row = &packets[i];
@@ -67,6 +71,13 @@ static void run(unsigned scenario) {
             if (v2) row->flags |= (i == 0 ? 6u : 1u) << 8;
         }
     }
+    if (scenario == VR2_REPEAT) {
+        packets[7].stamp = packets[6].stamp;
+        packets[7].previous = packets[7].count = 0;
+        packets[7].flags = GYRO_M_PRIMARY | GYRO_M_REPEAT;
+        memset(packets[7].history, 0, sizeof(packets[7].history));
+    }
+    if (scenario == VR2_GAP) packets[1].flags |= GYRO_M_GAP;
     if (scenario == VR_BAD_V1_RATIO) packets[0].flags |= 1u << 8;
     if (scenario == VR2_BAD_RATIO) packets[0].flags |= 7u << 8;
     if (scenario == VR2_CATCHUP_RATIO) packets[1].flags |= 1u << 8;
@@ -401,7 +412,19 @@ static void run(unsigned scenario) {
                 }
                 assert(!strcmp(paths.to, "A:\\DCIM\\100NV\\DSC_0001.gcsv"));
                 if (raw) assert(strstr(output, "# fps,30000/1001\n") && strstr(output, ",uncalibrated\n"));
-                assert(strstr(output, "t,gx,gy,gz\n0,1,-2,3\n24000,4,-5,6\n48000,7,-8,9\n"));
+                if (raw) assert(strstr(output, "# sample_rate_hz,1000\n# rate_basis,observation_rows\n"));
+                if (!vr_commit) assert(!strstr(output, "# matched_packet_hz,"));
+                else if (!total || scenario == VR2_GAP) assert(strstr(output, "# matched_packet_hz,unknown\n"));
+                else if (scenario == VR2_REPEAT) {
+                    assert(strstr(output, "# fresh_matches,2\n# repeated_packets,1\n# usable_history_points,35\n"));
+                    assert(strstr(output, "# matched_packet_hz,4.167\n"));
+                } else {
+                    assert(strstr(output, "# fresh_matches,3\n# repeated_packets,0\n# usable_history_points,40\n"));
+                    assert(strstr(output, "# matched_packet_hz,7.143\n"));
+                }
+                assert(strstr(output, scenario == VR2_REPEAT ?
+                    "t,gx,gy,gz\n0,1,-2,3\n24000,1,-2,3\n48000,1,-2,3\n" :
+                    "t,gx,gy,gz\n0,1,-2,3\n24000,4,-5,6\n48000,7,-8,9\n"));
                 ++renamed;
                 break;
             }

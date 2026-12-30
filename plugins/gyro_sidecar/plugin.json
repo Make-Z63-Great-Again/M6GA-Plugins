@@ -3,7 +3,7 @@
   "id": "gyro_sidecar",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "gyroside",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -43,8 +43,8 @@
     "order": 10,
     "title_zh": "动作数据导出",
     "title_en": "Gyro sidecar",
-    "help_zh": "录像时记录机身抖动数据，便于后期增稳。",
-    "help_en": "Save gyro data for video."
+    "help_zh": "记录运动数据，增稳前请先标定。",
+    "help_en": "Save data. Calibrate first."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 16384,

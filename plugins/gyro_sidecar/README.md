@@ -51,6 +51,30 @@
 
 在插件目录运行 `python3 -B tools/gyro_motion.py DSC_0001.gvr --graw DSC_0001.graw --csv history.csv --results-csv results.csv`。工具会核对配对、有效点、结果时序与合并运算。两张表分别保留推算和实际函数返回。机身和镜头的执行机构行程、物理轴向、比例、曝光相位与最终画面裁切轨迹仍待确认。
 
+### R6 新包时钟与独立标定
+
+旧文件的 `sample_rate_hz` 计的是观察行。新版加注 `rate_basis,observation_rows`。成功写入 GVR 后，头部另列新包数、重复包数、可用历史点数、未分类数和 `matched_packet_hz`。遇断链、溢出或新包不足时，匹配率为 `unknown`。原始丢样和结果丢失需另看 GRAW、GVR。新包率只表示观察到的发布节奏。不可按奇偶行或相同数值筛包。
+
+用 Python 3.10+ 在本目录运行。新包仅取无缺口且有效的 PRIMARY、MATCH 记录。检查命令创建新目录，保留前三路包的绝对微秒 stamp 和观察 ticks，另存后三路历史有效尾槽。历史槽的 8 ms 是名义间距。无逐点独立时钟，不把它们写成角速度。
+
+```sh
+python3 -B tools/gyro_packets.py inspect A.GVR A.GRAW --out report-A
+python3 -B tools/gyro_packets.py fit A.GVR A.GRAW a-turns.json trial.json --setup body1-build1-24mm-vroff
+python3 -B tools/gyro_packets.py check B.GVR B.GRAW b-turns.json trial.json verified.json --setup body1-build1-24mm-vroff
+python3 -B tools/gyro_video.py timeline C.MOV video.json --raw C.GRAW
+python3 -B tools/gyro_packets.py export C.GVR C.GRAW verified.json anchors.json video.json C-aligned.gcsv --setup body1-build1-24mm-vroff
+```
+
+A 和 B 各录一条独立的定角标定片，关掉可控防抖。用同步转台或参考 IMU，静止后依次绕右手系 X、Y、Z 正反转，每个窗口留静止余量。以下仅示范格式，秒数相对各自首个有效匹配包，角度须用实测值替换。
+
+```json
+{"still":[0,1],"fit":[["X",2,4,90],["Y",5,7,90],["Z",8,10,90]],"check":[["X",11,13,-90],["Y",14,16,-90],["Z",17,19,-90]]}
+```
+
+仅在前三路里选轴。先测零偏和噪声，按相邻包真实时差积分，估计符号和比例。B 沿用 A 的全部参数，对两个方向和串扰逐项检查，误差上限为参考转角的 5%。静止偏差和噪声各限 1°/s。不同机身、版本、光学配置和防抖状态用不同 setup，录制模式和帧率自动分开核对。工具不能识别虚报的参考角度和 setup。
+
+C 的同步文件至少提供三个独立事件，形如 `[[1234567,0.1],[2234567,1.1],[3234567,2.1]]`。每对为新包绝对 stamp_us 与视频相对首帧 PTS 秒。以片头、中段、片尾同步信号为准，不能填 24 MHz ticks。拟合漂移上限 5000 ppm，残差上限 2 ms。缺覆盖、丢样、缺口、饱和、未通过独立验证均拒绝导出。输出保留真实包间隔，零时刻只在覆盖区间内插值。原始文件不覆盖。旧流程使用另一时钟，不能互换配置和同步点。
+
 ### 离线标定与视频同步
 
 [完整步骤、自动同步与减震对照](tools/VIDEO.txt) 包含采集条件、命令、失败处理和数据边界。
@@ -69,6 +93,8 @@ python3 -B tools/gyro_calibrate.py export DSC_0002.graw profile.json anchors.jso
 
 ## 测试记录
 
+- 0.4.1 通过 30 项工具测试与 4 项宿主测试。真实侧车回放中 2,037 行对应 1,020 个匹配包、1,017 条重复和 2,038 个历史点。源记录有丢失，仅限诊断。R12.18 的 QEMU 客体内单独替换测试模块，验证加载与模拟连续录制。未验收硬件采样、独立物理标定、机身写卡和成片。
+
 - 宿主机单元测试：`python -B -m unittest discover -s plugins/gyro_sidecar/tests -v`（覆盖视频路径过滤与 `.gcsv`/`.tmp` 推导、Gyroflow 1.3 表头默认 `0.001` 与动态 `gscale_ppb`/`tscale_fs`/`fps`/`sample_rate_hz`/`scale_flags` 注释及 `uncalibrated`/`calibrated` 标注、三轴行格式含 `-32768`、环形缓冲满环丢弃与时间原点计算、启用/停用/停止计划、分支字解码与路由校验、`open`/`status` 回复解析、`GyroClipWriter` 完整导出含 `CLIP_META` op 14 / 旧 Port 无 op 14 优雅回退 / `CLIP_GET value[1..3]` 回退 / 空 clip 释放 / `FX_BUSY` 重试 / 中途停止清理 / 写失败清理、以及 manifest/README 与 ABI 自包含校验）。
 - R5 离线 QEMU 使用 C2.01 原厂计算函数与合成输入，实测 11 条 EVR 观察、13 批历史、65 组三路值、13 对合并值和 26 个电子减震结果块。配套 EL0 插件完成模拟写出并经电脑端核对。另有 MOV、NEV、MP4 三组模拟录像用例。未连接相机。
 - R5 宿主测试覆盖独立历史队列的多批次回读、零行溢出、三文件顺序、索引越界、计数不足、打开回复丢失、停写清理，以及各阶段文件操作失败后的 GRAW 和 GCSV 回退。
@@ -78,6 +104,11 @@ python3 -B tools/gyro_calibrate.py export DSC_0002.graw profile.json anchors.jso
 - 真机测试：依赖提供 `camera.motion.gyro` 的扩展 Port；历史测试分支已在相机端写出完整 `.gcsv` 文件，但存在上述随帧率变化的 scale 误差问题，**尚未具备可用稳定化验收条件**。
 
 ## 更新日志
+
+### v0.4.1 (2026-12-30)
+
+- [added] 区分观察行、新包和历史点，使用匹配包微秒时钟做三轴定角标定、独立复核与视频同步。
+- [fixed] 比例缺失时清除已校准标志。菜单提示增稳前需标定，保留原始数据和二进制格式。
 
 ### v0.4.0 (2026-12-29)
 

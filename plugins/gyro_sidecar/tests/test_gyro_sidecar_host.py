@@ -250,7 +250,21 @@ static void test_policy_paths_and_gcsv_format(void) {
     hlen = gyro_sidecar_format_header_ex(header, sizeof(header), &hmeta);
     assert(hlen > 0);
     assert(strstr(header, "gscale,0.001\n") != NULL);
+    assert(strstr(header, "# scale_flags,0x3,uncalibrated\n") != NULL);
+    hmeta.gscale_ppb = 1250000u;
+    assert(gyro_sidecar_format_header_ex(header, sizeof(header), &hmeta) > 0);
     assert(strstr(header, "# scale_flags,0x7,calibrated\n") != NULL);
+    hmeta.tick_hz = hmeta.fps_num = hmeta.fps_den = hmeta.sample_rate_hz = UINT32_MAX;
+    hmeta.gscale_ppb = hmeta.scale_flags = hmeta.dropped = UINT32_MAX;
+    hmeta.tscale_fs = UINT64_MAX;
+    assert(gyro_sidecar_format_header_ex(header, sizeof(header), &hmeta) > 0);
+    gyro_packet_stats stats = {.first = 1u, .last = 1001001u, .fresh = 61u};
+    hmeta.packets = &stats;
+    char extended[FX_Z63_GYRO_WRITE_BYTES];
+    assert(gyro_sidecar_format_header_ex(extended, sizeof(extended), &hmeta) > 0);
+    assert(strstr(extended, "# matched_packet_hz,59.940\n"));
+    assert(gyro_sidecar_format_header_ex(extended, strlen(extended), &hmeta) == -1);
+    assert(extended[0] == '\0');
 
     char row[GYRO_SIDECAR_LINE_MAX];
     const int16_t v[6] = {-32768, 0, 32767, 1, 2, 3};
@@ -642,7 +656,7 @@ class GyroSidecarHostTests(unittest.TestCase):
                 bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "gyro_sidecar")
-        self.assertEqual(manifest["version"], "0.4.0")
+        self.assertEqual(manifest["version"], "0.4.1")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertEqual(manifest["includes"], ["include"])
         self.assertEqual(

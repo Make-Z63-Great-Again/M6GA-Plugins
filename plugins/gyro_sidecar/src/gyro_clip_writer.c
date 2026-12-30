@@ -40,6 +40,7 @@ static void reset_clip(GyroClipWriter *w)
     w->clip_tick_hz = 0u;
     w->clip_dropped = 0u;
     w->motion = w->motion_left = 0u;
+    memset(&w->stats, 0, sizeof(w->stats));
     memset(&w->binary, 0, sizeof(w->binary));
     w->has_meta = 0u;
     w->next_sample = 0u;
@@ -129,14 +130,25 @@ static void prepare_clip_file(GyroClipWriter *w)
     memset(&hmeta, 0, sizeof(hmeta));
     hmeta.tick_hz = w->clip_tick_hz;
     hmeta.tscale_fs = m->tscale_fs;
-    hmeta.gscale_ppb = m->gscale_ppb != 0u
-        ? m->gscale_ppb : GYRO_SIDECAR_BASE_GSCALE_PPB;
+    hmeta.gscale_ppb = m->gscale_ppb;
     hmeta.fps_num = m->fps_num;
     hmeta.fps_den = m->fps_den;
     hmeta.sample_rate_hz = m->sample_rate_hz;
     hmeta.scale_flags = m->scale_flags;
     hmeta.dropped = w->clip_dropped;
     hmeta.has_meta = w->has_meta;
+    if (w->motion) {
+        /* Preserve the original header if optional diagnostics do not fit. */
+        if (w->binary.overflow || w->stats.fresh + w->stats.repeated != w->clip_samples)
+            w->stats.incomplete = 1u;
+        hmeta.packets = &w->stats;
+        int length = gyro_sidecar_format_header_ex((char *)w->batch, sizeof(w->batch), &hmeta);
+        if (length > 0) {
+            memcpy(w->header, w->batch, (size_t)length + 1u);
+            w->header_length = (uint32_t)length;
+        }
+        return;
+    }
     gyro_sidecar_stop_plan plan = gyro_sidecar_plan_stop_ex(
         w->path, w->clip_samples, w->start_ticks, w->clip_tick_hz, &hmeta);
     if (plan.status != GYRO_SIDECAR_STOP_READY) {
@@ -146,7 +158,7 @@ static void prepare_clip_file(GyroClipWriter *w)
         return;
     }
     memcpy(w->temp, plan.temp, sizeof(w->temp));
-    memcpy(w->header, plan.header, sizeof(w->header));
+    memcpy(w->header, plan.header, sizeof(plan.header));
     w->header_length = plan.header_length;
     w->step = GW_OPEN;
 }
@@ -440,6 +452,40 @@ static void fill_batch(GyroClipWriter *w)
     w->step = GW_SAMPLES;
 }
 
+/* Timestamped matches are packet publications, not independent IMU samples.
+ * Catch-up history contributes only to the c4..6 point count. */
+static void count_motion(gyro_packet_stats *s, const FxZ63GyroMotionWire *p)
+{
+    uint32_t f = p->flags;
+    if (p->index != s->fresh + s->repeated + s->unknown)
+        s->incomplete = 1u;
+    if (f & GYRO_M_HISTORY) {
+        int valid = !(f & (GYRO_M_REPEAT | GYRO_M_GAP | GYRO_M_SNAPSHOT)) &&
+            p->stamp > p->previous && p->stamp > s->last_history &&
+            (!s->last_history || p->previous == s->last_history) &&
+            p->count && p->count <= 5u &&
+            (!p->previous || (p->stamp - p->previous) / 8000u == p->count);
+        if (p->stamp > s->last_history) s->last_history = p->stamp;
+        if (!valid) s->incomplete = 1u;
+        else s->points += p->count;
+        if (!(f & GYRO_M_PRIMARY)) return;
+        if (valid && (f & GYRO_M_MATCH) &&
+            !memcmp(p->history[4], p->v + 3, sizeof(s->endpoint))) {
+            if (!s->fresh) s->first = p->stamp;
+            s->last = p->stamp;
+            memcpy(s->endpoint, p->v + 3, sizeof(s->endpoint));
+            ++s->fresh;
+            return;
+        }
+    } else if ((f & GYRO_M_REPEAT) && !(f & (GYRO_M_GAP | GYRO_M_SNAPSHOT | GYRO_M_MATCH)) &&
+               !p->previous && !p->count && s->last && p->stamp == s->last &&
+               s->last_history == s->last && !memcmp(s->endpoint, p->v + 3, sizeof(s->endpoint))) {
+        ++s->repeated;
+        return;
+    }
+    ++s->unknown;
+}
+
 static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
 {
     if (w->motion) {
@@ -473,6 +519,7 @@ static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
                     (ratio && (!w->binary.result_version || ratio > 6u || !(p->flags & GYRO_M_PRIMARY))) ||
                     !(p->flags & (GYRO_M_PRIMARY | GYRO_M_HISTORY)))
                     goto malformed;
+                count_motion(&w->stats, p);
             }
         }
         w->motion_left -= n;
@@ -609,7 +656,10 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         if (rc || value) {
             note_result(w, &w->results.commit_rc, rc ? rc : value);
             w->step = GW_RAW_REMOVE;
-        } else if (w->motion) start_binary(w, 0u);
+        } else if (w->motion) {
+            prepare_clip_file(w);
+            start_binary(w, 0u);
+        }
         else w->step = GW_RENAME;
         return;
     case GW_RENAME:

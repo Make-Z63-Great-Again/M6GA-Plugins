@@ -242,6 +242,24 @@ static int append_ppb(char *out, size_t cap, size_t *pos, uint32_t ppb)
     return 1;
 }
 
+static int append_packets(char *out, size_t cap, size_t *pos, const gyro_packet_stats *s)
+{
+    if (!append_str(out, cap, pos, "# fresh_matches,") || !append_u32(out, cap, pos, s->fresh) ||
+        !append_str(out, cap, pos, "\n# repeated_packets,") || !append_u32(out, cap, pos, s->repeated) ||
+        !append_str(out, cap, pos, "\n# usable_history_points,") || !append_u32(out, cap, pos, s->points) ||
+        !append_str(out, cap, pos, "\n# unclassified_primary,") || !append_u32(out, cap, pos, s->unknown) ||
+        !append_str(out, cap, pos, "\n# matched_packet_hz,")) return 0;
+    if (s->incomplete || s->unknown || s->fresh < 2u || s->last <= s->first)
+        return append_str(out, cap, pos, "unknown\n");
+    /* Packet stamps are in microseconds, not the EVR observation tick domain. */
+    uint64_t span = s->last - s->first;
+    uint64_t mhz = ((s->fresh - 1u) * UINT64_C(1000000000) + span / 2u) / span;
+    return append_u64(out, cap, pos, mhz / 1000u) && append_char(out, cap, pos, '.') &&
+        append_char(out, cap, pos, (char)('0' + mhz / 100u % 10u)) &&
+        append_char(out, cap, pos, (char)('0' + mhz / 10u % 10u)) &&
+        append_char(out, cap, pos, (char)('0' + mhz % 10u)) && append_char(out, cap, pos, '\n');
+}
+
 int gyro_sidecar_format_header_ex(char *out, size_t cap,
                                   const gyro_sidecar_header_meta *meta)
 {
@@ -314,10 +332,12 @@ int gyro_sidecar_format_header_ex(char *out, size_t cap,
             out[0] = '\0';
             return -1;
         }
-        const char *cal_note = (meta->scale_flags & GYRO_SCALE_CALIBRATED) != 0u
+        uint32_t flags = meta->scale_flags;
+        if (!meta->gscale_ppb) flags &= ~(uint32_t)GYRO_SCALE_CALIBRATED;
+        const char *cal_note = (flags & GYRO_SCALE_CALIBRATED) != 0u
             ? ",calibrated\n" : ",uncalibrated\n";
-        if (!append_str(out, cap, &pos, "\n# scale_flags,0x") ||
-            !append_hex32(out, cap, &pos, meta->scale_flags) ||
+        if (!append_str(out, cap, &pos, "\n# rate_basis,observation_rows\n# scale_flags,0x") ||
+            !append_hex32(out, cap, &pos, flags) ||
             !append_str(out, cap, &pos, cal_note)) {
             out[0] = '\0';
             return -1;
@@ -329,7 +349,8 @@ int gyro_sidecar_format_header_ex(char *out, size_t cap,
         out[0] = '\0';
         return -1;
     }
-    if (!append_str(out, cap, &pos, "t,gx,gy,gz\n")) {
+    if ((meta->packets && !append_packets(out, cap, &pos, meta->packets)) ||
+        !append_str(out, cap, &pos, "t,gx,gy,gz\n")) {
         out[0] = '\0';
         return -1;
     }

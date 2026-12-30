@@ -133,7 +133,7 @@ def _validate_clip(clip):
         raise ValueError("sample timing gap; no missing motion will be invented")
 
 
-def fit(clip, turns):
+def fit(clip, turns, *, primary_only=False, frozen=None):
     """Fit with the training turns only. Reject ambiguous and cross-coupled axes."""
     _validate_clip(clip)
     times = [(t - clip.ticks[0]) / clip.tick_hz for t in clip.ticks]
@@ -174,11 +174,24 @@ def fit(clip, turns):
             raise ValueError(f"{group} requires all three axes")
         return measurements
 
+    if frozen is not None:
+        # The second take must pass with the original bias, axes and gain.
+        # Neither its static interval nor any of its turns may retune them.
+        _validate_profile(clip, frozen)
+        for axis in frozen["axes"].values():
+            c = axis["channel"] - 1
+            gain = abs(axis["rad_s_per_count"])
+            if max(abs(bias[c] - axis["bias"]), noise[c]) * gain > math.radians(1):
+                raise ValueError("independent still bias or noise exceeds one degree/s")
+            bias[c] = axis["bias"]
     training = integrate("fit")
     axes = {}
     for name in "XYZ":
         candidates = []
-        for c in range(6):
+        if frozen is not None:
+            axes[name] = frozen["axes"][name]
+            continue
+        for c in range(3 if primary_only else 6):
             on_axis = [(areas[c], angle) for axis, angle, areas in training if axis == name]
             power = sum(x*x for x, _ in on_axis)
             if not power:
@@ -195,13 +208,14 @@ def fit(clip, turns):
         axes[name] = candidates[0]
 
     check = integrate("check")
+    trials = training + check if frozen is not None else check
     errors = {}
     for name, axis in axes.items():
         if not any(a == b == name and x*y < 0 for a, x, _ in training for b, y, _ in check):
             raise ValueError(f"{name} needs an opposite-direction holdout")
         c = axis["channel"] - 1
         errors[name] = max(abs(areas[c] * axis["rad_s_per_count"] - (angle if a == name else 0))
-                           / abs(angle) for a, angle, areas in check)
+                           / abs(angle) for a, angle, areas in trials)
         if errors[name] > .05:
             raise ValueError(f"{name} holdout or cross-axis error exceeds 5%")
     profile = {"schema": "m6ga.gyro/v1", "mode": clip.mode, "axes": axes,

@@ -12,8 +12,8 @@ static const M6gaMenu2Spec k_m2_spec = {
     .order = 10,
     .title_zh = u"动作数据导出",
     .title_en = u"Gyro sidecar",
-    .help_zh = u"录像时记录机身抖动数据，便于后期增稳。",
-    .help_en = u"Save gyro data for video.",
+    .help_zh = u"记录运动数据，增稳前请先标定。",
+    .help_en = u"Save data. Calibrate first.",
 };
 
 /*

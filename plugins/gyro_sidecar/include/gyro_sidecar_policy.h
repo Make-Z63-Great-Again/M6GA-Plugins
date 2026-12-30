@@ -29,6 +29,12 @@ enum {
 };
 
 typedef struct {
+    uint64_t first, last, last_history;
+    uint32_t fresh, repeated, points, unknown, incomplete;
+    int16_t endpoint[3];
+} gyro_packet_stats;
+
+typedef struct {
     uint32_t tick_hz;
     uint64_t tscale_fs;      /* 0 -> round(1e15 / tick_hz) */
     uint32_t gscale_ppb;     /* 0 -> GYRO_SIDECAR_BASE_GSCALE_PPB (0.001) */
@@ -38,6 +44,7 @@ typedef struct {
     uint32_t scale_flags;    /* GYRO_SCALE_* */
     uint32_t dropped;        /* sample gaps reported by the capture service */
     uint32_t has_meta;       /* 1 to emit fps/sample_rate_hz/scale_flags comments */
+    const gyro_packet_stats *packets; /* only after a successful GVR commit */
 } gyro_sidecar_header_meta;
 #define GYRO_SIDECAR_MOVIE_PATH_MAX 260u
 #define GYRO_SIDECAR_RESULT_NONE UINT32_MAX
