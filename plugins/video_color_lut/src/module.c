@@ -170,6 +170,9 @@ enum {
     VCL_MENU_M3_EVENT,
     VCL_MENU_UPDATE_LUT,
     VCL_MENU_M3_SET_VAL,
+    VCL_MENU_STOP_M3,
+    VCL_MENU_STOP_M2,
+    VCL_MENU_STOP_FINISH,
 };
 
 typedef struct {
@@ -345,6 +348,9 @@ typedef struct {
     uint32_t m3_sync_valid;
     uint32_t m3_events_drained;
     uint64_t m3_retry_at;
+    uint32_t menu_stop_pending;
+    uint32_t menu_stop_m3_idx;
+    uint32_t menu_stop_m2_idx;
     uint32_t diag_step;
     int32_t diag_err;
     uint32_t diag_err_step;
@@ -374,6 +380,7 @@ static void handle_ui_command(const FxServiceModule *api,
 static FxResult submit_dir_open(const FxServiceModule *api);
 static FxResult submit_dir_next(const FxServiceModule *api);
 static FxResult submit_dir_close(const FxServiceModule *api);
+static int submit_menu_stop(const FxServiceModule *api);
 
 static void zero_bytes(void *dst, uint32_t bytes)
 {
@@ -2032,6 +2039,65 @@ static int menu_event_matches(const FxZ63Menu2Event *event, uint32_t handle,
            (event->event == 1u || event->event == control);
 }
 
+static uint32_t *menu_stop_m2_slot(uint32_t index)
+{
+    switch (index) {
+    case 0u: return &vcl.menu_handle;
+    case 1u: return &vcl.menu_va_handle;
+    case 2u: return &vcl.menu_lut_handle;
+    case 3u: return &vcl.menu_gate_handle;
+    default:
+        return index < 4u + VCL_SUB_COUNT
+            ? &vcl.menu_sub_handles[index - 4u] : 0;
+    }
+}
+
+static int submit_menu_stop(const FxServiceModule *api)
+{
+    while (vcl.menu_stop_m3_idx < 5u &&
+           !vcl.m3_handles[vcl.menu_stop_m3_idx])
+        ++vcl.menu_stop_m3_idx;
+    if (vcl.menu_binding && vcl.menu_stop_m3_idx < 5u) {
+        uint32_t handle = vcl.m3_handles[vcl.menu_stop_m3_idx];
+        if (fx_sdk_platform(&vcl.client, api, FX_BIND_CALL,
+                            vcl.menu_binding,
+                            FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), 0u,
+                            &handle, (uint32_t)sizeof(handle)) == FX_OK) {
+            vcl.menu_phase = VCL_MENU_STOP_M3;
+            vcl.step = VCL_STEP_MENU_WAIT;
+            return 1;
+        }
+        vcl.menu_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
+        return 0;
+    }
+
+    while (vcl.menu_stop_m2_idx < 4u + VCL_SUB_COUNT) {
+        uint32_t *slot = menu_stop_m2_slot(vcl.menu_stop_m2_idx);
+        if (slot && *slot)
+            break;
+        ++vcl.menu_stop_m2_idx;
+    }
+    if (vcl.menu_binding && vcl.menu_stop_m2_idx < 4u + VCL_SUB_COUNT) {
+        uint32_t *slot = menu_stop_m2_slot(vcl.menu_stop_m2_idx);
+        if (slot && fx_sdk_z63_menu2_unregister(&vcl.client, api,
+                                               vcl.menu_binding, *slot) == FX_OK) {
+            vcl.menu_phase = VCL_MENU_STOP_M2;
+            vcl.step = VCL_STEP_MENU_WAIT;
+            return 1;
+        }
+        vcl.menu_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
+        return 0;
+    }
+
+    if (fx_sdk_lifecycle(&vcl.client, api, FX_LIFE_FINISH, 0u) == FX_OK) {
+        vcl.menu_phase = VCL_MENU_STOP_FINISH;
+        vcl.step = VCL_STEP_MENU_WAIT;
+        return 1;
+    }
+    vcl.menu_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
+    return 0;
+}
+
 static void handle_menu_reply(const FxServiceModule *api,
                               FxServiceReply *reply)
 {
@@ -2536,6 +2602,42 @@ static void handle_menu_reply(const FxServiceModule *api,
         }
         vcl.menu_phase = VCL_MENU_IDLE;
         vcl.step = VCL_STEP_IDLE;
+        break;
+    case VCL_MENU_STOP_M3:
+        if (result == FX_BUSY || result == FX_INTERRUPTED) {
+            vcl.menu_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
+            break;
+        }
+        if (vcl.menu_stop_m3_idx < 5u) {
+            vcl.m3_handles[vcl.menu_stop_m3_idx] = 0u;
+            vcl.m3_reg_mask &= ~(1u << vcl.menu_stop_m3_idx);
+            ++vcl.menu_stop_m3_idx;
+        }
+        vcl.menu_phase = VCL_MENU_IDLE;
+        vcl.step = VCL_STEP_IDLE;
+        break;
+    case VCL_MENU_STOP_M2:
+        if (result == FX_BUSY || result == FX_INTERRUPTED) {
+            vcl.menu_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
+            break;
+        }
+        if (vcl.menu_stop_m2_idx < 4u + VCL_SUB_COUNT) {
+            uint32_t *slot = menu_stop_m2_slot(vcl.menu_stop_m2_idx);
+            if (slot)
+                *slot = 0u;
+            ++vcl.menu_stop_m2_idx;
+        }
+        vcl.menu_phase = VCL_MENU_IDLE;
+        vcl.step = VCL_STEP_IDLE;
+        break;
+    case VCL_MENU_STOP_FINISH:
+        if (result == FX_BUSY || result == FX_INTERRUPTED) {
+            vcl.menu_retry_at = api->time_ms + VCL_MENU_RETRY_MS;
+            break;
+        }
+        vcl.menu_stop_pending = 0u;
+        vcl.stopped = 1u;
+        vcl.step = VCL_STEP_STOPPED;
         break;
     default:
         vcl.menu_phase = VCL_MENU_IDLE;
@@ -3780,8 +3882,11 @@ static void finish_cleanup(void)
         invalidate_luts();
     }
     if (vcl.stopping) {
-        vcl.stopped = 1u;
-        vcl.step = VCL_STEP_STOPPED;
+        vcl.menu_stop_pending = 1u;
+        vcl.menu_stop_m3_idx = 0u;
+        vcl.menu_stop_m2_idx = 0u;
+        vcl.menu_retry_at = 0u;
+        vcl.step = VCL_STEP_IDLE;
         vcl.cycle_requested = 0u;
         return;
     }
@@ -3948,6 +4053,11 @@ int fenestra_module_entry(const FxModuleServices *base)
         handle_reply(api, &reply);
         if (vcl.stopping)
             vcl.cleanup_needed = 1u;
+        if (vcl.stopping && vcl.menu_stop_pending) {
+            if (!vcl.client.pending && api->time_ms >= vcl.menu_retry_at)
+                (void)submit_menu_stop(api);
+            return 0;
+        }
         if (vcl.cleanup_needed && !is_cleanup_step(vcl.step) &&
             vcl.step != VCL_STEP_MENU_WAIT && !vcl.stopped)
             start_cleanup();
@@ -3973,6 +4083,11 @@ int fenestra_module_entry(const FxModuleServices *base)
         /* Fall through to submit next step immediately. */
     }
 
+    if (vcl.stopping && vcl.menu_stop_pending) {
+        if (!vcl.client.pending && api->time_ms >= vcl.menu_retry_at)
+            (void)submit_menu_stop(api);
+        return 0;
+    }
     if (vcl.stopping || vcl.cleanup_needed) {
         if (!vcl.cleaning)
             start_cleanup();

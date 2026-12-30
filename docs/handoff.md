@@ -166,7 +166,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `safe_format` | `safefmt` | `0.1.0` | `system` | 第三轮 Port 修复待真机复测 | 插件未改；Port 修复拦截清理后未重挂卷即返回成功、保护窗口状态设反及 SETTLE 非 READY 即误判丢卡触发 `loader_drain` 卸载扩展菜单的问题，收紧 fail-closed 挂载/关闭判据；高风险，测前必备份素材。D2-08、D2-09 均为 OFF，D2-09 回退后不含新版 Port 修复。仅核对开关状态，不执行格式化 |
 | `shutter` | `shutter` | `0.3.3` | `audio` | `main` 存量已验收，新版待真机复测 | 反选原厂声音后立即关闭也保存。重开时重新扫描，按文件名恢复，缺失或损坏回退机身原声。D2-10 起沿原厂页在 Type E 后追加 WAV，优先 `SHUTSND`，兼容旧目录。D2-13 模拟选择示例后成功提交 218880 字节 PCM。待实测试听、拍摄与重启。 |
 | `theme` | `theme` | `0.5.1` | `display` | 第三轮修复待真机复测 | 校正扩展开关路径说明为「设定 › 扩展功能 › 系统设置 › 显示风格」与日志版本串；`zh_font failed -6` 由 Port 字体块分配前回收未 pin 闲置块修复；需完整复制 THEMES/ 与 FONTS/ 后真机复测 |
-| `video_color_lut` | `videocol` | `0.1.3` | `video` | 第三轮修复待真机复测 | 统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测 |
+| `video_color_lut` | `videocol` | `0.1.3` | `video` | 第三轮修复待真机复测 | 统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测; STOP/detach cleanup now unregisters menu3/menu2 handles and completes FX_LIFE_FINISH; host regression added, hardware pending |
 | `vidrate` | `vidrate` | `0.1.2` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x80001008` 子页误判与 `0x117` H.265 码率显隐/弹窗（宿主机测试通过，待真机复测）；常规回归：H.265 目标码率与 ProRes 422 档位 |
 | `vorient` | `vorient` | `0.1.1` | `video` | `main` 存量已验收，新版待真机复测 | D2-10 总开关默认关闭，首次启用且无方向配置时自动识别。保留已保存的关闭选项，读取异常保持关闭。D2-13 模拟首次启用及冷启均为自动。待对照新录竖拍原片和代理文件的方向标记及电脑播放。 |
 
@@ -192,6 +192,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
 | 2026-12-30 | integration/round3-debug2-20261229（PR #72 / #73） | 合入 photo_tools v0.1.6 与 pixel_shift v0.1.3。前者覆盖 FX_BUSY 注销重试并通过 4/4 宿主测试和 122/122 模块契约，后者覆盖取消先于 binding close、失败重试和分带 fail-closed，并在 SDK 环境下通过 7/7 宿主测试。未发布 alpha，未做真机验收。 |
+| 2026-12-30 | integration/round3-debug2-20261229 (development feedback audit) | [feedback] Audited debug_bridge and ai_model_switch with no new code defect. Added video_color_lut STOP/detach cleanup for menu3/menu2 unregister and FX_LIFE_FINISH, with host tests and public-export sanitization passing. No package release or hardware acceptance. |
 | 2026-12-30 | `integration/round3-debug2-20261229`（D2-13 补测） | #8 在像素位移已加载的状态下，逐个关闭再开启其余五项。10 次受控点击后，开关值均符合预期，像素位移空闲后回到按需状态。连同交付前 8 组，共验证 9 组 QEMU 场景，未修改交付文件。 |
 | 2026-12-30 | `integration/round3-debug2-20261229`（D2-13） | 已交付六项复测包并回下载核对 SHA-256。8 组 QEMU 通过，覆盖有无 USB 供电检测信号的设定页往返、正反序启用、12 次关开、按需进入润饰、保存后冷启、FAT32 和 exFAT。开关和润饰入口采用受控调用，未验收真机。Port 全量 CI 的失败项均可在 0.5.1 基线中找到。 |
 | 2026-12-30 | `integration/round3-debug2-20261229`（人脸登记） | #28 修正侦测状态查询失败后旧提示残留和超时原因截断。合成夹具恢复取景后可继续登记，未复现持续无法登记的现场现象。D2-12 仅内部验证了六项开关、菜单进出、重载和重启恢复。 |

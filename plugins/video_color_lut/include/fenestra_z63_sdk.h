@@ -408,6 +408,12 @@ static inline FxResult fx_sdk_z63_menu2_register(FxSdkClient *c, const FxService
         return FX_ARGUMENT;
     return fx_sdk_z63_menu2(c, a, binding, FX_Z63_MENU2_REGISTER, row, (uint32_t)sizeof(*row));
 }
+static inline FxResult fx_sdk_z63_menu2_unregister(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, uint32_t handle) {
+    if (!handle) return FX_ARGUMENT;
+    return fx_sdk_z63_menu2(c, a, binding, FX_Z63_MENU2_UNREGISTER,
+                            &handle, (uint32_t)sizeof(handle));
+}
 static inline FxResult fx_sdk_z63_menu2_update(FxSdkClient *c, const FxServiceModule *a,
     uint64_t binding, const FxZ63Menu2Update *change) {
     if (!change || change->reserved) return FX_ARGUMENT;
