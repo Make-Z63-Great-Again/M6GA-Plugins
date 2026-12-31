@@ -1105,6 +1105,27 @@ class PhotoLookHostTests(unittest.TestCase):
                             str(PLUGIN_DIR / "tests/finish.c"), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
+    def test_menu3_unregister_retries_busy(self) -> None:
+        cc = shutil.which("clang") or shutil.which("gcc")
+        if not cc:
+            self.skipTest("no host C compiler available")
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            (tdir / "fenestra_sdk.h").write_text(MOCK_SDK_H, encoding="utf-8")
+            exe = tdir / ("menu_cleanup.exe" if os.name == "nt" else "menu_cleanup")
+            comp = subprocess.run(
+                [
+                    cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
+                    f"-I{tdir}", f"-I{PLUGIN_DIR / 'include/common'}", f"-I{PLUGIN_DIR / 'include'}",
+                    str(PLUGIN_DIR / "tests/menu_cleanup.c"), "-o", str(exe),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(comp.returncode, 0, f"compile failed:\n{comp.stderr}")
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, f"run failed:\n{run.stdout}\n{run.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

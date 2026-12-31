@@ -200,6 +200,7 @@ int main(void)
     for (cycle = REOPEN; cycle <= CUSTOM_OFF; ++cycle) {
         tick = pick = seq = selected = saves = clears = previews = fills = publishes = 0u;
         both = 0;
+        scan_error = cycle == REOPEN;
         empty_dir = cycle == MISSING;
         native = cycle == CUSTOM_OFF;
         restore = !native;
@@ -208,7 +209,9 @@ int main(void)
         body();
         assert(previews == native);
         if (cycle == CUSTOM_OFF) assert(selected == 1u && publishes == 2u && saves == 1u);
-        if (cycle == REOPEN) assert(selected == 1u && publishes == 2u && !saves);
+        if (cycle == REOPEN) {
+            assert(selected == 1u && pick == 1u && nfiles == 1u && publishes == 2u && !saves);
+        }
         if (cycle == STOCK_OFF) assert(!selected && !pick && publishes == 1u && saves == 1u);
         if (cycle == MISSING) assert(selected == 2u && nfiles == 2u && publishes == 1u && !saves);
         if (cycle == REMOVED) assert(!selected && !pick && !nfiles && publishes == 1u && !saves);

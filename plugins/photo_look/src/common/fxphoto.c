@@ -269,13 +269,24 @@ static void m3_open_rows(void) {
         m3_h[0] = (uint32_t)r->value[0];
     }
 }
-static void m3_close_rows(void) {
+static int m3_close_rows(void) {
     if (m3_port && m3_h[0]) {
         uint32_t h = m3_h[0];
-        (void)fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER), &h, 4u, 0);
-        m3_h[0] = 0u;
+        for (uint32_t i = 0u; i < 50u; ++i) {
+            const FxResult r = fxh_call(m3_port, FX_Z63_M3_CMD(FX_Z63_MENU3_UNREGISTER),
+                                        &h, 4u, 0);
+            if (r == FX_OK) {
+                m3_h[0] = 0u;
+                m3_port = 0u;
+                return 1;
+            }
+            if (r != FX_BUSY && r != FX_TIMEOUT && r != FX_INTERRUPTED) break;
+            fxh_sleep(20u);
+        }
+        return 0;
     }
     m3_port = 0u;
+    return 1;
 }
 
 void fxp_main(const FxpModule *module)

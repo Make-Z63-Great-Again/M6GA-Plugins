@@ -311,7 +311,6 @@ static void body(void)
                 fxh_row(2, saved ? "状态: 已关闭" : "状态: 设置未保存");
             } else {
                 const int rescanned = list_sounds();
-                if (!rescanned) nfiles = 0u;
                 pick = chosen_row();
                 apply_choice(0, 0);
                 if (!rescanned && port) fxh_row(2, "状态: 目录读取失败");
