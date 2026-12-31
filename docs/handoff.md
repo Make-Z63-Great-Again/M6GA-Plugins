@@ -23,7 +23,7 @@
 | 分支 | 定位与准入门槛 | 对应分发通道 | 索引文件（固定 `catalog` Release） |
 |---|---|---|---|
 | `main` | 仅收录**已真机验收**的稳定插件（当前 4 个）与根目录基建（`infra`） | `stable`（`prerelease = false`） | `release.json` |
-| `dev` | **唯一长期测试集成主干**（全部 32 个插件，当前处于第三轮内测修 Bug 与联调阶段） | `beta`（`prerelease = true`） | `release-beta.json`（以 `release.json` 为底兜底） |
+| `dev` | **唯一长期测试集成主干**（全部 31 个插件，当前处于第三轮内测修 Bug 与联调阶段） | `beta`（`prerelease = true`） | `release-beta.json`（以 `release.json` 为底兜底） |
 | `plugin/<id>` / `plugin/<id>/<topic>` | 短期开发或修复分支，合入后即删 | 不直接发版 | — |
 
 > 历史原型说明：未合入主干的旧原型分支已归档为只读 Tag `archive/dev-dehaze-20261221`。
@@ -32,7 +32,7 @@
 
 | 仓库 | 当前推荐分支 / 基线 | 作用与关键特性 |
 |---|---|---|
-| `M6GA-Plugins` | `dev` | 全部 32 个 Portable（EL0）插件源码、双通道 `m6ga.release/v2` Schema 与发版工作流 |
+| `M6GA-Plugins` | `dev` | 全部 31 个 Portable（EL0）插件源码、双通道 `m6ga.release/v2` Schema 与发版工作流 |
 | `M6GA-Fenestra` | `0.5.1`（Port `v0.5.2-beta.3`，Core ABI 3） | 底座 SDK 与 C2.01 Port（FPB1 单文件组合包 + `FXBPKG02` 分级按需启动包，不含彩蛋；第三轮实机调试依赖其 USB 截图采集与远程菜单按键原生掩码修复） |
 | `M6GA-Installer` | `feat/fpb1-bootpkg-v2`（本地适配推进中） | 已适配 FPB1、`FXBPKG02`、固定 `catalog` 双通道索引、单插件按需安装与统一合集包一键安装 |
 
@@ -112,19 +112,19 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 ## 4. 第三轮内测（Round 3 Beta）当前进展与重点测试项
 
 - **当前阶段**：第三轮内测进行中（测试反馈登记在组织内部飞书「内测反馈收集系统 › 第三轮内测」，如需表格入口请联系仓库维护者）。
-- **测试包形态**：FPB1 单文件 `BOOT.BIN` + 31 插件 `FXBPKG02` 分级按需 `BOOTPKG.BIN`（内嵌简体中文字体，**不含暂停占位 `burst_c40`**；所有插件 `switch.default` 均为 `false`）。
+- **测试包形态**：FPB1 单文件 `BOOT.BIN` + 30 插件 `FXBPKG02` 分级按需 `BOOTPKG.BIN`（内嵌简体中文字体，**不含暂停占位 `burst_c40`**；所有插件 `switch.default` 均为 `false`）。
 - **严禁内容**：默认不合入、不打包任何彩蛋提交。
 - **本轮重点关注与待修/复测清单**：
   1. **`debug_bridge` v0.3.3**：配合 `M6GA-Fenestra` 的 USB 截图采集与远程菜单按键原生入队修复，重点验证 op 38 后屏截图代理、40 字节 `UI_STATE`、远程按键、GATE 持久化与 `FS_LIST` 子目录。
   2. **`ai_model_switch` v0.1.1**：验证 V10 五模型（含 `BIRDFIND.BIN` 鸟类识别）在原厂 AF 列表中的切换与回滚稳定性。
   3. **`video_color_lut` v0.1.3**：复测 View Assist 缓存刷新、LUT 文件列表选中黄框（由 Port 通用 LIST 列表页 `list_focus_sync` 调原厂勾选函数修复，所有插件列表同受益）；已统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」，消除打开总开关时由「Log 格式」跳变的问题。复测离线双平面 10-bit 四面体 LUT 与选项闪回。
   4. **`theme` v0.5.1**：验证目录式主题加载（需完整复制 `THEMES/`）、双语菜单文案协同、颜色动效与中文字体块回收。
-  5. **重点复测组**：`r3d_ne`、`nraw_tier`、`blacklevel`（忙轮询与确认持久化）、`photo_look`（开关持久化）、`photo_tools`（框线清理）、`pixel_shift`（润饰入口合成 DNG）、`raw_precapture`（C120 与缓存计数）、`opengate`、`facereg`、`safe_format`（**高风险**：测试前务必备份卡内素材）。
+  5. **重点复测组**：`r3d_ne`、`nraw_tier`、`photo_look`（开关持久化）、`photo_tools`（框线清理）、`pixel_shift`（润饰入口合成 DNG）、`raw_precapture`（C120 与缓存计数）、`opengate`、`facereg`、`safe_format`（**高风险**：测试前务必备份卡内素材）。
 - **已知底座约束**：在 `FXBPKG02`（静态分级启动包）模式下，Port 从 `BOOTPKG.BIN` 加载模块映射，不会自动用同名散装 `.wlm` 覆盖包内模块；涉及单插件热更联调时请确认所用底座加载模式并重打包 `BOOTPKG.BIN`。
 
 ---
 
-## 5. 全部 32 个插件实时状态台账
+## 5. 全部 31 个插件实时状态台账
 
 > 每次改动插件、收到实测结论或完成发版时，请直接更新本表对应行。
 
@@ -133,7 +133,6 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `af_overlay` | `afoverly` | `0.2.0` | `focus` | `dev` 第三轮内测 | 常规回归：单点 AF 主体框叠加 |
 | `ai_model_switch` | `aimodels` | `0.1.1` | `focus` | 第三轮修复待真机复测 | 补齐 `FX_EVENT_STOP` 停机恢复（`restore_all` + `detach` + `FX_LIFE_FINISH`）防热启 `FX_STALE`，无增强模型且加载失败时第 0 项提示「原厂模型(加载失败)」；重点测试：V10 五模型与鸟类识别切换 |
 | `battery_guard` | `batguard` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：低电量暂停写入保护 |
-| `blacklevel` | `blklvl` | `0.1.1` | `photo` | `dev` 第三轮内测 | 重点复测：照片门控已归入照片分组 |
 | `burst_c40` | `burstc40` | `0.2.0` | `photo` | 暂停占位（未入包） | 暂未打入第三轮组合包，`extensions_switch` 临时豁免 |
 | `cfgmenu` | `cfgmenu` | `0.1.0` | `system` | `dev` 第三轮内测 | 常规回归：扩展配置菜单开关记忆 |
 | `compose` | `compose` | `0.1.0` | `assist` | `dev` 第三轮内测 | 常规回归：多画幅构图框线与竖拍切换 |
@@ -184,6 +183,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2026-12-31 | `dev-license-clean-credits` | 许可证合规清理：移除与本仓库 `PolyForm-Noncommercial-1.0.0` 不兼容的静态照片暗部基准插件及其清单、主题资源索引与文档引用（`dev` 收录插件收敛为 31 个，`FXBPKG02` 打包 30 个）；新增 [CREDITS.md](../CREDITS.md) 并在 `README.md`、`NOTICE`、`AGENTS.md` 添加上游致谢与参考仓库入口。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
 | 2026-12-28 | `dev` | 统一 `video_color_lut` `plugin.json` 扩展菜单开关标题/帮助文案与运行态 `videocol.gate`（「视频色彩 LUT」/「Video Color LUT」），消除开关后名称跳变；同步配套底座基线至 `M6GA-Fenestra` `v0.5.2-beta.2`（修复 `0x80001008` 原生列表子页误判、`0x117` `vidrate` H.265 码率行显隐/弹窗及 `0x10a` 行 `0x31b8` `r3d_ne` 图标型值控件 Badge 显示与还原）。宿主机测试通过，待真机复测。 |

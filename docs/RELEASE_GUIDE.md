@@ -13,7 +13,7 @@
 | 常驻分支 | 定位与准入门槛 | 分发通道 | 固定 `catalog` 索引文件 |
 |---|---|---|---|
 | `main` | 仅收已真机验收的稳定插件与根目录基建（`infra`） | `stable`（`prerelease = false`） | `release.json` |
-| `dev` | 唯一长期测试集成主干（当前第三轮内测 32 个插件） | `beta`（`prerelease = true`） | `release-beta.json`（以 `release.json` 为底防遮蔽） |
+| `dev` | 唯一长期测试集成主干（当前第三轮内测 31 个插件） | `beta`（`prerelease = true`） | `release-beta.json`（以 `release.json` 为底防遮蔽） |
 
 三类不可变 Release Tag 命名互相正交，并行共存且互不遮蔽：
 
