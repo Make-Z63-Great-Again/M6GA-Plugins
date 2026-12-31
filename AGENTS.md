@@ -37,7 +37,7 @@
 11. [.github/pull_request_template.md](.github/pull_request_template.md)：PR 提交前自查清单（覆盖 `dev` 第三轮内测与 `main` 稳定验收）。
 12. [.github/CODEOWNERS](.github/CODEOWNERS)：根目录治理文件与已合入 `main` 插件的维护者归属。
 13. [Makefile](Makefile)、[scripts/build_plugin.py](scripts/build_plugin.py) 与工作流 [.github/workflows/plugin-ci.yml](.github/workflows/plugin-ci.yml)、[.github/workflows/release-plugin.yml](.github/workflows/release-plugin.yml)、[.github/workflows/release-bundle.yml](.github/workflows/release-bundle.yml)：实际执行的双分支校验、编译、更新日志解析、单插件独立发布、统一合集包发布与增量目录更新逻辑。
-14. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[LICENSE](LICENSE)：许可证与摄影用途额外许可。
+14. [EXCEPTIONS.md](EXCEPTIONS.md)、[NOTICE](NOTICE)、[CREDITS.md](CREDITS.md)、[LICENSE](LICENSE)：许可证、上游致谢与摄影用途额外许可。
 
 > 若涉及与底座的 ABI / 服务接口对齐，还需同步阅读配套仓库 `M6GA-Fenestra`（推荐 `0.5.1` 分支）的 `AGENTS.md`、`docs/PLUGIN-PORT-COLLABORATION.md`、`docs/dev/MODULE-SERVICES.md` 与 `docs/dev/MENU-V3-NATIVE-PRIMITIVES.md`。
 
@@ -60,7 +60,7 @@
 本仓库采用 **单仓库存放 + 每插件独立发版 + 聚合索引增量更新**，确保官网下载器与本地下载器始终拉取到准确、可校验、可追溯的插件元数据（完整 SOP 见 [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)）：
 
 1. **双常驻分支与三类不可变 Release**：
-   - `main` 仅收已真机验收的稳定版（对应 `catalog/release.json`，CI 运行 `make validate` 与单目录 PR 门禁）；`dev` 为唯一长期测试集成主干，承载当前第三轮内测全部 32 个插件（对应 `catalog/release-beta.json`，以 `release.json` 为底兜底防遮蔽，CI 运行 `scripts/build_plugin.py --channel beta`）。
+   - `main` 仅收已真机验收的稳定版（对应 `catalog/release.json`，CI 运行 `make validate` 与单目录 PR 门禁）；`dev` 为唯一长期测试集成主干，承载当前第三轮内测全部 31 个插件（对应 `catalog/release-beta.json`，以 `release.json` 为底兜底防遮蔽，CI 运行 `scripts/build_plugin.py --channel beta`）。
    - 短期开发/修复分支命名为 `plugin/<id>` 或 `plugin/<id>/<topic>`，合并即删；历史冗余临时分支已清理。
    - 单插件发布 Tag 格式固定为 **`<id>@v<version>`**（测试版可带 `-alpha.N`/`-beta.N`/`-rc.N` 后缀）；统一插件合集包 Tag 格式固定为 **`vX.Y.Z`**（测试版 `vX.Y.Z-beta.N`）。两种模式并行写入固定 `catalog` Release，互不遮蔽。
    - **Tag 与 Release 不可变**：已发布的 Release 严禁覆盖、删除重发或偷偷替换 `.wlm`；任何修复必须提升版本号后重新发版。

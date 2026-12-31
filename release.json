@@ -197,62 +197,6 @@
       "yanked": false
     },
     {
-      "id": "blacklevel",
-      "manifest_schema": "m6ga.plugin/v1",
-      "version": "0.1.1",
-      "tag": "blacklevel@v0.1.1",
-      "date": "2026-12-26",
-      "card_file": "blklvl.wlm",
-      "card_path": "FENESTRA/PLUGINS/blklvl.wlm",
-      "name_zh": "黑电平稳定",
-      "name_en": "Black Level Sequence",
-      "description_zh": "控制照片暗部基准校正时机，帮助排查长曝或高感暗部偏色问题。",
-      "description_en": "Control static black-level stabilization timing to inspect shadow color casts.",
-      "category": "video",
-      "maintainers": [
-        "@Ran-ying"
-      ],
-      "required_sdk_services": [
-        "service:camera.sensor.black_level",
-        "service:z63.menu"
-      ],
-      "conflicts": [],
-      "min_port_version": "v0.4.0-alpha.4",
-      "default_state": "disabled",
-      "source_dir": "plugins/blacklevel",
-      "compat": null,
-      "menus": {
-        "extensions_switch": null,
-        "native_menus": [
-          {
-            "place": "native_monitor_row",
-            "path_zh": "自定义设定菜单 › 监看 › 静态照片黑电平",
-            "path_en": "Custom Settings > Monitor > Black Level",
-            "i_menu_path_zh": null,
-            "i_menu_path_en": null,
-            "control": "subpage",
-            "note_zh": "Port 0f138134 将旧槽位 12 标记为 FX_Z63_MENU_PLACE_RETIRED_12，仍在原厂监看页 2/0x193 兼容投影，待后续迁至独立槽位或真机验收"
-          }
-        ]
-      },
-      "size_bytes": null,
-      "sha256": null,
-      "download_url": null,
-      "changelog_url": null,
-      "assets": [],
-      "latest_notes": [
-        {
-          "type": "other",
-          "text": "状态查询间隔与空闲周期均为 100 毫秒时，在收到传感器回复后给菜单一次处理机会，避免注册和事件轮询被持续推迟。"
-        },
-        {
-          "type": "other",
-          "text": "按 `AGENTS.md` §0 恢复 `decd8f5` 误改回 `FX_Z63_MENU_PLACE_CAT_VIDEO` 的监看菜单入口，重新声明 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`（`native_monitor_row`）。"
-        }
-      ],
-      "yanked": false
-    },
-    {
       "id": "burst_c40",
       "manifest_schema": "m6ga.plugin/v1",
       "version": "0.2.0",

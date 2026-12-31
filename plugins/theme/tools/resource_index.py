@@ -165,9 +165,8 @@ def native_controls(port, folder, index, places, ram):
                 controls[key]['label'] += ' ' + hint
         elif family == 'monitor':
             page('Z63_MNP_MONITOR_PAGE_ID', 'Z63_MNP_MONITOR', 'Z63_MNP_MONITOR_IDENTITY',
-                 '监视器', ['Z63_MNP_VIEW_ASSIST_ROW_ID', 'Z63_MNP_BL_ROW_ID'])
+                 '监视器', ['Z63_MNP_VIEW_ASSIST_ROW_ID'])
             controls['Z63_MNP_VIEW_ASSIST_ROW_ID']['label'] += ' View Assist'
-            controls['Z63_MNP_BL_ROW_ID']['label'] += ' Blacklevel'
         else:
             for key, name in [('PHOTO', 'PHOTO_AF'), ('IMENU', 'IMENU_AF'), ('V169', 'VIDEO_169'), ('V16A', 'VIDEO_16A')]:
                 prefix = 'Z63_AI_NAT_' + key

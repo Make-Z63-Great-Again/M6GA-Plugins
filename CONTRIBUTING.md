@@ -21,7 +21,7 @@
 
 - **两条常驻分支**：
   - `main`：稳定主干，仅收已真机验收的 `plugin/<id>` 单目录 PR 和维护者 `infra` 基建 PR，对应 `stable` 通道（`release.json`）。
-  - `dev`：唯一长期测试集成主干（当前处于第三轮内测，收录全部 32 个插件），多插件联调、Bug 修复与内测均汇总于此，对应 `beta` 通道（`release-beta.json`，以 `release.json` 为底兜底防遮蔽）。历史临时分支已清理。
+  - `dev`：唯一长期测试集成主干（当前处于第三轮内测，收录全部 31 个插件），多插件联调、Bug 修复与内测均汇总于此，对应 `beta` 通道（`release-beta.json`，以 `release.json` 为底兜底防遮蔽）。历史临时分支已清理。
 - **同步交接文档**：在 `dev` 分支更新插件、测试状态或发版信息时，必须在同一次改动中同步更新 [docs/handoff.md](docs/handoff.md)；面向 `main` 的单目录 PR 严禁附带根目录文档改动，合入后再在 `dev` 或单独 `infra` 提交更新 `docs/handoff.md`。
 - **短期分支命名**：从 `main` 或 `dev` 切出，命名为 `plugin/<id>`（首次收录）或 `plugin/<id>/<topic>`（后续更新/修复），合并即删。
 - **单目录修改约束**：面向 `main` 的插件 PR **只能改动 `plugins/<id>/` 内部文件**，严禁同时修改其他插件目录或根目录共享文件（`release.json`、`Makefile`、`scripts/`、`CONTRIBUTING.md`、`schemas/` 等）。不同插件的 PR 合并时互相零冲突。
@@ -144,7 +144,7 @@ plugins/<id>/
   - `module.memory` v1（仅 `QUERY` 返回内存池统计；`BORROW` 返回 `FX_CAPABILITY`）
 - **扩展 Port 服务（依赖对齐后的 `M6GA-Fenestra` 扩展 Port）**：
   - `camera.af.subject_overlay`、`camera.ai.model`、`camera.controls.fn3`、`camera.debug.control`、`camera.motion.gyro`
-  - `camera.photo.enhance`、`camera.photo.pixel_shift`、`camera.photo.tools`、`camera.sensor.black_level`
+  - `camera.photo.enhance`、`camera.photo.pixel_shift`、`camera.photo.tools`
   - `camera.video.codec_nraw`、`camera.video.color`、`camera.video.log_display`、`camera.video.photo_log`、`camera.video.r3d_ne`、`camera.video.tone`
   - 兼容历史命名空间：`z63.log_curve`、`z63.nlog_nr`、`z63.opengate`、`z63.raw.precapture`、`z63.tone`
 
