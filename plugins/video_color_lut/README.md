@@ -4,7 +4,7 @@ Nikon Z6III C2.01 的视频 Log 曲线（N-Log / S-Log3 / Log3G10）、`.cube` 3
 
 ## 维护者
 
-- @Ran-ying
+- @J·X·C·Z
 
 ## 支持环境与依赖
 

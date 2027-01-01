@@ -4,7 +4,7 @@ Nikon Z6III C2.01 N-Log 高 ISO 降噪档位、Log 互锁、帧写入判定与�
 
 ## 维护者
 
-- @Ran-ying
+- @J·X·C·Z
 
 ## 支持环境与依赖
 

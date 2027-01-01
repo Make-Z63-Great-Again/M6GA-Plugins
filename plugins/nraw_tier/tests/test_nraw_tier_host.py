@@ -60,7 +60,7 @@ class NrawTierHostTests(unittest.TestCase):
         self.assertEqual(manifest["id"], "nraw_tier")
         self.assertIn("service:camera.video.codec_nraw", manifest["requires"])
         self.assertIn("service:z63.menu", manifest["requires"])
-        self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
+        self.assertEqual(manifest["maintainers"], ["@J·X·C·Z"])
         self.assertIsNone(
             bp.check_pr_paths([
                 "plugins/nraw_tier/plugin.json",

@@ -8,7 +8,7 @@ Plan A **精简 Port + 全业务驻 WLM** 的 FDBG v2 调试桥插件，默认�
 
 ## 维护者
 
-- @Ran-ying
+- @J·X·C·Z
 
 ## 支持环境与依赖
 

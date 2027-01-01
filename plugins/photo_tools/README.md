@@ -4,7 +4,7 @@ Nikon Z6III C2.01 照片画幅与格式 portable WLM 插件（默认关闭），
 
 ## 维护者
 
-- @Ran-ying
+- @J·X·C·Z
 
 ## 支持环境与依赖
 

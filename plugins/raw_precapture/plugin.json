@@ -7,7 +7,7 @@
   "kind": "portable",
   "target": "portable",
   "maintainers": [
-    "@Ran-ying"
+    "@J·X·C·Z"
   ],
   "entry": "src/module.c",
   "sources": [

@@ -113,7 +113,7 @@ class NlogNrHostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "nlog_nr")
-        self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
+        self.assertEqual(manifest["maintainers"], ["@J·X·C·Z"])
         self.assertFalse(manifest["switch"]["default"])
         for req in manifest["requires"]:
             self.assertTrue(req.startswith("service:"), req)

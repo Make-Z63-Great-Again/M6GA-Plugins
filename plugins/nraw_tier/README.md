@@ -4,7 +4,7 @@ Nikon Z6III C2.01 的 N-RAW 档位映射、码率预算、6K Open Gate 安全上
 
 ## 维护者
 
-- @Ran-ying
+- @J·X·C·Z
 
 ## 支持环境与依赖
 

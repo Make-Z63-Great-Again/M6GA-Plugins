@@ -1106,7 +1106,7 @@ class VidrateHostTests(unittest.TestCase):
         manifest = bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "vidrate")
-        self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
+        self.assertEqual(manifest["maintainers"], ["@J·X·C·Z"])
         self.assertIn("service:card.files", manifest["requires"])
         self.assertIn("service:camera.video.quality", manifest["requires"])
         self.assertIn("service:camera.video.prores", manifest["requires"])

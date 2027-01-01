@@ -38,7 +38,7 @@ REQUIRED_README_HEADINGS = (
     "## 更新日志",
 )
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,14}$")
-HANDLE_RE = re.compile(r"^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+HANDLE_RE = re.compile(r"^@[A-Za-z0-9](?:[A-Za-z0-9\u00b7.-]{0,38})$")
 VERSION_RE = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d*))?$"
 )
