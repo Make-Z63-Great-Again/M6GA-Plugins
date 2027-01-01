@@ -1056,8 +1056,9 @@ def pack_bundle_zip(
         _zip_write_deterministic(zf, "SHA256SUMS.txt", sums_bytes)
 
     z_sha, z_size = sha256_and_size(out_zip)
+    outer_sums_lines = sums_lines + [f"{z_sha}  {out_zip.name}"]
     (out_zip.parent / "SHA256SUMS.txt").write_text(
-        f"{z_sha}  {out_zip.name}\n",
+        "\n".join(outer_sums_lines) + "\n",
         encoding="utf-8",
         newline="\n",
     )
