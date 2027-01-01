@@ -89,7 +89,7 @@ class VideoColorLutHostTests(unittest.TestCase):
             "service:z63.gate",
         ):
             self.assertIn(svc, manifest["requires"])
-        self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
+        self.assertEqual(manifest["maintainers"], ["@J·X·C·Z"])
         self.assertIsNone(
             bp.check_pr_paths([
                 "plugins/video_color_lut/plugin.json",

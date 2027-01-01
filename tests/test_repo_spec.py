@@ -250,6 +250,15 @@ class RepoSpecTests(unittest.TestCase):
             pdir = write_demo_plugin(Path(tmp), maintainers=["Ran-ying"])
             with self.assertRaises(SystemExit):
                 bp.validate_manifest(pdir)
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = write_demo_plugin(Path(tmp), maintainers=["@J·X·C·Z"])
+            (pdir / "README.md").write_text(
+                VALID_README.replace("@Ran-ying", "@J·X·C·Z"),
+                encoding="utf-8",
+            )
+            manifest = bp.validate_manifest(pdir)
+            self.assertEqual(manifest["maintainers"], ["@J·X·C·Z"])
+            bp.validate_readme(pdir, manifest)
 
     def test_path_escape_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

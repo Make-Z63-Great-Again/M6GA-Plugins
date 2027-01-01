@@ -40,7 +40,7 @@ class DebugBridgeHostTests(unittest.TestCase):
         self.assertEqual(manifest["id"], "debug_bridge")
         self.assertEqual(manifest["kind"], "portable")
         self.assertEqual(manifest["target"], "portable")
-        self.assertIn("@Ran-ying", manifest["maintainers"])
+        self.assertIn("@J·X·C·Z", manifest["maintainers"])
         self.assertEqual(manifest["requires"], ["service:camera.debug.control"])
         self.assertEqual(manifest.get("period_ms"), 8)
         self.assertEqual(manifest.get("optimize"), "2")
@@ -52,7 +52,7 @@ class DebugBridgeHostTests(unittest.TestCase):
         readme = (PLUGIN_DIR / "README.md").read_text(encoding="utf-8")
         for heading in REQUIRED_HEADINGS:
             self.assertIn(heading, readme)
-        self.assertIn("@Ran-ying", readme)
+        self.assertIn("@J·X·C·Z", readme)
         self.assertIn("camera.debug.control", readme)
 
     def test_runtime_rejects_incompatible_service(self) -> None:
