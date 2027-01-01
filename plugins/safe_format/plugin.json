@@ -1,0 +1,61 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "safe_format",
+  "card_stem": "safefmt",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [],
+  "includes": [
+    "include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.safe_format",
+  "requires": [
+    "service:z63.menu",
+    "service:z63.gate"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "safe_format",
+    "card_stem": "safefmt",
+    "name_zh": "格卡保护",
+    "description": "格式化存储卡时保留插件目录，照片和视频仍按原厂流程清除，默认关闭",
+    "default": false,
+    "group": "system"
+  },
+  "menu": {
+    "id": "safefmt.gate",
+    "place": "cat_system",
+    "order": 30,
+    "title_zh": "格卡保护",
+    "title_en": "Safe format",
+    "help_zh": "开启后保护插件目录，格卡仍会删除照片和视频。",
+    "help_en": "Keep plugins. Erases media."
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "optimize": "2",
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "格式化保护插件",
+  "name_en": "Safe Format Guard",
+  "description_zh": "格式化存储卡时保留 FENESTRA 插件目录（与底座共用真实开关状态），照片和视频仍会清除。",
+  "description_en": "Preserve the FENESTRA plugin folder when formatting the memory card; photos and videos are still erased.",
+  "category": "system",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_system",
+      "path_zh": "设定 › 扩展功能 › 系统设置 › 格卡保护",
+      "path_en": "Setup > Extensions > System > Safe Format",
+      "control": "toggle"
+    },
+    "native_menus": []
+  }
+}

@@ -1,4 +1,4 @@
-/* Video Orientation Metadata (视频方向数据) as a portable Fenestra module (vorient.wlm), Nikon Z6III C2.01.
+/* Video Orientation Metadata (竖拍视频) as a portable Fenestra module (vorient.wlm), Nikon Z6III C2.01.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
  * Chooses the display matrix the camera writes into every movie, so players show clips shot with the camera on its
@@ -16,20 +16,25 @@
 static uint64_t port;
 static OrientationStatus now = {0u, ORIENTATION_FAILED, POSTURE_UNKNOWN, 0u};
 
-static int ask(uint32_t op, const void *data, uint32_t bytes)
+static FxResult ask(uint32_t op, const void *data, uint32_t bytes)
 {
     const FxServiceReply *r = 0;
     const FxResult e = fxh_call(port, op, data, bytes, &r);
-    if (r && r->bytes >= sizeof now) {
-        for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
-    }
-    return e == FX_OK && r && r->bytes >= sizeof now;
+    if (e != FX_OK) return e;
+    if (!r || r->bytes < sizeof now) return FX_INTEGRITY;
+    for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
+    return FX_OK;
 }
 
 static int set_mode(uint32_t mode)
 {
     const OrientationSet q = {mode, 0u};
-    return ask(ORIENTATION_SET, &q, (uint32_t)sizeof q) && now.direction == mode;
+    const FxResult e = ask(ORIENTATION_SET, &q, (uint32_t)sizeof q);
+    if (e == FX_OK) return now.direction == mode && now.reason == ORIENTATION_READY;
+    /* SET may return no payload. STATUS reports placement, not the writer lease. */
+    if (e == FX_BUSY) now.reason = ORIENTATION_TAKEN;
+    else if (ask(ORIENTATION_STATUS, 0, 0u) != FX_OK) now.reason = ORIENTATION_FAILED;
+    return 0;
 }
 
 static uint32_t saved_mode(void)
@@ -67,7 +72,8 @@ static void body(void)
     if (!fxh_wait_ui(180000u)) return;
     uint32_t mode = saved_mode();
     (void)fxh_open_service(ORIENTATION_NAME, ORIENTATION_VERSION, &port);
-    int ok = port && set_mode(mode);
+    int was_on = fxh_gate_enabled();
+    int ok = port && set_mode(was_on ? mode : ORIENTATION_OFF);
     fxh_log_num("port ", port != 0u);
     fxh_log_num("reason ", now.reason);
     fxh_log_num("mode ", now.direction);
@@ -81,33 +87,50 @@ static void body(void)
     }; /* OFF -> AUTO -> CW90 -> CCW90 -> 180 -> OFF */
     uint32_t seen = fxh_presses(0u);
     while (!fxh_stopping()) {
-        fxh_sleep(mode == ORIENTATION_AUTO ? 500u : 200u);
+        fxh_sleep(was_on && mode == ORIENTATION_AUTO ? 500u : 200u);
+        int now_on = fxh_gate_enabled();
+        if (now_on != was_on) {
+            was_on = now_on;
+            ok = port && set_mode(now_on ? mode : ORIENTATION_OFF);
+            show(mode, ok);
+        }
         const uint32_t p = fxh_presses(0u);
         if (p == seen) {
             const uint32_t was = now.posture;
-            if (ok && mode == ORIENTATION_AUTO && ask(ORIENTATION_STATUS, 0, 0u) && now.posture != was)
+            if (was_on && ok && mode == ORIENTATION_AUTO && ask(ORIENTATION_STATUS, 0, 0u) == FX_OK && now.posture != was)
                 show(mode, ok);
             continue;
         }
         for (; seen != p; ++seen) mode = next[mode];
-        ok = port && set_mode(mode);
+        ok = port && (was_on ? set_mode(mode) : 1);
         show(mode, ok);
         fxh_sleep(0u);
         const char c[3] = {(char)('0' + mode), '\r', '\n'};
-        (void)fxh_save("VORIENT.CFG", c, 3u);
+        if ((!was_on || ok) && fxh_save("VORIENT.CFG", c, 3u) != 0) fxh_row(1u, "状态: 已生效, 未保存");
     }
 }
 
 int fenestra_module_entry(const FxModuleServices *base)
 {
+    static const char *const k_help_zh[] = {
+        "选择自动或固定视频方向标记。",
+        "显示方向标记状态与当前姿态。"
+    };
+    static const char *const k_help_en[] = {
+        "Pick auto or fixed rotation.",
+        "Orientation & posture state."
+    };
     static const FxhConfig c = {
         .id = "vorient",
         .body = body,
         .rows = 2u,
         .status_rows = 1u << 1,
-        .place = FXH_PLACE_VIDEO,
-        .title = "视频方向数据",
-        .title_en = "Video direction"
+        .place = FXH_PLACE_NATIVE_VIDEO_EXTRA,
+        .title = "竖拍视频",
+        .title_en = "Video direction",
+        .help_zh = "给竖拍视频写入旋转方向标记。", .help_en = "Tag vertical video rotation.",
+        .gate_place = FXH_PLACE_VIDEO,
+        .row_help_zh = k_help_zh, .row_help_en = k_help_en,
     };
     return fxh_entry(base, &c);
 }

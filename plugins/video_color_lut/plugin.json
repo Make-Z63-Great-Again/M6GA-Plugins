@@ -1,0 +1,104 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "video_color_lut",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
+  "card_stem": "videocol",
+  "version": "0.1.16",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "optimize": "2",
+  "entry": "src/module.c",
+  "sources": [
+    "src/lut3d.c",
+    "src/lut_frame.c",
+    "src/lut_config.c",
+    "src/log_curves.c",
+    "src/log_interlock.c",
+    "src/view_assist_policy.c",
+    "src/menu.c"
+  ],
+  "includes": [
+    "include"
+  ],
+  "required": "0x350000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.video_color_lut",
+  "requires": [
+    "service:camera.video.color",
+    "service:camera.video.tone",
+    "service:camera.video.photo_log",
+    "service:camera.video.log_display",
+    "service:camera.card.config",
+    "service:z63.file",
+    "service:z63.menu",
+    "service:z63.gate"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "video_color_lut",
+    "card_stem": "videocol",
+    "name_zh": "Log 与Lut",
+    "description": "Log 曲线、监看 LUT 与 tone/file 互锁（纯业务模块，功能默认关闭）",
+    "default": false,
+    "group": "video"
+  },
+  "menu": {
+    "id": "videocol.log",
+    "place": "native_video_tone",
+    "order": 40,
+    "title_zh": "Log 与Lut",
+    "title_en": "Video Color LUT",
+    "help_zh": "开关视频 Log 曲线与 3D LUT 预览功能。",
+    "help_en": "Toggle Log curve & LUT assist."
+  },
+  "always_keep": true,
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 24576,
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "Log 与Lut",
+  "name_en": "Video Log & LUT Assist",
+  "description_zh": "选择 N-Log、S-Log3 或 Log3G10 曲线并加载 3D LUT 进行监看还原与色彩预览。",
+  "description_en": "Select N-Log, S-Log3, or Log3G10 curves and apply 3D LUTs for monitor view assist.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › Log 与Lut",
+      "path_en": "Setup > Extensions > Video > Video Color LUT",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_video_tone",
+        "path_zh": "视频拍摄菜单 › 色调模式 › S-Log3 / Log3G10",
+        "path_en": "Video Recording Menu > Tone Mode > S-Log3 / Log3G10",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 MUTEX_OPTION 直接在 0x117 色调模式中与原厂 N-Log 并列显示，按右键进入 LUT 设置子页，受总开关门控"
+      },
+      {
+        "place": "native_video_tone",
+        "path_zh": "视频拍摄菜单 › 色调模式 › LUT 设置",
+        "path_en": "Video Recording Menu > Tone Mode > LUT Settings",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "subpage",
+        "note_zh": "提供还原预览开关和当前曲线的 LUT 文件，Log3G10 按卡上一级目录分类，兼容根目录文件；v3 ATTACH_SUBPAGE 成功后自动隐藏 0x117 底部重复行，仅通过右键进入"
+      },
+      {
+        "place": "native_monitor_assist",
+        "path_zh": "自定义设定菜单 › 监看 › 视图辅助",
+        "path_en": "Custom Settings > Monitor > View Assist",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "受总开关门控，关闭总开关时自动隐藏"
+      }
+    ]
+  }
+}

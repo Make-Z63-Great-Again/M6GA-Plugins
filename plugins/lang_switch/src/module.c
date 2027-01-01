@@ -1,13 +1,15 @@
-/* Language Switch (语言切换) as a portable Fenestra module (lang_switch.wlm), Nikon Z6III C2.01.
+/* Language Switch (语言解锁) as a portable Fenestra module (lang_switch.wlm), Nikon Z6III C2.01.
  * SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0, with the Fenestra commercial photography permission (EXCEPTIONS.md).
  *
  * Uses camera.system.language v1 (RAM-only, zero SNOR/Flash writes).
- * Rows:
- *   0  "语言: ..."   OK cycles: 关闭 / 仅解锁 36 种语言 / 简体中文 / 繁體中文 / English / 日本語
- *   1  "状态: ..."   current status
- * Choice is saved in A:\FENESTRA\LANG.CFG:
- *   - preset mode: "<0..5>\r\n"
- *   - manual stock-menu language: "1 <prop_hex> <locale_dec>\r\n"
+ * Per AGENTS.md section 0, the Extensions menu exposes ONLY an ON/OFF toggle and status:
+ *   0  "语言解锁: 开启" / "语言解锁: 关闭"   OK toggles ON/OFF
+ *   1  "状态: ..."                            current status
+ * Actual language selection takes place directly in Nikon's native Setup -> Language menu
+ * (all 36 languages unlocked while ON) and is automatically remembered in A:\FENESTRA\LANG.CFG:
+ *   - OFF/ON without remembered manual choice: "0\r\n" or "1\r\n"
+ *   - manual stock-menu language: "<0|1> <prop_hex> <locale_dec>\r\n"
+ *   - legacy preset compatibility: "<2..5>\r\n" (enabled) or "0 <2..5>\r\n" (disabled)
  */
 #include "fxhost.h"
 #include "port_language.h"
@@ -24,41 +26,54 @@ static const uint8_t presets[6] = {
     LANG_PRESET_JA,
 };
 
-static int ask(uint32_t op, const void *data, uint32_t bytes)
+static FxResult ask(uint32_t op, const void *data, uint32_t bytes)
 {
-    const FxServiceReply *r;
+    const FxServiceReply *r = 0;
     const FxResult e = fxh_call(port, op, data, bytes, &r);
-    if (e != FX_OK || r->bytes < sizeof now) return 0;
+    if (e != FX_OK) return e;
+    if (!r || r->bytes < sizeof now) return FX_STATE;
     for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
-    return 1;
+    return FX_OK;
 }
 
-static int apply(uint32_t idx)
+static int apply_preset(uint32_t idx)
 {
     const uint32_t p = presets[idx % 6u];
     const LanguageSet q = {p, 0u};
-    if (ask(LANG_SET, &q, (uint32_t)sizeof q) && now.preset == p)
+    const FxResult e = ask(LANG_SET, &q, (uint32_t)sizeof q);
+    if (e == FX_OK && now.preset == p && now.reason == LANG_READY && now.unlocked == 1u && !now.reserved)
         return 1;
-    (void)ask(LANG_STATUS, 0, 0u);
+    if (ask(LANG_STATUS, 0, 0u) != FX_OK) now.reason = LANG_FAILED;
     return 0;
 }
 
 static int apply_custom(uint32_t prop, uint32_t locale, int *fallback_used)
 {
     const LanguageCustom q = {prop, locale};
-    const FxServiceReply *r;
     if (fallback_used) *fallback_used = 0;
-    const FxResult e = fxh_call(port, LANG_SET_CUSTOM, &q, (uint32_t)sizeof q, &r);
-    if (e == FX_OK && r->bytes >= sizeof now) {
-        for (uint32_t i = 0u; i < sizeof now; ++i) ((uint8_t *)&now)[i] = r->data[i];
-        if (now.preset == LANG_PRESET_CUSTOM) return 1;
-    }
+    const FxResult e = ask(LANG_SET_CUSTOM, &q, (uint32_t)sizeof q);
+    if (e == FX_OK && now.preset == LANG_PRESET_CUSTOM && now.reason == LANG_READY &&
+        now.unlocked == 1u && !now.reserved && now.prop == prop && now.locale == locale) return 1;
     if (e == FX_ARGUMENT) {
         if (fallback_used) *fallback_used = 1;
-        return apply(1u);
+        return apply_preset(1u);
     }
-    (void)ask(LANG_STATUS, 0, 0u);
+    if (ask(LANG_STATUS, 0, 0u) != FX_OK) now.reason = LANG_FAILED;
     return 0;
+}
+
+static int apply_state(int enabled, int has_custom, uint32_t prop, uint32_t locale,
+                       uint32_t legacy_idx, int *fallback_used)
+{
+    if (fallback_used) *fallback_used = 0;
+    if (!enabled)
+        return ask(LANG_RESTORE, 0, 0u) == FX_OK && now.reason == LANG_READY &&
+               !now.unlocked && now.preset == LANG_PRESET_OFF && !now.reserved;
+    if (has_custom)
+        return apply_custom(prop, locale, fallback_used);
+    if (legacy_idx >= 2u && legacy_idx <= 5u)
+        return apply_preset(legacy_idx);
+    return apply_preset(1u);
 }
 
 static int hex_val(char ch)
@@ -69,9 +84,11 @@ static int hex_val(char ch)
     return -1;
 }
 
-static void load_cfg(uint32_t *idx_out, int *has_custom_out, uint32_t *prop_out, uint32_t *locale_out)
+static void load_cfg(int *enabled_out, uint32_t *legacy_idx_out,
+                     int *has_custom_out, uint32_t *prop_out, uint32_t *locale_out)
 {
-    *idx_out = 0u;
+    *enabled_out = 0;
+    *legacy_idx_out = 0u;
     *has_custom_out = 0;
     *prop_out = 0u;
     *locale_out = 0u;
@@ -79,13 +96,27 @@ static void load_cfg(uint32_t *idx_out, int *has_custom_out, uint32_t *prop_out,
     char b[24];
     const int n = fxh_load("LANG.CFG", b, (uint32_t)sizeof b);
     if (n <= 0 || b[0] < '0' || b[0] > '5') return;
-    const uint32_t idx = (uint32_t)(b[0] - '0');
-    *idx_out = idx;
-    if (idx != 1u || n < 5) return;
+
+    if (b[0] >= '2' && b[0] <= '5') {
+        *enabled_out = 1;
+        *legacy_idx_out = (uint32_t)(b[0] - '0');
+        return;
+    }
+
+    *enabled_out = (b[0] == '1') ? 1 : 0;
+    *legacy_idx_out = (uint32_t)(b[0] - '0');
+    if (n < 3 || b[1] != ' ') return;
 
     int pos = 1;
-    if (b[pos] != ' ') return;
     while (pos < n && b[pos] == ' ') ++pos;
+    if (pos >= n) return;
+
+    /* Disabled legacy preset format: "0 <2..5>\r\n". */
+    if (!*enabled_out && b[pos] >= '2' && b[pos] <= '5' &&
+        (pos + 1 >= n || b[pos + 1] == '\r' || b[pos + 1] == '\n' || b[pos + 1] == ' ' || b[pos + 1] == '\0')) {
+        *legacy_idx_out = (uint32_t)(b[pos] - '0');
+        return;
+    }
 
     uint32_t prop = 0u;
     int hex_digits = 0;
@@ -115,13 +146,13 @@ static void load_cfg(uint32_t *idx_out, int *has_custom_out, uint32_t *prop_out,
     *locale_out = locale;
 }
 
-static void save_cfg(uint32_t idx, int has_custom, uint32_t prop, uint32_t locale)
+static int save_cfg(int enabled, uint32_t legacy_idx, int has_custom, uint32_t prop, uint32_t locale)
 {
-    if (idx == 1u && has_custom && prop <= 0x3fu && locale <= 0x3fu) {
+    if (has_custom && prop <= 0x3fu && locale <= 0x3fu) {
         static const char hex[] = "0123456789ABCDEF";
         char buf[12];
         uint32_t n = 0u;
-        buf[n++] = '1';
+        buf[n++] = enabled ? '1' : '0';
         buf[n++] = ' ';
         buf[n++] = hex[(prop >> 4) & 0xfu];
         buf[n++] = hex[prop & 0xfu];
@@ -130,48 +161,41 @@ static void save_cfg(uint32_t idx, int has_custom, uint32_t prop, uint32_t local
         buf[n++] = (char)('0' + (locale % 10u));
         buf[n++] = '\r';
         buf[n++] = '\n';
-        (void)fxh_save("LANG.CFG", buf, n);
-        return;
+        return fxh_save("LANG.CFG", buf, n);
     }
-    const char c[3] = {(char)('0' + (idx % 6u)), '\r', '\n'};
-    (void)fxh_save("LANG.CFG", c, 3u);
+    if (legacy_idx >= 2u && legacy_idx <= 5u) {
+        if (enabled) {
+            const char c[3] = {(char)('0' + legacy_idx), '\r', '\n'};
+            return fxh_save("LANG.CFG", c, 3u);
+        }
+        const char c[5] = {'0', ' ', (char)('0' + legacy_idx), '\r', '\n'};
+        return fxh_save("LANG.CFG", c, 5u);
+    }
+    const char c[3] = {enabled ? '1' : '0', '\r', '\n'};
+    return fxh_save("LANG.CFG", c, 3u);
 }
 
-static void show(uint32_t idx, int ok, int has_custom)
+static void show(int enabled, int ok, int has_custom)
 {
-    static const char *const names[6] = {
-        "语言: 关闭 (机身默认)",
-        "语言: 仅解锁 36 种语言",
-        "语言: 简体中文 (zh-CN)",
-        "语言: 繁體中文 (zh-TW)",
-        "语言: English",
-        "语言: 日本語",
-    };
-    if (idx == 1u && has_custom) fxh_row(0, "语言: 手选语言 (已记忆)");
-    else fxh_row(0, names[idx % 6u]);
-
+    fxh_toggle(enabled);
     if (!port) fxh_row(1, "状态: 需要新版 Port");
     else if (!ok) fxh_row(1, now.reason == LANG_TAKEN ? "状态: 已被占用, 未安装" : "状态: 安装失败");
-    else if (idx == 0u) fxh_row(1, "状态: 使用机身默认");
-    else if (has_custom) fxh_row(1, "状态: 已记忆手选");
-    else fxh_row(1, "状态: 已生效 (仅内存)");
+    else if (!enabled) fxh_row(1, "状态: 已关闭 (机身默认)");
+    else if (has_custom) fxh_row(1, "状态: 36种语言 (已记忆)");
+    else fxh_row(1, "状态: 36种语言已解锁");
 }
 
 static void body(void)
 {
     if (!fxh_wait_ui(180000u)) return;
-    uint32_t idx = 0u, custom_prop = 0u, custom_locale = 0u;
-    int has_custom = 0, fallback_used = 0;
-    load_cfg(&idx, &has_custom, &custom_prop, &custom_locale);
+    int enabled = 0, has_custom = 0, fallback_used = 0;
+    uint32_t legacy_idx = 0u, custom_prop = 0u, custom_locale = 0u;
+    load_cfg(&enabled, &legacy_idx, &has_custom, &custom_prop, &custom_locale);
     (void)fxh_open_service(LANGUAGE_NAME, LANGUAGE_VERSION, &port);
     int ok = 0;
     if (port) {
-        if (idx == 1u && has_custom) {
-            ok = apply_custom(custom_prop, custom_locale, &fallback_used);
-            if (fallback_used) has_custom = 0;
-        } else {
-            ok = apply(idx);
-        }
+        ok = apply_state(enabled, has_custom, custom_prop, custom_locale, legacy_idx, &fallback_used);
+        if (fallback_used) has_custom = 0;
     }
     uint32_t tracked_prop = now.prop;
     uint32_t tracked_locale = now.locale;
@@ -179,48 +203,56 @@ static void body(void)
     fxh_log_num("reason ", now.reason);
     fxh_log_num("preset ", now.preset);
     fxh_log_num("unlocked ", now.unlocked);
+    fxh_log_num("enabled ", enabled ? 1u : 0u);
     fxh_log_num("custom ", has_custom ? 1u : 0u);
     fxh_log_save();
-    show(idx, ok, has_custom);
+    show(enabled, ok, has_custom);
     (void)fxh_rows_show();
 
     uint32_t seen = fxh_presses(0);
     uint32_t poll_ticks = 0u;
     while (!fxh_stopping()) {
         fxh_sleep(200u);
+        if (fxh_stopping()) break;
         const uint32_t p = fxh_presses(0);
-        if (p != seen) {
-            idx = (idx + (p - seen)) % 6u;
-            seen = p;
-            has_custom = 0;
-            ok = port && apply(idx);
-            if (ok) {
-                tracked_prop = now.prop;
-                tracked_locale = now.locale;
-            }
-            show(idx, ok, 0);
-            fxh_sleep(0u);
-            save_cfg(idx, 0, 0u, 0u);
+        const int toggle = ((p - seen) & 1u) != 0u;
+        seen = p;
+        /* LANG_RESTORE replaces the pair that the stock menu just selected. */
+        if (ok && enabled && (toggle || ++poll_ticks >= 5u)) {
             poll_ticks = 0u;
-            continue;
-        }
-        if (port && idx != 0u && ++poll_ticks >= 5u) {
-            poll_ticks = 0u;
-            if (ask(LANG_STATUS, 0, 0u) &&
-                now.reason == LANG_READY &&
-                now.unlocked == 1u &&
-                now.prop <= 0x3fu &&
-                now.locale <= 0x3fu &&
+            if (ask(LANG_STATUS, 0, 0u) == FX_OK && !fxh_stopping() &&
+                now.reason == LANG_READY && !now.reserved && now.unlocked == 1u &&
+                now.prop <= 0x3fu && now.locale <= 0x3fu &&
                 (now.prop != tracked_prop || now.locale != tracked_locale)) {
                 tracked_prop = custom_prop = now.prop;
                 tracked_locale = custom_locale = now.locale;
                 has_custom = 1;
-                idx = 1u;
-                ok = 1;
-                save_cfg(idx, 1, custom_prop, custom_locale);
-                show(idx, 1, 1);
-                fxh_sleep(0u);
+                legacy_idx = 1u;
+                if (!toggle) {
+                    if (save_cfg(enabled, legacy_idx, has_custom, custom_prop, custom_locale) == 0)
+                        show(enabled, 1, 1);
+                    else fxh_row(1, "状态: 已生效, 未保存");
+                    fxh_sleep(0u);
+                }
             }
+        }
+        if (toggle) {
+            enabled = !enabled;
+            if (port) {
+                ok = apply_state(enabled, has_custom, custom_prop, custom_locale, legacy_idx, &fallback_used);
+                if (fallback_used) has_custom = 0;
+                if (ok) {
+                    tracked_prop = now.prop;
+                    tracked_locale = now.locale;
+                }
+            } else {
+                ok = 0;
+            }
+            show(enabled, ok, has_custom);
+            fxh_sleep(0u);
+            if (ok && !fxh_stopping() && save_cfg(enabled, legacy_idx, has_custom, custom_prop, custom_locale) != 0)
+                fxh_row(1, "状态: 已生效, 未保存");
+            poll_ticks = 0u;
         }
     }
     if (port)
@@ -230,6 +262,7 @@ static void body(void)
 int fenestra_module_entry(const FxModuleServices *base)
 {
     static const FxhConfig c = {.id = "lang_switch", .body = body, .rows = 2u, .status_rows = 1u << 1,
-                                .place = FXH_PLACE_SYSTEM, .title = "语言切换", .title_en = "Language"};
+                                .place = FXH_PLACE_SYSTEM, .title = "语言解锁", .title_en = "Language",
+                                .help_zh = "开启后在原厂菜单选择 36 种语言。", .help_en = "Unlock 36 stock languages."};
     return fxh_entry(base, &c);
 }

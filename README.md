@@ -11,7 +11,7 @@
 - **两级 Makefile 构建**：每个插件目录内置独立的 `plugins/<id>/Makefile`，可进入目录直接 `make` / `make test` / `make validate` 单独编译与测试；根目录 `Makefile` 由维护者统一维护，决定全量/发布构建包含哪些插件。
 - **单文档规范**：每个插件只维护一份 `plugins/<id>/README.md`，内含「维护者」与「更新日志」等固定章节。
 
-详见 [docs/handoff.md](docs/handoff.md)、[AGENTS.md](AGENTS.md)、[M6GA-Plugins 仓库规范](CONTRIBUTING.md)、[发布操作手册](docs/RELEASE_GUIDE.md)、[插件模板](docs/PLUGIN_TEMPLATE.md) 与 [下载器接口契约](docs/DOWNLOADER_API.md)。
+详见 [完整开发与 Port 协同指南](docs/DEVELOPMENT_GUIDE.md)、[docs/handoff.md](docs/handoff.md)、[AGENTS.md](AGENTS.md)、[M6GA-Plugins 仓库规范](CONTRIBUTING.md)、[发布操作手册](docs/RELEASE_GUIDE.md)、[插件模板](docs/PLUGIN_TEMPLATE.md) 与 [下载器接口契约](docs/DOWNLOADER_API.md)。
 
 ## 常用命令
 

@@ -1,0 +1,75 @@
+{
+  "schema": "m6ga.plugin/v1",
+  "id": "nlog_nr",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "optimize": "z",
+  "entry": "src/module.c",
+  "sources": [
+    "src/nlog_nr_policy.c"
+  ],
+  "includes": [
+    "include"
+  ],
+  "required": "0x310000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.nlog_nr",
+  "requires": [
+    "service:z63.tone",
+    "service:z63.log_curve",
+    "service:z63.menu",
+    "service:z63.gate",
+    "service:z63.nlog_nr"
+  ],
+  "provides": [],
+  "conflicts": [],
+  "switch": {
+    "id": "nlog_nr",
+    "name_zh": "N-Log 高 ISO 降噪",
+    "description": "N-Log 高 ISO 降噪档位、Log 互锁与回滚策略（纯业务模块，功能默认关闭）",
+    "default": false,
+    "group": "video"
+  },
+  "menu": {
+    "id": "nlog_nr.gate",
+    "place": "cat_video",
+    "order": 20,
+    "title_zh": "N-Log 降噪",
+    "title_en": "N-Log NR",
+    "help_zh": "调节 N-Log 视频高感降噪强度。",
+    "help_en": "Adjust N-Log high ISO NR."
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "period_ms": 100,
+  "min_port_version": "v0.4.0-alpha.4",
+  "name_zh": "N-Log 高感降噪",
+  "name_en": "N-Log High ISO NR",
+  "description_zh": "独立调节 N-Log 视频拍摄时的高感降噪强度，兼顾细节保留与画面纯净度。",
+  "description_en": "Adjust high-ISO noise reduction strength specifically for N-Log video recording.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频 › N-Log 降噪",
+      "path_en": "Setup > Extensions > Video > N-Log NR",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_video_tone",
+        "path_zh": "视频拍摄菜单 › 色调模式 › N-Log › N-Log 降噪档位",
+        "path_en": "Video Recording Menu > Tone Mode > N-Log > N-Log NR Level",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "通过 z63.menu v3 INSERT_ROW + COND_PARENT_ROW_EQ(0x30FC|0x30FF) 挂载到 N-Log 右键子页内，与 LUT 设置并存，不再在 0x117 根目录漂浮独立行"
+      }
+    ]
+  }
+}

@@ -1,0 +1,83 @@
+R5 运动数据、同步与减震核查
+
+相机输出的同名 GCSV 供检查记录是否连续。它采用前三个通道、兼容方向和比例，未经物理标定。用同名 GRAW 保留的六个通道进行下面的操作。先把原片与侧车复制到电脑，所有输出使用新路径。文件名相同并不足以证明是同一次录像。
+
+【环境】
+
+在本目录使用 Python 3.10 或以上版本。解析 GVR、GRAW、标定和导出只用标准库。读取视频需要 FFmpeg，可用系统命令、指定 --ffmpeg 或安装 imageio-ffmpeg。图像对照依赖支持 ASCII 输出的 vidstabdetect。测试使用 FFmpeg 9.0 与 libx264。
+
+python3 -B -m unittest discover -v
+python3 -B gyro_calibrate.py inspect DSC_0001.graw --csv channels.csv
+python3 -B gyro_video.py timeline DSC_0001.MOV turns-video.json --raw DSC_0001.graw
+
+timeline 对第一路视频做流复制，提取包 PTS 并按显示顺序排列。时间表以第一帧为零，保留源时间基和原始首帧 PTS。仅适用于每包一帧的素材。可变帧率、漏帧或量化后不等间隔的 PTS 不会自动选用标定档。慢动作、变速、转码剪切、跨文件分段、长录环满和代理文件需要另行核对。读不出 NEV 时，不要用其他编码格式的帧率替代。仅核查数据可单用 inspect。
+
+【R5 三路历史记录和校正输入】
+
+R5 增加同名 .gvr。复制好录像的三个侧车文件，再在电脑上检查。保留旧的 GRAW 标定、视频同步和 GCSV 操作。旧包没有 GVR，无法从六路末值推回其余历史点。
+
+python3 -B gyro_motion.py DSC_0001.gvr --graw DSC_0001.graw --csv packets.csv --results-csv results.csv
+
+macOS 工具包也可运行 ./gyro.command motion DSC_0001.gvr --graw DSC_0001.graw --csv packets.csv --results-csv results.csv。只给启动器一个 GVR 文件时，它会查找同目录同名的 .graw 并核对。省略 --graw 只检查文件自身，报告显示 paired=false。指定 GRAW 后还会比对完整片段元数据、计时头和每条运动记录的序号、计数器及六路原值。出现错配、截断、无标记缺样或运动记录时间倒退时停止。两个 CSV 可分别指定，校验通过后才按新路径创建，不覆盖已有文件。
+
+- samples 是 GRAW 的六路观测数。rows 是 GVR 包数。同一 index 可包含多条更早的补读包和最后一条 primary=1 的主记录。补读包中的 c1…c6、ticks 属于本次观测。辅助原值、权重和配置只在对应信息可用时导出，权重 255 代表原厂合并路径不使用该对辅助量。缺少配置时仍保留主记录的 mode 和已采集的辅助量。
+- CSV 保留每包五个原值槽 slot=0…4，每槽包含 h1,h2,h3。计数 count 在 1 至 5 时只取末尾相应个数，按 valid=1 筛选。计数为 0 或大于 5 时仍保留原值，valid_count=0。重复包不展开，不重复计算点数。没有可靠时间的快照保留原值并将各槽标为无效。没有历史值时保留一行，槽和三个分量留空。
+- ticks 保留采集计数器整数值。stamp 和 previous 是原厂历史时间标记，使用计数器除以 24 后的时间单位，0 表示缺失。nominal_offset 以末槽为零，按每槽 8000 个标记单位向前推算，只有有效槽才填写。此列仅表示名义间隔。没有独立测得每个点的时刻，也不能用它代替曝光时间。
+- 先查看 incomplete、gaps、invalid_counts、dropped、overflow 和 missing_primary。它们分别反映已知缺口或不可靠时间、有风险的包数、异常计数包数、六路丢样、历史队列丢行及缺失主记录数。导出保留这些包，不自动插值。统计时以 row 区分包，勿将重复的片段丢样数求和。当已有前一个时间戳且间隔与原厂计数不符时，保留所有原值并按零个有效点处理。history_points 按包内有效计数统计，含有缺口标志的包仍需独立核对。
+- packets.csv 的 flags 是位掩码。1 代表主记录，2 代表新历史包，4 代表匹配，8 代表辅助量，16 代表缺口或时序存疑，32 代表重复，64 代表配置可用，128 代表无可靠时间的快照。GVR 02 的主记录另有第 8 至 10 位比例码，从最低位 0 开始计。
+
+【核对主记录的整数换算】
+
+packets.csv 中 internal_a 到 c5_8000 是按 C2.01 仿真验证的规则从主记录原值复算的中间量。同一主记录展开成五槽时，这些列会重复，按 row 去重。补读包留空。以下 trunc 表示向零取整，负数不要向下取整。
+
+- internal_a = −trunc(c4 × 4096 / 1521)，internal_b = trunc(c5 × 4096 / 1521)。
+- aux_a = −trunc(aux1 × 65536 / 1521)，aux_b = trunc(aux2 × 65536 / 1521)。effective_weight 保留原始百分权重，只有 255 转成 0。没有辅助量时这三列留空。
+- ttl_c4 = trunc(c4 × 12 / 1000)，ttl_c5 = trunc(c5 × 12 / 1000)。这是另一条径向校正路径的输入换算。
+- c5_8000 = 1 表示 c5 的位型为 0x8000。报告的 c5_8000_rows 按主记录计数。原厂另一读取路径对此值有特殊处理，成对运算仍使用 −32768，因此工具提醒并保留原值，不自动剔除或置零。
+
+ratio_code 从 1 到 6 依次对应 (1,1)、(1,1/3)、(1/3,1/3)、(1/3,1/6)、(1/3,1/24)、(2/3,2/3)。ratio_num 是共同分子，ratio_den_x 和 ratio_den_y 是分母。缺少比例时留空。只在同时有比例和辅助量时，estimated_x、estimated_y 才按此次观测推算合并结果。两项分别按双精度乘分子再除分母，辅助项再乘有效权重除 100，相加后向零取整。相同输入若先约分再计算，可能相差 1。切勿把推算列当作实际函数输出。
+
+【原厂函数返回记录】
+
+gvr_version=1 的文件只含运动记录，result_status=unsupported。gvr_version=2 在运动记录后附带独立的原厂函数返回记录。result_rows 为实际保存条数，result_lost 为结果队列损失数。result_status=none 表示该片没有记录到函数返回，present 表示有记录且未报告丢行，loss 表示有损失。没有记录也不能推断减震开关状态。没有结果时 results.csv 只含表头。
+
+results.csv 一次返回一行。result_timing_errors 统计返回计数与采样先后次序矛盾的记录。遇到时序异常或复算不符时，incomplete 会置为 true，原始记录仍可导出检查。ticks 是返回时的计数器，observed 是截至当时已采到的 GRAW 样本总数，可为 0 或 samples。原厂函数异步运行，不要把 observed 当成帧号或样本索引，也不要将两张表按行号配对。c1…c6 在 flags 位值 1 有效时保留对应函数的六路输入。context_hex 和 data_hex 分别保留 16 和 132 字节，按十六进制文本读取，保留前导零。
+
+- kind=1 表示合并计算。combined_x、combined_y 直接读取原厂返回的两个有符号 32 位值。flags 位值 2 表示记录了同次计算的两组输入、各自的换算结果和权重，位值 8 表示比例可用。两者齐备时，recomputed_x、recomputed_y 按实际输入复算，combined_match 为 1 表示与返回值完全一致。报告中 combined_checked 和 combined_mismatches 分别统计复算与不一致的条数。即使不一致也保留原始输出。
+- kind=2、3 区分两个电子减震调用位置。flags 位值 4 表示存在参数上下文，par 后的数字是原厂参数字节偏移。par45 非零且 par48（小端无符号 32 位）大于 1 时，位值 2 生效，eis_status=processed。只有 processed 且 par0 为 0 时才导出 eis_s16_4c、eis_s16_4e，只有 processed 且 par3 为 0 时才导出 eis_s16_6a、eis_s16_6c。两对均为原厂的有符号内部差值。遇到提前返回（early_return）、上下文缺失（unknown）或该分支未执行时，对应字段留空，原始块照常保留。两个调用位置会预清 132 字节，没写过的零值不能算作测量。
+
+三路命名不指定物理轴或单位。这里能核对的是原厂运算输入和函数返回值，仍无法据此确认机身或镜头的实际补偿行程，也不能直接作为电子减震最终裁切轨迹使用。校正输入不完整时，勿用上一包的权重或配置代填。
+
+【物理标定】
+
+固定机身与镜头，关闭各项减震和动态裁切，使用独立测量的转台角度和方向。按 Gyroflow 坐标定义正转。静止至少 1 秒，再分别绕三个轴转动，每次转动前后留足静止余量。另做反向测试。不要重用拟合段。以下仅为 turns.json 格式示例，秒数从首个有效采样开始，必须换成实际区间和角度。
+
+{
+  "still": [0,1],
+  "fit": [["X",2,4,90],["Y",5,7,90],["Z",8,10,90]],
+  "check": [["X",11,13,-90],["Y",14,16,-90],["Z",17,19,-90]]
+}
+
+python3 -B gyro_calibrate.py fit DSC_0001.graw turns.json profile.json --video turns-video.json
+python3 -B gyro_video.py timeline DSC_0002.MOV video.json --raw DSC_0002.graw
+
+工具从静止样本求零偏，积分各通道，再按各轴已知角度求带符号比例。反向验证及串轴误差超过 5%、通道不唯一、饱和、丢样或时间缺口会阻止出档。机身、固件、画幅、视频文件类型、尺寸、帧率和减震模式变化后重新核验。工具能自动核对的是 rec_size、rec_file_type 和帧率。训练和复核若同时使用错误角度或坐标，仍需独立基准识别。不要将合成测试档用于相机。
+
+【视频时间同步】
+
+推荐用三个或更多分散的外部同步标记。将同一物理事件的绝对 ticks 和画面相对首帧的秒数配成 anchors.json，格式如 [[24000000,0.02],[72000000,2.02],[120000000,4.02]]。两点只能拟合，无法独立检查残差。文件创建、首个样本和停录时间都不等于视频曝光时间。起始偏移、漂移需要按每段录像单独计算。
+
+另可用固定远景、足够纹理和关闭减震的非周期转动估计同步点。整段都要有变化，至少留出 3 秒、60 个有效帧间隔。三个轴在相机坐标中分别指向右、下、前。根据实际标定确定 --to-camera，每个字符选择一个 GCSV 轴，小写取负。例中 XYZ 假定已按该坐标输出。焦距按实际裁切与画幅换算为像素，例中 1600 仅演示参数形式。
+
+python3 -B gyro_sync.py DSC_0002.MOV DSC_0002.graw profile.json anchors.json --to-camera XYZ --focal-px 1600
+python3 -B gyro_calibrate.py export DSC_0002.graw profile.json anchors.json aligned.gcsv --video video.json
+
+自动同步在四段独立窗口内搜索画面转角与角速度积分的匹配。运动太弱、周期性歧义或残差偏大时停止。结果是候选同步点，应拿外部标记复核。开启减震时，画面与机身运动本来就可能不同，应使用独立同步标记。导出校验首尾覆盖、漂移和拟合残差，在实际样本范围内对零时刻做插值。没有早于或正好在首帧时刻的样本时拒绝补造。导出后在 Gyroflow 手动选择 aligned.gcsv，检查镜头配置、画幅及滚动快门参数，避免自动加载旁边的未标定 GCSV。
+
+【估算画面减震效果】
+
+python3 -B gyro_video.py compare DSC_0002.MOV motion.json --gcsv aligned.gcsv --focal-px 1600 --to-camera XYZ --mode off
+
+按相同外部驱动、焦距和构图分别录制关闭、仅机身、仅镜头、仅电子减震的样片。无法独立关闭的组合标 mixed。模式 off/ibis/lens/eis/mixed/unknown 由操作者声明。报告中每个时间间隔的 body 是同步后机身角速度积分，visible 来自图像局部运动矢量拟合的小角度转动，difference 为前者减后者，单位均为弧度。先核对关闭组的差值，排除坐标、焦距、比例和同步错误，再对比其他组。工具始终写入 actuator_telemetry=false。
+
+该模型假设远景静止、相机近似绕光心转动、像素近似方形、主点居中且畸变已控制。近景平移、主体运动、滚动快门、动态裁切、错误时间配对和镜头畸变均可产生假差值。差值不能用作 IBIS 位移、镜头 VR 行程或 EIS 裁切轨迹。三路机构的独立输出仍需各自传感器或控制器数据及实拍对照。

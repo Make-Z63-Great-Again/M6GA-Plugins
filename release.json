@@ -1,23 +1,724 @@
 {
   "schema": "m6ga.release/v2",
-  "channel": "stable",
   "generated_by": "scripts/build_plugin.py --gen-release",
   "updated_at": null,
-  "bundle": null,
   "plugins": [
+    {
+      "id": "af_overlay",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.2.0",
+      "tag": "af_overlay@v0.2.0",
+      "date": "2026-12-26",
+      "card_file": "afoverly.wlm",
+      "card_path": "FENESTRA/PLUGINS/afoverly.wlm",
+      "name_zh": "单点 AF 主体叠加",
+      "name_en": "AF Subject Box Overlay",
+      "description_zh": "单点对焦时在取景画面叠加识别到的主体框，方便看清当前跟踪目标。",
+      "description_en": "Overlay detected subject boxes on live view during single-point AF.",
+      "category": "focus",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:camera.af.subject_overlay"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/af_overlay",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_focus",
+          "path_zh": "设定 › 扩展功能 › 对焦与模型 › 单点 AF 主体叠加",
+          "path_en": "Setup > Extensions > Focus > AF Subject Box",
+          "control": "toggle"
+        },
+        "native_menus": [
+          {
+            "place": "native_af_row",
+            "path_zh": "照片/视频拍摄菜单 › AF 主体侦测",
+            "path_en": "Shooting Menu > AF Subject Detection",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle",
+            "note_zh": "已采集 AF 模式与区域；当前缺实时温度、性能和带宽数据；仅在单点 AF 且检测到有效主体数据时绘制框线"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "只在单点对焦且状态有效时绘制主体框，状态丢失或停用时清除残留。"
+        },
+        {
+          "type": "other",
+          "text": "接入可选服务 `camera.af.subjects` v1 与 `camera.display.scene` v1（缺失时自动降级回仅门控/状态模式，不加入必需 `requires`）。"
+        },
+        {
+          "type": "other",
+          "text": "新增 `af_overlay_scene.{h,c}`：最多绘制 4 个主体框，活跃 AF 目标使用绿色四角角标，其余使用细矩形框，严格限制在 `DS_COMMANDS=32` 与 `DS_PIXELS=32768` 内。"
+        },
+        {
+          "type": "other",
+          "text": "内联同步最新版 `include/port_subjects.h` 与 `include/port_scene_view.h`。"
+        },
+        {
+          "type": "other",
+          "text": "补充 `af_overlay_scene` 宿主机单元测试与 ABI 一致性检查。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "ai_model_switch",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.1",
+      "tag": "ai_model_switch@v0.1.1",
+      "date": "2026-12-26",
+      "card_file": "aimodels.wlm",
+      "card_path": "FENESTRA/PLUGINS/aimodels.wlm",
+      "name_zh": "AI 主体识别模型切换",
+      "name_en": "AI AF Model Switch",
+      "description_zh": "按拍摄题材切换人物、动物、鸟类、车辆和飞机的主体识别模型版本。",
+      "description_en": "Switch subject-detection model versions for people, animals, birds, vehicles, and airplanes.",
+      "category": "focus",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.ai.model",
+        "service:camera.plugin.callback"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/ai_model_switch",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_focus",
+          "path_zh": "设定 › 扩展功能 › 对焦与模型 › AI 模型切换",
+          "path_en": "Setup > Extensions > Focus > AI AF Model",
+          "control": "toggle"
+        },
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "修复空轮询、异步恢复和异常回调处理，恢复失败时不再沿用旧模型文件名。"
+        },
+        {
+          "type": "other",
+          "text": "新增 `ai_build_apply_on_drive()`、`ai_drive_valid()`、`ai_model_path_ok()`，统一支持 `A:\\` / `B:\\` 动态盘符前缀（归一化大写），拒绝非法盘符与 `..` 逃逸；`module.c` 在 `FX_IO` 时依次尝试 `A:` / `B:` 与兼容文件名。"
+        },
+        {
+          "type": "other",
+          "text": "新增 `ai_models_layout_present()`、`ai_slot_status_prefix()`、`ai_slot_unavailable_hint()`，为 `754` 飞机槽位与缺失 `ai_models_layout.h` 状态补齐简洁中文提示。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "battery_guard",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "battery_guard@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "batguard.wlm",
+      "card_path": "FENESTRA/PLUGINS/batguard.wlm",
+      "name_zh": "低电量防护",
+      "name_en": "Battery Guard",
+      "description_zh": "电量低于设定阈值时暂停写入插件数据，不影响相机正常拍摄、录像与关机。",
+      "description_en": "Pause plugin file writes below a battery threshold without affecting camera shooting.",
+      "category": "system",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.power.status",
+        "service:camera.card.config",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/battery_guard",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_setup",
+            "path_zh": "设定菜单 › 电池防护",
+            "path_en": "Setup Menu > Battery Guard",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "支持关闭 / 低于10% / 低于20% / 低于30% 及只读电量状态"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "接受底座实际发送的菜单事件，核验配置长度、路径和返回值，单行失效时保留另一行。"
+        },
+        {
+          "type": "other",
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_z63_sdk.h` 与最新版 `include/port_power_status.h`，移除外部头路径依赖。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "blacklevel",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.1",
+      "tag": "blacklevel@v0.1.1",
+      "date": "2026-12-26",
+      "card_file": "blklvl.wlm",
+      "card_path": "FENESTRA/PLUGINS/blklvl.wlm",
+      "name_zh": "黑电平稳定",
+      "name_en": "Black Level Sequence",
+      "description_zh": "控制照片暗部基准校正时机，帮助排查长曝或高感暗部偏色问题。",
+      "description_en": "Control static black-level stabilization timing to inspect shadow color casts.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.sensor.black_level",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/blacklevel",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_monitor_row",
+            "path_zh": "自定义设定菜单 › 监看 › 静态照片黑电平",
+            "path_en": "Custom Settings > Monitor > Black Level",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage",
+            "note_zh": "Port 0f138134 将旧槽位 12 标记为 FX_Z63_MENU_PLACE_RETIRED_12，仍在原厂监看页 2/0x193 兼容投影，待后续迁至独立槽位或真机验收"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "状态查询间隔与空闲周期均为 100 毫秒时，在收到传感器回复后给菜单一次处理机会，避免注册和事件轮询被持续推迟。"
+        },
+        {
+          "type": "other",
+          "text": "按 `AGENTS.md` §0 恢复 `decd8f5` 误改回 `FX_Z63_MENU_PLACE_CAT_VIDEO` 的监看菜单入口，重新声明 `FX_Z63_MENU_PLACE_NATIVE_MONITOR_ROW`（`native_monitor_row`）。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "burst_c40",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.2.0",
+      "tag": "burst_c40@v0.2.0",
+      "date": "2026-12-26",
+      "card_file": "burstc40.wlm",
+      "card_path": "FENESTRA/PLUGINS/burstc40.wlm",
+      "name_zh": "C40 连拍状态",
+      "name_en": "C40 Burst Status",
+      "description_zh": "在原厂释放模式菜单 C30 与 C60 之间查看独立 C40 连拍是否可用，保留全部原厂档位。",
+      "description_en": "Show independent C40 burst availability between C30 and C60 in the Release Mode menu.",
+      "category": "photo",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/burst_c40",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_release",
+            "path_zh": "照片拍摄菜单 › 释放模式 › C40 连拍",
+            "path_en": "Photo Shooting Menu > Release Mode > C40 Burst",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "status",
+            "note_zh": "当前版本为只读可用性页面，尚未提供 40fps 实拍服务"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "将独立入口放在原厂 C30 和 C60 之间，移除依附 C60 的开关、配置写入和定期轮询。"
+        },
+        {
+          "type": "other",
+          "text": "缺少独立拍摄支持时只显示状态。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "cfgmenu",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "cfgmenu@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "cfgmenu.wlm",
+      "card_path": "FENESTRA/PLUGINS/cfgmenu.wlm",
+      "name_zh": "配置菜单开关",
+      "name_en": "Config Menu Toggle",
+      "description_zh": "开关并自动记忆扩展配置菜单状态，重启后保持上次选择。",
+      "description_en": "Toggle and remember the extended configuration menu state across reboots.",
+      "category": "system",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/cfgmenu",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_setup",
+            "path_zh": "设定菜单 › Z63 配置菜单",
+            "path_en": "Setup Menu > Z63 Config Menu",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "失效菜单行重新注册后再完成保存，帮助文字与实际保存行为一致。"
+        },
+        {
+          "type": "other",
+          "text": "从 `origin/dev-all-features-20261224` 迁入并适配 `m6ga.plugin/v1` 规范与自包含结构。"
+        },
+        {
+          "type": "other",
+          "text": "内联对齐 `M6GA-Fenestra` v0.4.0-alpha.3 的 `include/fenestra_z63_sdk.h`。"
+        },
+        {
+          "type": "other",
+          "text": "`plugin.json` 补齐 `maintainers` 并为 `requires` 统一添加 `service:` 前缀。"
+        },
+        {
+          "type": "other",
+          "text": "补充 `Makefile`、标准五节 `README.md` 与完整宿主机单元测试，记录当时 `NATIVE_SETUP` 尚未在最新版 `z63_menu_ui.c` 渲染的现状。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "compose",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "compose@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "compose.wlm",
+      "card_path": "FENESTRA/PLUGINS/compose.wlm",
+      "name_zh": "构图辅助框线",
+      "name_en": "Composition Guides",
+      "description_zh": "在取景画面显示多种画幅比例框线与中心准星，支持竖拍自动切换构图框。",
+      "description_en": "Display aspect-ratio frame lines and center crosshairs on live view with optional auto-vertical framing.",
+      "category": "assist",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:z63.gate",
+        "service:camera.card.config",
+        "service:camera.display.scene"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/compose",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_monitor_assist",
+            "path_zh": "自定义设定菜单 › 监看 › 构图辅助",
+            "path_en": "Custom Settings > Monitor > Composition Guides",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_z63_sdk.h` 与最新版 `include/port_scene_view.h`，移除外部头路径依赖。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "debug_bridge",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.3.1",
+      "tag": "debug_bridge@v0.3.1",
+      "date": "2026-12-26",
+      "card_file": "dbgbrdg.wlm",
+      "card_path": "FENESTRA/PLUGINS/dbgbrdg.wlm",
+      "name_zh": "USB 调试桥",
+      "name_en": "USB Debug Bridge",
+      "description_zh": "连接电脑端工具查看运行日志与进行问题排查，平时拍摄请保持关闭。",
+      "description_en": "Connect to desktop diagnostic tools to inspect logs; keep off during normal shooting.",
+      "category": "tools",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.debug.control"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/debug_bridge",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_debug",
+          "path_zh": "设定 › 扩展功能 › 调试 › USB 调试桥",
+          "path_en": "Setup > Extensions > Debug > Debug Bridge",
+          "control": "toggle"
+        },
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "底座拒绝 v2 时显示需要新版服务，本次加载保持离线。修复异常回复、控制索引和停止处理。"
+        },
+        {
+          "type": "other",
+          "text": "**性能优化与传输缺陷修复**："
+        },
+        {
+          "type": "other",
+          "text": "调度配置 `period_ms: 8`（默认 33 ms → 8 ms）、`optimize: \"2\"`（`-Os` → `-O2`）；在 `PENDING_COMMIT` / `PENDING_BULK_COMMIT` 后直接链式发起 `PTP_NEXT`，热态 `hot_until = 5000 ms` 期间跳过 UI 事件轮询，避免传输抢占。"
+        },
+        {
+          "type": "other",
+          "text": "修复 `FS_READ_CHUNK` / `FS_AUDIT` / `DIAG_READ` 请求帧 `<= 544 B` 时未带 `FLAG_BULK` 导致静默回退 512 B 的瓶颈，并同步缓存 `FS_CAPS` 返回的 `negotiated_chunk` 与 `bulk_payload_cap`。"
+        },
+        {
+          "type": "other",
+          "text": "修复 `BULK_OPEN` 句柄泄漏，新增只读句柄缓存（`rd_cache_h`），顺序 32 KiB 读复用已打开句柄与文件长度（每块仅 1 次 `BULK_READ_FD_COMMIT` + 链式 `PTP_NEXT`），闲置 2 s 或切换/写入前自动关闭。"
+        },
+        {
+          "type": "other",
+          "text": "配合精简 Port 新增 `fx_port_card_read_aligned`（512 B 对齐 32 KiB 单次 DMA 读，零 `memcpy`、跳过 2 KiB bounce 循环）与无状态 `FX_Z63_DBG_IO_FS_DIGEST_FD`（复用 core `fx_sha256_*`），使 `FS_STAT` 从 512 B/tick（1 MiB 需 2,048 轮）降至 3 次 IPC 往返，并打通批量写 `FS_WRITE_COMMIT` 完整 CRC32/SHA-256 校验。"
+        },
+        {
+          "type": "other",
+          "text": "修复 `FS_READ_CHUNK` 16 B 头布局为 `<4I`（`off32, len32, total32, crc32`）、`FS_WRITE_BEGIN` 返回 `active_max_chunk()` 而非 `wr_total`、以及 `FS_WRITE_COMMIT` 支持空负载校验。"
+        },
+        {
+          "type": "other",
+          "text": "EL0 与 Port 双方 CRC32 均升级为 16 项半字节查表（64 B `.rodata`，0 BSS）。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "desqueeze",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "desqueeze@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "desq.wlm",
+      "card_path": "FENESTRA/PLUGINS/desq.wlm",
+      "name_zh": "变形镜头反挤压监看",
+      "name_en": "Anamorphic Desqueeze",
+      "description_zh": "使用变形宽银幕镜头时，仅在后屏实时取景按所选倍率还原画面比例。",
+      "description_en": "Restore anamorphic framing proportions on rear LCD live view only.",
+      "category": "display",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:z63.gate",
+        "service:camera.video.desqueeze"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/desqueeze",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_monitor_assist",
+            "path_zh": "自定义设定菜单 › 监看 › 变形反挤压",
+            "path_en": "Custom Settings > Monitor > Anamorphic Desqueeze",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "仅作用于后屏 LCD 实时取景"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "从 `origin/dev-thin-all-20261223` 迁入并适配 `m6ga.plugin/v1` 规范。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_z63_sdk.h`（对齐 `z63_ext_abi.h`），移除外部头依赖。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "facereg",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.4.0",
+      "tag": "facereg@v0.4.0",
+      "date": "2026-12-26",
+      "card_file": "facereg.wlm",
+      "card_path": "FENESTRA/PLUGINS/facereg.wlm",
+      "name_zh": "人脸登记与优先对焦",
+      "name_en": "Face Registration",
+      "description_zh": "登记常拍人物的面部信息，在多人合影或抓拍时优先锁定并跟踪该人物。",
+      "description_en": "Register frequent faces to prioritize locking and tracking them in group scenes.",
+      "category": "focus",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.af.subjects",
+        "service:camera.af.prefer",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/facereg",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_af_row",
+            "path_zh": "照片/视频拍摄菜单 › AF 主体侦测 › 人脸登记",
+            "path_en": "Shooting Menu > AF Subject Detection > Face Registration",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage",
+            "note_zh": "2/0x266 仅静态证实为“调用拍摄功能”主体侦测页，尚未证实为实时 i 菜单页"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "修复只读文件服务返回字节数的读取，服务忙时重试，禁止对只读绑定发出写请求。"
+        },
+        {
+          "type": "other",
+          "text": "新增多帧置信度滞回防抖（`TargetLock`：`SWITCH_STREAK_NEEDED=3`、`SWITCH_MARGIN=50`、`HOLD_SCORE_MIN=750`）。"
+        },
+        {
+          "type": "other",
+          "text": "强化短时遮挡重连（`RECONNECT_MS=3500ms`），明确区分短暂丢失与相机复用 `id`（`track_clear_reused` + `id_reused`）。"
+        },
+        {
+          "type": "other",
+          "text": "`FACEREG.CFG` 增加 CRC-16 校验（12 字节新格式，向后兼容旧版 4～6 字节格式，坏卡脏数据自动拒绝）。"
+        },
+        {
+          "type": "other",
+          "text": "新增 **调试显示** 菜单项：可选状态行分数显示，以及可选 `camera.display.scene` 轻量四角角标叠加（缺失时优雅降级，不加入必需 `requires`）。"
+        },
+        {
+          "type": "other",
+          "text": "保持 `FACES.DAT` 格式与主开关默认关闭不变；内联同步 `include/port_scene_view.h`。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "fn3",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "fn3@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "fn3.wlm",
+      "card_path": "FENESTRA/PLUGINS/fn3.wlm",
+      "name_zh": "Fn3 组合按键",
+      "name_en": "Fn3 Custom Button",
+      "description_zh": "将同时按下 Fn1 与 Fn2 设为第三个自定义快捷键（当前缺机型布局表，暂不可用）。",
+      "description_en": "Use Fn1+Fn2 press as a third custom button (blocked until model layout table is present).",
+      "category": "assist",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.plugin.callback",
+        "service:camera.controls.fn3"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/fn3",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_assist",
+          "path_zh": "设定 › 扩展功能 › 拍摄辅助 › Fn3 自定义控制",
+          "path_en": "Setup > Extensions > Assist > Fn3 Custom Button",
+          "control": "toggle"
+        },
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "空轮询不再误确认。校验请求、安装结果和配置长度，异常时保留原按键行为。"
+        },
+        {
+          "type": "other",
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与自包含结构。"
+        },
+        {
+          "type": "other",
+          "text": "内联 `include/fenestra_z63_sdk.h`（`camera.plugin.callback` v1 对齐 `M6GA-Fenestra` v0.4.0-alpha.3，`camera.controls.fn3` v1 对齐 `dev-all-features-20261224`）。"
+        },
+        {
+          "type": "other",
+          "text": "对缺失的本地生成表 `fn3_layout.h` 增加 `__has_include` fail-closed 保护。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机测试。"
+        }
+      ],
+      "yanked": false
+    },
     {
       "id": "grid_unlock",
       "manifest_schema": "m6ga.plugin/v1",
-      "channel": "stable",
-      "version": "0.1.0",
-      "tag": "grid_unlock@v0.1.0",
+      "version": "0.1.1",
+      "tag": "grid_unlock@v0.1.1",
       "date": "2026-12-26",
       "card_file": "gridunlk.wlm",
       "card_path": "FENESTRA/PLUGINS/gridunlk.wlm",
       "name_zh": "参考线解锁",
-      "name_en": "grid_unlock",
-      "description_zh": "会话级覆盖拍照/视频参考线比例（含 2.35:1、1.85:1、4:3、1:1 等），不写闪存",
-      "description_en": "grid_unlock",
+      "name_en": "Grid Lines Unlock",
+      "description_zh": "解锁原厂拍照与视频网格线菜单中的全部 9 种构图参考线并自动记忆选择。",
+      "description_en": "Unlock all 9 framing grid lines in native d16 and g17 menus with automatic memory.",
       "category": "assist",
       "maintainers": [
         "@Ran-ying"
@@ -28,12 +729,144 @@
         "service:z63.menu"
       ],
       "conflicts": [],
-      "min_port_version": null,
+      "min_port_version": "v0.4.0-alpha.4",
       "default_state": "disabled",
       "source_dir": "plugins/grid_unlock",
       "compat": null,
       "menus": {
+        "extensions_switch": {
+          "place": "cat_assist",
+          "path_zh": "设定 › 扩展功能 › 拍摄辅助 › 参考线解锁",
+          "path_en": "Setup > Extensions > Assist > Grid Lines Unlock",
+          "control": "toggle"
+        },
+        "native_menus": [
+          {
+            "place": "camera.display.grid",
+            "path_zh": "自定义设定菜单 › d16 拍照网格线 / g17 视频网格线",
+            "path_en": "Custom Settings > d16 Photo Grid / g17 Video Grid",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "共解锁 9 种参考线，切回原厂菜单选择后自动记忆到 GRID.CFG"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "分类页直接注册开关和只读状态，移除子页及模拟选择项。参考线仍在原厂 d16 / g17 选择，保留旧版拍摄辅助到照片功能的开关回退。旧版无菜单 v2 时使用标准开关。待真机复验。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "guide",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.2.2",
+      "tag": "guide@v0.2.2",
+      "date": "2026-12-26",
+      "card_file": "guide.wlm",
+      "card_path": "FENESTRA/PLUGINS/guide.wlm",
+      "name_zh": "手持稳定辅助",
+      "name_en": "Handheld Guide",
+      "description_zh": "连拍或长曝光时保持屏幕常亮并显示机身偏移与方向提示，帮助端稳相机。",
+      "description_en": "Keep the screen awake and show camera-drift cues during bursts or long exposures.",
+      "category": "assist",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.stabilizer.guide",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/guide",
+      "compat": null,
+      "menus": {
         "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_monitor_assist",
+            "path_zh": "自定义设定菜单 › 监看 › 手持辅助",
+            "path_en": "Custom Settings > Monitor > Handheld Guide",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "修复手持辅助配置短读和只读文件服务的写权限判断，服务忙时重试。"
+        },
+        {
+          "type": "other",
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。"
+        },
+        {
+          "type": "other",
+          "text": "同步最新 `fxhost` 公共文件（支持 `FXH_PLACE_ASSIST` 回退 `FXH_PLACE_PHOTO`）与 `include/port_stabilizer_guide.h`。"
+        },
+        {
+          "type": "other",
+          "text": "菜单挂载调整为拍摄辅助（`FXH_PLACE_ASSIST`），旧版 Port 自动回退照片功能。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "gyro_sidecar",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.2.1",
+      "tag": "gyro_sidecar@v0.2.1",
+      "date": "2026-12-26",
+      "card_file": "gyroside.wlm",
+      "card_path": "FENESTRA/PLUGINS/gyroside.wlm",
+      "name_zh": "陀螺仪动作数据导出",
+      "name_en": "Gyro Data Sidecar",
+      "description_zh": "录像时同步记录机身抖动轨迹文件，方便导入后期软件进行画面增稳。",
+      "description_en": "Record companion camera-motion sidecar files during video recording for post stabilization.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.motion.gyro",
+        "service:card.files",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/gyro_sidecar",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_video",
+          "path_zh": "设定 › 扩展功能 › 视频功能 › 动作数据导出",
+          "path_en": "Setup > Extensions > Video > Gyro Data Export",
+          "control": "toggle"
+        },
         "native_menus": []
       },
       "size_bytes": null,
@@ -44,27 +877,84 @@
       "latest_notes": [
         {
           "type": "other",
-          "text": "初始版本，接入 M6GA-Plugins v1 规范与 `camera.display.grid` v1（`GRID_SET_UNLOCK`）。"
+          "text": "校验输出路径、采样数量和长度，提前结束或关闭失败时不提交文件，不预删已有成品。"
         },
         {
           "type": "other",
-          "text": "交互对齐 `z63rt`：插件菜单仅提供「开启 / 关闭」开关，具体参考线在原厂 d16 / g17 菜单选择并自动记忆到 `GRID.CFG`。"
+          "text": "对齐 `port_gyro.h` 新增的 `FX_Z63_GYRO_CLIP_META`（op 14）、`FX_Z63_GYRO_RATE_CONFIG`（op 15）、`FxZ63GyroClipMeta`（88 B）、`FxZ63GyroRateConfig`（24 B）与 `CLIP_GET` `value[1..3]`。"
         },
         {
           "type": "other",
-          "text": "开启状态文案精简为 `状态: d16/g17 已解锁`（避开 Z6III 原厂字库缺失的 `厂` 字与 `menu2` 选项槽位截断）。"
+          "text": "新增 `gyro_sidecar_format_header_ex()` / `gyro_sidecar_plan_stop_ex()`，支持动态 `gscale_ppb`（默认回退 `1000000` 即 `0.001`）与 `tscale_fs`（从 `tick_hz` 精确推导），并写出 `# fps` / `# sample_rate_hz` / `# scale_flags` 注释行（未校准则诚实标注 `uncalibrated`）。"
         },
         {
           "type": "other",
-          "text": "菜单挂载到「拍摄辅助」（`FXH_PLACE_ASSIST`），并在旧版 Port 返回 `FX_ARGUMENT` 时自动回退到「照片功能」。"
+          "text": "`GyroClipWriter` 在 `CLIP_GET` 后查询 `CLIP_META`；旧 Port 拒绝 op 14 时自动优雅回退到 `CLIP_GET value[1..3]` 或 `0.001` 原行为。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "hlrange",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.2.0",
+      "tag": "hlrange@v0.2.0",
+      "date": "2026-12-26",
+      "card_file": "hlrange.wlm",
+      "card_path": "FENESTRA/PLUGINS/hlrange.wlm",
+      "name_zh": "高光测光扩展",
+      "name_en": "Highlight Metering Range",
+      "description_zh": "微调高光重点测光的保护范围，帮助大光比场景减少过曝或整体偏暗。",
+      "description_en": "Fine-tune highlight-weighted metering range to prevent blown highlights or dark frames.",
+      "category": "photo",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.exposure.highlight",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/hlrange",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_page:2:0x007d",
+            "path_zh": "照片拍摄菜单 › 测光 › 高光测光扩展",
+            "path_en": "Photo Shooting Menu > Metering > Highlight Range",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage",
+            "note_zh": "已从图像区域 2/0x02B 迁至照片测光 2/0x07D（0x8002007D）；视频测光为 2/0x164，0x1B1 为单行编辑器未验证可追加"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "配置只接受符号和两位数字，可带 LF 或 CRLF。忽略尾随损坏数据，测光服务拒绝设置时保留原配置，保存失败时在状态行提示。"
         },
         {
           "type": "other",
-          "text": "`GRID_SET_UNLOCK` 失败时补调 `GRID_STATUS` 区分 `GRID_TAKEN` 与 `GRID_FAILED`；旧版 Port 不支持时明确提示「需要新版 Port」。"
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。"
         },
         {
           "type": "other",
-          "text": "随插件内置 `port_grid.h` 线协议头文件与宿主机单元测试。"
+          "text": "同步最新 `fxhost` 公共文件与 `include/port_highlight_metering.h`。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
         }
       ],
       "yanked": false
@@ -72,16 +962,15 @@
     {
       "id": "lang_switch",
       "manifest_schema": "m6ga.plugin/v1",
-      "channel": "stable",
-      "version": "0.1.0",
-      "tag": "lang_switch@v0.1.0",
-      "date": "2026-12-25",
+      "version": "0.1.2",
+      "tag": "lang_switch@v0.1.2",
+      "date": "2026-12-26",
       "card_file": "langsw.wlm",
       "card_path": "FENESTRA/PLUGINS/langsw.wlm",
-      "name_zh": "语言切换",
-      "name_en": "lang_switch",
-      "description_zh": "仅在内存中切换菜单语言并解锁 36 种语言选项，不写闪存",
-      "description_en": "lang_switch",
+      "name_zh": "语言解锁",
+      "name_en": "Language Unlock",
+      "description_zh": "开启后在原厂语言菜单解锁全部 36 种机身语言并自动记忆，不写入闪存。",
+      "description_en": "Unlock all 36 stock camera languages in the native Language menu with automatic memory.",
       "category": "system",
       "maintainers": [
         "@Ran-ying"
@@ -92,12 +981,516 @@
         "service:z63.menu"
       ],
       "conflicts": [],
-      "min_port_version": null,
+      "min_port_version": "v0.4.0-alpha.4",
       "default_state": "disabled",
       "source_dir": "plugins/lang_switch",
       "compat": null,
       "menus": {
+        "extensions_switch": {
+          "place": "cat_system",
+          "path_zh": "设定 › 扩展功能 › 系统设置 › 语言解锁",
+          "path_en": "Setup > Extensions > System > Language Unlock",
+          "control": "toggle"
+        },
+        "native_menus": [
+          {
+            "place": "camera.system.language",
+            "path_zh": "设定菜单 › 语言（Language）",
+            "path_en": "Setup Menu > Language",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "list",
+            "note_zh": "选择后自动记忆到 LANG.CFG，关闭开关即还原开机语言"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "分类页直接注册开关和只读状态，移除子页及模拟选择项。语言仍在原厂设定菜单选择，保留 36 种语言解锁及旧版配置记忆。旧版无菜单 v2 时使用标准开关。待真机复验。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "nlog_nr",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "nlog_nr@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "nlog_nr.wlm",
+      "card_path": "FENESTRA/PLUGINS/nlog_nr.wlm",
+      "name_zh": "N-Log 高感降噪",
+      "name_en": "N-Log High ISO NR",
+      "description_zh": "独立调节 N-Log 视频拍摄时的高感降噪强度，兼顾细节保留与画面纯净度。",
+      "description_en": "Adjust high-ISO noise reduction strength specifically for N-Log video recording.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.tone",
+        "service:z63.log_curve",
+        "service:z63.menu",
+        "service:z63.gate",
+        "service:z63.nlog_nr"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/nlog_nr",
+      "compat": null,
+      "menus": {
         "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_video_tone",
+            "path_zh": "视频拍摄菜单 › 色调模式 › N-Log 降噪",
+            "path_en": "Video Recording Menu > Tone Mode > N-Log NR",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle",
+            "note_zh": "nlog_nr.gate（功能码 40/bit39，默认关）与 N-Log 互锁"
+          },
+          {
+            "place": "native_video_tone",
+            "path_zh": "视频拍摄菜单 › 色调模式 › N-Log 降噪档位",
+            "path_en": "Video Recording Menu > Tone Mode > N-Log NR Level",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "nlog_nr.level 四档（关闭/低/标准/高），仅 N-Log 激活时可用，对接 Port 0f138134"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "菜单和降噪共用请求序号及开关查询结果，不再依赖固定功能码。停用时等待在途回复，恢复后实际回读，关闭开关后释放业务绑定。缺少 `item51.nlog_nr` 或不支持档位读取的 Port 保持原厂行为。"
+        },
+        {
+          "type": "other",
+          "text": "从 `origin/dev-thin-all-20261223` 迁入并适配 `m6ga.plugin/v1` 规范。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_z63_sdk.h` 与 `include/m6ga_menu2_toggle.h`（对齐 `z63_ext_abi.h` 与 `origin/thin-all-20261223` ABI），移除 `../../include` 外部依赖。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "nraw_tier",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.3.0",
+      "tag": "nraw_tier@v0.3.0",
+      "date": "2026-12-26",
+      "card_file": "nrawtier.wlm",
+      "card_path": "FENESTRA/PLUGINS/nrawtier.wlm",
+      "name_zh": "N-RAW 压缩档位",
+      "name_en": "N-RAW Quality Tier",
+      "description_zh": "提供 High、Fine、Normal、Basic 多档 N-RAW 压缩选择，灵活平衡画质与存储容量。",
+      "description_en": "Choose among High, Fine, Normal, and Basic N-RAW tiers to balance quality and file size.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.video.codec_nraw",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/nraw_tier",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_video_nraw",
+            "path_zh": "视频拍摄菜单 › N-RAW 档位",
+            "path_en": "Video Recording Menu > N-RAW Quality Tier",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "校验档位与生效标志，拦截只读选择。总开关重置后重新绑定，SET 已应答而状态尚未回读时停用也会发送 CLEAR。"
+        },
+        {
+          "type": "other",
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_nraw_service.h` 与 `include/fenestra_z63_sdk.h`，移除外部头路径依赖。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "opengate",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.2.0",
+      "tag": "opengate@v0.2.0",
+      "date": "2026-12-26",
+      "card_file": "opengate.wlm",
+      "card_path": "FENESTRA/PLUGINS/opengate.wlm",
+      "name_zh": "3:2 开放式画幅录像",
+      "name_en": "Open Gate 3:2 Video",
+      "description_zh": "使用传感器完整 3:2 区域录制 N-RAW 或 H.265 视频，方便后期同时裁出横屏与竖屏。",
+      "description_en": "Record N-RAW or H.265 using the full 3:2 sensor area for flexible horizontal/vertical cropping.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.opengate",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/opengate",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_video_file",
+            "path_zh": "视频拍摄菜单 › 视频文件类型 › Open Gate 3:2",
+            "path_en": "Video Recording Menu > Video File Type > Open Gate 3:2",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "菜单和策略请求连续编号，停用时等待在途菜单回复。仅在 Port 确认 `nraw_opengate` 开启后发布策略，关闭时释放绑定。缺少该开关的 Port 保持原厂行为，未接入原厂页时菜单由 Port 回退至扩展功能 › 视频。"
+        },
+        {
+          "type": "other",
+          "text": "从 `origin/dev-thin-all-20261223` 迁入并适配 `m6ga.plugin/v1` 规范。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_opengate_service.h`、`include/fenestra_z63_sdk.h` 与 `include/m6ga_menu2_toggle.h`，移除 `../../include` 外部依赖。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "photo_enhance",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "photo_enhance@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "photenh.wlm",
+      "card_path": "FENESTRA/PLUGINS/photenh.wlm",
+      "name_zh": "照片拍摄增强",
+      "name_en": "Photo Enhancement",
+      "description_zh": "优化延时摄影的曝光过渡平滑度，并辅助估算长曝降噪的剩余时间。",
+      "description_en": "Smooth timelapse exposure transitions and estimate remaining long-exposure NR time.",
+      "category": "photo",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.photo.enhance",
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_enhance",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_photo",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › 照片增强",
+          "path_en": "Setup > Extensions > Photo > Photo Enhance",
+          "control": "toggle"
+        },
+        "native_menus": [
+          {
+            "place": "native_page:2:0x00b0",
+            "path_zh": "照片拍摄菜单 › 延时视频 › 延时曝光平滑",
+            "path_en": "Photo Shooting Menu > Time-Lapse > Smooth Exposure",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "已迁至延时视频 2/0x0B0（0x800200B0）；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
+          },
+          {
+            "place": "native_page:2:0x009f",
+            "path_zh": "照片拍摄菜单 › 间隔拍摄 › 长曝结束时间",
+            "path_en": "Photo Shooting Menu > Interval Timer > Long-Exp. End",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "已迁至间隔拍摄 2/0x09F（0x8002009F）；Port 0f138134 已支持 APP_READY 与 PHOTOENH.CFG 写后核验"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "修复启动自检裁切时源缓冲区过短的问题。外部关闭开关后主动请求 Port 清除增强并归还曝光平滑设置，宿主测试覆盖关闭后重新启用和保存失败回滚。"
+        },
+        {
+          "type": "other",
+          "text": "从 `origin/dev-all-features-20261224` 迁入并适配 `m6ga.plugin/v1` 规范与自包含目录结构。"
+        },
+        {
+          "type": "other",
+          "text": "内联 `include/fenestra_z63_sdk.h`（对齐 `M6GA-Fenestra` v0.4.0-alpha.3 `z63_ext_abi.h` 与 `camera.photo.enhance` v2）和 `include/m6ga_menu2_toggle.h`，移除外部 `../../include` 路径。"
+        },
+        {
+          "type": "other",
+          "text": "`plugin.json` 补齐维护者 `@Ran-ying`，所有 `requires` 统一增加 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "photo_look",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.1",
+      "tag": "photo_look@v0.1.1",
+      "date": "2026-12-26",
+      "card_file": "photlook.wlm",
+      "card_path": "FENESTRA/PLUGINS/photlook.wlm",
+      "name_zh": "照片风格与 LUT",
+      "name_en": "Photo Look & 3D LUT",
+      "description_zh": "在机内套用预设色调、3D LUT 调色文件与柔焦效果，直出个性照片风格。",
+      "description_en": "Apply preset color looks, 3D LUT files, and soft-focus styling directly in camera.",
+      "category": "photo",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.photo.finish",
+        "service:z63.menu"
+      ],
+      "conflicts": [
+        "photolut",
+        "photofx",
+        "filmlook",
+        "dehaze"
+      ],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_look",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_photo_tone",
+            "path_zh": "照片拍摄菜单 › 色调模式 › 照片风格",
+            "path_en": "Photo Shooting Menu > Tone Mode > Photo Look",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "让仅在 LUT 加载/烘焙期使用的 `g_lut_nodes` 与处理期窗口、前瞻、镜头特效及影像风格工作区共用同一块静态暂存区。"
+        },
+        {
+          "type": "other",
+          "text": "LUT 重建改为重新读取并烘焙，覆盖文件变化、强度变化和失败恢复路径，保持 65³ LUT、像素输出与关闭 LUT 时行为不变。"
+        },
+        {
+          "type": "other",
+          "text": "增加共享区阶段互斥、失败恢复及无 LUT 像素等效宿主回归。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "photo_tools",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.2",
+      "tag": "photo_tools@v0.1.2",
+      "date": "2026-12-26",
+      "card_file": "phottool.wlm",
+      "card_path": "FENESTRA/PLUGINS/phottool.wlm",
+      "name_zh": "照片画幅与格式扩展",
+      "name_en": "Photo Area & Format Tools",
+      "description_zh": "扩展更多照片画幅裁剪比例与色调选项，满足多样化直出构图需求。",
+      "description_en": "Add extra photo crop aspect ratios and tone options for straight-out-of-camera framing.",
+      "category": "photo",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.photo.tools",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/photo_tools",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_photo",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › 照片画幅与格式",
+          "path_en": "Setup > Extensions > Photo > Photo Tools",
+          "control": "toggle"
+        },
+        "native_menus": [
+          {
+            "place": "native_photo_area",
+            "path_zh": "照片拍摄菜单 › 影像区域",
+            "path_en": "Photo Shooting Menu > Image Area",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          },
+          {
+            "place": "native_photo_image",
+            "path_zh": "照片拍摄菜单 › 图像品质",
+            "path_en": "Photo Shooting Menu > Image Quality",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice",
+            "note_zh": "RAW 保留完整画幅行仅在 Port 置位 FX_Z63_PT_F_RAW_WIRED 与 FX_Z63_PT_F_PREIMAGE 时显示（当前未置位，默认隐藏）"
+          },
+          {
+            "place": "native_photo_tone",
+            "path_zh": "照片拍摄菜单 › 色调模式",
+            "path_en": "Photo Shooting Menu > Tone Mode",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "修正宽幅 XMP 中多余的 XML 声明与中间空字节。切回原厂画幅时撤回独立裁切，已应用的选择发布失败时请求恢复。"
+        },
+        {
+          "type": "other",
+          "text": "未获准时隐藏拍摄页选项并等待服务恢复。HEIF 操作和就绪标志均要求编码链核对通过，菜单繁忙时重试更新，真机编码与落盘仍待验证。"
+        },
+        {
+          "type": "other",
+          "text": "从 `origin/dev-all-features-20261224` 迁入并适配 `m6ga.plugin/v1` 规范与自包含目录结构。"
+        },
+        {
+          "type": "other",
+          "text": "内联 `include/fenestra_z63_sdk.h`（对齐 `M6GA-Fenestra` v0.4.0-alpha.3 `z63_ext_abi.h` 与 `camera.photo.tools` v2）和 `include/m6ga_menu2_toggle.h`，移除外部 `../../include` 路径。"
+        },
+        {
+          "type": "other",
+          "text": "`plugin.json` 补齐维护者 `@Ran-ying`，所有 `requires` 统一增加 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        },
+        {
+          "type": "other",
+          "text": "在文档中如实标注依赖扩展 Port 与已知 HEIF 真机失败问题。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "pixel_shift",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "pixel_shift@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "pixshift.wlm",
+      "card_path": "FENESTRA/PLUGINS/pixshift.wlm",
+      "name_zh": "机内像素位移合成",
+      "name_en": "In-Camera Pixel Shift Merge",
+      "description_zh": "扫描像素位移照片分组；当前底座仅提供只读扫描，机内合成暂不可用。",
+      "description_en": "Scan pixel-shift frame groups; read-only for now, merge is unavailable.",
+      "category": "photo",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.photo.pixel_shift",
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/pixel_shift",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_photo",
+          "path_zh": "设定 › 扩展功能 › 照片功能 › 像素位移合成",
+          "path_en": "Setup > Extensions > Photo > Pixel Shift",
+          "control": "toggle"
+        },
         "native_menus": []
       },
       "size_bytes": null,
@@ -108,19 +1501,278 @@
       "latest_notes": [
         {
           "type": "other",
-          "text": "初始版本，接入 M6GA-Plugins v1 规范与 `M6GA-Fenestra` v0.4.0-alpha.1。"
+          "text": "合成输出核心在创建临时文件前先验证文件头并检查临时路径。路径已存在或无法确认时拒绝写入，宿主机用内存回调验证中止时不会删除已有文件。"
         },
         {
           "type": "other",
-          "text": "移除未使用的 `preset_to_idx()`；在 `LANG_SET` 失败时补调 `LANG_STATUS` 获取准确的失败原因（如 `LANG_TAKEN`）。"
+          "text": "扫描和合成期间定期复查开关，关闭时释放绑定。限制路径读取长度，拒绝超出已扫描帧范围的选择掩码，并补充持续扫描、合成中关闭和 32 帧边界测试。"
         },
         {
           "type": "other",
-          "text": "支持自动记忆原厂 36 种语言菜单中手选的 `(prop, locale)` 并写入 `LANG.CFG`（配合 `LANG_SET_CUSTOM` 开机自动恢复，旧版 Port 自动降级为仅解锁）。"
+          "text": "从 `origin/dev-all-features-20261224` 迁入并适配 `m6ga.plugin/v1` 规范与自包含目录结构。"
         },
         {
           "type": "other",
-          "text": "随插件内置 `port_language.h` 线协议头文件与宿主机单元测试。"
+          "text": "内联 `include/fenestra_z63_sdk.h`（对齐 `M6GA-Fenestra` v0.4.0-alpha.3 `z63_ext_abi.h` 与 `camera.photo.pixel_shift` v2）和 `include/m6ga_menu2_toggle.h`，移除外部 `../../include` 路径。"
+        },
+        {
+          "type": "other",
+          "text": "`plugin.json` 补齐维护者 `@Ran-ying`，所有 `requires` 统一增加 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "r3d_ne",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "r3d_ne@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "r3d_ne.wlm",
+      "card_path": "FENESTRA/PLUGINS/r3d_ne.wlm",
+      "name_zh": "R3D NE 视频格式",
+      "name_en": "R3D NE Video Format",
+      "description_zh": "启用 R3D NE 视频录制格式选项，提供更宽广的后期调色与动态范围空间。",
+      "description_en": "Enable R3D NE video recording format options for expanded color-grading latitude.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.video.r3d_ne",
+        "service:camera.card.config",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/r3d_ne",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_video_file",
+            "path_zh": "视频拍摄菜单 › 视频文件类型 › R3D NE",
+            "path_en": "Video Recording Menu > Video File Type > R3D NE",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "根据底座就绪标记或有效的用户菜单事件加载配置，拒绝短回复和无效开关值。"
+        },
+        {
+          "type": "other",
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_z63_sdk.h`，对齐最新版 `z63_ext_abi.h` 与 `origin/dev-all-features-20261224` 服务 ABI。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "raw_precapture",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "raw_precapture@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "rawprec.wlm",
+      "card_path": "FENESTRA/PLUGINS/rawprec.wlm",
+      "name_zh": "高速连拍 RAW 预拍",
+      "name_en": "RAW Pre-Release Capture",
+      "description_zh": "在高速连拍模式下提前缓存按下快门前的 RAW 画面，轻松留住决定性瞬间。",
+      "description_en": "Pre-buffer RAW frames before shutter release in high-speed burst modes.",
+      "category": "photo",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.raw.precapture",
+        "service:z63.gate",
+        "service:z63.menu"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/raw_precapture",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_page:2:0x002e",
+            "path_zh": "照片拍摄菜单 › 图像品质 › RAW 预拍摄",
+            "path_en": "Photo Shooting Menu > Image Quality > RAW Pre-Capture",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "toggle",
+            "note_zh": "已从图像区域 2/0x02B 迁至图像品质 2/0x02E（0x8002002E）；Port 使用功能码 39/bit38（默认关）"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "默认关闭也能注册菜单。按名称查询开关，关闭时清除预拍计划，统一 RAW 与 RAW+JPEG 的状态核验。"
+        },
+        {
+          "type": "other",
+          "text": "从 `origin/dev-thin-all-20261223` 迁入并适配 `m6ga.plugin/v1` 规范。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_z63_sdk.h` 与 `include/m6ga_menu2_toggle.h`（对齐 `z63_ext_abi.h` 与 `origin/thin-all-20261223` ABI），移除 `../../include` 外部依赖。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "recfx",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.3.0",
+      "tag": "recfx@v0.3.0",
+      "date": "2026-12-26",
+      "card_file": "recfx.wlm",
+      "card_path": "FENESTRA/PLUGINS/recfx.wlm",
+      "name_zh": "录音增强处理",
+      "name_en": "Audio Recording FX",
+      "description_zh": "提供录音通道切换、低切与底噪陷波滤波以及音量增益调节，提升收音清晰度。",
+      "description_en": "Adjust audio channel routing, low-cut/notch noise filtering, and recording gain.",
+      "category": "audio",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.audio.record",
+        "service:z63.menu"
+      ],
+      "conflicts": [
+        "noise_filter"
+      ],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/recfx",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_page:2:0x010a",
+            "path_zh": "视频拍摄菜单 › 录音处理",
+            "path_en": "Video Recording Menu > Recording FX",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage",
+            "note_zh": "已从相机声音 2/0x2EF 迁至视频根页 2/0x10A（0x8002010A）；需 Port c0d4b873/08d0367a 支持"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "将原 `noise_filter` 的底噪滤波能力（`camera.audio.capture_filter` v1：24 Hz 低切 + 28.8 / 80.6 / 155.6 / 1648.4 Hz 固定陷波）作为**可选服务**合并进 `recfx`，内联协议与 Q2.30 系数到 `include/port_audio_capture_filter.h`。"
+        },
+        {
+          "type": "other",
+          "text": "菜单扩展至 5 行，新增「底噪陷波」选项；在 `M6GA-Fenestra` v0.4.0-alpha.3 上服务缺失时优雅降级显示「需新版 Port」，`plugin.json` 保持仅声明必选服务与 `conflicts: [\"noise_filter\"]`。"
+        },
+        {
+          "type": "other",
+          "text": "`RECFX.CFG` 扩展为 4 位数字并向后兼容旧版 3 位配置；`RECFX.LOG` 增加可选滤波状态与块计数摘要。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "safe_format",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.0",
+      "tag": "safe_format@v0.1.0",
+      "date": "2026-12-26",
+      "card_file": "safefmt.wlm",
+      "card_path": "FENESTRA/PLUGINS/safefmt.wlm",
+      "name_zh": "格式化保护插件",
+      "name_en": "Safe Format Guard",
+      "description_zh": "格式化存储卡时保留 FENESTRA 插件目录（与底座共用真实开关状态），照片和视频仍会清除。",
+      "description_en": "Preserve the FENESTRA plugin folder when formatting the memory card; photos and videos are still erased.",
+      "category": "system",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/safe_format",
+      "compat": null,
+      "menus": {
+        "extensions_switch": {
+          "place": "cat_system",
+          "path_zh": "设定 › 扩展功能 › 系统设置 › 格卡保护",
+          "path_en": "Setup > Extensions > System > Safe Format",
+          "control": "toggle"
+        },
+        "native_menus": []
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "拒绝保留字段异常的事件，菜单失效时重新注册，不重复切换或丢失保存请求。"
+        },
+        {
+          "type": "other",
+          "text": "从 `origin/dev-all-features-20261224` 迁入并适配 `m6ga.plugin/v1` 规范与自包含结构。"
+        },
+        {
+          "type": "other",
+          "text": "内联 `include/m6ga_menu2_toggle.h` 与对齐 `M6GA-Fenestra` v0.4.0-alpha.3 的 `include/fenestra_z63_sdk.h`，移除 `..` 路径依赖。"
+        },
+        {
+          "type": "other",
+          "text": "`plugin.json` 补齐 `maintainers` 并为 `requires` 统一添加 `service:` 前缀。"
+        },
+        {
+          "type": "other",
+          "text": "补充 `Makefile`、标准五节 `README.md` 与宿主机契约单元测试，如实记录 `Z63_GATE_DEFAULT_MASK` 默认开启、未联动 `s->safe_format_off` 及尚未真机格卡的现状。"
         }
       ],
       "yanked": false
@@ -128,17 +1780,16 @@
     {
       "id": "shutter",
       "manifest_schema": "m6ga.plugin/v1",
-      "channel": "stable",
       "version": "0.3.0",
       "tag": "shutter@v0.3.0",
-      "date": null,
+      "date": "2026-12-26",
       "card_file": "shutter.wlm",
       "card_path": "FENESTRA/PLUGINS/shutter.wlm",
-      "name_zh": "快门声",
-      "name_en": "shutter",
-      "description_zh": "在原厂声音类型菜单中列出 FENESTRA/SHUTTER_SOUND 下的 WAV 自定义快门声，并支持 3 种播放方式",
-      "description_en": "shutter",
-      "category": "assist",
+      "name_zh": "自定义快门声",
+      "name_en": "Custom Shutter Sound",
+      "description_zh": "在原厂相机声音菜单中列出卡内 WAV 快门声，支持即时试听与 3 种播放方式。",
+      "description_en": "List custom WAV shutter sounds in the native Camera Sound menu with live preview and 3 play modes.",
+      "category": "audio",
       "maintainers": [
         "@Ran-ying"
       ],
@@ -150,13 +1801,93 @@
       "conflicts": [
         "wav_shutter"
       ],
-      "min_port_version": null,
+      "min_port_version": "v0.4.0-alpha.4",
       "default_state": "disabled",
       "source_dir": "plugins/shutter",
       "compat": null,
       "menus": {
         "extensions_switch": null,
-        "native_menus": []
+        "native_menus": [
+          {
+            "place": "native_sound_row",
+            "path_zh": "设定菜单 › 相机声音 › 类型",
+            "path_en": "Setup Menu > Camera Sounds > Type",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "list",
+            "note_zh": "前 5 项保持原厂 Type A–E，其后自动列出 FENESTRA/SHUTTER_SOUND/ 下的 WAV 文件及播放方式"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [
+        {
+          "source": "assets/HAJIMI.WAV",
+          "card_path": "FENESTRA/SHUTTER_SOUND/HAJIMI.WAV",
+          "required": false,
+          "size_bytes": null,
+          "sha256": null,
+          "download_url": null,
+          "description_zh": "示例自定义快门声文件"
+        }
+      ],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "目录改为 `FENESTRA/SHUTTER_SOUND/`；接入原厂「相机声音 › 类型」菜单（Type A–E + 最多 13 个自定义 WAV）与即时试听；Fenestra 控制面板迁至「拍摄辅助」。"
+        },
+        {
+          "type": "other",
+          "text": "历史社区分支版本 `0.2.2`：`FENESTRA/SOUNDS/` + 8–48 kHz 重采样。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "theme",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.4.0",
+      "tag": "theme@v0.4.0",
+      "date": "2026-12-26",
+      "card_file": "theme.wlm",
+      "card_path": "FENESTRA/PLUGINS/theme.wlm",
+      "name_zh": "显示风格与中文字体",
+      "name_en": "Display Theme & Font",
+      "description_zh": "切换自定义界面配色风格文件与中文字体显示，让菜单外观更合个人习惯。",
+      "description_en": "Switch custom UI color themes and load an optional Chinese menu font from the card.",
+      "category": "display",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.ui.theme",
+        "service:camera.assets.font",
+        "service:camera.card.config",
+        "service:z63.menu"
+      ],
+      "conflicts": [
+        "zh_font"
+      ],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/theme",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_setup",
+            "path_zh": "设定菜单 › 显示风格",
+            "path_en": "Setup Menu > Display Style",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -166,11 +1897,169 @@
       "latest_notes": [
         {
           "type": "other",
-          "text": "**0.3.0**（2026-12-26）：目录改为 `FENESTRA/SHUTTER_SOUND/`；接入原厂「相机声音 › 类型」菜单（Type A–E + 最多 13 个自定义 WAV）与即时试听；Fenestra 控制面板迁至「拍摄辅助」。"
+          "text": "整合原 `zh_font` 插件到 `plugins/theme/`，声明 `\"conflicts\": [\"zh_font\"]`，菜单扩展为 5 行（风格、中文字体、重新读取、风格状态、字体状态）。"
         },
         {
           "type": "other",
-          "text": "**0.2.2**：历史社区分支版本（`FENESTRA/SOUNDS/` + 8–48 kHz 重采样）。"
+          "text": "适配 `M6GA-Fenestra` v0.4.0-alpha.3（`99d60bb3`）：移除已失效的 `camera.plugin.callback` / `z63.gate` 依赖，内置自包含 `port_assets_font.h` 与最新版 `port_ui_theme.h`。"
+        },
+        {
+          "type": "other",
+          "text": "绕过 `z63_font_runtime.c` 中 `FILE_SIZE` 恒返回 0 与 `FILE_READ` 忽略偏移的问题，改用 `card.files` 随机读取并校验 `FONTS/ZH_CN.HIF` 后再写入 `camera.assets.font`。"
+        },
+        {
+          "type": "other",
+          "text": "明确 `.Z6T` 主题字体与 `ZH_CN.HIF` 优先级与切换重排时序（`revert -> font -> reapply`），避免字体表基准错位。"
+        },
+        {
+          "type": "other",
+          "text": "公共宿主库（`include/common/*`、`src/common/*`）同步到 `plugins/grid_unlock/` 最新版，保留 `theme` 专用 `fxhost_config.h`（24 KiB 栈 / 4 KiB 日志）。"
+        },
+        {
+          "type": "other",
+          "text": "补齐 `Makefile`、5 节中文 `README.md` 与宿主机单元测试（`tests/test_theme_host.py`）。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "video_color_lut",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.3",
+      "tag": "video_color_lut@v0.1.3",
+      "date": "2026-12-26",
+      "card_file": "videocol.wlm",
+      "card_path": "FENESTRA/PLUGINS/videocol.wlm",
+      "name_zh": "视频 Log 与 LUT 预览",
+      "name_en": "Video Log & LUT Assist",
+      "description_zh": "选择 N-Log、S-Log3 或 Log3G10 曲线并加载 3D LUT 进行监看还原与色彩预览。",
+      "description_en": "Select N-Log, S-Log3, or Log3G10 curves and apply 3D LUTs for monitor view assist.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:camera.video.color",
+        "service:camera.video.tone",
+        "service:camera.video.photo_log",
+        "service:camera.video.log_display",
+        "service:camera.card.config",
+        "service:z63.file",
+        "service:z63.menu",
+        "service:z63.gate"
+      ],
+      "conflicts": [],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/video_color_lut",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_video_tone",
+            "path_zh": "视频拍摄菜单 › 色调模式 › Log 格式",
+            "path_en": "Video Recording Menu > Tone Mode > Log Format",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          },
+          {
+            "place": "native_video_tone",
+            "path_zh": "视频拍摄菜单 › 色调模式 › LUT 设置",
+            "path_en": "Video Recording Menu > Tone Mode > LUT Settings",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage",
+            "note_zh": "包含 3D LUT 文件、强度、类型、路线与照片联动 5 个子项"
+          },
+          {
+            "place": "native_monitor_assist",
+            "path_zh": "自定义设定菜单 › 监看 › 视图辅助",
+            "path_en": "Custom Settings > Monitor > View Assist",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "choice"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "校验菜单事件、配置和 LUT 数值。解析完成前不启用，失败或停用时恢复监看原值。"
+        },
+        {
+          "type": "other",
+          "text": "迁入并适配 `m6ga.plugin/v1` 规范与 `M6GA-Fenestra` v0.4.0-alpha.3。"
+        },
+        {
+          "type": "other",
+          "text": "内联自包含 `include/fenestra_z63_sdk.h`，对齐最新版 `z63_ext_abi.h` 与 `origin/dev-all-features-20261224` 全部视频色彩服务 ABI。"
+        },
+        {
+          "type": "other",
+          "text": "服务依赖统一使用 `service:` 前缀，补充 `Makefile`、标准 `README.md` 与宿主机单元测试。"
+        }
+      ],
+      "yanked": false
+    },
+    {
+      "id": "vidrate",
+      "manifest_schema": "m6ga.plugin/v1",
+      "version": "0.1.2",
+      "tag": "vidrate@v0.1.2",
+      "date": "2026-12-26",
+      "card_file": "vidrate.wlm",
+      "card_path": "FENESTRA/PLUGINS/vidrate.wlm",
+      "name_zh": "录像码率调节",
+      "name_en": "Video Bitrate Control",
+      "description_zh": "调整 H.265 百分比码率与 ProRes 422 档位，在画质和录制时长间灵活取舍。",
+      "description_en": "Adjust H.265 bitrate percentage and ProRes 422 tiers to balance quality and recording time.",
+      "category": "video",
+      "maintainers": [
+        "@Ran-ying"
+      ],
+      "required_sdk_services": [
+        "service:card.files",
+        "service:camera.video.quality",
+        "service:camera.video.prores",
+        "service:z63.menu"
+      ],
+      "conflicts": [
+        "h265_quality",
+        "prores_ctrl"
+      ],
+      "min_port_version": "v0.4.0-alpha.4",
+      "default_state": "disabled",
+      "source_dir": "plugins/vidrate",
+      "compat": null,
+      "menus": {
+        "extensions_switch": null,
+        "native_menus": [
+          {
+            "place": "native_video_file",
+            "path_zh": "视频拍摄菜单 › 视频文件类型 › 录像码率",
+            "path_en": "Video Recording Menu > Video File Type > Movie Data Rate",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
+          }
+        ]
+      },
+      "size_bytes": null,
+      "sha256": null,
+      "download_url": null,
+      "changelog_url": null,
+      "assets": [],
+      "latest_notes": [
+        {
+          "type": "other",
+          "text": "在日志中说明系统时间戳和 ProRes 422 档位限制，保留原有数字字段。宿主测试对齐底座返回码，覆盖原厂 HQ、非 HQ 可用与服务缺失的日志。"
         }
       ],
       "yanked": false
@@ -178,16 +2067,15 @@
     {
       "id": "vorient",
       "manifest_schema": "m6ga.plugin/v1",
-      "channel": "stable",
       "version": "0.1.0",
       "tag": "vorient@v0.1.0",
-      "date": null,
+      "date": "2026-12-26",
       "card_file": "vorient.wlm",
       "card_path": "FENESTRA/PLUGINS/vorient.wlm",
-      "name_zh": "视频方向数据",
-      "name_en": "vorient",
-      "description_zh": "录制开始时锁定机身姿态并在视频头写入带 tx/ty 平移的旋转矩阵，使竖拍视频自动正向显示",
-      "description_en": "vorient",
+      "name_zh": "视频方向标记",
+      "name_en": "Video Orientation Tag",
+      "description_zh": "为竖拍或倒置录制的视频写入旋转方向标记，导入剪辑软件后自动摆正。",
+      "description_en": "Write rotation metadata into vertical or inverted videos so editors auto-orient them.",
       "category": "video",
       "maintainers": [
         "@Ran-ying"
@@ -200,13 +2088,22 @@
       "conflicts": [
         "video_orientation"
       ],
-      "min_port_version": null,
+      "min_port_version": "v0.4.0-alpha.4",
       "default_state": "disabled",
       "source_dir": "plugins/vorient",
       "compat": null,
       "menus": {
         "extensions_switch": null,
-        "native_menus": []
+        "native_menus": [
+          {
+            "place": "native_video_extra",
+            "path_zh": "视频拍摄菜单 › 视频方向数据",
+            "path_en": "Video Recording Menu > Video Direction",
+            "i_menu_path_zh": null,
+            "i_menu_path_en": null,
+            "control": "subpage"
+          }
+        ]
       },
       "size_bytes": null,
       "sha256": null,
@@ -216,7 +2113,7 @@
       "latest_notes": [
         {
           "type": "other",
-          "text": "**0.1.0**（2026-12-26）：按 `m6ga.plugin/v1` 规范迁入，接入 `M6GA-Fenestra` `camera.video.orientation` v1 三处写入时机 Hook。"
+          "text": "按 `m6ga.plugin/v1` 规范迁入，接入 `M6GA-Fenestra` `camera.video.orientation` v1 三处写入时机 Hook。"
         }
       ],
       "yanked": false

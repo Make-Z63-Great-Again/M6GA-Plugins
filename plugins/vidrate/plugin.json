@@ -1,0 +1,96 @@
+{
+  "schema": "m6ga.plugin/v2",
+  "id": "vidrate",
+  "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
+  "version": "0.1.7",
+  "kind": "portable",
+  "target": "portable",
+  "maintainers": [
+    "@Ran-ying"
+  ],
+  "entry": "src/module.c",
+  "sources": [
+    "src/common/fxhost.c",
+    "src/common/fxswitch.S",
+    "src/prores_policy_build.c"
+  ],
+  "includes": [
+    "include/common",
+    "include",
+    "src"
+  ],
+  "required": "0x370000",
+  "optional": "0x0",
+  "feature_id": "org.m6ga.vidrate",
+  "requires": [
+    "service:card.files",
+    "service:camera.video.quality",
+    "service:camera.video.prores",
+    "service:z63.menu"
+  ],
+  "provides": [],
+  "conflicts": [
+    "h265_quality",
+    "prores_ctrl"
+  ],
+  "switch": {
+    "id": "vidrate",
+    "name_zh": "录像码率",
+    "description": "调整 N-RAW、H.265 和 ProRes 码率",
+    "default": false,
+    "group": "video"
+  },
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 4096,
+  "optimize": "z",
+  "period_ms": 100,
+  "menu": {
+    "id": "vidrate.gate",
+    "place": "cat_video",
+    "order": 100,
+    "title_zh": "录像码率",
+    "title_en": "Movie data rate",
+    "help_zh": "调整 N-RAW、H.265 和 ProRes 码率。",
+    "help_en": "N-RAW, H.265 and ProRes."
+  },
+  "min_port_version": "v0.5.2-beta.9",
+  "name_zh": "录像码率",
+  "name_en": "Video Bitrate Control",
+  "description_zh": "在支持调档的 Port 上调整 N-RAW、H.265 和 ProRes 码率。N-RAW 由配套插件处理，H.264 保持原厂设置，待真机验收。",
+  "description_en": "Adjust H.265 targets and ProRes 422 grades on supported Ports. H.264 and RAW stay unchanged. Camera testing is pending.",
+  "category": "video",
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_video",
+      "path_zh": "设定 › 扩展功能 › 视频功能 › 录像码率",
+      "path_en": "Setup > Extensions > Video > Movie data rate",
+      "control": "toggle"
+    },
+    "native_menus": [
+      {
+        "place": "native_page:2:0x0116",
+        "path_zh": "视频拍摄菜单 › 视频文件类型 › ProRes 422 / LT / Proxy",
+        "path_en": "Video Recording Menu > Video File Type > ProRes 422 / LT / Proxy",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "choice",
+        "note_zh": "须获 ProRes 调档能力，同原厂 HQ 互斥。原厂菜单与 i 菜单待真机验收。"
+      },
+      {
+        "place": "native_page:2:0x010a",
+        "path_zh": "视频拍摄菜单 › 视频品质（H265）",
+        "path_en": "Video Recording Menu > H.265 quality",
+        "i_menu_path_zh": null,
+        "i_menu_path_en": null,
+        "control": "list",
+        "note_zh": "紧随视频品质（N-RAW）。10 位与 8 位共用 100%、60%、45%、30%、20% 五档，选择 100% 恢复原厂码率。"
+      }
+    ]
+  },
+  "compat": {
+    "camera_models": ["Z6III"],
+    "firmware": ["C2.01"],
+    "min_port_version": "v0.5.2-beta.9",
+    "verified_hardware": [{"model": "Z6III", "firmware": "C2.01", "port_version": "v0.5.3-beta.29", "date": "2027-01-01", "note": "User confirmed testing on H22.22 on this date; date is confirmation date."}]
+  }
+}
