@@ -1,6 +1,6 @@
-# 动作数据导出（gyro_sidecar）
+# 动作数据与防抖观察（gyro_sidecar）
 
-适用于尼康 Z6III（C2.01），默认关闭。录像结束后生成同名的四列 Gyroflow 1.3 `.gcsv`。配套 R4 及更新底座还会生成六通道原始记录 `.graw`。R5 增加同名 `.gvr`，保存原厂三路历史采样、校正输入、二维合并值和两条电子减震路径的结果。相机直接写出的 GCSV 使用前三个通道和兼容轴序，不能据此确认物理轴向。
+适用于尼康 Z6III（C2.01），默认关闭。录像结束后生成同名的四列 Gyroflow 1.3 `.gcsv`。配套 R4 及更新底座还会生成六通道原始记录 `.graw`。R5 增加同名 `.gvr`，保存原厂三路历史采样、校正输入、二维合并值和两条电子减震路径的结果。R1 在这些原始记录旁增加一个只读 IBIS 观察器：连续 8 个输入窗口、连续 3 次确认后才给出偏置候选；候选只写入 GCSV 注释和离线 JSON/CSV，不直接改相机控制器。
 
 ## 维护者
 
@@ -9,7 +9,7 @@
 ## 支持环境与依赖
 
 - 机型 / 固件：Nikon Z6III C2.01（EL0 Portable 模块）
-- 最低底座：M6GA-Fenestra Port `v0.5.2-beta.5`（Core ABI 3）。双文件功能要求提供 `CLIP_RAW_SAMPLES`（op 16）、`CLIP_TIMING`（op 17）及双文件句柄的 R4 底座。R5 由 op 17 声明可用版本，`CLIP_MOTION`（op 18）读取历史记录，`CLIP_RESULTS`（op 19）读取版本 2 的原厂结果。
+- 最低底座：M6GA-Fenestra Port `v0.5.2-beta.5`（Core ABI 3）。双文件功能要求提供 `CLIP_RAW_SAMPLES`（op 16）、`CLIP_TIMING`（op 17）及双文件句柄的 R4 底座。R5 由 op 17 声明可用版本，`CLIP_MOTION`（op 18）读取历史记录，`CLIP_RESULTS`（op 19）读取版本 2 的原厂结果。Port 的 `IBIS_OBSERVER`（op 22）是可选的只读状态发布/查询能力，旧 Port 会自动跳过。
 - 底座与服务要求：
   - 配套 Port 已登记 `camera.motion.gyro` v1。导出仍依赖采集端提供完整片段，实际视频同步效果待真机验证。
   - 若扩展 Port 提供 `CLIP_META`（op 14）或 `CLIP_GET` 附加返回值 `value[1..3]`，插件会动态写入 `gscale_ppb`、`tscale_fs` 并在表头添加 `# fps` / `# sample_rate_hz` / `# scale_flags` 注释行（未校准则标注 `uncalibrated`）；面对不含 op 14 的旧 Port 时自动优雅回退到固定 `gscale,0.001` 原行为。
@@ -19,6 +19,16 @@
   - `service:z63.menu` v1/v2
   - `service:z63.gate` v1
 - 闪存 / NVM：不直接写入；仅通过 `camera.motion.gyro` 的受限文件原语操作视频同目录的同名侧车文件。
+
+### IBIS-R1 防抖观察器
+
+实现基于 `Z-Firmware-Analysis` 的 `research/ibis-r7-r8-20270102`、提交 `1136c4a`。Port 公开的 `camera.motion.gyro v1` 只能保证六通道 EVR 观察值、历史结果和时间边界；它没有同步的 p0/p1 反馈服务，也没有公开的 IBIS 电机写入接口。因此这一版把研究算法落在可回退的数据层：
+
+- 只把 `v[0..2]` 作为机身输入候选，保留 `v[3..5]` 原样，不把任何字段命名成角速度单位、Hall 单位、像素或执行器行程。
+- 使用 8 点窗口、3 次连续确认、内部计数绝对值 256、窗口跨度 16 的 fail-closed 静止候选。时间戳非单调、丢样或窗口不安静时输出 `hold/reject`，偏置清零。
+- 不改变 Nikon 的 PI、积分器、Hall 映射、限速、软启动或端止；GRAW/GVR 原始值仍是权威输入。
+- `python3 -B tools/ibis_optimize.py DSC_0001.graw --json DSC_0001.ibis.json --csv DSC_0001.ibis.csv` 生成新文件。输出中的 `corrected_candidate` 只是审阅用的减偏置轨迹，不能直接回灌相机。
+- R8 的 `position_p0_p1` 反馈门已经在 C policy 中保留独立接口，但当前公开 gyro service 没有同步反馈输入，所以默认标记 `feedback,unavailable`。新 Port 的 `IBIS_OBSERVER`（op 22）只保存插件提交的 `hold/ready/reject`、样本计数和内部偏置候选，Port 强制标记 `read_only` 与 `feedback_unavailable`，不会把候选写入 Nikon 的 PI、Hall、执行器、限速、软启动或端止路径；停机、解绑、片段释放时清空。
 
 ## 功能与使用
 
@@ -93,6 +103,8 @@ python3 -B tools/gyro_calibrate.py export DSC_0002.graw profile.json anchors.jso
 
 ## 测试记录
 
+- 0.5.1（IBIS-R1）：新增纯整数 observer policy、8 点/3 次确认、非单调时间戳和掉样 fail-closed 回退、GCSV 只读观察注释，以及离线 `ibis_optimize.py`。宿主测试覆盖安静偏置、HOLD 清零、运动拒绝、时间戳拒绝和掉样拒绝；未做真机写入、未改变 Nikon 控制链。
+
 - 0.4.1 通过 30 项工具测试与 4 项宿主测试。真实侧车回放中 2,037 行对应 1,020 个匹配包、1,017 条重复和 2,038 个历史点。源记录有丢失，仅限诊断。R12.18 的 QEMU 客体内单独替换测试模块，验证加载与模拟连续录制。未验收硬件采样、独立物理标定、机身写卡和成片。
 
 - 宿主机单元测试：`python -B -m unittest discover -s plugins/gyro_sidecar/tests -v`（覆盖视频路径过滤与 `.gcsv`/`.tmp` 推导、Gyroflow 1.3 表头默认 `0.001` 与动态 `gscale_ppb`/`tscale_fs`/`fps`/`sample_rate_hz`/`scale_flags` 注释及 `uncalibrated`/`calibrated` 标注、三轴行格式含 `-32768`、环形缓冲满环丢弃与时间原点计算、启用/停用/停止计划、分支字解码与路由校验、`open`/`status` 回复解析、`GyroClipWriter` 完整导出含 `CLIP_META` op 14 / 旧 Port 无 op 14 优雅回退 / `CLIP_GET value[1..3]` 回退 / 空 clip 释放 / `FX_BUSY` 重试 / 中途停止清理 / 写失败清理、以及 manifest/README 与 ABI 自包含校验）。
@@ -104,6 +116,17 @@ python3 -B tools/gyro_calibrate.py export DSC_0002.graw profile.json anchors.jso
 - 真机测试：依赖提供 `camera.motion.gyro` 的扩展 Port；历史测试分支已在相机端写出完整 `.gcsv` 文件，但存在上述随帧率变化的 scale 误差问题，**尚未具备可用稳定化验收条件**。
 
 ## 更新日志
+
+### v0.5.1 (2027-01-01)
+
+- [added] 与 Z6III C2.01 Port 对齐 `camera.motion.gyro` v1 op 22：在完成片段读取后可发布/查询只读 IBIS 观察候选，旧 Port 继续兼容。
+- [compat] Port 端强制保留 `feedback_unavailable` 与 `read_only` 标志，候选不进入 Nikon 机械防抖控制链；掉样、无效状态和非完整窗口保持 fail-closed。
+
+### v0.5.0 (2027-01-01)
+
+- [added] 基于 IBIS-R8 研究增加只读防抖观察器：从六通道 EVR 记录中生成偏置与静止候选，非单调时间戳、掉样和不安静窗口 fail-closed。
+- [added] GCSV 增加 `ibis_observer`、内部偏置、反馈可用性和回退原因注释；新增 `tools/ibis_optimize.py` 生成不覆盖原始文件的审阅报告。
+- [compat] 保留原有 GCSV、GRAW、GVR 格式与默认关闭行为；不写 Flash/NOR/NAND/NVM，不调整 Nikon PI、积分或执行器保护链。
 
 ### v0.4.1 (2026-12-30)
 

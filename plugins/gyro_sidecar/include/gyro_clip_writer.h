@@ -58,12 +58,14 @@ typedef struct {
     uint32_t clip_tick_hz;
     uint32_t clip_dropped;
     uint32_t has_meta;
+    uint32_t ibis_published;
     uint32_t next_sample;
     uint32_t sample_count;
     uint32_t fd, raw_fd;
     uint32_t raw, raw_pending;
     uint32_t motion, motion_left;
     gyro_packet_stats stats;
+    ibis_observer ibis;
     GyroMotionHeader binary;
     char raw_path[GYRO_SIDECAR_PATH_MAX];
     char raw_temp[GYRO_SIDECAR_PATH_MAX];

@@ -260,6 +260,28 @@ static int append_packets(char *out, size_t cap, size_t *pos, const gyro_packet_
         append_char(out, cap, pos, (char)('0' + mhz % 10u)) && append_char(out, cap, pos, '\n');
 }
 
+static int append_i32(char *out, size_t cap, size_t *pos, int32_t value)
+{
+    if (value < 0) {
+        if (!append_char(out, cap, pos, '-')) return 0;
+        value = value == INT32_MIN ? INT32_MAX : -value;
+    }
+    return append_u32(out, cap, pos, (uint32_t)value);
+}
+
+static int append_ibis(char *out, size_t cap, size_t *pos, const ibis_observer *observer)
+{
+    return append_str(out, cap, pos, "# ibis_observer,") &&
+        append_str(out, cap, pos, ibis_observer_status(observer)) &&
+        append_str(out, cap, pos, "\n# ibis_bias_internal,") &&
+        append_i32(out, cap, pos, observer->bias[0]) && append_char(out, cap, pos, ',') &&
+        append_i32(out, cap, pos, observer->bias[1]) && append_char(out, cap, pos, ',') &&
+        append_i32(out, cap, pos, observer->bias[2]) &&
+        append_str(out, cap, pos, "\n# ibis_control,read_only\n# ibis_feedback,unavailable\n# ibis_fallback,") &&
+        append_str(out, cap, pos, ibis_observer_fallback(observer)) &&
+        append_char(out, cap, pos, '\n');
+}
+
 int gyro_sidecar_format_header_ex(char *out, size_t cap,
                                   const gyro_sidecar_header_meta *meta)
 {
@@ -350,6 +372,7 @@ int gyro_sidecar_format_header_ex(char *out, size_t cap,
         return -1;
     }
     if ((meta->packets && !append_packets(out, cap, &pos, meta->packets)) ||
+        (meta->ibis && !append_ibis(out, cap, &pos, meta->ibis)) ||
         !append_str(out, cap, &pos, "t,gx,gy,gz\n")) {
         out[0] = '\0';
         return -1;

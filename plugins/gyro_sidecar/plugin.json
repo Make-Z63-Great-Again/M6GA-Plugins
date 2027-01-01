@@ -3,7 +3,7 @@
   "id": "gyro_sidecar",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "card_stem": "gyroside",
-  "version": "0.4.1",
+  "version": "0.5.1",
   "kind": "portable",
   "target": "portable",
   "maintainers": [
@@ -13,7 +13,8 @@
   "entry": "src/module.c",
   "sources": [
     "src/gyro_sidecar_policy.c",
-    "src/gyro_clip_writer.c"
+    "src/gyro_clip_writer.c",
+    "src/ibis_observer.c"
   ],
   "includes": [
     "include"
@@ -32,7 +33,7 @@
   "switch": {
     "id": "gyro_sidecar",
     "card_stem": "gyroside",
-    "name_zh": "动作数据导出",
+    "name_zh": "动作数据与防抖观察",
     "description": "录像结束后在视频旁生成 .gcsv 与配套原始数据（默认关闭）",
     "default": false,
     "group": "video"
@@ -41,18 +42,18 @@
     "id": "gyroside.gate",
     "place": "cat_video",
     "order": 10,
-    "title_zh": "动作数据导出",
+    "title_zh": "动作数据与防抖观察",
     "title_en": "Gyro sidecar",
-    "help_zh": "记录运动数据，增稳前请先标定。",
-    "help_en": "Save data. Calibrate first."
+    "help_zh": "记录数据，防抖候选默认只读。",
+    "help_en": "Record data; IBIS read-only."
   },
   "native_stack_bytes": 32768,
   "user_stack_bytes": 16384,
   "min_port_version": "v0.5.2-beta.5",
-  "name_zh": "陀螺仪动作数据导出",
+  "name_zh": "陀螺仪动作数据与防抖观察",
   "name_en": "Gyro Data Sidecar",
-  "description_zh": "录像时同步记录机身抖动轨迹文件，方便导入后期软件进行画面增稳。",
-  "description_en": "Record companion camera-motion sidecar files during video recording for post stabilization.",
+  "description_zh": "录像时记录六通道动作数据，并生成默认关闭、只读的 IBIS 偏置与静止候选信息。",
+  "description_en": "Record six-channel motion data and emit a default-off, read-only IBIS bias and stationarity candidate.",
   "category": "video",
   "menus": {
     "extensions_switch": {

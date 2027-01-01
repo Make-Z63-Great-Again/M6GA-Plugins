@@ -18,8 +18,63 @@ extern "C" {
 #define GYRO_SIDECAR_PATH_MAX 96u
 #define GYRO_SIDECAR_STEM_MAX 16u
 #define GYRO_SIDECAR_LINE_MAX 48u
-#define GYRO_SIDECAR_HEADER_MAX 320u
+#define GYRO_SIDECAR_HEADER_MAX 512u
 #define GYRO_SIDECAR_BASE_GSCALE_PPB 1000000u /* 0.001 rad/s/LSB */
+
+/*
+ * IBIS-R1 is deliberately an observer. It can label a quiet input window and
+ * report a bias candidate, but it never writes a VR/IBIS controller parameter.
+ * The limits are firmware-internal counts from the Z6III research replay; they
+ * are not degrees/s, pixels, Hall units, or actuator travel.
+ */
+#define IBIS_OBSERVER_WINDOW_SAMPLES 8u
+#define IBIS_OBSERVER_STABLE_CONFIRMATIONS 3u
+#define IBIS_OBSERVER_INPUT_ABS_LIMIT 256
+#define IBIS_OBSERVER_INPUT_SPAN_LIMIT 16
+
+enum {
+    IBIS_OBSERVER_NO_DATA = 0u,
+    IBIS_OBSERVER_HOLD = 1u,
+    IBIS_OBSERVER_READY = 2u,
+    IBIS_OBSERVER_REJECT = 3u
+};
+
+enum {
+    IBIS_FALLBACK_NONE = 0u,
+    IBIS_FALLBACK_NEED_WINDOW = 1u,
+    IBIS_FALLBACK_TIMESTAMP = 2u,
+    IBIS_FALLBACK_INPUT_MOTION = 3u,
+    IBIS_FALLBACK_FEEDBACK_UNAVAILABLE = 4u,
+    IBIS_FALLBACK_DROPPED_SAMPLES = 5u
+};
+
+typedef struct {
+    uint64_t first_ticks, last_ticks;
+    int16_t window[IBIS_OBSERVER_WINDOW_SAMPLES][3];
+    int32_t bias[3];
+    uint32_t window_count, stable_run, samples, rejected;
+    uint32_t status, fallback;
+} ibis_observer;
+
+typedef struct {
+    int16_t p0[3], p1[3], position[3];
+} ibis_feedback_sample;
+
+typedef struct {
+    ibis_feedback_sample window[IBIS_OBSERVER_WINDOW_SAMPLES];
+    uint32_t window_count, stable_run, result;
+} ibis_feedback_gate;
+
+void ibis_observer_reset(ibis_observer *observer);
+int ibis_observer_push(ibis_observer *observer, uint64_t ticks,
+                       const int16_t channels[6]);
+int ibis_observer_ready(const ibis_observer *observer);
+const char *ibis_observer_status(const ibis_observer *observer);
+const char *ibis_observer_fallback(const ibis_observer *observer);
+
+void ibis_feedback_gate_reset(ibis_feedback_gate *gate);
+int ibis_feedback_gate_update(ibis_feedback_gate *gate,
+                              const ibis_feedback_sample *sample);
 
 enum {
     GYRO_SCALE_BASE_ONLY = 0u,
@@ -45,6 +100,7 @@ typedef struct {
     uint32_t dropped;        /* sample gaps reported by the capture service */
     uint32_t has_meta;       /* 1 to emit fps/sample_rate_hz/scale_flags comments */
     const gyro_packet_stats *packets; /* only after a successful GVR commit */
+    const ibis_observer *ibis; /* optional read-only IBIS observer summary */
 } gyro_sidecar_header_meta;
 #define GYRO_SIDECAR_MOVIE_PATH_MAX 260u
 #define GYRO_SIDECAR_RESULT_NONE UINT32_MAX

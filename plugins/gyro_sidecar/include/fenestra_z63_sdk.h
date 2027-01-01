@@ -257,7 +257,10 @@ enum {
     FX_Z63_GYRO_CLIP_TIMING = 17u, /* value[1..3] = motion version, rows, overflow.
                                       Version 2 puts result counts in the upper halves. */
     FX_Z63_GYRO_CLIP_MOTION = 18u, /* independent clip cursor */
-    FX_Z63_GYRO_CLIP_RESULTS = 19u /* independent FxZ63GyroResultWire cursor */
+    FX_Z63_GYRO_CLIP_RESULTS = 19u, /* independent FxZ63GyroResultWire cursor */
+    FX_Z63_GYRO_CLIP_PACKETS = 20u, /* GRAW v2 packet publication */
+    FX_Z63_GYRO_WRITE_PACKETS = 21u, /* oldest closed clip packet export */
+    FX_Z63_GYRO_IBIS_OBSERVER = 22u /* advisory observer state */
 };
 #define FX_Z63_GYRO_HANDLE_ANY UINT32_C(0xffffffff)
 #define FX_Z63_GYRO_RESULT_NONE UINT32_C(0xffffffff)
@@ -278,12 +281,33 @@ enum {
 #define FX_Z63_GYRO_META_VERSION 1u
 #define FX_Z63_GYRO_BASE_GSCALE_PPB 1000000u /* 0.001 rad/s/LSB */
 #define FX_Z63_GYRO_OPEN_FLAGS 0x302u
+#define FX_Z63_GYRO_IBIS_VERSION 1u
 
 enum {
     FX_Z63_GYRO_FPS_SRC_UNKNOWN = 0u,
     FX_Z63_GYRO_FPS_SRC_EXTERNAL = 1u,
     FX_Z63_GYRO_FPS_SRC_MEASURED = 2u,
     FX_Z63_GYRO_FPS_SRC_SETTING = 3u /* selected rate, not measured frame timestamps */
+};
+
+enum {
+    FX_Z63_GYRO_IBIS_NO_DATA = 0u,
+    FX_Z63_GYRO_IBIS_HOLD = 1u,
+    FX_Z63_GYRO_IBIS_READY = 2u,
+    FX_Z63_GYRO_IBIS_REJECT = 3u
+};
+enum {
+    FX_Z63_GYRO_IBIS_FALLBACK_NONE = 0u,
+    FX_Z63_GYRO_IBIS_FALLBACK_NEED_WINDOW = 1u,
+    FX_Z63_GYRO_IBIS_FALLBACK_TIMESTAMP = 2u,
+    FX_Z63_GYRO_IBIS_FALLBACK_INPUT_MOTION = 3u,
+    FX_Z63_GYRO_IBIS_FALLBACK_FEEDBACK_UNAVAILABLE = 4u,
+    FX_Z63_GYRO_IBIS_FALLBACK_DROPPED_SAMPLES = 5u
+};
+enum {
+    FX_Z63_GYRO_IBIS_FLAG_FEEDBACK_UNAVAILABLE = 1u << 0,
+    FX_Z63_GYRO_IBIS_FLAG_DROPPED_SAMPLES = 1u << 1,
+    FX_Z63_GYRO_IBIS_FLAG_READ_ONLY = 1u << 2
 };
 
 enum {
@@ -396,6 +420,16 @@ typedef struct {
     uint32_t calibrated;       /* 0 or 1 */
 } FxZ63GyroRateConfig;
 
+/* Advisory state from the EL0 observer. The Port stores and returns it; it
+ * never applies bias_internal to Nikon's mechanical control path. */
+typedef struct {
+    uint32_t version, status, fallback, flags;
+    uint32_t clip_id, samples, stable_run, rejected, dropped;
+    int32_t bias_internal[3];
+    uint64_t first_ticks, last_ticks;
+    uint32_t revision, reserved;
+} FxZ63GyroIbisObserver;
+
 _Static_assert(sizeof(FxZ63GyroStatus) == 112u, "Z63 gyro status ABI");
 _Static_assert(sizeof(FxZ63GyroSampleWire) == 16u, "Z63 gyro sample ABI");
 _Static_assert(sizeof(FxZ63GyroFileOpen) == 104u, "Z63 gyro file open ABI");
@@ -405,6 +439,7 @@ _Static_assert(sizeof(FxZ63GyroClip) == 288u, "Z63 gyro clip ABI");
 _Static_assert(sizeof(FxZ63GyroClipRequest) == 8u, "Z63 gyro clip request ABI");
 _Static_assert(sizeof(FxZ63GyroClipMeta) == 88u, "Z63 gyro clip meta ABI");
 _Static_assert(sizeof(FxZ63GyroRateConfig) == 24u, "Z63 gyro rate config ABI");
+_Static_assert(sizeof(FxZ63GyroIbisObserver) == 72u, "Z63 gyro IBIS observer ABI");
 
 static inline FxResult fx_sdk_z63_gyro_clip_get(FxSdkClient *c, const FxServiceModule *a,
     uint64_t binding) {
@@ -425,6 +460,12 @@ static inline FxResult fx_sdk_z63_gyro_rate_config_set(FxSdkClient *c, const FxS
     if (!cfg) return FX_ARGUMENT;
     return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_RATE_CONFIG, 0u,
                            cfg, (uint32_t)sizeof(*cfg));
+}
+static inline FxResult fx_sdk_z63_gyro_ibis_observer(FxSdkClient *c, const FxServiceModule *a,
+    uint64_t binding, const FxZ63GyroIbisObserver *state) {
+    if (!state) return FX_ARGUMENT;
+    return fx_sdk_platform(c, a, FX_BIND_CALL, binding, FX_Z63_GYRO_IBIS_OBSERVER, 0u,
+                           state, (uint32_t)sizeof(*state));
 }
 static inline FxResult fx_sdk_z63_gyro_clip_samples(FxSdkClient *c, const FxServiceModule *a,
     uint64_t binding, uint32_t id, uint32_t max_samples) {

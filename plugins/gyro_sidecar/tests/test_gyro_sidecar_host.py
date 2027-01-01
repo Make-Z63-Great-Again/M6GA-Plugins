@@ -325,6 +325,32 @@ static void test_policy_ring_timeline_and_status(void) {
     assert(op.outcome == GYRO_SIDECAR_OPEN_ERROR && op.error == GYRO_SIDECAR_OPEN_ERR_NO_BINDING);
 }
 
+static void test_ibis_observer_fail_closed(void) {
+    ibis_observer observer;
+    ibis_observer_reset(&observer);
+    const int16_t quiet[6] = {10, -4, 3, 100, 200, -300};
+    for (uint64_t ticks = 0u; ticks < 8u; ++ticks)
+        assert(ibis_observer_push(&observer, ticks, quiet) == 0);
+    assert(observer.status == IBIS_OBSERVER_HOLD);
+    assert(observer.fallback == IBIS_FALLBACK_NEED_WINDOW);
+    assert(observer.bias[0] == 0 && observer.bias[1] == 0 && observer.bias[2] == 0);
+    assert(ibis_observer_push(&observer, 8u, quiet) == 0);
+    assert(observer.status == IBIS_OBSERVER_HOLD);
+    assert(observer.bias[0] == 0 && observer.bias[1] == 0 && observer.bias[2] == 0);
+    assert(ibis_observer_push(&observer, 9u, quiet) == 1);
+    assert(ibis_observer_ready(&observer));
+    assert(observer.bias[0] == 10 && observer.bias[1] == -4 && observer.bias[2] == 3);
+
+    const int16_t moving[6] = {40, -4, 3, 100, 200, -300};
+    assert(ibis_observer_push(&observer, 10u, moving) == 0);
+    assert(observer.status == IBIS_OBSERVER_HOLD);
+    assert(!ibis_observer_ready(&observer));
+    assert(observer.bias[0] == 0 && observer.bias[1] == 0 && observer.bias[2] == 0);
+    assert(ibis_observer_push(&observer, 10u, quiet) == 0);
+    assert(observer.status == IBIS_OBSERVER_REJECT);
+    assert(observer.bias[0] == 0 && observer.bias[1] == 0 && observer.bias[2] == 0);
+}
+
 static void test_clip_writer_full_export(void) {
     reset_mock();
     GyroClipWriter w;
@@ -485,12 +511,18 @@ static void test_clip_writer_full_export(void) {
     assert(strcmp(g_last_rename_to, "A:\\DCIM\\100NCZ_6\\DSC_0001.gcsv") == 0);
     gyro_writer_reply(&w, &api, &rep);
 
-    /* 11. RELEASE */
+    /* 11. Publish the read-only IBIS advisory, then release the clip. */
+    assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
+    assert(g_last_op == FX_Z63_GYRO_IBIS_OBSERVER);
+    assert(g_last_bytes == sizeof(FxZ63GyroIbisObserver));
+    gyro_writer_reply(&w, &api, &rep);
+
+    /* 12. RELEASE */
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
     assert(g_last_op == FX_Z63_GYRO_CLIP_RELEASE);
     gyro_writer_reply(&w, &api, &rep);
 
-    /* 12. PUBLISH */
+    /* 13. PUBLISH */
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
     assert(g_last_op == FX_Z63_GYRO_PUBLISH);
     assert(g_last_bytes == sizeof(FxZ63GyroPublish));
@@ -552,7 +584,9 @@ static void test_clip_writer_meta_fallback_old_port(void) {
     assert(gyro_writer_submit(&w, &c, &api, 42u) == 1);
     assert(g_last_op == FX_Z63_GYRO_FILE_WRITE);
     assert(strstr(g_written_buf, "gscale,0.001\n") != NULL);
-    assert(strstr(g_written_buf, "tscale,0.000000041666667\nt,gx,gy,gz\n") != NULL);
+    assert(strstr(g_written_buf, "tscale,0.000000041666667\n") != NULL);
+    assert(strstr(g_written_buf, "# ibis_observer,") != NULL);
+    assert(strstr(g_written_buf, "t,gx,gy,gz\n") != NULL);
     assert(strstr(g_written_buf, "# fps,") == NULL);
 }
 
@@ -636,6 +670,7 @@ int main(void) {
     assert(sizeof(FxZ63GyroResultWire) == 176u && offsetof(FxZ63GyroResultWire, data) == 44u);
     test_policy_paths_and_gcsv_format();
     test_policy_ring_timeline_and_status();
+    test_ibis_observer_fail_closed();
     test_clip_writer_full_export();
     test_clip_writer_meta_fallback_old_port();
     test_clip_writer_empty_and_finish_cleanup();
@@ -656,7 +691,7 @@ class GyroSidecarHostTests(unittest.TestCase):
                 bp.validate_manifest(PLUGIN_DIR)
         bp.validate_readme(PLUGIN_DIR, manifest)
         self.assertEqual(manifest["id"], "gyro_sidecar")
-        self.assertEqual(manifest["version"], "0.4.1")
+        self.assertEqual(manifest["version"], "0.5.1")
         self.assertEqual(manifest["maintainers"], ["@Ran-ying"])
         self.assertEqual(manifest["includes"], ["include"])
         self.assertEqual(
@@ -742,6 +777,7 @@ class GyroSidecarHostTests(unittest.TestCase):
                     f"-I{tdir}",
                     f"-I{PLUGIN_DIR / 'include'}",
                     str(PLUGIN_DIR / "src/gyro_sidecar_policy.c"),
+                    str(PLUGIN_DIR / "src/ibis_observer.c"),
                     str(PLUGIN_DIR / "src/gyro_clip_writer.c"),
                     str(driver),
                     "-o", str(exe),

@@ -23,6 +23,7 @@ enum {
     GW_RAW_REMOVE,
     GW_RENAME,
     GW_REMOVE_FAILED,
+    GW_IBIS,
     GW_RELEASE,
     GW_PUBLISH
 };
@@ -40,7 +41,9 @@ static void reset_clip(GyroClipWriter *w)
     w->clip_tick_hz = 0u;
     w->clip_dropped = 0u;
     w->motion = w->motion_left = 0u;
+    w->ibis_published = 0u;
     memset(&w->stats, 0, sizeof(w->stats));
+    ibis_observer_reset(&w->ibis);
     memset(&w->binary, 0, sizeof(w->binary));
     w->has_meta = 0u;
     w->next_sample = 0u;
@@ -85,6 +88,9 @@ static void apply_finish(GyroClipWriter *w)
         if (w->motion) w->step = w->raw_pending ? GW_RAW_CLOSE : GW_RELEASE;
         else w->step = GW_CLOSE;
         break;
+    case GW_IBIS:
+        w->step = GW_RELEASE;
+        break;
     case GW_PUBLISH:
         w->step = GW_POLL;
         break;
@@ -105,6 +111,7 @@ void gyro_writer_finish(GyroClipWriter *w, int reply_lost)
         /* After a lost rename reply only the still-owned temporary can be removed. */
         if (w->step == GW_RAW_RENAME) w->step = GW_RAW_REMOVE;
         if (w->step == GW_RENAME) w->step = GW_REMOVE_FAILED;
+        if (w->step == GW_IBIS) w->step = GW_RELEASE;
     }
     if (!w->in_flight)
         apply_finish(w);
@@ -121,10 +128,41 @@ static void note_result(GyroClipWriter *w, uint32_t *slot, uint32_t rc)
     w->last_error = gyro_sidecar_record_io_result(slot, w->last_error, rc);
 }
 
+static void apply_ibis_drop_policy(GyroClipWriter *w)
+{
+    if (!w->clip_dropped) return;
+    w->ibis.status = IBIS_OBSERVER_REJECT;
+    w->ibis.fallback = IBIS_FALLBACK_DROPPED_SAMPLES;
+    w->ibis.bias[0] = 0;
+    w->ibis.bias[1] = 0;
+    w->ibis.bias[2] = 0;
+}
+
+static void fill_ibis_observer(const GyroClipWriter *w,
+                               FxZ63GyroIbisObserver *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->version = FX_Z63_GYRO_IBIS_VERSION;
+    out->status = w->ibis.status;
+    out->fallback = w->ibis.fallback;
+    out->flags = w->clip_dropped ? FX_Z63_GYRO_IBIS_FLAG_DROPPED_SAMPLES : 0u;
+    out->clip_id = w->clip;
+    out->samples = w->ibis.samples;
+    out->stable_run = w->ibis.stable_run;
+    out->rejected = w->ibis.rejected;
+    out->dropped = w->clip_dropped;
+    out->bias_internal[0] = w->ibis.bias[0];
+    out->bias_internal[1] = w->ibis.bias[1];
+    out->bias_internal[2] = w->ibis.bias[2];
+    out->first_ticks = w->ibis.first_ticks;
+    out->last_ticks = w->ibis.last_ticks;
+}
+
 /* Format the sidecar header from clip metadata (or fallback 0.001) and start
  * writing the temporary file. */
 static void prepare_clip_file(GyroClipWriter *w)
 {
+    apply_ibis_drop_policy(w);
     const FxZ63GyroClipMeta *m = &w->binary.base.meta;
     gyro_sidecar_header_meta hmeta;
     memset(&hmeta, 0, sizeof(hmeta));
@@ -137,6 +175,7 @@ static void prepare_clip_file(GyroClipWriter *w)
     hmeta.scale_flags = m->scale_flags;
     hmeta.dropped = w->clip_dropped;
     hmeta.has_meta = w->has_meta;
+    hmeta.ibis = &w->ibis;
     if (w->motion) {
         /* Preserve the original header if optional diagnostics do not fit. */
         if (w->binary.overflow || w->stats.fresh + w->stats.repeated != w->clip_samples)
@@ -308,6 +347,14 @@ int gyro_writer_submit(GyroClipWriter *w, FxSdkClient *client,
         FxZ63GyroPublish publish;
         fill_publish(w, &publish);
         result = fx_sdk_z63_gyro_publish(client, api, binding, &publish);
+        break;
+    }
+    case GW_IBIS: {
+        FxZ63GyroIbisObserver state;
+        apply_ibis_drop_policy(w);
+        fill_ibis_observer(w, &state);
+        result = fx_sdk_z63_gyro_ibis_observer(client, api, binding, &state);
+        if (result != FX_OK) w->step = GW_RELEASE;
         break;
     }
     case GW_RELEASE:
@@ -520,6 +567,9 @@ static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
                     !(p->flags & (GYRO_M_PRIMARY | GYRO_M_HISTORY)))
                     goto malformed;
                 count_motion(&w->stats, p);
+                if ((p->flags & GYRO_M_PRIMARY) &&
+                    !(p->flags & (GYRO_M_REPEAT | GYRO_M_GAP | GYRO_M_SNAPSHOT)))
+                    (void)ibis_observer_push(&w->ibis, p->ticks, p->v);
             }
         }
         w->motion_left -= n;
@@ -542,11 +592,19 @@ static void take_samples(GyroClipWriter *w, const FxServiceReply *reply)
     }
     if (w->raw) {
         memcpy(w->raw_samples, reply->data, reply->bytes);
-        for (uint32_t i = 0u; i < count; ++i)
+        for (uint32_t i = 0u; i < count; ++i) {
             if (w->raw_samples[i].reserved) goto malformed;
+            (void)ibis_observer_push(&w->ibis, w->raw_samples[i].ticks,
+                                     w->raw_samples[i].v);
+        }
         w->step = GW_RAW_BATCH;
     } else {
         memcpy(w->samples, reply->data, reply->bytes);
+        for (uint32_t i = 0u; i < count; ++i) {
+            int16_t channels[6] = {w->samples[i].v[0], w->samples[i].v[1],
+                                   w->samples[i].v[2], 0, 0, 0};
+            (void)ibis_observer_push(&w->ibis, w->samples[i].ticks, channels);
+        }
         fill_batch(w);
     }
     return;
@@ -666,7 +724,7 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         if (rc || value || w->results.commit_rc == GYRO_SIDECAR_RESULT_NONE)
             note_result(w, &w->results.commit_rc, rc ? rc : value);
         (void)gyro_sidecar_commit_clip(!rc && !value && !w->last_error, &w->clips_done);
-        w->step = rc || value ? GW_REMOVE_FAILED : GW_RELEASE;
+        w->step = rc || value ? GW_REMOVE_FAILED : GW_IBIS;
         return;
     case GW_RAW_REMOVE:
         if (rc || value) note_result(w, &w->results.commit_rc, rc ? rc : value);
@@ -678,6 +736,12 @@ static void take_reply(GyroClipWriter *w, const FxServiceModule *api,
         return;
     case GW_REMOVE_FAILED:
         if (rc || value) note_result(w, &w->results.commit_rc, rc ? rc : value);
+        w->step = GW_RELEASE;
+        return;
+    case GW_IBIS:
+        /* Advisory only: an old Port may reject this optional op. */
+        if (!rc && reply->bytes == sizeof(FxZ63GyroIbisObserver))
+            w->ibis_published = 1u;
         w->step = GW_RELEASE;
         return;
     case GW_RELEASE:
