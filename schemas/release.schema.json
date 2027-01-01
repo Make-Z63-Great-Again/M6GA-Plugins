@@ -102,6 +102,8 @@
           "package_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
           "package_size_bytes": { "type": ["integer", "null"], "minimum": 0 },
           "changelog_url": { "type": ["string", "null"] },
+          "icon_path": { "type": ["string", "null"] },
+          "icon_url": { "type": ["string", "null"] },
           "assets": {
             "type": "array",
             "items": {

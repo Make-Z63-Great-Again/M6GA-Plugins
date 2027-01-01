@@ -112,6 +112,7 @@
 - 顶层 `bundle`：`null` 或当前通道最新统一插件合集包元数据（`tag`、`stable`、`date`、`download_url`、`sha256`、`size_bytes`、`includes_bootpkg`、`min_port_version`、`plugin_ids`）。
 - 条目 `channel`：`"stable"` 或 `"beta"`。在 `release-beta.json` 中，尚未在 `dev` 单独发 beta 的插件会沿用 `main` 的稳定版条目并保留 `"channel": "stable"`，下载器可据此在卡片上精确显示每款插件自己的稳定/测试徽标。
 - 条目 `package_url` / `package_sha256` / `package_size_bytes`（可选）：单插件独立 `.zip` 包地址与摘要。
+- 条目 `icon_path` / `icon_url`（可选）：插件矢量图标仓内路径（如 `plugins/<id>/icon.svg`）与可访问 URL（可通过 `scripts/build_plugin.py --icon-url-base` 生成），供官网与桌面安装器卡片渲染。
 - `menus`：继续严格执行 `AGENTS.md` §0（`extensions_switch.control` 仅允许 `"toggle"` / `"status"`，原厂选择项列在 `native_menus[]`）。
 
 ---

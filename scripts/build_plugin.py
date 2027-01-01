@@ -627,6 +627,7 @@ def build_release_pointer(
     artifact_path: Path | None = None,
     release_url_base: str | None = None,
     changelog_url_base: str | None = None,
+    icon_url_base: str | None = None,
     yanked: bool = False,
     yanked_reason: str | None = None,
 ) -> dict:
@@ -703,6 +704,7 @@ def build_catalog_entry(
     package_path: Path | None = None,
     release_url_base: str | None = None,
     changelog_url_base: str | None = None,
+    icon_url_base: str | None = None,
     yanked: bool = False,
     yanked_reason: str | None = None,
 ) -> dict:
@@ -740,6 +742,7 @@ def build_catalog_entry(
         artifact_path=artifact_path,
         release_url_base=release_url_base,
         changelog_url_base=changelog_url_base,
+        icon_url_base=icon_url_base,
         yanked=yanked,
         yanked_reason=yanked_reason,
     )
@@ -788,6 +791,10 @@ def build_catalog_entry(
         entry["package_url"] = package_url
         entry["package_sha256"] = package_sha256
         entry["package_size_bytes"] = package_size_bytes
+    icon_file = plugin_dir / "icon.svg"
+    if icon_file.is_file():
+        entry["icon_path"] = f"plugins/{pid}/icon.svg"
+        entry["icon_url"] = f"{icon_url_base.rstrip('/')}/{pid}/icon.svg" if icon_url_base else None
     if "yanked_reason" in release:
         entry["yanked_reason"] = release["yanked_reason"]
     return entry
@@ -841,6 +848,7 @@ def generate_release_json(
     bundle: dict | None = None,
     release_url_base: str | None = None,
     changelog_url_base: str | None = None,
+    icon_url_base: str | None = None,
     updated_at: str | None = None,
 ) -> dict:
     if channel not in ("stable", "beta"):
@@ -863,6 +871,7 @@ def generate_release_json(
                 channel=channel,
                 release_url_base=release_url_base,
                 changelog_url_base=changelog_url_base,
+                icon_url_base=icon_url_base,
             )
         )
     payload = {
@@ -889,6 +898,7 @@ def update_release_json(
     package_path: Path | None = None,
     release_url_base: str | None = None,
     changelog_url_base: str | None = None,
+    icon_url_base: str | None = None,
     yanked: bool = False,
     yanked_reason: str | None = None,
 ) -> dict:
@@ -915,6 +925,7 @@ def update_release_json(
         package_path=package_path,
         release_url_base=release_url_base,
         changelog_url_base=changelog_url_base,
+        icon_url_base=icon_url_base,
         yanked=yanked,
         yanked_reason=yanked_reason,
     )
@@ -1298,6 +1309,7 @@ def main() -> int:
     parser.add_argument("--bootpkg", type=Path, default=None, help="optional BOOTPKG.BIN embedded into --pack-bundle")
     parser.add_argument("--release-url-base", default=None, help="base URL for release download links")
     parser.add_argument("--changelog-url-base", default=None, help="base URL for changelogs/<id>.json links")
+    parser.add_argument("--icon-url-base", default=None, help="base URL for plugins/<id>/icon.svg links")
     parser.add_argument("--out", type=Path, default=None, help="output path for --gen-release, --update-release, or --update-bundle")
     parser.add_argument("--yank", action="store_true", help="mark the updated channel pointer as yanked")
     parser.add_argument("--yank-reason", default=None, help="reason for yanking a release pointer")
@@ -1375,6 +1387,7 @@ def main() -> int:
             package_path=args.package,
             release_url_base=args.release_url_base,
             changelog_url_base=args.changelog_url_base,
+            icon_url_base=args.icon_url_base,
             yanked=args.yank,
             yanked_reason=args.yank_reason,
         )
@@ -1389,6 +1402,7 @@ def main() -> int:
             channel=args.channel,
             release_url_base=args.release_url_base,
             changelog_url_base=args.changelog_url_base,
+            icon_url_base=args.icon_url_base,
         )
         print(f"build: wrote {out_path} with {len(payload['plugins'])} plugin(s)")
         return 0

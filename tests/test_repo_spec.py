@@ -763,6 +763,25 @@ class ReleaseAndV2SpecTests(unittest.TestCase):
             self.assertIn("FENESTRA/SHUTTER_SOUND/SAMPLE.WAV", outer_sums)
             self.assertIn(out_zip.name, outer_sums)
 
+    def test_generate_release_json_emits_icon_fields_when_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = write_demo_plugin(root / "plugins", "demo_plugin", card_stem="demo")
+            (pdir / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"/>\n', encoding="utf-8")
+            out_json = root / "release-beta.json"
+            payload = bp.generate_release_json(
+                root / "plugins",
+                out_json,
+                channel="beta",
+                icon_url_base="https://raw.githubusercontent.com/Make-Z63-Great-Again/M6GA-Plugins/dev/plugins",
+            )
+            entry = payload["plugins"][0]
+            self.assertEqual(entry["icon_path"], "plugins/demo_plugin/icon.svg")
+            self.assertEqual(
+                entry["icon_url"],
+                "https://raw.githubusercontent.com/Make-Z63-Great-Again/M6GA-Plugins/dev/plugins/demo_plugin/icon.svg",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
