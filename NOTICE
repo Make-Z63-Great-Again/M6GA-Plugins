@@ -16,6 +16,144 @@ The PolyForm Noncommercial License 1.0.0 text is published by the PolyForm
 Project. The commercial photography permission is a separate grant by the
 applicable project rights holders.
 
-For upstream acknowledgements, reference repositories, and license boundary
-notes (including non-inclusion of AGPL/GPL-incompatible code or assets), see
-CREDITS.md.
+Upstream Acknowledgements and Reference Repositories
+------------------------------------------------------
+
+This repository acknowledges and directly credits the following upstream
+developers and open-source reference projects. In particular, research and
+plugin design in this project reference the research findings and ideas of
+RdWing's z63patch (<https://github.com/RdWing/z63patch>).
+
+All upstream projects listed below are acknowledged strictly for technical
+research, behavioral comparison, architectural inspiration, or offline
+simulation/debugging reference. This repository does NOT incorporate any
+AGPL/GPL source code, binary payloads, model weights, firmware, icons, or
+other protected assets incompatible with `PolyForm-Noncommercial-1.0.0`.
+Each upstream repository retains its own copyright and license terms as
+stated in that repository's LICENSE, NOTICE, or README.
+
+- RdWing/z63patch (<https://github.com/RdWing/z63patch>)
+  License: AGPL-3.0-only (upstream marked DO_NOT_FLASH).
+  Boundary: Research findings and ideas referenced for Nikon Z6III firmware
+  patch study, behavioral comparison, and emulator research only; no
+  AGPL-3.0-only code or assets are incorporated into this repository.
+
+- WonderLantern/Fenestra (<https://github.com/WonderLantern/Fenestra>)
+  License: CC BY-NC-SA 4.0 (with commercial photography permission in
+  EXCEPTIONS.md).
+  Boundary: Architectural upstream for camera firmware extension runtime,
+  .wlm Portable EL0 module architecture, service ABI, and AnyZCam card-boot
+  packaging design; respective LICENSE/NOTICE attribution and boundaries
+  are retained. No AGPL/GPL-incompatible code or assets are incorporated.
+
+- NLoader Developers / ShiSheng233
+  (<https://github.com/ShiSheng233/NLoader>,
+  <https://github.com/ShiSheng233/NLoader-apps>)
+  License: MIT + Commons Clause v1.0.
+  Boundary: Open-source extension loader, SDK, CLI, and camera sample apps
+  for Nikon EXPEED 7 inspiring early plugin lifecycle and on-camera
+  interaction references only (this repository targets Fenestra Portable
+  EL0 ABI only); no incompatible code or assets are incorporated.
+
+- RdWing/z8-qemu (<https://github.com/RdWing/z8-qemu>)
+  License: GPL-2.0.
+  Boundary: Nikon Z8 C3.11 experimental QEMU emulator (virtual storage and
+  multi-layer UI debugging reference only); no GPL-2.0 code or assets are
+  incorporated.
+
+- XinmiaoZhao/NikonFirmwarePatch
+  (<https://github.com/XinmiaoZhao/NikonFirmwarePatch>)
+  License: GPL-3.0-only.
+  Boundary: Nikon Z8 C3.11 community patches and advanced photo/video
+  behavior comparison reference only; no GPL-3.0-only code or assets are
+  incorporated.
+
+- WonderLantern/z63-qemu (<https://github.com/WonderLantern/z63-qemu>)
+  License: No top-level unified license declared (QEMU-derived parts must
+  be verified under QEMU GPL-2.0).
+  Boundary: Nikon Z6III QEMU patches and offline emulation/PTP debugging
+  toolchain reference only; no incompatible code or assets are
+  incorporated.
+
+- 71031123/z63-qemu (<https://github.com/71031123/z63-qemu>)
+  License: GPL-2.0.
+  Boundary: Z6III full-hardware baseline offline QEMU environment, virtual
+  storage, and display/recording debugging reference only; no GPL-2.0 code
+  or assets are incorporated.
+
+- WonderLantern/zr-qemu (<https://github.com/WonderLantern/zr-qemu>)
+  License: GPL-2.0.
+  Boundary: Standalone Nikon ZR QEMU emulator reference only; no GPL-2.0
+  code or assets are incorporated.
+
+- WonderLantern/nikon-fw-key-tool
+  (<https://github.com/WonderLantern/nikon-fw-key-tool>)
+  License: GPL-3.0.
+  Boundary: Early Nikon firmware key-scheme comparison research reference
+  only; no GPL-3.0 code or assets are incorporated.
+
+- WonderLantern/z30-sapp (<https://github.com/WonderLantern/z30-sapp>)
+  License: MIT.
+  Boundary: Nikon Z30 bare-metal SAPP.BIN boot mechanism reference only.
+
+- WonderLantern/e7-bird-network
+  (<https://github.com/WonderLantern/e7-bird-network>)
+  License: No unified software license declared (upstream NOTICE states
+  model assets carry no unified license).
+  Boundary: EXPEED 7 bird-detection neural network CPU reproduction and
+  verification research reference only; no model assets are copied or
+  incorporated.
+
+- AnyZcam/zplugin-examples (<https://github.com/AnyZcam/zplugin-examples>)
+  License: AGPL-3.0.
+  Boundary: SAPLUGIN v6/v7 .zplugin format and card-boot loading examples
+  reference only; no AGPL-3.0 code or assets are incorporated.
+
+- AnyZcam/ZFlashCore (<https://github.com/AnyZcam/ZFlashCore>),
+  ZFlashKit (<https://github.com/AnyZcam/ZFlashKit>),
+  ZFlashCli (<https://github.com/AnyZcam/ZFlashCli>),
+  cardtool (<https://github.com/AnyZcam/cardtool>)
+  License: CC BY-NC-SA 4.0.
+  Boundary: AnyZCam keyless card-boot installation, verification, rollback,
+  and boot-card toolchain reference only.
+
+- Ran-ying/Z63 (<https://github.com/Ran-ying/Z63>)
+  License: MIT.
+  Boundary: EXPEED 7 firmware container structure and research notes
+  reference only.
+
+- PIPA12344/Fenestra-Z8-C311-source
+  (<https://github.com/PIPA12344/Fenestra-Z8-C311-source>)
+  License: CC BY-NC-SA 4.0 (with commercial photography exception).
+  Boundary: Nikon Z8 C3.11 Fenestra port source and toolchain reference
+  only.
+
+- QHXWL/zf-burst-precapture (<https://github.com/QHXWL/zf-burst-precapture>)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Nikon Zf C3.01 Fenestra burst/pre-capture module reference
+  only.
+
+- QHXWL/zf-topscreen (<https://github.com/QHXWL/zf-topscreen>)
+  License: CC BY-NC-SA 4.0.
+  Boundary: Nikon Zf C3.01 top-screen customization module reference only.
+
+- JKWTCN/z7ii-extensions (<https://github.com/JKWTCN/z7ii-extensions>)
+  License: MIT.
+  Boundary: Nikon Z7 II (EXPEED 6) open-source firmware extension project
+  reference only.
+
+- PuzzleFF/zfc-patchkit (<https://github.com/PuzzleFF/zfc-patchkit>)
+  License: MIT.
+  Boundary: Nikon Zfc feature patchkit reference only.
+
+- YCX81/expeed7-models (<https://github.com/YCX81/expeed7-models>)
+  License: No top-level unified license declared (upstream README marks
+  only measurement/ as AGPL-3.0-only; models and weights follow separate
+  upstream terms).
+  Boundary: EXPEED 7 subject-recognition model research and model format
+  documentation reference only (this repository does not host model
+  weights); no models, weights, or AGPL-3.0-only measurement scripts are
+  copied or incorporated.
+
+For the complete tabular summary of upstream acknowledgements, reference
+repositories, and license boundary notes, also see CREDITS.md.
