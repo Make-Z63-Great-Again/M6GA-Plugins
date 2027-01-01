@@ -757,6 +757,11 @@ class ReleaseAndV2SpecTests(unittest.TestCase):
                 self.assertIn("FENESTRA/PLUGINS/demo.wlm", sums)
                 self.assertIn("FENESTRA/BOOTPKG.BIN", sums)
                 self.assertIn("FENESTRA/SHUTTER_SOUND/SAMPLE.WAV", sums)
+            outer_sums = (out_zip.parent / "SHA256SUMS.txt").read_text(encoding="utf-8")
+            self.assertIn("FENESTRA/PLUGINS/demo.wlm", outer_sums)
+            self.assertIn("FENESTRA/BOOTPKG.BIN", outer_sums)
+            self.assertIn("FENESTRA/SHUTTER_SOUND/SAMPLE.WAV", outer_sums)
+            self.assertIn(out_zip.name, outer_sums)
 
 
 if __name__ == "__main__":
