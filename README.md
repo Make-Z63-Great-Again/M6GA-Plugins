@@ -10,6 +10,7 @@
 - **零冲突 PR（CI 强制校验）**：插件 PR 从 `main` 切分支（`plugin/<id>` 或 `plugin/<id>/<topic>`），**只允许改动 `plugins/<id>/` 内部文件**，不得触碰根目录共享文件（`release.json`、`Makefile`、`scripts/` 等）。GitHub Actions（`.github/workflows/plugin-ci.yml`）会自动运行 `scripts/build_plugin.py --check-pr origin/main` 拦截越界改动；仅维护者打 `infra` 标签的基建 PR 可修改根目录文件。
 - **两级 Makefile 构建**：每个插件目录内置独立的 `plugins/<id>/Makefile`，可进入目录直接 `make` / `make test` / `make validate` 单独编译与测试；根目录 `Makefile` 由维护者统一维护，决定全量/发布构建包含哪些插件。
 - **单文档规范**：每个插件只维护一份 `plugins/<id>/README.md`，内含「维护者」与「更新日志」等固定章节。
+- **插件矢量图标**：每个插件在 `plugins/<id>/icon.svg` 提供统一风格的原创 SVG 图标（`64×64`、`viewBox="0 0 64 64"`、零外链/零位图内嵌，按分类配色，深浅背景皆可读），仅供官网与下载器展示，不写入 `plugin.json` 的 `assets[]`（不随插件打入存储卡运行目录）。
 
 详见 [完整开发与 Port 协同指南](docs/DEVELOPMENT_GUIDE.md)、[docs/handoff.md](docs/handoff.md)、[AGENTS.md](AGENTS.md)、[M6GA-Plugins 仓库规范](CONTRIBUTING.md)、[发布操作手册](docs/RELEASE_GUIDE.md)、[插件模板](docs/PLUGIN_TEMPLATE.md)、[下载器接口契约](docs/DOWNLOADER_API.md) 与 [致谢与参考仓库](CREDITS.md)。
 
