@@ -124,7 +124,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 ---
 
-## 5. 全部 31 个插件实时状态台账
+## 5. 全部 32 个插件实时状态台账（含新增候选）
 
 > 每次改动插件、收到实测结论或完成发版时，请直接更新本表对应行。
 
@@ -145,6 +145,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `gyro_sidecar` | `gyroside` | `0.2.1` | `video` | `dev` 第三轮内测 | 常规回归：录像同步导出陀螺仪动作数据 |
 | `hlrange` | `hlrange` | `0.2.0` | `photo` | `dev` 第三轮内测 | 常规回归：高光重点测光扩展范围 |
 | `lang_switch` | `langsw` | `0.1.2` | `system` | **`main` 已验收** | `main` 存量 `v1`，`dev` 已升 `0.1.2`；待后续独立验收 PR |
+| `luotianyi` | `luotian` | `0.2.0` | `audio` | 第三轮内测待真机联测（合并版） | 合并海边城 1.00 底噪滤波与夏日无尽蓝 1.0.0 只读电平表为单一插件（菜单名 `Project LuoTianyi`）；两个功能均默认关闭，仅开电平表不占用 `camera.audio.record`，关闭底噪滤波立即释放录音绑定；需配套 `M6GA-Fenestra` `v0.5.4-beta.3` 合并 Port |
 | `nlog_nr` | `nlog_nr` | `0.1.0` | `video` | `dev` 第三轮内测 | 常规回归：N-Log 高感降噪独立调节 |
 | `nraw_tier` | `nrawtier` | `0.3.0` | `video` | `dev` 第三轮内测 | 重点复测：忙状态轮询下保留最新原厂档位 |
 | `opengate` | `opengate` | `0.2.1` | `video` | 第三轮修复待真机复测 | 修复拆分文件时 N-RAW IFD `count` le32 解析与首 box 覆盖回退、hook 漏掉 `>0x400` 头、`installed` 门误拒 3:2、latch 刷新点单一、`word[5]` 串味，移除乱注册的 menu3 PAGE_HOOK/IMENU_BIND；Port 侧同步修复；待真机复测 4K/6K OG 监看、回放比例与 6K Basic/Fine 切换稳定性 |
@@ -183,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2027-01-02 | `plugin/luotianyi` | 新增 `luotianyi` v0.2.0：整合海边城 1.00（底噪滤波+联动保护）与夏日无尽蓝 1.0.0（只读 dBFS 电平表）为单 WLM，菜单与页面名 `Project LuoTianyi`。修复状态行名称随数值变动反复重注册的问题，补全页面与各行 `?` 帮助说明；改为仅在开启底噪滤波时打开 `camera.audio.record` 服务、关闭即释放，单开电平表不占用录音接口。宿主机编译与校验通过，合并版真机待验收。 |
 | 2026-12-31 | `dev-license-clean-credits` | 许可证合规清理：移除与本仓库 `PolyForm-Noncommercial-1.0.0` 不兼容的静态照片暗部基准插件及其清单、主题资源索引与文档引用（`dev` 收录插件收敛为 31 个，`FXBPKG02` 打包 30 个）；新增 [CREDITS.md](../CREDITS.md) 并在 `README.md`、`NOTICE`、`AGENTS.md` 添加上游致谢与参考仓库入口。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
