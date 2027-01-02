@@ -13,7 +13,7 @@
 #ifndef FXH_LOG_BYTES
 #define FXH_LOG_BYTES 4096u
 #endif
-#define FILES_MAX 40u
+#define FILES_MAX 1u                     /* WAV, config and log open and close in sequence. */
 #define BUSY_TRIES 200u
 #define MENU_TRIES 50u                   /* 5 s for the menu service to answer */
 
@@ -136,6 +136,7 @@ static uint64_t card;
 static uint32_t card_asked, card_ops, card_chunk, card_wide;
 
 static int can(uint32_t op) { return (card_ops >> op & 1u) != 0u; }
+static FxResult card_call(uint32_t operation, const void *data, uint32_t bytes, const FxServiceReply **reply);
 
 static int card_ready(void)
 {
@@ -143,21 +144,27 @@ static int card_ready(void)
     if (card_asked && now_ms - card_asked < 1000u) return 0;           /* a failed start is tried again later */
     card_asked = (uint32_t)now_ms | 1u;
     uint32_t only_read = 0u;
-    if (fxh_open_service("card.files", 1u, &card) != FX_OK) {
+    const FxResult opened = fxh_open_service("card.files", 1u, &card);
+    if (opened == FX_BUSY) return 0;  /* let fxh_wait_ui retry before selecting the read-only service */
+    if (opened != FX_OK) {
         if (fxh_open_service("z63.file", 1u, &card) != FX_OK) return 0;
         only_read = 1u;
     }
     const FxServiceReply *r;
     FxFileInfo info = {0};
-    if (fxh_call(card, FX_FILE_QUERY, 0, 0u, &r) == FX_OK && r->bytes >= sizeof info)
+    const FxResult query = card_call(FX_FILE_QUERY, 0, 0u, &r);
+    if (query == FX_OK && r->bytes >= sizeof info)
         for (uint32_t i = 0; i < sizeof info; ++i) ((uint8_t *)&info)[i] = r->data[i];
     card_ops = info.operations ? info.operations : 1u << FX_FILE_OPEN | 1u << FX_FILE_READ | 1u << FX_FILE_CLOSE;
+    /* z63.file v1 implements directory operations but rejects QUERY. */
+    if (only_read && query == FX_ARGUMENT)
+        card_ops |= 1u << FX_FILE_DIRECTORY_OPEN | 1u << FX_FILE_DIRECTORY_NEXT | 1u << FX_FILE_DIRECTORY_CLOSE;
     if (only_read) card_ops &= ~(1u << FX_FILE_WRITE | 1u << FX_FILE_WRITE_MODULE | 1u << FX_FILE_RENAME);
     card_chunk = info.max_chunk && info.max_chunk <= FX_SERVICE_BYTES ? info.max_chunk : 512u;
     card_wide = can(FX_FILE_OPEN_EXT) && !only_read;
     return 1;
 }
-int fxh_can_write(void) { return card_ready() && can(FX_FILE_WRITE); }
+int fxh_can_write(void) { return card_ready() && (can(FX_FILE_WRITE) || can(FX_FILE_WRITE_MODULE)); }
 
 static uint32_t copy(char *to, uint32_t cap, const char *from)
 {
@@ -214,7 +221,7 @@ int fxh_open(const char *path, int mode)
 {
     uint32_t i = 0;
     while (i < FILES_MAX && files[i].used) ++i;
-    if (!path || i == FILES_MAX) return -1;
+    if (!path || i == FILES_MAX || (mode == HOST_WRITE && !fxh_can_write())) return -1;
     Open *f = &files[i];
     if (!copy(f->path, sizeof f->path, path)) return -1;
     f->handle = open_path(f->path, mode == HOST_WRITE ? FX_FILE_WRITE_TRUNCATE : FX_FILE_READ_ONLY);
@@ -243,6 +250,9 @@ static int32_t move(Open *f, void *buf, uint32_t len, uint32_t write)
         if (e == FX_OK && !write) {
             if (r->bytes > len) return -1;
             for (uint32_t i = 0; i < r->bytes; ++i) ((uint8_t *)buf)[i] = r->data[i];
+            /* z63.file reports inline reads in bytes only. */
+            f->at += r->bytes;
+            return (int32_t)r->bytes;
         }
     }
     if (e != FX_OK || r->value[0] > len) return -1;
@@ -373,6 +383,8 @@ int32_t fxd_list_from(const char *dir, uint32_t want, uint32_t skip, char (*name
         if (t) idle(10u);
         e = fxh_call(card, FX_FILE_DIRECTORY_OPEN, path, len + 1u, &r);
     }
+    /* C2.01 FAT32 rejects a long directory component before opening it. */
+    if (e == FX_IO && len > 8u && r->value[3] == UINT32_C(0x80001001)) return 0;
     if (e != FX_OK) return e == FX_EMPTY ? 0 : -1;
     const uint64_t handle = r->value[0];
     int32_t result = -1;
@@ -411,6 +423,8 @@ typedef struct {
 static Row rows[FXH_ROWS_MAX];
 static uint32_t shown, menu_kind, turn, polled;                       /* menu_kind: 1 z63.menu v2, 2 standard controls */
 static uint64_t menu;
+static uint32_t gate_handle, page_handle, gate_on = 1u, gate_turn;
+int fxh_gate_enabled(void) { return gate_on != 0u; }
 
 void fxh_rows2(uint32_t row, const char *a, const char *b)
 {
@@ -471,23 +485,85 @@ static void menu2_id(char *o, uint32_t row)                   /* "<id>.menu", "<
 }
 static void blank(void *p, uint32_t n) { for (uint32_t i = 0; i < n; ++i) ((uint8_t *)p)[i] = 0u; }
 
+/* fxh_call resumes this single coroutine only after the request completes. */
+static Menu2Row menu_req;
+
 static FxResult menu2_page(void)
 {
-    static Menu2Row q;
-    blank(&q, (uint32_t)sizeof q);
-    q.size = (uint32_t)sizeof q; q.version = MENU2_VERSION;
-    menu2_id(q.id, UINT32_MAX);
-    q.place = cfg->place ? cfg->place : FXH_PLACE_SYSTEM; q.control = MENU2_SUBPAGE; q.order = 100;
-    utf16(q.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, cfg->title, length(cfg->title));
+    blank(&menu_req, (uint32_t)sizeof menu_req);
+    menu_req.size = (uint32_t)sizeof menu_req; menu_req.version = MENU2_VERSION;
+    menu2_id(menu_req.id, UINT32_MAX);
+    menu_req.place = cfg->place ? cfg->place : FXH_PLACE_SYSTEM; menu_req.control = MENU2_SUBPAGE; menu_req.order = 100;
+    utf16(menu_req.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, cfg->title, length(cfg->title));
     const char *en = cfg->title_en ? cfg->title_en : cfg->id;
-    utf16(q.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
-    q.visible = q.enabled = 1u;
-    FxResult r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, 0);
-    if (r == FX_ARGUMENT && q.place == FXH_PLACE_ASSIST) {
-        q.place = FXH_PLACE_PHOTO;
-        r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, 0);
+    utf16(menu_req.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
+    if (cfg->help_zh) utf16(menu_req.help_zh, MENU2_HELP, 30u, cfg->help_zh, length(cfg->help_zh));
+    if (cfg->help_en) utf16(menu_req.help_en, MENU2_HELP, 30u, cfg->help_en, length(cfg->help_en));
+    menu_req.visible = gate_on ? 1u : 0u; menu_req.enabled = 1u;
+    const FxServiceReply *rr = 0;
+    FxResult r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &menu_req, (uint32_t)sizeof menu_req, &rr);
+    if (r == FX_ARGUMENT && menu_req.place == FXH_PLACE_ASSIST) {
+        menu_req.place = FXH_PLACE_PHOTO;
+        r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &menu_req, (uint32_t)sizeof menu_req, &rr);
     }
+    if (r == FX_OK && rr) page_handle = (uint32_t)rr->value[0];
     return r;
+}
+static void menu2_gate_id(char *o)
+{
+    uint32_t n = 0;
+    while (cfg->id[n] && n < 16u) { o[n] = cfg->id[n]; ++n; }
+    const char *s = ".gate";
+    while (*s) o[n++] = *s++;
+    while (n < MENU2_ID) o[n++] = 0;
+}
+static void menu2_gate_show(void)
+{
+    if (!cfg->gate_place || gate_handle || !menu) return;
+    blank(&menu_req, (uint32_t)sizeof menu_req);
+    menu_req.size = (uint32_t)sizeof menu_req; menu_req.version = MENU2_VERSION;
+    menu2_gate_id(menu_req.id);
+    menu_req.place = cfg->gate_place; menu_req.control = 1u; menu_req.order = 100;
+    utf16(menu_req.title_zh, MENU2_TEXT, MENU2_TITLE_MAX, cfg->title, length(cfg->title));
+    const char *en = cfg->title_en ? cfg->title_en : cfg->id;
+    utf16(menu_req.title_en, MENU2_TEXT, MENU2_TITLE_MAX, en, length(en));
+    const char *hz = cfg->gate_help_zh ? cfg->gate_help_zh : cfg->help_zh;
+    const char *he = cfg->gate_help_en ? cfg->gate_help_en : cfg->help_en;
+    if (hz) utf16(menu_req.help_zh, MENU2_HELP, 30u, hz, length(hz));
+    if (he) utf16(menu_req.help_en, MENU2_HELP, 30u, he, length(he));
+    menu_req.value = gate_on ? 1u : 0u;
+    menu_req.visible = menu_req.enabled = 1u;
+    const FxServiceReply *rr = 0;
+    FxResult r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &menu_req, (uint32_t)sizeof menu_req, &rr);
+    if (r == FX_ARGUMENT && menu_req.place == FXH_PLACE_ASSIST) {
+        menu_req.place = FXH_PLACE_PHOTO;
+        r = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &menu_req, (uint32_t)sizeof menu_req, &rr);
+    }
+    if (r == FX_OK && rr) gate_handle = (uint32_t)rr->value[0];
+}
+static void menu2_gate_poll(void)
+{
+    if (!gate_handle || !menu) return;
+    const uint32_t h[2] = {gate_handle, 0u};
+    const FxServiceReply *r = 0;
+    if (fxh_call(menu, MENU2_OP(MENU2_EVENT), h, (uint32_t)sizeof h, &r) == FX_OK &&
+        r && r->bytes == 16u) {
+        uint32_t ev_h = 0, ev_e = 0, ev_v = 0;
+        for (uint32_t i = 0; i < 4u; ++i) {
+            ev_h |= (uint32_t)r->data[i] << (8u * i);
+            ev_e |= (uint32_t)r->data[4u + i] << (8u * i);
+            ev_v |= (uint32_t)r->data[8u + i] << (8u * i);
+        }
+        if (ev_h == gate_handle && ev_e == 1u && ev_v <= 1u) {
+            gate_on = ev_v;
+            if (page_handle) {
+                static Menu2Update u;
+                blank(&u, (uint32_t)sizeof u);
+                u.handle = page_handle; u.visible = gate_on; u.enabled = 1u;
+                (void)fxh_call(menu, MENU2_OP(MENU2_UPDATE), &u, (uint32_t)sizeof u, 0);
+            }
+        }
+    }
 }
 static void menu2_options(uint16_t (*o)[MENU2_OPTION], const char *t, uint32_t at)
 {
@@ -496,16 +572,17 @@ static void menu2_options(uint16_t (*o)[MENU2_OPTION], const char *t, uint32_t a
 static FxResult menu2_row(uint32_t i)
 {
     Row *w = &rows[i];
-    static Menu2Row q;
     static uint16_t name[MENU2_TEXT];
     const uint32_t status = cfg->status_rows >> i & 1u;
     uint32_t n, at = split(w->text, &n);
     if (status) {                                             /* one fixed name, so that the row stays where it is */
-        static const char word[] = "状态";
+        const char *word = (cfg->row_titles && cfg->row_titles[i]) ? cfg->row_titles[i] : "状态";
+        const uint32_t wlen = length(word);
         uint32_t k = 0;
         while (word[k] && w->text[k] == word[k]) ++k;
-        at = !word[k] && at == k + 2u ? at : 0u;
-        utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, word, (uint32_t)sizeof word - 1u);
+        if (!cfg->row_titles || !cfg->row_titles[i])
+            at = !word[k] && at == k + 2u ? at : 0u;
+        utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, word, wlen);
     } else utf16(name, MENU2_TEXT, MENU2_TITLE_MAX, w->text, n);
     const uint32_t valued = at != 0u || status;
     uint32_t same = w->handle != 0u && w->valued == valued;
@@ -524,19 +601,23 @@ static FxResult menu2_row(uint32_t i)
         if (e != FX_OK) return e;
         w->handle = 0u;
     }
-    blank(&q, (uint32_t)sizeof q);
-    q.size = (uint32_t)sizeof q; q.version = MENU2_VERSION;
-    menu2_id(q.id, i);
-    q.place = MENU2_OWN_PAGE; q.order = (int32_t)(i + 1u) * 10;
-    for (uint32_t k = 0; k < MENU2_TEXT; ++k) q.title_zh[k] = q.title_en[k] = w->name[k] = name[k];
+    blank(&menu_req, (uint32_t)sizeof menu_req);
+    menu_req.size = (uint32_t)sizeof menu_req; menu_req.version = MENU2_VERSION;
+    menu2_id(menu_req.id, i);
+    menu_req.place = MENU2_OWN_PAGE; menu_req.order = (int32_t)(i + 1u) * 10;
+    for (uint32_t k = 0; k < MENU2_TEXT; ++k) menu_req.title_zh[k] = menu_req.title_en[k] = w->name[k] = name[k];
+    if (cfg->row_help_zh && cfg->row_help_zh[i])
+        utf16(menu_req.help_zh, MENU2_HELP, 30u, cfg->row_help_zh[i], length(cfg->row_help_zh[i]));
+    if (cfg->row_help_en && cfg->row_help_en[i])
+        utf16(menu_req.help_en, MENU2_HELP, 30u, cfg->row_help_en[i], length(cfg->row_help_en[i]));
     /* a pressable row with a value is a choice between twice the same text: each press is one event */
-    q.control = status ? MENU2_STATUS : valued ? MENU2_CHOICE : MENU2_ACTION;
-    q.option_count = status ? 1u : valued ? 2u : 0u;
-    if (valued) menu2_options(q.options, w->text[at] ? w->text : "-", at);
-    if (status) for (uint32_t k = 0; k < MENU2_OPTION; ++k) q.options[1][k] = 0u;
-    q.visible = q.enabled = 1u;
+    menu_req.control = status ? MENU2_STATUS : valued ? MENU2_CHOICE : MENU2_ACTION;
+    menu_req.option_count = status ? 1u : valued ? 2u : 0u;
+    if (valued) menu2_options(menu_req.options, w->text[at] ? w->text : "-", at);
+    if (status) for (uint32_t k = 0; k < MENU2_OPTION; ++k) menu_req.options[1][k] = 0u;
+    menu_req.visible = menu_req.enabled = 1u;
     const FxServiceReply *r;
-    const FxResult e = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &q, (uint32_t)sizeof q, &r);
+    const FxResult e = fxh_call(menu, MENU2_OP(MENU2_REGISTER), &menu_req, (uint32_t)sizeof menu_req, &r);
     if (e == FX_OK) { w->handle = (uint32_t)r->value[0]; w->valued = valued; }
     return e;
 }
@@ -575,6 +656,7 @@ static int menu_step(void)                                   /* flush changed ro
     polled = (uint32_t)now_ms;
     const FxServiceReply *r;
     if (menu_kind == 1u) {
+        if (gate_handle && (++gate_turn % 4u == 0u)) { menu2_gate_poll(); return 0; }
         const uint32_t total = cfg->rows < FXH_ROWS_MAX ? cfg->rows : FXH_ROWS_MAX;
         for (uint32_t k = 0u; k < total; ++k) {
             const uint32_t i = turn++ % total;
@@ -614,6 +696,7 @@ int fxh_rows_show(void)
         const FxResult e = menu ? menu2_page() : standard(1u, FX_UI_PAGE, cfg->title, length(cfg->title), 0);
         if (e == FX_OK) {
             menu_kind = menu ? 1u : 2u;
+            if (menu) menu2_gate_show();
             shown = 1u;
             for (uint32_t i = 0; i < cfg->rows && i < FXH_ROWS_MAX; ++i) rows[i].dirty = 1u;
             (void)menu_step();
