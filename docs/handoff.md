@@ -124,7 +124,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 ---
 
-## 5. 全部 31 个插件实时状态台账
+## 5. 插件状态台账（dev 已收录 31 个，另有本地候选）
 
 > 每次改动插件、收到实测结论或完成发版时，请直接更新本表对应行。
 
@@ -161,6 +161,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 | `video_color_lut` | `videocol` | `0.1.3` | `video` | 第三轮修复待真机复测 | 统一 `plugin.json` 扩展开关标题为「视频色彩 LUT」；`menu3` 注册及事件处理后先排空 `POLL_EVENT` 再发 `SET_VALUE`，防止覆盖待消费的 S-Log3/Log3G10 选择；配合底座 `0x116`/`0x117` 脏刷新与幽灵选项清理，待真机复测 |
 | `vidrate` | `vidrate` | `0.1.2` | `video` | 第三轮 Port 修复待真机复测 | 配套 Port `v0.5.2-beta.2` 修复 `0x80001008` 子页误判与 `0x117` H.265 码率显隐/弹窗（宿主机测试通过，待真机复测）；常规回归：H.265 目标码率与 ProRes 422 档位 |
 | `vorient` | `vorient` | `0.1.0` | `video` | **`main` 已验收** | 视频方向标记（`main` 存量 `v1`） |
+| `vr_opt` | `vr_opt` | `0.1.0` | `assist` | R1 本地候选，待真机 | 慢门防抖默认关闭。限照片 Normal、单张、关闭像素位移。与手持辅助互斥。待测启停、休眠唤醒、切档恢复和静物慢门清晰率。 |
 
 ---
 
@@ -183,6 +184,7 @@ python3 -B scripts/build_plugin.py --channel beta --compile \
 
 | 日期 | 分支 / 里程碑 | 变更摘要 |
 |---|---|---|
+| 2027-01-02 | `plugin/vr_opt/r1-20270102`（本地 `5006097`） | 独立慢门防抖 R1 通过底座防抖服务调整回中与慢漂移，沿用原厂减震设置。宿主、编译产物和两版底座的 QEMU 模拟芯片测试通过，beta.8 实卡包从 14 个插件追加到 15 个，回读相符。持续通信故障下可能无法恢复，应停止拍摄并正常关机。尚未在相机上验收，未合入或发布。 |
 | 2026-12-31 | `dev-license-clean-credits` | 许可证合规清理：移除与本仓库 `PolyForm-Noncommercial-1.0.0` 不兼容的静态照片暗部基准插件及其清单、主题资源索引与文档引用（`dev` 收录插件收敛为 31 个，`FXBPKG02` 打包 30 个）；新增 [CREDITS.md](../CREDITS.md) 并在 `README.md`、`NOTICE`、`AGENTS.md` 添加上游致谢与参考仓库入口。 |
 | 2026-12-29 | `dev`（文档完善） | 新增端到端 [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)（三仓架构、EL0 编码/停机/内存/菜单规范、现行服务全景与 Port 跨仓协同 7 步 SOP），并在 `README.md`、`AGENTS.md`、`CONTRIBUTING.md` 挂链且对齐 `M6GA-Fenestra v0.5.2-beta.3` 基线；配套 `M6GA-Fenestra` 同步新增 `docs/PLUGIN-PORT-COLLABORATION.md`。 |
 | 2026-12-29 | `dev` | 修复第三轮日志与截图反馈并配套发布 `M6GA-Fenestra v0.5.2-beta.3`：`ai_model_switch` 补齐 `FX_EVENT_STOP` 停机清理与 `FX_LIFE_FINISH` 防热启 `FX_STALE`，加载失败时第 0 项显示「原厂模型(加载失败)」；`video_color_lut` 增加 `m3_events_drained` 确保 `menu3` 先排空 `POLL_EVENT` 再执行 `SET_VALUE`；`debug_bridge` 写入子目录前自动逐级调用 `FS_MKDIR` 创建缺失父目录；配套底座修复多插件 `FX_BUDGET` 预载释放重试、`nlog_nr.level` 泄露进 `0x117`、`0x116`/`0x117` 色调回显与幽灵选项、`CONTROL_LIST` 标题回显、字体发布顺序及缺字「探→查」。宿主机测试与编译通过，待真机验收。 |
