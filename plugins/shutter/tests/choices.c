@@ -6,22 +6,48 @@
 
 static uint32_t tick, native, clears, saves, previews, selected, scan_error;
 static uint32_t seq, cancel_during_read, empty_dir, restore, fills, publishes;
+static int both;
+static int filter_regression;
+enum { REOPEN = 1, STOCK_OFF, MISSING, REMOVED, INVALID, CUSTOM_OFF };
+static int cycle;
 static int64_t decoded;
 static FxResult publish;
 static char status[128];
 int (*fxd_keep)(const char *);
 int32_t fxd_list(const char *dir, uint32_t want, char (*names)[FXD_NAME_MAX], uint64_t *sizes, uint32_t cap)
 {
-    (void)dir; (void)want; (void)sizes; (void)cap;
+    (void)want; (void)sizes;
+    assert(cap && (!strcmp(dir, "SHUTSND") || !strcmp(dir, "SHUTTER_SOUND")));
+    if (filter_regression) {
+        static const char *const short_names[] = {"._HAJIMI.WAV", ".hidden.wav", "CLICK.WAV", "bad.WAV.tmp"};
+        static const char *const old_names[] = {"._OLD.WAV", "Legacy.wAv"};
+        const char *const *list = !strcmp(dir, "SHUTSND") ? short_names : old_names;
+        const uint32_t total = !strcmp(dir, "SHUTSND") ? 4u : 2u;
+        uint32_t out = 0u;
+        for (uint32_t i = 0u; i < total; ++i)
+            if (!fxd_keep || fxd_keep(list[i])) strcpy(names[out++], list[i]);
+        return (int32_t)out;
+    }
     if (tick && scan_error) return -1;
     if (empty_dir) return 0;
+    if (both) {
+        assert(cap >= 2u);
+        if (!strcmp(dir, "SHUTSND")) { strcpy(names[0], "CLICK.WAV"); return 1; }
+        if (both == 2) return -1;
+        strcpy(names[0], "click.wav");
+        strcpy(names[1], "A.WAV");
+        return 2;
+    }
+    if (!strcmp(dir, "SHUTSND") != (restore != 0u)) return 0;
     strcpy(names[0], "CLICK.WAV");
     return 1;
 }
 int64_t wav_load(const struct host *h, const char *path, uint8_t *out, uint32_t cap)
 {
     assert(h->autorun && out == pcm && cap == 288000u);
-    assert(!strcmp(path, "SHUTTER_SOUND/CLICK.WAV"));
+    if (empty_dir) return -1;
+    assert(!strcmp(path, restore || (both && pick == 2u) ? "SHUTSND/CLICK.WAV" :
+                       both ? "SHUTTER_SOUND/A.WAV" : "SHUTTER_SOUND/CLICK.WAV"));
     if (cancel_during_read) { selected = 0u; ++seq; }
     return decoded;
 }
@@ -53,7 +79,8 @@ FxResult fxh_call(uint64_t binding, uint32_t op, const void *data, uint32_t byte
         const FxZ63WavPublish *p = data;
         assert(bytes == sizeof *p && p->module_address == (uintptr_t)pcm);
         assert(p->pcm_bytes == decoded && p->frame_count * 4u == p->pcm_bytes);
-        if (restore) assert(!tick && p->duration_ms_floor == 1500u && p->reserved == WAVS_AT_ONCE);
+        if (restore) assert((!tick || (cycle && tick == 4u)) &&
+                            p->duration_ms_floor == 1500u && p->reserved == WAVS_AT_ONCE);
         ++publishes;
         return publish;
     }
@@ -65,11 +92,22 @@ int fxh_entry(const FxModuleServices *b, const FxhConfig *c) { (void)b; c->body(
 void fxh_fill_host(struct host *h) { h->autorun = 1; ++fills; }
 int fxh_wait_ui(uint32_t ms) { (void)ms; return 1; }
 int fxh_stopping(void) { return tick >= 14u; }
-void fxh_sleep(uint32_t ms) { if (ms) ++tick; }
+void fxh_sleep(uint32_t ms)
+{
+    if (!ms) return;
+    ++tick;
+    if (tick == 3u && cycle == STOCK_OFF) { selected = 0u; ++seq; }
+    if (tick == 4u && cycle) {
+        assert(!selected && clears);
+        if (cycle == MISSING) { empty_dir = 0u; both = 1; }
+        if (cycle == REMOVED) empty_dir = 1u;
+        if (cycle == INVALID) { both = 1; decoded = -3; }
+    }
+}
 uint32_t fxh_ms(void) { return tick * 100u; }
 uint32_t fxh_presses(uint32_t row) { return !restore && !native && !row && tick; }
-int fxh_gate_enabled(void) { return 1; }
-int fxh_rows_show(void) { assert(fills == restore && publishes == restore); return 1; }
+int fxh_gate_enabled(void) { return !cycle || tick != 3u; }
+int fxh_rows_show(void) { assert(fills == (restore && !empty_dir) && publishes == fills); return 1; }
 void fxh_row(uint32_t row, const char *s) { if (row == 2u) strcpy(status, s); }
 void fxh_rows2(uint32_t row, const char *a, const char *b) { (void)row; (void)a; (void)b; }
 void fxh_log_clear(void) {}
@@ -102,6 +140,15 @@ int main(void)
     publish = FX_OK;
     body();
     assert(selected == 1u && publishes == 1u && !clears && !saves && !previews);
+    /* Mac resource forks and dotfiles are ignored, while mixed-case WAV files
+       remain selectable and the restored basename uses the short directory. */
+    filter_regression = 1;
+    tick = fills = publishes = seq = selected = 0u;
+    restore = 1u;
+    body();
+    assert(nfiles == 2u && !strcmp(files[0], "CLICK.WAV") &&
+           !strcmp(files[1], "Legacy.wAv") && selected == 1u && publishes == 1u);
+    filter_regression = 0;
     restore = 0u;
     mode = 4;
     for (native = 0u; native <= 1u; ++native) {
@@ -139,5 +186,32 @@ int main(void)
     assert(!strcmp(status, "状态: 未找到 WAV 文件"));
     mode = 3;
     assert(save_choice());
+    empty_dir = 0u;
+    both = 1;
+    assert(list_sounds() && nfiles == 2u);
+    pick = 1u;
+    apply_choice(0, 0);
+    both = 2;
+    assert(!list_sounds() && nfiles == 2u);
+    pick = 2u;
+    apply_choice(0, 0);
+
+    for (cycle = REOPEN; cycle <= CUSTOM_OFF; ++cycle) {
+        tick = pick = seq = selected = saves = clears = previews = fills = publishes = 0u;
+        both = 0;
+        empty_dir = cycle == MISSING;
+        native = cycle == CUSTOM_OFF;
+        restore = !native;
+        mode = 4;
+        decoded = 288000;
+        body();
+        assert(previews == native);
+        if (cycle == CUSTOM_OFF) assert(selected == 1u && publishes == 2u && saves == 1u);
+        if (cycle == REOPEN) assert(selected == 1u && publishes == 2u && !saves);
+        if (cycle == STOCK_OFF) assert(!selected && !pick && publishes == 1u && saves == 1u);
+        if (cycle == MISSING) assert(selected == 2u && nfiles == 2u && publishes == 1u && !saves);
+        if (cycle == REMOVED) assert(!selected && !pick && !nfiles && publishes == 1u && !saves);
+        if (cycle == INVALID) assert(!selected && !pick && fills == 2u && publishes == 1u && !saves);
+    }
     return 0;
 }
