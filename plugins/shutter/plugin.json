@@ -1,5 +1,5 @@
 {
-  "schema": "m6ga.plugin/v1",
+  "schema": "m6ga.plugin/v2",
   "id": "shutter",
   "lifecycle": { "mode": "on_demand", "triggers": ["scene"] },
   "version": "0.3.5",
@@ -82,5 +82,22 @@
       "required": true,
       "description_zh": "示例自定义快门声文件"
     }
-  ]
+  ],
+  "compat": {
+    "camera_models": [
+      "Z6III"
+    ],
+    "firmware": [
+      "C2.01"
+    ],
+    "min_port_version": "v0.4.0-alpha.4",
+    "verified_hardware": [
+      {
+        "model": "Nikon Z6III",
+        "firmware": "C2.01",
+        "port_version": "v0.4.0-alpha.4",
+        "date": "2026-12-26"
+      }
+    ]
+  }
 }
