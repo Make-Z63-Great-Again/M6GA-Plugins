@@ -1,0 +1,61 @@
+{
+  "schema": "m6ga.plugin/v2",
+  "id": "vr_opt",
+  "card_stem": "vr_opt",
+  "version": "0.1.0",
+  "kind": "portable",
+  "target": "portable",
+  "name_zh": "慢门防抖",
+  "name_en": "Slow Shutter VR",
+  "description_zh": "在照片标准防抖下使用保持和慢漂移预设，按曝光与运动回报调整后续拍摄。实验版，不写机身闪存。",
+  "description_en": "Experimental still-photo VR. Adapt centre hold and drift filtering between shots. No flash writes.",
+  "category": "assist",
+  "maintainers": ["@J·X·C·Z"],
+  "entry": "src/module.c",
+  "sources": ["src/vr_policy.c", "src/vr_menu.c"],
+  "includes": ["include"],
+  "optimize": "s",
+  "required": "0x210000",
+  "optional": "0x0",
+  "native_stack_bytes": 32768,
+  "user_stack_bytes": 8192,
+  "period_ms": 20,
+  "budget_ms": 20,
+  "feature_id": "org.m6ga.vr_opt",
+  "requires": ["service:z63.menu", "service:camera.events", "service:camera.stabilizer.guide"],
+  "provides": [],
+  "conflicts": ["org.m6ga.guide"],
+  "min_port_version": "v0.5.4-beta.2",
+  "switch": {
+    "id": "vr_opt",
+    "name_zh": "慢门防抖",
+    "description": "照片减震选 Normal。关闭时恢复原参数。",
+    "default": false,
+    "group": "assist"
+  },
+  "menu": {
+    "id": "vr_opt.gate",
+    "place": "cat_assist",
+    "order": 110,
+    "title_zh": "慢门防抖",
+    "title_en": "Slow Shutter VR",
+    "help_zh": "照片减震选 Normal。适合手持拍摄静物。",
+    "help_en": "Use Normal VR for stills."
+  },
+  "menus": {
+    "extensions_switch": {
+      "place": "cat_assist",
+      "path_zh": "设定 › 扩展功能 › 通用功能 › 慢门防抖",
+      "path_en": "Setup > Extensions > General > Slow Shutter VR",
+      "control": "toggle"
+    },
+    "native_menus": []
+  },
+  "assets": [],
+  "compat": {
+    "camera_models": ["Nikon Z6III"],
+    "firmware": ["C2.01"],
+    "min_port_version": "v0.5.4-beta.2",
+    "verified_hardware": []
+  }
+}

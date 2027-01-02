@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Slow Shutter VR">
+  <defs>
+    <linearGradient id="vr" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#124a52"/>
+      <stop offset="1" stop-color="#0a232e"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#vr)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#f2faf7" stroke-width="3.2" d="M15 25v-7h8m18 0h8v7m0 14v7h-8m-18 0h-8v-7"/>
+    <path stroke="#78e6cd" stroke-width="2.4" d="M10 32h5l4-5 5 10 4-5h26"/>
+  </g>
+  <circle cx="36" cy="32" r="4.3" fill="#f2faf7"/>
+</svg>
