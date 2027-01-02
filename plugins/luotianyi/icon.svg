@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Project LuoTianyi">
+  <defs>
+    <linearGradient id="bg-lty" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg-lty)" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1.5"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round">
+    <path d="M14 40v-8M22 44V24M30 38V18M38 42V26M46 34V30M54 38v-4"/>
+  </g>
+</svg>
